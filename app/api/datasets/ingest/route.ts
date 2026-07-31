@@ -357,20 +357,28 @@ async function handleWriteRows(body: any): Promise<NextResponse> {
     data: typeof row === 'string' ? JSON.parse(row) : row,
   }));
 
-  // ── Stage 1 Fase 0 write seam — ingest.stream surface ──
-  // The streaming open/write/commit protocol appends batches into an open txn.
-  // Route through the seam so it is flippable; maxMode='pg' (port-registry.ts)
-  // keeps it on Postgres, so sink.run() always takes the postgres() branch.
-  const sink = await resolveDatasetRowSink('ingest.stream', datasetId);
-  const error = await sink.run<{ message: string } | null>({
-    postgres: async () => {
-      const { error } = await supabaseAdmin.from('dataset_rows').insert(batch);
-      return error;
+  // ⛔ D·2 · CERRADO. El protocolo transaccional open/write/commit sólo sabe escribir
+  // el plano de datos de Postgres, que está en demolición: cada `write_rows` metía un
+  // lote en `dataset_rows` dentro de una transacción abierta, y ni el `commit` ni el
+  // `abort` tienen equivalente en Iceberg (un append por lote sería un snapshot por
+  // lote). Necesita un diseño de staging-append —bufferizar lotes y publicar UN
+  // snapshot al commit— que pertenece a la spec del plano Iceberg.
+  //
+  // Se cierra en voz alta en vez de seguir escribiendo un plano que va a desaparecer:
+  // aceptar filas aquí es prometer una durabilidad que ya no existe.
+  // Ver docs/architecture/legacy-plane-removal.md §7.
+  void batch;
+  return NextResponse.json(
+    {
+      error: 'ingest_stream_closed',
+      message:
+        'La ingesta transaccional por streaming (open/write/commit) está cerrada: ' +
+        'escribía el plano de datos de Postgres, que está siendo retirado. Usa la ' +
+        'ingesta directa (ingest.api) mientras aterriza el equivalente nativo.',
+      inserted: 0,
     },
-  });
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-
-  return NextResponse.json({ inserted: batch.length });
+    { status: 410 },
+  );
 }
 
 async function handleCommitTransaction(body: any): Promise<NextResponse> {

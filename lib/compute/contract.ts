@@ -28,25 +28,27 @@
 // ============================================================================
 
 // ── Vocabularios reusados del substrato (re-export para import único) ──────────
-export type { FilterOp, IcebergFilter, DistinctValue } from '../lakehouse/read-client';
+export type { FilterOp, IcebergFilter, DistinctValue, OrderBy } from '../lakehouse/read-client';
 export type { Freshness } from '../lakehouse/port-registry';
 export type { DatasetTier } from '@/lib/datasets/tier';
 
-import type { IcebergFilter, DistinctValue } from '../lakehouse/read-client';
+import type { IcebergFilter, DistinctValue, OrderBy } from '../lakehouse/read-client';
 import type { Freshness } from '../lakehouse/port-registry';
 import type { DatasetTier } from '@/lib/datasets/tier';
 
 // ── Versión del contrato de la puerta (congelado — A2) ──────────────────────────
-/** La versión del contrato de la puerta (Junction). `v1.2`: añade la 2ª entrada
- *  `runQuery` (live-SQL) + `GovernanceContext` + los ejes `Substrate`/`Engine`
- *  (sobre `v1.1` = branchId Lazy-COW + paginación posicional). Todo cambio de FORMA
- *  de la puerta sube esta versión. Ancla runtime: `DOOR_CONTRACT_VERSION` en
- *  `lib/compute/junction.ts`. Ver docs/architecture/junction.md. */
-export type ContractVersion = 'v1.2';
+/** La versión del contrato de la puerta (Junction). `v1.3` (P·1): **la paginación
+ *  es del RESULTADO** — `offset`/`limit` sobre un orden declarado y anclado a un
+ *  snapshot, en vez del keyset sobre `__row_index` estampado en la fila. Sobre
+ *  `v1.2` (2ª entrada `runQuery` + `GovernanceContext` + ejes `Substrate`/`Engine`)
+ *  y `v1.1` (branchId Lazy-COW). Todo cambio de FORMA de la puerta sube esta
+ *  versión. Ancla runtime: `DOOR_CONTRACT_VERSION` en `lib/compute/junction.ts`.
+ *  Ver docs/architecture/junction.md · docs/architecture/p1-pagination-of-the-result.md. */
+export type ContractVersion = 'v1.3';
 
 // ── Fila / valor ──────────────────────────────────────────────────────────────
-/** Una fila de negocio (identidad reservada __row_index/__row_id ya estampada por
- *  el escritor y, salvo `includeIdentity`, retirada en la lectura). */
+/** Una fila de negocio. D-4: son exactamente las columnas del esquema — ya no hay
+ *  columnas de identidad reservadas que estampar ni que retirar. */
 export type Row = Record<string, unknown>;
 
 /** Modo de escritura (alineado con lib/lakehouse/iceberg-native-write). */
@@ -126,8 +128,6 @@ export interface FreshnessVerdict {
   caughtUp: boolean;
   /** Existe algún snapshot succeeded → EVENTUAL puede servir Iceberg. */
   hasSnapshot: boolean;
-  /** ¿La tabla lleva __row_index/__row_id? (gate para keyset/id). */
-  identityReady: boolean;
   snapshotId: number | null;
   /** Por qué se resolvió así (observabilidad/canary). */
   reason: string;
@@ -209,12 +209,29 @@ export interface DatasetDescriptor {
 }
 
 // ── Formas de lectura/escritura (una sola forma para TODOS los puertos) ─────────
-/** Una página keyset ordenada por __row_index (espejo de IcebergPage). */
+// P·1 · LA PAGINACIÓN ES DEL RESULTADO, no de la fila. Hasta v1.2 la página era un
+// atributo de la FILA: el escritor estampaba `__row_index` monótono y el lector hacía
+// keyset sobre él. Eso obligaba a emular en el object store un contador que sólo
+// Postgres da gratis, y cerraba 6 de los 10 verbos para proteger su monotonía. Desde
+// v1.3 la página es una VENTANA (`offset`/`limit`) de un RESULTADO ORDENADO
+// (`orderBy`) anclado a un SNAPSHOT — las tres piezas son de la consulta, ninguna
+// necesita que el escritor estampe nada. Ver docs/architecture/p1-pagination-of-the-result.md.
+
+/** Una ventana de un resultado ordenado (espejo de IcebergPage). `OrderBy` se
+ *  reusa del substrato (re-exportado arriba) — una sola clave de ordenación. */
 export interface Page {
   rows: Row[];
-  /** __row_index de la última fila; pasar como `afterRowIndex` para la siguiente.
-   *  null cuando la página está vacía (no hay más filas). */
-  nextCursor: number | null;
+  /** Offset de la página siguiente (`offset + rows.length`), o null si no hay más
+   *  — se sabe porque la página vino incompleta respecto al `limit` pedido. */
+  nextOffset: number | null;
+  /** Snapshot contra el que se sirvió esta página. Devolverlo en el `PageQuery`
+   *  siguiente ancla el hojeo a un resultado ESTABLE (aislamiento por snapshot de
+   *  Iceberg). null en el substrato PG, que no tiene snapshots. */
+  snapshotId?: number | null;
+  /** Orden efectivamente aplicado — auto-descripción: el llamante distingue un
+   *  orden DETERMINISTA (PK / explícito) de un mero orden de scan. Vacío ⇒ el
+   *  resultado va en orden de scan y la paginación es best-effort. */
+  orderBy?: OrderBy[];
 }
 
 export interface PageQuery {
@@ -222,28 +239,25 @@ export interface PageQuery {
   columns?: string[];
   /** Pushdown de predicados (ANDed). Solo predicados de columna estructurados. */
   filters?: IcebergFilter[];
-  /** Cursor keyset: solo filas con __row_index > afterRowIndex, ascendente.
-   *  La forma de paginación PREFERIDA (O(log n), estable ante escrituras). */
-  afterRowIndex?: number;
-  /** Paginación POSICIONAL (v1.1): saltar las primeras `offset` filas en orden de
-   *  __row_index. Forma alternativa al keyset para consumidores con contrato de
-   *  offset (p.ej. la SDK v1 externa). Nativa en PG (`.range`); en Iceberg se emula
-   *  (leer offset+limit y descartar el prefijo) → el keyset sigue siendo preferido
-   *  para lecturas profundas. Precedencia: si se da `offset`, gana sobre keyset. */
+  /** Posición de inicio DENTRO DEL RESULTADO ordenado (0-based, defecto 0). */
   offset?: number;
-  /** Forzar orden por __row_index (implícito con afterRowIndex). */
-  orderByRowIndex?: boolean;
-  /** Cap de filas (best-effort / tamaño de página). */
+  /** Cap de filas (tamaño de página). */
   limit?: number;
-  /** Conservar las columnas de identidad reservadas en cada fila (defecto: false). */
-  includeIdentity?: boolean;
+  /** Orden del resultado. Ausente ⇒ la puerta lo DERIVA: las columnas con
+   *  `isPrimaryKey` del descriptor si las hay (determinismo real), y si no, orden
+   *  de scan (best-effort, anclado por `snapshotId`). Sin orden declarado la
+   *  paginación es indefinida — eso no es una limitación nuestra, es lo que dicen
+   *  todos los motores; por eso la puerta siempre declara el mejor que tiene. */
+  orderBy?: OrderBy[];
+  /** Anclar la lectura a un snapshot concreto (el que devolvió la página previa),
+   *  para que hojear sea coherente aunque alguien escriba entre página y página. */
+  snapshotId?: number | null;
   signal?: AbortSignal;
 }
 
 export interface StreamQuery {
   columns?: string[];
   filters?: IcebergFilter[];
-  includeIdentity?: boolean;
   signal?: AbortSignal;
 }
 

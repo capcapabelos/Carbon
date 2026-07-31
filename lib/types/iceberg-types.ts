@@ -90,35 +90,15 @@ export function resolveIcebergSchema(
   }));
 }
 
-// ── Stage 1 · Fase 2 keystone — reserved row-identity columns ──
+// ── D-4 - LAS COLUMNAS DE IDENTIDAD RESERVADAS, RETIRADAS ─────────────
 //
-// Every Fase-2 Iceberg table LEADS with two reserved identity columns, namespaced
-// with `__` so they never collide with a business column (the CDC path already
-// uses __is_deleted / __timestamp / __lsn). They are NOT part of datasets.schema:
-//   __row_index — monotonic long; the ordering + keyset-pagination cursor.
-//   __row_id    — stable per-logical-row id: the Postgres dataset_rows.id for
-//                 mirrored datasets, or a server-minted uuid for iceberg-native.
-// MUST mirror IDENTITY_FIELDS in services/ml-runner/app/lakehouse/writer.py.
-export const RESERVED_ROW_INDEX = '__row_index';
-export const RESERVED_ROW_ID = '__row_id';
-// __created_at — reserved row metadata (the source row's creation time), carried
-// so interactive readers (datasets.browse) can surface per-row created_at without
-// joining Postgres. Reserved (stripped from business rows), like the identity cols.
-export const RESERVED_CREATED_AT = '__created_at';
-
-export const RESERVED_IDENTITY_NAMES: ReadonlySet<string> = new Set<string>([
-  RESERVED_ROW_INDEX,
-  RESERVED_ROW_ID,
-  RESERVED_CREATED_AT,
-]);
-
-export const IDENTITY_ICEBERG_FIELDS: IcebergField[] = [
-  { name: RESERVED_ROW_INDEX, type: 'long', nullable: false },
-  { name: RESERVED_ROW_ID, type: 'string', nullable: false },
-  { name: RESERVED_CREATED_AT, type: 'timestamptz', nullable: true },
-];
-
-/** Prepend the reserved identity columns to a resolved business schema. */
-export function withIdentityFields(fields: IcebergField[]): IcebergField[] {
-  return [...IDENTITY_ICEBERG_FIELDS, ...fields];
-}
+// Aqui se declaraban `__row_index`, `__row_id` y `__created_at`, que toda tabla nativa
+// llevaba delante, mas `withIdentityFields()` para anteponerlas. No eran columnas: eran
+// el esquema de identidad de `dataset_rows` copiado a Parquet, y con el venian su
+// semantica de paginacion, su contador monotono y su forma de direccionar una fila.
+//
+// Retirados sus consumidores -paginacion (P-1), reserva de rangos (P-3),
+// direccionamiento (P-2)-, lo que quedaba era el disfraz. Una tabla lleva ahora solo
+// columnas de negocio. Espeja `native_fields` en
+// services/ml-runner/app/lakehouse/writer.py. Ver seccion 0 de
+// docs/architecture/legacy-plane-removal.md.

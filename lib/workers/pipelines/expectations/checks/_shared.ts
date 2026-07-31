@@ -11,27 +11,23 @@ import { resolveSqlSource, hydratedFrom } from '@/lib/lakehouse/sql-source-hydra
 
 /**
  * Resolve the produced dataset's rows as a SQL SOURCE for an expectation query,
- * through the Data Space facade. Two shapes, both consumed via `ctx.query`:
- *   · PG (mode=off today) → the `dataset_rows` clause on the tx client →
- *     read-your-writes on the JUST-written output (expectations run inside the
- *     materialise tx, before COMMIT).
- *   · Native (Iceberg, when the output flips in 2d.1) → the snapshot rows are
- *     hydrated to an inline `jsonb_to_recordset` source (the same hydrate-to-
- *     inline-jsonb primitive as sql-editor / dashboards-QUERY, a pure function),
- *     so the aggregation SQL (COUNT FILTER / GROUP BY / compiled predicates) runs
- *     UNCHANGED. Closes the "gate inerte": a native output isn't validated against
- *     a drained dataset_rows (0 rows → checks pass in false).
- * The FROM clause consumes exactly `$1`; bind the returned `param` as the only
- * parameter. EVENTUAL freshness (the just-written snapshot IS the latest → never
- * falls back to a drained PG).
+ * through the Data Space facade.
+ *
+ * D·1 · UNA sola forma: las filas se hidratan a un `jsonb_to_recordset` inline
+ * (función pura → válida dentro de la transacción de materialise) y la SQL de
+ * agregación —COUNT FILTER / GROUP BY / predicados compilados— corre sin cambio.
+ * Antes había una segunda forma que devolvía la cláusula del plano legacy, y era
+ * ella la que dejaba a una salida nativa validándose contra una tabla drenada:
+ * 0 filas ⇒ los checks pasaban EN FALSO.
+ *
+ * La cláusula FROM consume exactamente `$1`; bindea el `param` devuelto como único
+ * parámetro.
  */
 export async function resolveExpectationSource(
   datasetId: string,
 ): Promise<{ from: string; param: string }> {
   const src = await resolveSqlSource(datasetId, 'pipeline.expectations', null);
-  return src.kind === 'hydrated'
-    ? { from: hydratedFrom(1), param: src.param }
-    : { from: 'FROM dataset_rows WHERE dataset_id = $1', param: src.param };
+  return { from: hydratedFrom(1), param: src.param };
 }
 
 /** Picked columns that don't exist in the produced output schema — a

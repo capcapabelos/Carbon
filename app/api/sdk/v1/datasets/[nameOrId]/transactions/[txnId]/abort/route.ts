@@ -77,23 +77,19 @@ export const POST = withSdkInstrumentation(
       );
     }
 
-    const { data, error } = await supabaseAdmin.rpc(
-      'sdk_abort_dataset_transaction',
+    // D-3 - CERRADO. Ver la migracion 20261256: las RPC transaccionales de la SDK v1
+    // escribian el plano de datos de Postgres desde DENTRO de Postgres, y se han
+    // soltado con el. El protocolo open/append/commit necesita staging-append sobre
+    // Iceberg (bufferizar lotes -> UN snapshot al commit), que es de la spec del plano
+    // nuevo: seccion 7 de docs/architecture/legacy-plane-removal.md.
+    return NextResponse.json(
       {
-        p_txn_id: txnId,
-        p_workspace_id: auth.claims.ws,
+        error: 'sdk_transactions_closed',
+        message:
+          'El protocolo transaccional de la SDK v1 esta cerrado: escribia el plano de ' +
+          'datos de Postgres, que ha sido retirado.',
       },
+      { status: 410 },
     );
-
-    if (error) return sdkRpcError(error);
-
-    const row = Array.isArray(data) ? data[0] : data;
-    const res: AbortTransactionResponse = {
-      aborted: true,
-      rowsDiscarded: Number(row?.rows_discarded ?? 0),
-    };
-    return NextResponse.json(res, {
-      headers: { 'Cache-Control': 'no-store, max-age=0' },
-    });
   },
 );

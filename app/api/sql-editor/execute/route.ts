@@ -15,7 +15,7 @@
  *   Example:
  *     User: SELECT nombre, edad FROM clientes WHERE edad > 30
  *     Translated: SELECT data->>'nombre' as nombre, (data->>'edad')::int as edad
- *                 FROM dataset_rows WHERE dataset_id = $1
+ *                 FROM <la fuente resuelta> WHERE dataset_id = $1
  *                 AND (data->>'edad')::int > 30 LIMIT 100
  *
  * MODE: "cypher"

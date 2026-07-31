@@ -159,14 +159,19 @@ async function loadNodeRows(
   def: NodeLabelDef,
   filter?: { column: string; value: string },
 ): Promise<NodeLoadResult> {
-  const { data: rows, error } = await supabase()
-    .from('dataset_rows')
-    .select('row_index, data')
-    .eq('dataset_id', def.datasetId)
-    .order('row_index', { ascending: true })
-    .limit(MAX_ROWS_PER_LABEL);
-
-  if (error) throw new Error(`loadNodeRows(${def.label}): ${error.message}`);
+  // D-1 - CERRADO. Este servicio es un PAQUETE APARTE: no puede importar el seam del
+  // repo principal, asi que leia `dataset_rows` en crudo con su propio cliente de
+  // Supabase. El plano de datos de Postgres esta retirado, y la salida correcta para un
+  // paquete externo no es hablar SQL contra la base: es consumir la puerta por HTTP.
+  // Eso es de la spec del plano Iceberg - ver seccion 7 de
+  // docs/architecture/legacy-plane-removal.md.
+  throw new Error(
+    `loadNodeRows(${def.label}): el hidratador de kuzu-service esta cerrado. Leia el ` +
+      `plano de datos de Postgres en crudo, que ha sido retirado; necesita consumir la ` +
+      `puerta por HTTP (docs/architecture/legacy-plane-removal.md seccion 7).`,
+  );
+  // eslint-disable-next-line no-unreachable
+  const rows: Array<{ row_index: number; data: Record<string, unknown> }> = [];
 
   const pkMap = new Map<string, number>();
   const rawMap = new Map<number, Record<string, unknown>>();
@@ -244,13 +249,14 @@ async function loadEdgeRows(
 
   if (el.datasetId && el.fromColumn && el.toColumn) {
     // Edge table dataset — each row maps a (from, to) pair
-    const { data: edgeRows, error } = await supabase()
-      .from('dataset_rows')
-      .select('data')
-      .eq('dataset_id', el.datasetId)
-      .limit(MAX_ROWS_PER_LABEL * MAX_EDGE_ROWS_MULTIPLIER);
-
-    if (error) throw new Error(`loadEdgeRows(${el.label}): ${error.message}`);
+    // D-1 - CERRADO, como loadNodeRows: lectura cruda del plano legacy desde un
+    // paquete externo. Ver la nota de arriba.
+    throw new Error(
+      `loadEdgeRows(${el.label}): el hidratador de kuzu-service esta cerrado ` +
+        `(docs/architecture/legacy-plane-removal.md seccion 7).`,
+    );
+    // eslint-disable-next-line no-unreachable
+    const edgeRows: Array<{ data: Record<string, unknown> }> = [];
 
     for (const er of edgeRows ?? []) {
       const d = (er.data ?? {}) as Record<string, unknown>;

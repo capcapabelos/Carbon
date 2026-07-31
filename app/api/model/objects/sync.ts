@@ -18,7 +18,6 @@
 
 import { createClient } from '@supabase/supabase-js';
 import { loadItemForConsumption } from '@/lib/compute/junction';
-import { RESERVED_ROW_INDEX, RESERVED_ROW_ID } from '@/lib/types/iceberg-types';
 
 const supabaseAdmin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -94,13 +93,15 @@ export async function syncDatasetToObjects(params: {
     const dsKeyCol = keyColumn || pkCol;
     const workspaceId = ot.workspace_id;
 
-    // 2. Stream dataset_rows in keyset-paginated batches vía la facade (enchufe del
-    //    Data Space). Una sola puerta: resuelve fuente (Iceberg identity-backfilled /
-    //    PG) + frescura + fallback. El shape {id, row_index, data} necesita identidad
-    //    (__row_id/__row_index) → includeIdentity; el ROUTER gatea a PG si el Iceberg
-    //    aún no tiene identidad (antes lo hacía este puerto a mano). Cursor = row_index
-    //    (monótono, indexado).
-    let cursor = -1;
+    // 2. Recorrer el dataset por VENTANAS del resultado vía la facade (enchufe del
+    //    Data Space). Una sola puerta: resuelve fuente (Iceberg / PG) + frescura +
+    //    fallback, y declara el orden (PK).
+    //
+    //    P·2 · Sin identidad. El objeto ya no estampa `dataset_row_id`, así que este
+    //    recorrido consume filas de NEGOCIO: la clave del objeto sale de su columna de
+    //    PK (`pkCol`), no de un `__row_id` sintético. Y sin `includeIdentity` el router
+    //    deja de tener que degradar a PG cuando la tabla Iceberg no lleva identidad.
+    let offset = 0;
     let totalProcessed = 0;
 
     const handle = await loadItemForConsumption(
@@ -111,26 +112,19 @@ export async function syncDatasetToObjects(params: {
     );
 
     while (true) {
-      let batch: Array<{ id: string; row_index: number; data: Record<string, unknown> }>;
+      let batch: Array<{ data: Record<string, unknown> }>;
       try {
-        const page = await handle.read({ afterRowIndex: cursor, limit: BATCH_SIZE, includeIdentity: true });
-        batch = page.rows.map((r) => {
-          const data: Record<string, unknown> = { ...r };
-          const row_index = Number(data[RESERVED_ROW_INDEX]);
-          const id = String(data[RESERVED_ROW_ID]);
-          delete data[RESERVED_ROW_INDEX];
-          delete data[RESERVED_ROW_ID];
-          return { id, row_index, data };
-        });
+        const page = await handle.read({ offset, limit: BATCH_SIZE });
+        batch = page.rows.map((data) => ({ data }));
       } catch (e) {
-        result.errors.push(`Failed to read rows after row_index ${cursor}: ${e instanceof Error ? e.message : String(e)}`);
+        result.errors.push(`Failed to read rows at offset ${offset}: ${e instanceof Error ? e.message : String(e)}`);
         break;
       }
       if (batch.length === 0) break;
 
       await processBatch(batch, objectTypeId, workspaceId, userId, datasetId, pkCol, titleCol, dsKeyCol, mode, result);
 
-      cursor = batch[batch.length - 1].row_index;
+      offset += batch.length;
       totalProcessed += batch.length;
 
       if (onProgress) {
@@ -173,7 +167,9 @@ export async function syncDatasetToObjects(params: {
 // used to look up existing objects. Peak memory is O(BATCH_SIZE), so
 // the worker can sync arbitrarily large datasets without OOM.
 async function processBatch(
-  rows: { id: string; row_index: number; data: Record<string, any> }[],
+  // P·2 · Filas de NEGOCIO: sin `id`/`row_index` sintéticos. La clave del objeto sale
+  // de su columna de PK (`pkCol`), que es la única identidad que el dato lleva de veras.
+  rows: { data: Record<string, any> }[],
   objectTypeId: string,
   workspaceId: string,
   userId: string,
@@ -279,7 +275,7 @@ async function processBatch(
         user_id: userId,
         name,
         primary_key: pk,
-        dataset_row_id: row.id,
+        // P·2 · `dataset_row_id` RETIRADO — ver app/api/model/objects/route.ts.
         source_dataset_ids: [datasetId],
         properties: {},
         property_overrides: {},

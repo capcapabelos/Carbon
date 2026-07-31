@@ -18,7 +18,7 @@
 //     media set nor an unstructured dataset is a table). content_type='file',
 //     the fixed 4-column MEDIA_SET_SCHEMA. Resolvable by id/file_id (the gallery
 //     opens it that way; by-id lookups are unfiltered).
-//   · ONE dataset_rows manifest row per file (media_reference / media_item_rid
+//   · ONE fila de `dataset_file_manifest` (Index) por fichero (media_reference / media_item_rid
 //     / timestamp / path), with the storage url + mime + bytes tucked into the
 //     media_reference JSON so the gallery can render thumbnails + sizes.
 //   · Bytes in Supabase Storage (project-files bucket).
@@ -29,6 +29,10 @@ import supabaseAdmin from '@/lib/db/client';
 import { supabaseRLS, withRLSContext } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
 import { MEDIA_SET_SCHEMA } from '@/lib/pipelines/mediaSetSchema';
+// D-2 - El manifiesto vive en Index (dataset_file_manifest), no en el plano de datos.
+import {
+  appendManifest, listManifest, clearManifest, deleteManifestPositions,
+} from '@/lib/datasets/file-manifest';
 import { recordSchemaVersion } from '@/lib/datasets/recordSchemaVersion';
 import { allowedExtsFor, extOf } from '@/lib/media/mediaTypes';
 import { resolveDatasetRowSink } from '@/lib/lakehouse/write-router';
@@ -289,15 +293,12 @@ export async function handleFileBackedDatasetUpload(
     });
     const rowsErr = await manifestSink.run<{ message: string } | null>({
       postgres: async () => {
-        const { error } = await supabaseAdmin
-          .from('dataset_rows')
-          .insert(manifestRows.map((r) => ({
-            dataset_id: datasetId,
-            transaction_id: txn.id,
-            row_index: r.row_index,
-            data: r.data,
-          })));
-        return error;
+        try {
+          await appendManifest(datasetId, workspaceId, manifestRows as any);
+          return null;
+        } catch (e: any) {
+          return { message: e?.message ?? 'manifest append failed' };
+        }
       },
     });
 
@@ -604,12 +605,7 @@ export async function handleFileBackedDatasetAppend(request: NextRequest): Promi
 
     // Existing manifest — drives which rows/blobs the import supersedes and the
     // row_index the new rows continue from.
-    const { data: existing } = await supabaseAdmin
-      .from('dataset_rows')
-      .select('row_index, data')
-      .eq('dataset_id', datasetId)
-      .order('row_index', { ascending: true });
-    const existingRows = (existing || []) as Array<{ row_index: number; data: any }>;
+    const existingRows = (await listManifest(datasetId)) as Array<{ row_index: number; data: any }>;
 
     const maxIndex = existingRows.length ? existingRows[existingRows.length - 1].row_index : -1;
     const startIndex = importType === 'snapshot' ? 0 : maxIndex + 1;
@@ -704,18 +700,17 @@ export async function handleFileBackedDatasetAppend(request: NextRequest): Promi
 
     // A full replace clears the old rows first (the new ones start at index 0).
     if (importType === 'snapshot' && supersededRows.length) {
-      await importSink.run({
-        postgres: () =>
-          swallow(supabaseAdmin.from('dataset_rows').delete().eq('dataset_id', datasetId)),
-      });
+      await importSink.run({ postgres: () => clearManifest(datasetId) });
     }
 
     const rowsErr = await importSink.run<{ message: string } | null>({
       postgres: async () => {
-        const { error } = await supabaseAdmin
-          .from('dataset_rows')
-          .insert(manifestRows.map((r) => ({ dataset_id: datasetId, transaction_id: txn.id, row_index: r.row_index, data: r.data })));
-        return error;
+        try {
+          await appendManifest(datasetId, workspaceId, manifestRows as any);
+          return null;
+        } catch (e: any) {
+          return { message: e?.message ?? 'manifest append failed' };
+        }
       },
     });
     if (rowsErr) {
@@ -729,10 +724,7 @@ export async function handleFileBackedDatasetAppend(request: NextRequest): Promi
     if (importType === 'update' && supersededRows.length) {
       await importSink.run({
         postgres: () =>
-          swallow(
-            supabaseAdmin.from('dataset_rows').delete().eq('dataset_id', datasetId)
-              .in('row_index', supersededRows.map((r) => r.row_index)),
-          ),
+          deleteManifestPositions(datasetId, supersededRows.map((r) => r.row_index)),
       });
     }
 
@@ -746,14 +738,11 @@ export async function handleFileBackedDatasetAppend(request: NextRequest): Promi
 
     // Recompute row_count + size_bytes from the final manifest (robust to both
     // additions and removals).
-    const { data: finalRows } = await supabaseAdmin
-      .from('dataset_rows')
-      .select('data')
-      .eq('dataset_id', datasetId);
-    const total = (finalRows || []).reduce((s, r) => s + parseRef(r.data).bytes, 0);
+    const finalRows = await listManifest(datasetId);
+    const total = finalRows.reduce((s, r) => s + parseRef(r.data).bytes, 0);
     await supabaseAdmin
       .from('datasets')
-      .update({ row_count: (finalRows || []).length, size_bytes: total, last_sync_at: uploadedAt })
+      .update({ row_count: finalRows.length, size_bytes: total, last_sync_at: uploadedAt })
       .eq('id', datasetId);
 
     const uploaded = results.filter((r) => r.status === 'uploaded').length;

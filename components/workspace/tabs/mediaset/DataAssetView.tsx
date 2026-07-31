@@ -273,12 +273,11 @@ export default function DataAssetView({ deepState }: { deepState?: DataAssetDeep
     { results: UploadFileResult[]; submitted: number; uploaded: number; failed: number } | null
   >(null);
   const [autoApplyTried, setAutoApplyTried] = useState(false);
-  // ── Keyset pagination (Datasets-tab parity) ──
-  // A dataset can hold millions of rows, so the grid loads one page at a time
-  // and walks forward via row_index cursors (O(1) per page). `cursors[i]` is the
-  // afterIndex needed to fetch page i; cursors[0] = null → the first page.
+  // ── Pagination (Datasets-tab parity) ──
+  // P·1 · A page is a window of the result: `?page=` + `?pageSize=`. The
+  // `cursors[]` history that used to translate the page number into a keyset over
+  // `__row_index` is gone with the keyset itself.
   const [page, setPage] = useState(0);
-  const [cursors, setCursors] = useState<(number | null)[]>([null]);
   const [hasMore, setHasMore] = useState(false);
   const [totalRows, setTotalRows] = useState(0);
   const [loadingRows, setLoadingRows] = useState(false);
@@ -423,13 +422,11 @@ export default function DataAssetView({ deepState }: { deepState?: DataAssetDeep
       if (!id) { setError(`${cfg.typeLabel} not found.`); setLoading(false); return; }
       setDatasetId(id);
       setPage(0);
-      setCursors([null]);
     })();
     return () => { cancelled = true; };
   }, [deepState?.mediaSetFileId, deepState?.datasetId, kind, reload, cfg.typeLabel]);
 
-  // Fetch the current page. Forward nav reuses the cached row_index cursor, so
-  // deep pages stay O(1) on million-row datasets (no OFFSET scans).
+  // Fetch the current page.
   useEffect(() => {
     if (!datasetId) return;
     let cancelled = false;
@@ -437,9 +434,9 @@ export default function DataAssetView({ deepState }: { deepState?: DataAssetDeep
       setLoadingRows(true);
       setError(null);
       try {
-        const cursor = cursors[page] ?? null;
-        const params = new URLSearchParams({ datasetId, rows: 'true', pageSize: String(pageSize) });
-        if (cursor !== null) params.set('afterIndex', String(cursor));
+        const params = new URLSearchParams({
+          datasetId, rows: 'true', page: String(page), pageSize: String(pageSize),
+        });
         const r = await fetch(`/api/datasets?${params.toString()}`);
         if (!r.ok) throw new Error(`Failed to load ${cfg.noun}.`);
         const json = await r.json();
@@ -450,16 +447,6 @@ export default function DataAssetView({ deepState }: { deepState?: DataAssetDeep
         setRecord(json.dataset ?? null);
         setTotalRows(json.totalRows ?? rows.length);
         setHasMore(json.hasMore ?? false);
-        // Append the next page's cursor so a later "next" is O(1). Guarded so
-        // the re-render this triggers doesn't loop.
-        if (json.hasMore && typeof json.nextCursor === 'number') {
-          setCursors((prev) => {
-            if (prev[page + 1] === json.nextCursor) return prev;
-            const next = prev.slice(0, page + 1);
-            next.push(json.nextCursor);
-            return next;
-          });
-        }
       } catch (e: any) {
         if (!cancelled) setError(e?.message || `Failed to load ${cfg.noun}.`);
       } finally {
@@ -467,7 +454,7 @@ export default function DataAssetView({ deepState }: { deepState?: DataAssetDeep
       }
     })();
     return () => { cancelled = true; };
-  }, [datasetId, page, cursors, pageSize, reload, cfg.noun]);
+  }, [datasetId, page, pageSize, reload, cfg.noun]);
 
   const handlePageChange = useCallback((p: number) => { setPage(Math.max(0, p)); }, []);
 

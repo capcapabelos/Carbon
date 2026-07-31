@@ -1,8 +1,12 @@
 """Stage 1 · Fase 2 WS3 — read endpoint predicate translation.
 
 Pure unit tests for build_row_filter / _predicate: the JSON filter spec → PyIceberg
-expression translation + the keyset cursor. The actual scan is mocked elsewhere;
-this pins the translation contract. Skipped where pyiceberg isn't built locally.
+expression translation. The actual scan is mocked elsewhere; this pins the
+translation contract. Skipped where pyiceberg isn't built locally.
+
+P·1 removed the keyset cursor from the row_filter: pagination is a window of the
+RESULT (offset/limit over a declared order), so nothing about it is a predicate on
+a reserved column any more.
 """
 
 from __future__ import annotations
@@ -21,7 +25,7 @@ try:
         StartsWith,
     )
 
-    from app.lakehouse.read_service import ROW_INDEX_COL, _predicate, build_row_filter
+    from app.lakehouse.read_service import _predicate, build_row_filter
 
     _HAVE = True
 except Exception:  # noqa: BLE001 — pyiceberg not built locally
@@ -31,8 +35,8 @@ pytestmark = pytest.mark.skipif(not _HAVE, reason="pyiceberg not built locally")
 
 
 def test_empty_filter_is_always_true():
-    assert isinstance(build_row_filter(None, None), AlwaysTrue)
-    assert isinstance(build_row_filter([], None), AlwaysTrue)
+    assert isinstance(build_row_filter(None), AlwaysTrue)
+    assert isinstance(build_row_filter([]), AlwaysTrue)
 
 
 def test_each_op_maps_to_expression():
@@ -49,14 +53,21 @@ def test_unsupported_op_raises():
         _predicate({"column": "c", "op": "regex", "value": ".*"})
 
 
-def test_keyset_cursor_adds_row_index_predicate():
-    # cursor alone → GreaterThan(__row_index, cursor)
-    expr = build_row_filter(None, 42)
-    assert isinstance(expr, GreaterThan)
-    assert expr.term.name == ROW_INDEX_COL
-
-    # filters + cursor → AND composition (the keyset bound is on the right)
-    combo = build_row_filter([{"column": "status", "op": "eq", "value": "active"}], 42)
+def test_filters_compose_with_and():
+    combo = build_row_filter(
+        [
+            {"column": "status", "op": "eq", "value": "active"},
+            {"column": "age", "op": "gt", "value": 18},
+        ]
+    )
     assert isinstance(combo, And)
     assert isinstance(combo.right, GreaterThan)
-    assert combo.right.term.name == ROW_INDEX_COL
+    assert combo.right.term.name == "age"
+
+
+def test_row_filter_carries_no_reserved_column():
+    """P·1 · the row_filter is made of the CALLER's predicates and nothing else —
+    no `__`-prefixed bound sneaks in from pagination."""
+    expr = build_row_filter([{"column": "status", "op": "eq", "value": "active"}])
+    assert isinstance(expr, EqualTo)
+    assert not expr.term.name.startswith("__")

@@ -161,15 +161,11 @@ export async function getBranchDetail(
 
   // Five aggregate queries, all small. Could fuse into one CTE
   // later; clarity wins for MVP.
-  const [overrides, totals, openHead, openBase, activeNotebooks] = await Promise.all([
-    db
-      .from('dataset_branch_rows')
-      .select('dataset_id', { count: 'exact', head: true })
-      .eq('branch_id', branchId),
-    db
-      .from('dataset_branch_rows')
-      .select('row_index', { count: 'exact', head: true })
-      .eq('branch_id', branchId),
+  // D-3 - Las dos primeras agregadas contaban el OVERLAY DE FILAS por branch
+  // (`dataset_branch_rows`). Ese overlay se retiro con el plano de datos: los datasets
+  // ya no se ramifican, sólo las celdas de notebook. Lo que sigue midiendo esta vista
+  // -PRs abiertos y notebooks activos en la rama- es lo que de verdad tiene la rama.
+  const [openHead, openBase, activeNotebooks] = await Promise.all([
     db
       .from('pull_requests')
       .select('id', { count: 'exact', head: true })
@@ -187,31 +183,21 @@ export async function getBranchDetail(
       .eq('state', 'active'),
   ]);
 
-  // overrides.count counts rows in dataset_branch_rows for this
-  // branch (not distinct datasets) — we need distinct. Workaround:
-  // a separate query returning distinct dataset_ids.
-  const distinctOverrides = await db
-    .from('dataset_branch_rows')
-    .select('dataset_id')
-    .eq('branch_id', branchId);
+  // D-3 - Sin overlay de filas no hay datasets "sobrescritos" en una rama.
   const distinctIds = new Set<string>();
-  for (const row of distinctOverrides.data ?? []) {
-    distinctIds.add(String((row as { dataset_id: unknown }).dataset_id));
-  }
 
   return {
     ...branch,
     stats: {
+      // D-3 - Los dos contadores de overlay quedan en 0 por construccion: los datasets
+      // ya no se ramifican. Se conservan en la forma para no romper a la UI.
       datasetOverrideCount:    distinctIds.size,
-      totalRowsInOverlays:     totals.count ?? 0,
+      totalRowsInOverlays:     0,
       openPullRequestsAsHead:  openHead.count ?? 0,
       openPullRequestsAsBase:  openBase.count ?? 0,
       activeNotebookCount:     activeNotebooks.count ?? 0,
     },
   };
-  // Mark `overrides` as intentionally unused — first count() call
-  // fed the type pipeline + we use distinctIds for the canonical value.
-  void overrides;
 }
 
 // ─────────────────────────────────────────────────────────────────

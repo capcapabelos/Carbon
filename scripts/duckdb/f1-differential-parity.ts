@@ -79,7 +79,9 @@ async function checkOne(name: string): Promise<boolean> {
       const cnt = await duckQuery({ sql: `SELECT count(*) AS n FROM ${fqn}`, workspaceId: ds.workspace_id ?? 'parity' });
       duckN = Number(cnt.rows[0]?.n ?? 0);
       const smp = await duckQuery({
-        sql: `SELECT * FROM ${fqn} ORDER BY __row_index LIMIT ${SAMPLE}`,
+        // D-4 - sin columna de identidad por la que ordenar; el comparador ordena el
+        // resultado antes de comparar, asi que el orden del scan no importa.
+        sql: `SELECT * FROM ${fqn} LIMIT ${SAMPLE}`,
         workspaceId: ds.workspace_id ?? 'parity',
         overlaySchema: schema,
       });

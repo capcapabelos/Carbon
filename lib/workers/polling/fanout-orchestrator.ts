@@ -6,9 +6,18 @@
 //   1. init  — create the fresh Iceberg table ONCE (replace) / load it (append).
 //   2. stage — read each partition's PK range and stage its Parquet files to R2, N at a
 //              time (each stage is one streaming POST → the ml-runner replicas do the
-//              Parquet+R2 work, so the Node worker is just an I/O proxy). Each partition
-//              stamps __row_index from a RESERVED base so files never overlap.
+//              Parquet+R2 work, so the Node worker is just an I/O proxy).
 //   3. commit — register EVERY partition's files in ONE add_files snapshot.
+//
+// ⚠️ P·3 · ESTE CAMINO ESTÁ APAGADO POR DEFECTO (`SYNC_FANOUT_PARTITIONS` = 1). El paso 2
+// reservaba a cada partición un rango disjunto de 2**40 valores de `__row_index` para que
+// el contador fuera monótono entre escritores concurrentes; P·1 retiró el keyset que lo
+// justificaba y P·3 borró el protocolo. Sin él, dos particiones estamparían el MISMO
+// `__row_index`, y todavía hay lectores que lo usan como identificador de fila
+// (kuzu-engine lo usa de PRIMARY KEY, graph.explorer arma `label:row:N` con él). Volver a
+// encenderlo exige P·2 —repuntar esos lectores a la clave primaria—; entonces la
+// concurrencia la da Iceberg, no un contador nuestro.
+// Ver docs/architecture/legacy-plane-removal.md §P·3.
 //
 // This module is intentionally pure: it takes a streaming source (structurally the
 // PostgreSQL adapter) + the fan-out client, and returns the commit result. The CONTROL
@@ -67,8 +76,6 @@ export interface PartitionOutcome {
   paths: string[];
   rows: number;
   sizeBytes: number;
-  rowIndexBase: number;
-  rowIndexEnd: number;
 }
 
 export interface PartitionedSyncResult {
@@ -152,11 +159,9 @@ async function stageOnePartition(
   source: PartitionStreamSource,
   params: PartitionedSyncParams,
   partition: PartitionRange,
-  startOffset: number,
 ): Promise<PartitionOutcome> {
   const maxAttempts = Math.max(1, params.maxAttemptsPerPartition ?? 3);
   const baseDelay = params.retryBaseDelayMs ?? 500;
-  const rowIndexBase = startOffset + partition.rowIndexBase;
   let lastErr: unknown;
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     try {
@@ -164,15 +169,13 @@ async function stageOnePartition(
         params.datasetId,
         params.fields,
         streamPartition(source, params, partition),
-        { namespace: params.namespace, rowIndexBase },
+        { namespace: params.namespace },
       );
       return {
         index: partition.index,
         paths: staged.paths,
         rows: staged.rows,
         sizeBytes: staged.sizeBytes,
-        rowIndexBase,
-        rowIndexEnd: staged.rowIndexEnd,
       };
     } catch (err) {
       lastErr = err;
@@ -189,9 +192,11 @@ async function stageOnePartition(
 
 /**
  * Run a partitioned (fan-out) full_sync of one table straight to R2: init once, stage
- * every partition in parallel with reserved __row_index bases, then commit all files in
- * a single snapshot. Returns the commit result for the caller's control-plane update.
- * Throws if init/commit fail or ANY partition fails to stage (no partial commit).
+ * every partition in parallel, then commit all files in a single snapshot. Returns the
+ * commit result for the caller's control-plane update. Throws if init/commit fail or ANY
+ * partition fails to stage (no partial commit).
+ *
+ * ⚠️ Apagado por defecto — ver la cabecera del fichero (P·3).
  */
 export async function runPartitionedSync(
   source: PartitionStreamSource,
@@ -208,21 +213,21 @@ export async function runPartitionedSync(
   });
   await hooks.onInit?.(init);
 
-  // 2. Stage each partition in parallel. rowIndexBase = the table's start offset (0 for a
-  //    fresh replace) + the partition's reserved stride, so files never overlap.
+  // 2. Stage each partition in parallel.
   const partitions = await mapWithConcurrency(
     params.plan.partitions,
     params.concurrency,
     async (partition): Promise<PartitionOutcome> => {
-      const outcome = await stageOnePartition(source, params, partition, init.startOffset);
+      const outcome = await stageOnePartition(source, params, partition);
       await hooks.onPartitionStaged?.(outcome);
       return outcome;
     },
   );
 
   // 3. Register every partition's files in ONE add_files snapshot. expected_total is the
-  //    table total AFTER this commit (offset + all staged rows); commit_add_files fails
-  //    loud on a mismatch (partial-write defense).
+  //    table total AFTER this commit (las filas que ya había + todas las stageadas);
+  //    commit_add_files fails loud on a mismatch (partial-write defense). `existingRows`
+  //    sigue vivo justo por esto: es un CONTEO, no la base de identidad que P·3 retiró.
   const totalRows = partitions.reduce((s, p) => s + p.rows, 0);
   const totalBytes = partitions.reduce((s, p) => s + p.sizeBytes, 0);
   const allPaths = partitions.flatMap((p) => p.paths);
@@ -232,7 +237,7 @@ export async function runPartitionedSync(
   const commit = await commitLakehouseFiles(params.datasetId, {
     namespace: params.namespace,
     paths: allPaths,
-    expectedTotal: init.startOffset + totalRows,
+    expectedTotal: init.existingRows + totalRows,
     sizeBytes: totalBytes,
     replace: writeMode === 'replace',
     operationId: params.operationId,

@@ -63,6 +63,12 @@ jobs:
       - name: Ratchet · nacimientos de dataset
         run: npm run check:dataset-births
 
+      # P·1 de legacy-plane-removal.md. Vigila la IDENTIDAD SINTÉTICA de fila:
+      # `__row_index` no es una columna, es un protocolo propietario metido dentro
+      # de un formato abierto. 47 ficheros lo nombran hoy; el número sólo baja.
+      - name: Ratchet · identidad __row_index
+        run: npm run check:row-index-seam
+
       # ── Las suites que hoy están verdes. Cubren la puerta (Junction), el
       #    Warehouse y los pipelines: donde vive el trabajo de esta línea.
       # `lib/workers/pipelines` NO entra entero: sus 26 ficheros incluyen los 8

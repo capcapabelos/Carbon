@@ -18,7 +18,6 @@
 //   2. Remove `object_type_datasets` link rows.
 //   3. Clear `object_types.dataset_id` references (so the OT survives
 //      with its rows but stops claiming a backing dataset).
-//   4. Delete `dataset_rows`.
 //   5. Delete `dataset_transactions`.
 //   6. Delete the `datasets` row itself.
 //   7. Delete the satellite `project_files` row (auditable shape).
@@ -78,8 +77,9 @@ export async function deleteDatasetCascade(
     .update({ dataset_id: null, dataset_name: null })
     .eq('dataset_id', datasetId);
 
-  // 4. Delete rows
-  await client.from('dataset_rows').delete().eq('dataset_id', datasetId);
+  // 4. D·1 · El borrado de filas del plano legacy se fue con el plano. El DROP de la
+  //    tabla Iceberg del dataset es de la otra spec (§7) — hasta entonces, borrar un
+  //    dataset deja su tabla huérfana en el catálogo.
 
   // 5. Delete transactions
   await client.from('dataset_transactions').delete().eq('dataset_id', datasetId);

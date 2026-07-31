@@ -28,13 +28,16 @@ export interface ManifestContext {
 
 /**
  * Insert one 'pending' manifest row per partition. Called from the orchestrator's
- * onInit hook (after init resolves `startOffset`, so the effective reserved base is
- * known). Range bounds are stored as text (null = unbounded).
+ * onInit hook. Range bounds are stored as text (null = unbounded).
+ *
+ * P·3 · Ya no lleva `row_index_base` (ni la firma el `startOffset` del que se derivaba):
+ * la reserva de rangos se fue con el keyset que la justificaba, y las dos columnas las
+ * suelta la migración 20261255. Lo que el manifiesto sigue guardando —el reparto del
+ * cursor, los paths y el estado— es resumibilidad, no identidad de fila.
  */
 export async function insertPartitionPlan(
   ctx: ManifestContext,
   plan: PartitionPlan,
-  startOffset: number,
 ): Promise<void> {
   const rows = plan.partitions.map((p) => ({
     sync_run_id: ctx.syncRunId,
@@ -45,7 +48,6 @@ export async function insertPartitionPlan(
     cursor_column: plan.cursorColumn,
     range_lo: p.lo == null ? null : String(p.lo),
     range_hi: p.hi == null ? null : String(p.hi),
-    row_index_base: startOffset + p.rowIndexBase,
     status: 'pending',
   }));
   const { error } = await supabaseAdmin.from(TABLE).insert(rows);
@@ -69,7 +71,6 @@ export async function markPartitionStaged(
       paths: outcome.paths,
       rows: outcome.rows,
       size_bytes: outcome.sizeBytes,
-      row_index_end: outcome.rowIndexEnd,
       updated_at: new Date().toISOString(),
     })
     .eq('sync_run_id', syncRunId)

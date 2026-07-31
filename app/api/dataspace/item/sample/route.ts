@@ -1,7 +1,7 @@
 // app/api/dataspace/item/sample/route.ts
 // ═══════════════════════════════════════════════════════════════════
 // Data Space — sample data de un item (bytes de R2/Iceberg vía la facade).
-//   GET ?datasetId=X&limit=N → { rows, source, schema, nextCursor }
+//   GET ?datasetId=X&limit=N → { rows, source, schema, nextOffset }
 // handle.read() enruta a Iceberg (o PG fallback) según la frescura.
 // ═══════════════════════════════════════════════════════════════════
 import { NextRequest, NextResponse } from 'next/server';
@@ -41,7 +41,7 @@ async function handleGET(request: NextRequest) {
     const page = await handle.read({ limit });
     return NextResponse.json({
       rows: page.rows,
-      nextCursor: page.nextCursor,
+      nextOffset: page.nextOffset,
       source: handle.freshness.source,
       schema: handle.schema,
     });

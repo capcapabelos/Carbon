@@ -159,15 +159,15 @@ async function crossEngineDiff(nameOrId: string): Promise<void> {
   const projection = cols.map(q).join(', ');
 
   // La proyección EXPLÍCITA a las columnas de negocio es lo que hace comparable a
-  // los dos motores: `SELECT *` en DuckDB arrastraría __row_index/__row_id, que
+  // los dos motores: `SELECT *` en DuckDB arrastraría cualquier columna extra, que
   // read-client retira salvo `includeIdentity` → daría un column-set falso.
-  // Se ordena por __row_index para que ambos lados recorran las MISMAS filas; si
-  // la tabla aún no tiene identidad backfilled, se cae a orden libre.
+  // D-4 - Ya no hay columna de identidad por la que ordenar: el comparador ordena el
+  // resultado antes de comparar, asi que ambos lados son comparables sin orden comun.
   let duckRes: TabularResult;
   let ordered = true;
   try {
     const r = await duckQuery({
-      sql: `SELECT ${projection} FROM ${fqn} ORDER BY "__row_index" LIMIT ${ROW_LIMIT}`,
+      sql: `SELECT ${projection} FROM ${fqn} LIMIT ${ROW_LIMIT}`,
       workspaceId: ds.workspace_id ?? 'f3-harness',
       overlaySchema: schema,
       maxRows: ROW_LIMIT,
@@ -195,8 +195,7 @@ async function crossEngineDiff(nameOrId: string): Promise<void> {
       schema,
       namespace: ds.iceberg_namespace ?? undefined,
       columns: cols,
-      afterRowIndex: ordered ? -1 : undefined,
-      orderByRowIndex: ordered,
+      // D-4 - sin orden declarado: el comparador ordena antes de comparar.
       limit: ROW_LIMIT,
     });
     runnerRes = { columns: cols.map((name) => ({ name })), rows: page.rows };

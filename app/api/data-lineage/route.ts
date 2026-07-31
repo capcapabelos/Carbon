@@ -101,18 +101,21 @@ export async function GET(request: NextRequest) {
     if (objectId && !objectTypeId) {
       const { data: obj } = await supabaseRLS
         .from('objects')
-        .select('id, name, primary_key, object_type_id, source_dataset_ids, dataset_row_id, created_by')
+        .select('id, name, primary_key, object_type_id, source_dataset_ids, created_by')
         .eq('id', objectId)
         .single();
 
       if (!obj) return NextResponse.json({ error: 'Object not found' }, { status: 404 });
       resolvedTypeId = obj.object_type_id;
+      // P·2 · Sin `datasetRowId`. Era el puntero a la identidad sintética de la fila
+      // origen (`__row_id`), que en los datasets sin clave se re-acuña en cada snapshot
+      // — así que como dato de linaje mentía justo donde más falta hacía. La procedencia
+      // que se muestra es `sourceDatasetIds` + la clave primaria del objeto.
       focusedObjectMeta = {
         objectId: obj.id,
         objectName: obj.name,
         primaryKey: obj.primary_key,
         sourceDatasetIds: obj.source_dataset_ids || [],
-        datasetRowId: obj.dataset_row_id,
         createdBy: obj.created_by,
       };
     }

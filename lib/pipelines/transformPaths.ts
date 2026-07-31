@@ -11,12 +11,16 @@
 //   - `nextTransformPathName(existing)` — auto-numbering helper
 //     ("Transform path (1)", "(2)", …). Pure, unit-testable.
 //   - `applyTransformPath(...)` — orchestrates the full Apply flow:
-//     compile → materialise (create-or-truncate output dataset_rows) →
-//     update transform_paths state. Reuses the pool + capabilities
-//     cache + ProblemReport persistence from `runtime.ts`.
+//     compile → materialise (the output's snapshot, regenerated whole
+//     through the write seam) → update transform_paths state. Reuses
+//     the pool + capabilities cache + ProblemReport persistence from
+//     `runtime.ts`.
 //
-// HTTP routes wire Supabase RLS for auth + metadata; the heavy SQL
-// (CTE chain, dataset_rows insert) flows through the pg pool here.
+// HTTP routes wire Supabase RLS for auth + metadata; the compiled CTE
+// chain flows through the pg pool here, and its RESULT is written by
+// `writeOutputToTrident` (`pipeline.output` declares `iceberg_native`,
+// so the write seam resolves the substrate from the port's capability
+// — see docs/architecture/legacy-plane-removal.md §D·2).
 // ═══════════════════════════════════════════════════════════════════
 
 import type { PoolClient } from 'pg';
@@ -336,11 +340,10 @@ export async function applyTransformPath(
         }
         const isDelta = plan.strategy === 'append-delta';
 
-        // Snapshot truncates + replaces; append-delta keeps existing rows
-        // and appends only the new ones. Both inside the SAVEPOINT.
-        if (plan.truncate) {
-          await client.query(`DELETE FROM dataset_rows WHERE dataset_id = $1`, [outputDatasetId]);
-        }
+        // D·5 · aquí vivía el borrado de filas del plano PG que truncaba la salida
+        // antes de rematerializarla. Un write nativo `replace` regenera el snapshot
+        // entero, así que no hay previo que truncar: `plan.truncate` ya sólo
+        // describe la SEMÁNTICA del build.
         await client.query(
           `UPDATE datasets SET schema = $1::jsonb, column_count = $2 WHERE id = $3`,
           [JSON.stringify(outputSchema), outputSchema.length, outputDatasetId],
@@ -357,43 +360,24 @@ export async function applyTransformPath(
           [txnId, outputDatasetId, tp.workspace_id, plan.outputTxnType, buildStart],
         );
 
-        // Source read: delta-windowed for incremental ($4=low, $5=high),
-        // full scan for snapshot. On append, row_index continues from the
-        // current max so new keys never collide with the existing rows
-        // (the scalar subquery is an InitPlan — evaluated once).
-        // LINCHPIN: fuente por la facade — snapshot resuelve PG (no-op) / hydrate
-        // nativo; el camino delta se queda en PG (ventana del ledger PG).
+        // Source read: full scan. LINCHPIN: fuente por la facade — PG no-op /
+        // hydrate nativo.
         const { sourceTable } = await resolvePipelineSource(client, tp.source_dataset_id, workspaceId, { hasDelta: isDelta });
-        const sourceCte = isDelta
-          ? buildSourceCTE(inputSchema, { lowParam: '$4', highParam: '$5' }, { sourceTable })
-          : buildSourceCTE(inputSchema, undefined, { sourceTable });
+        const sourceCte = buildSourceCTE(inputSchema, undefined, { sourceTable });
         const { ctes, finalSelect } = combineSourceWithChain(sourceCte, compiled.sql);
-        const rowIndexBase = isDelta
-          ? `(SELECT COALESCE(MAX(row_index), -1) + 1 FROM dataset_rows WHERE dataset_id = $2)`
-          : '0';
-        const fullSql =
-          `WITH ${ctes}\n` +
-          `INSERT INTO dataset_rows (dataset_id, transaction_id, row_index, data)\n` +
-          `SELECT $2::uuid, $3::uuid,\n` +
-          `       (${rowIndexBase} + row_number() OVER () - 1)::int,\n` +
-          `       to_jsonb(__final_rows__.*)\n` +
-          `FROM (${finalSelect}) AS __final_rows__`;
-
-        const insertParams = isDelta
-          ? [tp.source_dataset_id, outputDatasetId, txnId, watermarkLow, buildStart]
-          : [tp.source_dataset_id, outputDatasetId, txnId];
-        // Route the WRITE through the write-seam. Default (defaultMode=pg) → the PG
-        // INSERT. When THIS dataset is flipped to iceberg_native (canary, 2d.1b) →
-        // direct the write to the trident via facade.write. replace-first: a native
-        // output is snapshot-only for now (delta stays PG).
+        // D·5 · el write va SIEMPRE al tridente: `pipeline.output` declara
+        // `maxMode: iceberg_native` y desde D·2 el substrato lo decide la capacidad
+        // del puerto, no un flag. El brazo Postgres —el borrado + la inserción en el
+        // plano legacy, con su `row_index` continuado— era SQL inalcanzable y se ha
+        // ido con él. El build DELTA se cierra en voz alta: su ventana era la del
+        // ledger PG (§7 de legacy-plane-removal.md).
         const sink = await resolveDatasetRowSink('pipeline.output', outputDatasetId, { workspaceId });
         const rowsWritten = await sink.run<number>({
-          postgres: async () => (await client.query(fullSql, insertParams)).rowCount ?? 0,
           iceberg: async () => {
             if (isDelta) {
               throw new Error(
                 '[pipeline.output] native delta write not supported yet (full-rebuild-first) — a ' +
-                  'native output must be snapshot. Pin this dataset to pg, or re-apply in snapshot mode.',
+                  'native output must be snapshot. Re-apply in snapshot mode.',
               );
             }
             return writeOutputToTrident(client, {
@@ -413,21 +397,11 @@ export async function applyTransformPath(
           `UPDATE pipeline_build_transactions SET row_count = $1 WHERE id = $2`,
           [rowsWritten, txnId],
         );
-        // Dataset total: a SNAPSHOT replaces the whole output → total = rows just
-        // written (no recount, no read of dataset_rows) — so this stays correct
-        // when the output goes iceberg_native (the count comes from the write's
-        // CommitResult and dataset_rows is drained). A delta APPEND grows the
-        // output → recount the PG total (delta is PG-only: a native output is
-        // full-rebuild = snapshot).
-        if (isDelta) {
-          const totalRes = await client.query<{ n: string }>(
-            `SELECT count(*)::text AS n FROM dataset_rows WHERE dataset_id = $1`,
-            [outputDatasetId],
-          );
-          rowCount = parseInt(totalRes.rows[0]?.n ?? '0', 10);
-        } else {
-          rowCount = rowsWritten;
-        }
+        // Dataset total: un SNAPSHOT reescribe la salida entera → total = las filas
+        // recién escritas, tomadas del `CommitResult` de la escritura nativa. No hay
+        // recuento: el `count(*)` sobre `dataset_rows` que servía al APPEND delta se
+        // fue con el plano, y el delta ya no llega hasta aquí (lanza arriba).
+        rowCount = rowsWritten;
         await client.query(
           `UPDATE datasets SET row_count = $1, source_watermark = $2::timestamptz WHERE id = $3`,
           [rowCount, buildStart, outputDatasetId],
@@ -773,11 +747,8 @@ export async function applyJoinPath(
         }
         outputSchema = compiled.outputSchema;
 
-        // Truncate previous + refresh schema (inside savepoint).
-        await client.query(
-          `DELETE FROM dataset_rows WHERE dataset_id = $1`,
-          [outputDatasetId],
-        );
+        // Refresh schema (inside savepoint). D·5 · el borrado de filas del truncado
+        // previo se fue con el plano: el write nativo es `replace`.
         await client.query(
           `UPDATE datasets SET schema = $1::jsonb, column_count = $2 WHERE id = $3`,
           [JSON.stringify(outputSchema), outputSchema.length, outputDatasetId],
@@ -787,30 +758,16 @@ export async function applyJoinPath(
         // rationale — same pattern (generated per apply, no FK).
         // LINCHPIN: ambas fuentes por la facade — cada una PG no-op / hydrate nativo,
         // independientes (una puede ser temp y la otra dataset_rows).
-        const txnId = randomUUID();
         const { sourceTable: leftTable } = await resolvePipelineSource(client, tp.source_dataset_id, workspaceId);
         const { sourceTable: rightTable } = await resolvePipelineSource(client, tp.source_dataset_right, workspaceId);
         const leftCte  = buildNamedSourceCTE(JOIN_LEFT_CTE,  leftSchema,  1, undefined, { sourceTable: leftTable });
         const rightCte = buildNamedSourceCTE(JOIN_RIGHT_CTE, rightSchema, 2, undefined, { sourceTable: rightTable });
-        const fullSql =
-          `WITH ${leftCte},\n${rightCte}\n` +
-          `INSERT INTO dataset_rows (dataset_id, transaction_id, row_index, data)\n` +
-          `SELECT $3::uuid, $4::uuid,\n` +
-          `       (row_number() OVER () - 1)::int,\n` +
-          `       to_jsonb(__final_rows__.*)\n` +
-          `FROM (${compiled.sql}) AS __final_rows__`;
 
-        // Route the WRITE through the write-seam. Default → PG INSERT; iceberg flip →
-        // the trident (join is always full replace — no delta). replace-first.
+        // D·5 · el write va al tridente por la capacidad del puerto. El brazo PG
+        // —la inserción en el plano legacy— era inalcanzable y se fue con él; con él
+        // se va el `transaction_id` sintético, que sólo estampaba filas de PG.
         const joinSink = await resolveDatasetRowSink('pipeline.output', outputDatasetId, { workspaceId });
         rowCount = await joinSink.run<number>({
-          postgres: async () =>
-            (await client.query(fullSql, [
-              tp.source_dataset_id,
-              tp.source_dataset_right,
-              outputDatasetId,
-              txnId,
-            ])).rowCount ?? 0,
           iceberg: async () =>
             writeOutputToTrident(client, {
               datasetId: outputDatasetId,
@@ -1329,86 +1286,44 @@ export async function applySplitPath(
 
       if (!phaseBError) {
         try {
-          // Truncate the previous materialisation INSIDE the savepoint
-          // — if the materialise INSERT below fails, the rollback
-          // restores the previous data instead of leaving the outputs
-          // wiped. Mirrors the Transform / Join path.
-          await client.query(
-            `DELETE FROM dataset_rows WHERE dataset_id = ANY($1::uuid[])`,
-            [[matchedDsId, unmatchedDsId]],
-          );
-
-          // Materialise both branches in a single statement. Two data-
-          // modifying CTEs share the same source CTE so both INSERTs
-          // see the same snapshot — the partition is exhaustive at the
-          // moment of execution. transaction_id is shared across both
-          // branches because they're the SAME apply operation (one
-          // partition split into two outputs).
-          const txnId = randomUUID();
-          // LINCHPIN: fuente por la facade — PG no-op / hydrate nativo (misma tx).
+          // Materialise both branches. LINCHPIN: fuente por la facade — PG no-op /
+          // hydrate nativo (misma tx).
           const { sourceTable } = await resolvePipelineSource(client, sourceDatasetId, workspaceId);
           const sourceCte = buildSourceCTE(sourceSchema, undefined, { sourceTable });
-          const fullSql =
-            `WITH ${sourceCte},\n` +
-            `  matched_ins AS (\n` +
-            `    INSERT INTO dataset_rows (dataset_id, transaction_id, row_index, data)\n` +
-            `    SELECT $2::uuid, $4::uuid,\n` +
-            `           (row_number() OVER () - 1)::int,\n` +
-            `           to_jsonb(__matched_rows__.*)\n` +
-            `    FROM (${matchedSql}) AS __matched_rows__\n` +
-            `    RETURNING 1\n` +
-            `  ),\n` +
-            `  unmatched_ins AS (\n` +
-            `    INSERT INTO dataset_rows (dataset_id, transaction_id, row_index, data)\n` +
-            `    SELECT $3::uuid, $4::uuid,\n` +
-            `           (row_number() OVER () - 1)::int,\n` +
-            `           to_jsonb(__unmatched_rows__.*)\n` +
-            `    FROM (${unmatchedSql}) AS __unmatched_rows__\n` +
-            `    RETURNING 1\n` +
-            `  )\n` +
-            `SELECT\n` +
-            `  (SELECT count(*) FROM matched_ins)   AS matched_count,\n` +
-            `  (SELECT count(*) FROM unmatched_ins) AS unmatched_count`;
 
-          // Both branches write in ONE PG statement. Resolve each target's sink:
-          // both pg → the combined statement (default). Both iceberg → TWO native
-          // writes (a split can't target two Iceberg tables in one statement) —
-          // each branch regenerates its own snapshot (replace-first). Mixed → throw
-          // (flip the pair together). The DELETE above is a no-op on a native target.
+          // D·5 · el write va al tridente por la capacidad del puerto. Aquí vivía la
+          // única sentencia PG que escribía las DOS ramas a la vez —dos CTE
+          // data-modifying sobre el mismo `__source__`, para que la partición fuera
+          // exhaustiva en el instante de ejecutarse— más el `DELETE` del truncado
+          // previo. Una escritura nativa no puede apuntar a dos tablas Iceberg en una
+          // sentencia, así que cada rama regenera su propio snapshot (`replace`); la
+          // atomicidad la sostiene el SAVEPOINT que envuelve las dos.
           const matchedSink = await resolveDatasetRowSink('pipeline.output', matchedDsId, { workspaceId });
           const unmatchedSink = await resolveDatasetRowSink('pipeline.output', unmatchedDsId, { workspaceId });
-          if (matchedSink.sink === 'iceberg' && unmatchedSink.sink === 'iceberg') {
-            matchedCount = await writeOutputToTrident(client, {
-              datasetId: matchedDsId,
-              workspaceId,
-              computeSql: `WITH ${sourceCte}\nSELECT to_jsonb(__r.*) AS data FROM (${matchedSql}) AS __r`,
-              params: [sourceDatasetId],
-              columns: compiledOutputSchema,
-              writeMode: 'replace',
-              sourceRefs: [{ datasetId: sourceDatasetId }],
-            });
-            unmatchedCount = await writeOutputToTrident(client, {
-              datasetId: unmatchedDsId,
-              workspaceId,
-              computeSql: `WITH ${sourceCte}\nSELECT to_jsonb(__r.*) AS data FROM (${unmatchedSql}) AS __r`,
-              params: [sourceDatasetId],
-              columns: compiledOutputSchema,
-              writeMode: 'replace',
-              sourceRefs: [{ datasetId: sourceDatasetId }],
-            });
-          } else if (matchedSink.sink === 'pg' && unmatchedSink.sink === 'pg') {
-            const countRes = await client.query<{
-              matched_count: string;
-              unmatched_count: string;
-            }>(fullSql, [sourceDatasetId, matchedDsId, unmatchedDsId, txnId]);
-            matchedCount   = Number(countRes.rows[0]?.matched_count   ?? 0);
-            unmatchedCount = Number(countRes.rows[0]?.unmatched_count ?? 0);
-          } else {
-            throw new Error(
-              '[split] both branches must resolve to the same sink — flip matched + unmatched ' +
-                'together (pin both to pg, or both to iceberg_native)',
-            );
-          }
+          matchedCount = await matchedSink.run<number>({
+            iceberg: async () =>
+              writeOutputToTrident(client, {
+                datasetId: matchedDsId,
+                workspaceId,
+                computeSql: `WITH ${sourceCte}\nSELECT to_jsonb(__r.*) AS data FROM (${matchedSql}) AS __r`,
+                params: [sourceDatasetId],
+                columns: compiledOutputSchema,
+                writeMode: 'replace',
+                sourceRefs: [{ datasetId: sourceDatasetId }],
+              }),
+          });
+          unmatchedCount = await unmatchedSink.run<number>({
+            iceberg: async () =>
+              writeOutputToTrident(client, {
+                datasetId: unmatchedDsId,
+                workspaceId,
+                computeSql: `WITH ${sourceCte}\nSELECT to_jsonb(__r.*) AS data FROM (${unmatchedSql}) AS __r`,
+                params: [sourceDatasetId],
+                columns: compiledOutputSchema,
+                writeMode: 'replace',
+                sourceRefs: [{ datasetId: sourceDatasetId }],
+              }),
+          });
 
           // Refresh row_count on both output datasets + bump the
           // compiled schema (may differ from sourceSchema if the

@@ -6,7 +6,7 @@ THE REQUEST (async NDJSON stream) and writes them straight to the lakehouse — 
 is out of the loop.
 
 RAM bound by CHUNK, not by the dataset (billion-row safe). Rows are stamped
-(__row_index = monotonic ordinal, __row_id, __created_at), coerced into the resolved
+coerced into the resolved
 Iceberg types, and buffered up to LAKEHOUSE_INGEST_CHUNK_ROWS. Each full chunk is
 flushed to its OWN Parquet data file on S3 (the blocking PyIceberg/S3 work runs off the
 event loop). Then:
@@ -21,20 +21,24 @@ stream + commit) is decomposed into three coordinatable steps so a single logica
 full_sync can be parallelized across N partition workers (Snowflake-style: N writers
 stage N files to object storage, one add_files registers them all in one snapshot):
   - init_native_table   → create the fresh table ONCE (replace) or load it (append);
-    returns its location + the starting __row_index. Called once by the coordinator.
-  - stage_lakehouse_parquet → one partition streams its rows to Parquet files on R2,
-    stamping __row_index from a RESERVED `row_index_base` (so partitions don't overlap);
-    returns the file paths WITHOUT committing. Safe to run concurrently for one dataset.
+    returns its location + how many rows it already held. Called once by the coordinator.
+  - stage_lakehouse_parquet → one partition streams its rows to Parquet files on R2 and
+    returns the paths WITHOUT committing. Safe to run concurrently for one dataset.
   - commit_lakehouse_files  → register every partition's paths in ONE add_files snapshot.
-`run_lakehouse_ingest` now just chains init → stage(base=start_offset) → commit, so the
-single-POST path and the fan-out path share the exact same staging engine.
+`run_lakehouse_ingest` chains init → stage → commit, so the single-POST path and the
+fan-out path share the exact same staging engine.
+
+D-4 - Las filas se escriben SIN columnas de identidad. Antes toda tabla nativa llevaba
+delante __row_index / __row_id / __created_at -el esquema de identidad de dataset_rows
+copiado a Parquet- y con ellas venia el SortOrder que impedia INSERT y UPDATE. Ver
+seccion 0 de docs/architecture/legacy-plane-removal.md.
 """
 
 from __future__ import annotations
 
 import asyncio
 import os
-import uuid
+
 from collections.abc import AsyncIterator, Awaitable, Callable
 from concurrent.futures import Executor
 from dataclasses import dataclass, field
@@ -43,7 +47,6 @@ from typing import Any
 
 from .types import coerce_value
 from .writer import (
-    ROW_ID_NAMESPACE,
     SyncResult,
     _snapshot_total_records,
     arrow_schema_from_fields,
@@ -87,26 +90,21 @@ class InitResult:
 
     identifier: str
     location: str
-    # Starting __row_index: 0 for a fresh replace table, the current table total for
-    # append. The coordinator adds per-partition offsets on top of this base.
-    start_offset: int
+    # How many rows the table ALREADY held: 0 for a fresh replace, the current total for
+    # append. It is a COUNT, not an identity base — the coordinator turns it into the
+    # `expected_total` that commit_add_files checks against (partial-write defense).
+    # It was called `start_offset` while it doubled as the __row_index base; P·3 took
+    # that second job away, so it is now named for what it is.
+    existing_rows: int
 
 
 @dataclass
 class StageResult:
-    """Outcome of one partition's staging: Parquet files written to R2, NOT committed.
-
-    `row_index_start`/`row_index_end` are the half-open [start, end) __row_index range
-    this partition stamped (end = start + rows). The coordinator uses non-overlapping
-    ranges across partitions so every data file has a disjoint, monotonic footer range
-    → keyset read pruning stays intact after the coordinated add_files.
-    """
+    """Outcome of one partition's staging: Parquet files written to R2, NOT committed."""
 
     paths: list[str] = field(default_factory=list)
     rows: int = 0
     size_bytes: int = 0
-    row_index_start: int = 0
-    row_index_end: int = 0
 
 
 # ── Blocking flush helpers (run on the ingest executor) ─────────────────────
@@ -171,15 +169,13 @@ def _load_existing_table(catalog: Any, identifier: str) -> Any:
 def _stamp_row(
     buffers: dict[str, list[Any]],
     row: dict[str, Any],
-    idx: int,
     fields: list[dict[str, Any]],
-    row_id_value: str,
-    created_value: Any,
 ) -> None:
-    """Append one row's identity + coerced business cells to the column buffers."""
-    buffers["__row_index"].append(idx)
-    buffers["__row_id"].append(row_id_value)
-    buffers["__created_at"].append(created_value)
+    """Append one row's coerced business cells to the column buffers.
+
+    D-4 - Aqui se estampaban ademas __row_index / __row_id / __created_at. Se fueron con
+    el esquema de identidad: una fila escrita es AHORA sus columnas de negocio y nada
+    mas."""
     for f in fields:
         buffers[f["name"]].append(coerce_value(row.get(f["name"]), f["type"]))
 
@@ -191,24 +187,21 @@ async def _stage_parquet_stream(
     all_fields: list[dict[str, Any]],
     arrow_schema: Any,
     rows: AsyncIterator[dict[str, Any]],
-    row_index_base: int,
-    row_id_fn: Callable[[dict[str, Any]], str],
-    created_value: Any,
     offload: Callable[..., Awaitable[Any]],
 ) -> tuple[list[str], int, int]:
-    """Consume `rows`, stamp identity from `row_index_base`, and flush each full chunk
+    """Consume `rows` y vuelca cada chunk lleno
     to its own Parquet file on R2 (the add_files path — NO commit). RAM is bound by one
     chunk (or INFLIGHT_FLUSHES+1 chunks when pipelining). Returns (paths, rows, bytes).
 
     This is the single staging engine shared by the monolithic single-POST ingest and
-    every fan-out partition — the only thing that varies is `row_index_base` and the
-    row-id policy (`row_id_fn`)."""
+    every fan-out partition. `row_index_base` is the SINGLE-WRITER continuation (the
+    table's existing row count, so an append doesn't restamp from 0) — NOT the reserved
+    per-partition base that P·3 removed; the fan-out passes 0."""
 
     def _empty() -> dict[str, list[Any]]:
         return {f["name"]: [] for f in all_fields}
 
     buffers = _empty()
-    idx = row_index_base
     chunk_count = 0
     total = 0
     total_bytes = 0
@@ -237,8 +230,7 @@ async def _stage_parquet_stream(
         await _drain_until(INFLIGHT_FLUSHES)
 
     async for row in rows:
-        _stamp_row(buffers, row, idx, fields, row_id_fn(row), created_value)
-        idx += 1
+        _stamp_row(buffers, row, fields)
         chunk_count += 1
         total += 1
         if chunk_count >= CHUNK_ROWS:
@@ -260,8 +252,6 @@ async def _upsert_stream(
     arrow_schema: Any,
     rows: AsyncIterator[dict[str, Any]],
     primary_key: list[str],
-    row_id_fn: Callable[[dict[str, Any]], str],
-    created_value: Any,
     offload: Callable[..., Awaitable[Any]],
 ) -> int:
     """Consume `rows`, stamp identity, and merge each full chunk into the table by
@@ -273,13 +263,11 @@ async def _upsert_stream(
         return {f["name"]: [] for f in all_fields}
 
     buffers = _empty()
-    idx = 0
     chunk_count = 0
     total_bytes = 0
 
     async for row in rows:
-        _stamp_row(buffers, row, idx, fields, row_id_fn(row), created_value)
-        idx += 1
+        _stamp_row(buffers, row, fields)
         chunk_count += 1
         if chunk_count >= CHUNK_ROWS:
             total_bytes += await offload(
@@ -309,16 +297,6 @@ def _make_offload(executor: Executor | None) -> Callable[..., Awaitable[Any]]:
     return _offload
 
 
-def _now_created() -> Any:
-    """One __created_at value for a whole request (rows are created together)."""
-    return coerce_value(datetime.now(timezone.utc).isoformat(), "timestamptz")
-
-
-def _unkeyed_row_id(_row: dict[str, Any]) -> str:
-    """replace/append identity — a fresh uuid4 per row (each snapshot/append re-mints)."""
-    return str(uuid.uuid4())
-
-
 # ── Fan-out primitives (Fase 5) ─────────────────────────────────────────────
 
 
@@ -333,26 +311,26 @@ async def init_native_table(
 
       - replace → load the existing table (its history is the dataset's lineage; el
         vaciado lo publica el commit, en el mismo snapshot que los datos nuevos);
-        start_offset 0. Con el canary apagado, drop + create fresh como siempre.
-      - append  → load existing (or create if absent); start_offset = current total.
+        existing_rows 0. Con el canary apagado, drop + create fresh como siempre.
+      - append  → load existing (or create if absent); existing_rows = current total.
 
-    Returns the table location (so partitions can be told where to stage) and the base
-    __row_index. MUST be called by the coordinator exactly once per full_sync, before
-    any stage_lakehouse_parquet — otherwise concurrent replaces would drop each other's
-    fresh table."""
+    Returns the table location (so partitions can be told where to stage) and how many
+    rows it already held. MUST be called by the coordinator exactly once per full_sync,
+    before any stage_lakehouse_parquet — otherwise concurrent replaces would drop each
+    other's fresh table."""
     if write_mode not in ("replace", "append"):
         raise ValueError(f"init_native_table supports replace | append, got {write_mode!r}")
     offload = _make_offload(executor)
     all_fields = native_fields(fields)
     arrow_schema = arrow_schema_from_fields(all_fields)
     catalog = await offload(lambda: build_catalog(catalog_config_from_env()))
-    table, start_offset = await offload(
+    table, existing_rows = await offload(
         open_or_create_native_table, catalog, namespace, dataset_id, arrow_schema, write_mode
     )
     return InitResult(
         identifier=native_table_identifier(namespace, dataset_id),
         location=table.location(),
-        start_offset=start_offset,
+        existing_rows=existing_rows,
     )
 
 
@@ -361,18 +339,21 @@ async def stage_lakehouse_parquet(
     dataset_id: str,
     fields: list[dict[str, Any]],
     rows: AsyncIterator[dict[str, Any]],
-    row_index_base: int = 0,
     executor: Executor | None = None,
 ) -> StageResult:
-    """Stage ONE partition's rows as Parquet files on R2 under the table's data location,
-    stamping __row_index from `row_index_base`. Does NOT commit — returns the file paths
-    + the [start, end) row_index range so the coordinator can add_files every partition
-    in a single snapshot.
+    """Stage ONE partition's rows as Parquet files on R2 under the table's data location.
+    Does NOT commit — returns the file paths so the coordinator can add_files every
+    partition in a single snapshot.
 
     The table MUST already exist (create it once via init_native_table before fanning
     out). This is safe to run CONCURRENTLY for the same dataset: each partition writes
     uniquely-named files and mutates no catalog metadata, so N partitions parallelize
-    (the fan-out win) without the per-dataset ingest lock that /lakehouse/ingest holds."""
+    (the fan-out win) without the per-dataset ingest lock that /lakehouse/ingest holds.
+
+    ⚠️ P·3 · `__row_index` is stamped from 0 here and is therefore NOT unique across
+    concurrent partitions — the reserved-base protocol that made it so is gone. The
+    coordinator (Node) keeps the fan-out DISABLED until P·2 repoints the readers that
+    still treat __row_index as a row identifier."""
     offload = _make_offload(executor)
     all_fields = native_fields(fields)
     arrow_schema = arrow_schema_from_fields(all_fields)
@@ -385,18 +366,9 @@ async def stage_lakehouse_parquet(
         all_fields=all_fields,
         arrow_schema=arrow_schema,
         rows=rows,
-        row_index_base=row_index_base,
-        row_id_fn=_unkeyed_row_id,
-        created_value=_now_created(),
         offload=offload,
     )
-    return StageResult(
-        paths=paths,
-        rows=total,
-        size_bytes=total_bytes,
-        row_index_start=row_index_base,
-        row_index_end=row_index_base + total,
-    )
+    return StageResult(paths=paths, rows=total, size_bytes=total_bytes)
 
 
 async def commit_lakehouse_files(
@@ -450,10 +422,11 @@ async def run_lakehouse_ingest(
     reserved identity columns are prepended here (native_fields) and stamped per row.
       - replace → full overwrite: delete-all + add_files en UNA transacción (un commit).
       - append  → add_files onto the existing table; __row_index continues monotonic.
-      - upsert  → merge each chunk by `primary_key`; row_index non-canonical (PK is id).
+      - upsert  → merge each chunk by `primary_key` (la PK ES la identidad).
 
-    Internally this is now just init → stage(base=start_offset) → commit, so it shares
-    the exact staging engine used by the fan-out partitions.
+    Internally this is just init → stage → commit, so it shares the exact staging engine
+    used by the fan-out partitions. It is ONE writer, so it legitimately continues
+    __row_index from the table's existing row count.
 
     `executor` is the dedicated ingest ThreadPoolExecutor (G2 admission control) the
     blocking catalog / S3 work runs on. None → asyncio's default executor (tests, and
@@ -466,11 +439,6 @@ async def run_lakehouse_ingest(
     offload = _make_offload(executor)
     all_fields = native_fields(fields)
     arrow_schema = arrow_schema_from_fields(all_fields)
-    created_value = _now_created()
-
-    # __row_id policy. Keyed (upsert) → DETERMINISTIC uuid5(ns, "<dataset>:<pk>") so a
-    # row's id survives merges; replace/append → uuid4 per row.
-    keyed = write_mode == "upsert" and bool(primary_key)
 
     def _row_id(row: dict[str, Any]) -> str:
         if keyed:
@@ -478,10 +446,12 @@ async def run_lakehouse_ingest(
             return str(uuid.uuid5(ROW_ID_NAMESPACE, f"{dataset_id}:{pk_repr}"))
         return str(uuid.uuid4())
 
-    # Resolve the target table + starting __row_index (blocking catalog work → thread).
+    # Resolve the target table + how many rows it already holds (blocking catalog work
+    # → thread). Single writer, so that count is both the append continuation for
+    # __row_index and the base of the commit's expected_total.
     catalog = await offload(lambda: build_catalog(catalog_config_from_env()))
     identifier = native_table_identifier(namespace, dataset_id)
-    table, start_offset = await offload(
+    table, existing_rows = await offload(
         open_or_create_native_table, catalog, namespace, dataset_id, arrow_schema, write_mode
     )
 
@@ -493,8 +463,6 @@ async def run_lakehouse_ingest(
             arrow_schema=arrow_schema,
             rows=rows,
             primary_key=primary_key or [],
-            row_id_fn=_row_id,
-            created_value=created_value,
             offload=offload,
         )
         return await offload(_upsert_result, catalog, identifier, dataset_id, total_bytes)
@@ -505,12 +473,9 @@ async def run_lakehouse_ingest(
         all_fields=all_fields,
         arrow_schema=arrow_schema,
         rows=rows,
-        row_index_base=start_offset,
-        row_id_fn=_row_id,
-        created_value=created_value,
         offload=offload,
     )
-    expected_total = start_offset + total
+    expected_total = existing_rows + total
     return await offload(
         commit_add_files, table, paths, dataset_id, identifier, expected_total, total_bytes,
         operation_id, write_mode == "replace"

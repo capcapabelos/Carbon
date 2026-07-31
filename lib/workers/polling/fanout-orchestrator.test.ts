@@ -14,11 +14,11 @@ import {
   stageLakehouseParquet,
 } from '@/lib/lakehouse/fanout-client';
 import { runPartitionedSync, type PartitionStreamSource } from './fanout-orchestrator';
-import {
-  PARTITION_ROW_INDEX_STRIDE,
-  planNumericPartitions,
-  type PartitionPlan,
-} from './partition-plan';
+import { planNumericPartitions, type PartitionPlan } from './partition-plan';
+
+// P·3 · Las particiones ya no llevan un `rowIndexBase` reservado, así que estos tests no
+// pueden identificarlas por él. Se identifican por su LÍMITE DE CURSOR (`lo`), que es lo
+// único que de verdad distingue una partición — y es estable entre reintentos.
 
 const FIELDS = [{ name: 'id', type: 'long', nullable: true }];
 
@@ -31,19 +31,32 @@ function planOf(n: number): PartitionPlan {
 }
 
 /** A source that yields `rowsPerPartition` synthetic rows per range, recording the
- *  StreamRowsConfig it was asked for (to assert the partition bounds). */
+ *  StreamRowsConfig it was asked for (to assert the partition bounds). Each row carries
+ *  its partition's `lo` so the stage mock can tell partitions apart without a reserved
+ *  identity base. */
 function fakeSource(rowsPerPartition: number) {
   const calls: Array<{ lo: unknown; hi: unknown }> = [];
   const source: PartitionStreamSource = {
     async *streamRows(config) {
       calls.push({ lo: config.partitionLo, hi: config.partitionHi });
       yield {
-        rows: Array.from({ length: rowsPerPartition }, (_, i) => ({ id: i })),
+        rows: Array.from({ length: rowsPerPartition }, (_, i) => ({ id: i, __lo: config.partitionLo })),
         lastValue: null,
       };
     },
   };
   return { source, calls };
+}
+
+/** Drain a staged stream, returning (row count, the partition's `lo` bound). */
+async function drain(rows: AsyncIterable<Record<string, unknown>>): Promise<[number, unknown]> {
+  let n = 0;
+  let lo: unknown;
+  for await (const r of rows) {
+    if (n === 0) lo = r.__lo;
+    n += 1;
+  }
+  return [n, lo];
 }
 
 beforeEach(() => {
@@ -54,20 +67,12 @@ beforeEach(() => {
   vi.mocked(initLakehouseTable).mockResolvedValue({
     identifier: 'datasets.ds_x',
     location: 's3://wh/datasets/ds_x',
-    startOffset: 0,
+    existingRows: 0,
   });
-  // stage: count the rows it was handed, path keyed by the reserved base.
-  vi.mocked(stageLakehouseParquet).mockImplementation(async (_ds, _fields, rows, opts) => {
-    let n = 0;
-    for await (const _row of rows) n += 1;
-    const base = opts?.rowIndexBase ?? 0;
-    return {
-      paths: [`s3://wh/data/p${base}.parquet`],
-      rows: n,
-      sizeBytes: n * 10,
-      rowIndexStart: base,
-      rowIndexEnd: base + n,
-    };
+  // stage: count the rows it was handed; the path is keyed by the partition's bound.
+  vi.mocked(stageLakehouseParquet).mockImplementation(async (_ds, _fields, rows) => {
+    const [n, lo] = await drain(rows);
+    return { paths: [`s3://wh/data/p${lo}.parquet`], rows: n, sizeBytes: n * 10 };
   });
   vi.mocked(commitLakehouseFiles).mockImplementation(async (_ds, opts) => ({
     identifier: 'datasets.ds_x',
@@ -79,7 +84,7 @@ beforeEach(() => {
 });
 
 describe('runPartitionedSync', () => {
-  it('inits once, stages every partition with a disjoint reserved base, commits once', async () => {
+  it('inits once, stages every partition, commits once', async () => {
     const plan = planOf(4);
     const { source, calls } = fakeSource(5);
 
@@ -96,18 +101,11 @@ describe('runPartitionedSync', () => {
     expect(initLakehouseTable).toHaveBeenCalledTimes(1);
     expect(vi.mocked(initLakehouseTable).mock.calls[0][2]).toMatchObject({ writeMode: 'replace' });
 
-    // one stage per partition, each with rowIndexBase = startOffset(0) + i*stride.
+    // one stage per partition, and NINGUNA lleva ya base de identidad reservada.
     expect(stageLakehouseParquet).toHaveBeenCalledTimes(4);
-    const bases = vi
-      .mocked(stageLakehouseParquet)
-      .mock.calls.map((c) => c[3]!.rowIndexBase)
-      .sort((a, b) => (a as number) - (b as number));
-    expect(bases).toEqual([
-      0,
-      PARTITION_ROW_INDEX_STRIDE,
-      2 * PARTITION_ROW_INDEX_STRIDE,
-      3 * PARTITION_ROW_INDEX_STRIDE,
-    ]);
+    for (const call of vi.mocked(stageLakehouseParquet).mock.calls) {
+      expect(call[3] ?? {}).not.toHaveProperty('rowIndexBase');
+    }
 
     // the source was asked for exactly the plan's ranges (order-independent).
     const asked = calls.map((c) => `${c.lo}..${c.hi}`).sort();
@@ -123,46 +121,35 @@ describe('runPartitionedSync', () => {
     expect(result.commit.snapshotId).toBe(1);
   });
 
-  it('adds the table start offset to every reserved base (append mode)', async () => {
+  // `existingRows` sobrevive a P·3 porque es un CONTEO, no una base de identidad: es lo
+  // que hace que `expectedTotal` detecte una escritura parcial en el commit.
+  it('cuenta las filas que la tabla ya tenía en el expectedTotal (append)', async () => {
     vi.mocked(initLakehouseTable).mockResolvedValue({
       identifier: 'datasets.ds_x',
       location: 's3://wh/datasets/ds_x',
-      startOffset: 100,
+      existingRows: 100,
     });
-    const plan = planOf(2);
-    const { source } = fakeSource(3);
-
-    const result = await runPartitionedSync(source, {
+    const result = await runPartitionedSync(fakeSource(3).source, {
       datasetId: 'x',
       fields: FIELDS,
-      plan,
+      plan: planOf(2),
       tableName: 't',
       batchSize: 500,
       concurrency: 2,
       writeMode: 'append',
     });
 
-    const bases = vi
-      .mocked(stageLakehouseParquet)
-      .mock.calls.map((c) => c[3]!.rowIndexBase)
-      .sort((a, b) => (a as number) - (b as number));
-    expect(bases).toEqual([100, 100 + PARTITION_ROW_INDEX_STRIDE]);
-    // expected_total = offset + all staged rows.
+    // expected_total = filas existentes + todas las stageadas.
     expect(vi.mocked(commitLakehouseFiles).mock.calls[0][1].expectedTotal).toBe(106);
     expect(result.totalRows).toBe(6);
   });
 
   it('aborts (no commit) when a partition exhausts its retries', async () => {
-    vi.mocked(stageLakehouseParquet).mockImplementation(async (_ds, _fields, rows, opts) => {
-      for await (const _row of rows) { /* drain */ }
-      if (opts?.rowIndexBase === PARTITION_ROW_INDEX_STRIDE) throw new Error('503 admission');
-      return {
-        paths: ['p'],
-        rows: 1,
-        sizeBytes: 1,
-        rowIndexStart: opts?.rowIndexBase ?? 0,
-        rowIndexEnd: (opts?.rowIndexBase ?? 0) + 1,
-      };
+    // planOf(3) sobre [1,1000] → starts 1/335/669, así que la partición 1 es la de lo=335.
+    vi.mocked(stageLakehouseParquet).mockImplementation(async (_ds, _fields, rows) => {
+      const [, lo] = await drain(rows);
+      if (lo === 335) throw new Error('503 admission');
+      return { paths: ['p'], rows: 1, sizeBytes: 1 };
     });
 
     await expect(
@@ -182,22 +169,15 @@ describe('runPartitionedSync', () => {
   });
 
   it('retries a transient partition failure and still commits', async () => {
-    const attempts: Record<number, number> = {};
-    vi.mocked(stageLakehouseParquet).mockImplementation(async (_ds, _fields, rows, opts) => {
-      for await (const _row of rows) { /* drain */ }
-      const base = opts?.rowIndexBase ?? 0;
-      attempts[base] = (attempts[base] ?? 0) + 1;
+    const attempts: Record<string, number> = {};
+    // planOf(2) sobre [1,1000] → starts 1/501, así que la partición 1 es la de lo=501.
+    vi.mocked(stageLakehouseParquet).mockImplementation(async (_ds, _fields, rows) => {
+      const [, lo] = await drain(rows);
+      const key = String(lo);
+      attempts[key] = (attempts[key] ?? 0) + 1;
       // The second partition fails twice, then succeeds on the 3rd attempt.
-      if (base === PARTITION_ROW_INDEX_STRIDE && attempts[base] < 3) {
-        throw new Error('transient blip');
-      }
-      return {
-        paths: [`p${base}`],
-        rows: 1,
-        sizeBytes: 1,
-        rowIndexStart: base,
-        rowIndexEnd: base + 1,
-      };
+      if (lo === 501 && attempts[key] < 3) throw new Error('transient blip');
+      return { paths: [`p${key}`], rows: 1, sizeBytes: 1 };
     });
 
     const result = await runPartitionedSync(fakeSource(1).source, {
@@ -211,7 +191,7 @@ describe('runPartitionedSync', () => {
       retryBaseDelayMs: 1,
     });
 
-    expect(attempts[PARTITION_ROW_INDEX_STRIDE]).toBe(3); // retried until success
+    expect(attempts['501']).toBe(3); // retried until success
     expect(commitLakehouseFiles).toHaveBeenCalledTimes(1);
     expect(result.totalRows).toBe(2);
   });

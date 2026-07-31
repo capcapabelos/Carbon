@@ -34,7 +34,7 @@ const canon = (rows: any[]) =>
     [...rows]
       .map((r) => {
         // Las columnas de identidad las re-estampa cada write: no son el dato.
-        const { __row_id, __row_index, __created_at, ...business } = r ?? {};
+        const business = { ...(r ?? {}) }; // D-4: la fila leida YA es de negocio
         return business;
       })
       .sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1)),
@@ -95,7 +95,7 @@ async function main(): Promise<void> {
   const filas = base.rows;
   async function* rowIter(): AsyncIterable<Record<string, unknown>> {
     for (const r of filas) {
-      const { __row_id, __row_index, __created_at, ...business } = r as any;
+      const business = { ...(r as any) }; // D-4: sin identidad que descartar
       yield business;
     }
   }

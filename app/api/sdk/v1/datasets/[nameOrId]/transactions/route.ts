@@ -126,59 +126,20 @@ export const POST = withSdkInstrumentation(
     const branchId = auth.claims.br;
 
     if (branchId) {
-      // ── Branch path: call sdk_open_branch_transaction RPC ──────
-      const { data: rpcData, error: rpcError } = await supabaseAdmin.rpc(
-        'sdk_open_branch_transaction',
+      // D-3 - CERRADO el brazo de BRANCH. `sdk_open_branch_transaction` abria la
+      // transaccion contra el overlay de filas por branch (`dataset_branch_rows`), que
+      // nunca se lleno y se retira con el plano (migracion 20261256). La apertura
+      // canonica de abajo sigue igual: es un insert en `dataset_transactions`, que es
+      // Index y se queda.
+      return NextResponse.json(
         {
-          p_dataset_ref: ref,
-          p_branch_id: branchId,
-          p_workspace_id: auth.claims.ws,
-          p_validation_mode: validation,
-          p_expected_current_txn_id: expectedCurrentTxnId,
-          p_actor: auth.claims.sub,
+          error: 'sdk_branch_transactions_closed',
+          message:
+            'Abrir una transaccion sobre una branch esta cerrado: usaba el overlay de ' +
+            'filas por branch del plano de datos de Postgres, que ha sido retirado.',
         },
+        { status: 410 },
       );
-
-      if (rpcError) {
-        // Map RPC error messages to SDK error codes.
-        const msg = rpcError.message ?? '';
-        if (msg.includes('DATASET_NOT_FOUND')) {
-          return sdkError('DATASET_NOT_FOUND', `No dataset matching "${ref}" in this workspace`);
-        }
-        if (msg.includes('BRANCH_NOT_FOUND')) {
-          return sdkError('BRANCH_NOT_FOUND', `Branch ${branchId} not found`);
-        }
-        if (msg.includes('WORKSPACE_MISMATCH')) {
-          return sdkError('WORKSPACE_MISMATCH', 'Branch belongs to a different workspace');
-        }
-        if (msg.includes('BRANCH_NOT_ACTIVE')) {
-          return sdkError('BRANCH_NOT_ACTIVE', `Branch is not active — cannot open transaction`);
-        }
-        return sdkError(
-          'INTERNAL_ERROR',
-          `Failed to open branch transaction: ${msg || 'unknown error'}`,
-        );
-      }
-
-      // The RPC returns a sdk_dataset_transactions row directly.
-      const txn = rpcData;
-      if (!txn) {
-        return sdkError('INTERNAL_ERROR', 'sdk_open_branch_transaction returned no row');
-      }
-
-      const res: OpenTransactionResponse = {
-        transactionId: String(txn.id),
-        createdAt: String(txn.created_at),
-        mode: txn.mode as 'replace',
-        validation: txn.validation_mode as 'strict' | 'strict-full' | 'evolve',
-        expectedCurrentTransactionId:
-          txn.expected_current_txn_id != null
-            ? String(txn.expected_current_txn_id)
-            : null,
-      };
-      return NextResponse.json(res, {
-        headers: { 'Cache-Control': 'no-store, max-age=0' },
-      });
     }
 
     // ── Legacy path: direct insert (no branch context) ───────────

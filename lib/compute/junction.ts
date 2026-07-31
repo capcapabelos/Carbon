@@ -8,7 +8,7 @@
 //   · resolveDatasetRowSink   (write-router) → sink + capability clamp + fail-loud
 //   · read-client             → lectura Iceberg (page / stream / aggregate)
 //   · iceberg-native-write    → escritura nativa (snapshot / from-parquet) + control plane
-//   · freshness / icebergIdentityReady       → veredicto de consistencia
+//   · freshness                               → veredicto de consistencia
 //   · datasets.schema + project_files.metadata → descriptor + gobernanza
 //
 // Un puerto llama `loadItemForConsumption(ref, intent, principal, opts)` y recibe un
@@ -48,7 +48,6 @@ import supabaseAdmin from '@/lib/db/client';
 import { tierOrNull } from '@/lib/datasets/tier';
 import { resolveDatasetRowSource } from '../lakehouse/read-router';
 import { resolveDatasetRowSink } from '../lakehouse/write-router';
-import { icebergIdentityReady } from '../lakehouse/freshness';
 import {
   readDatasetPage,
   readDatasetFromIcebergStream,
@@ -71,7 +70,6 @@ import {
 } from '@/lib/warehouse/query/sql-parse';
 import { datasetFqn, defaultIcebergNamespace } from '@/lib/warehouse/query/fqn';
 import { getTableStatus } from '@/lib/lakehouse/table-status-client';
-import { RESERVED_ROW_INDEX, RESERVED_ROW_ID } from '@/lib/types/iceberg-types';
 import { getSqlEngine } from './engines';
 import { writeDatasetRowsPg, type WriteMode as PgMode } from '@/lib/workers/polling/dataset-writer';
 import type {
@@ -101,6 +99,7 @@ import type {
   CatalogBindingEntry,
   GovernanceContext,
   ResolvedTable,
+  OrderBy,
 } from './contract';
 
 /** Cap de seguridad del fallback PG cuando queda un post-filtro/aggregate en JS (los
@@ -113,8 +112,9 @@ const PG_STREAM_PAGE = 1_000;
 const DEFAULT_NAMESPACE = defaultIcebergNamespace();
 
 /** Versión del contrato de la puerta (Junction). Espeja el tipo `ContractVersion`;
- *  todo cambio de FORMA de la puerta la sube. `v1.2` = + la 2ª entrada `runQuery`. */
-export const DOOR_CONTRACT_VERSION: ContractVersion = 'v1.2';
+ *  todo cambio de FORMA de la puerta la sube. `v1.3` (P·1) = la paginación es del
+ *  RESULTADO (offset/orderBy/snapshot), no de la fila (`__row_index`). */
+export const DOOR_CONTRACT_VERSION: ContractVersion = 'v1.3';
 
 // ── Resolución de identidad LÓGICA → dataset + descriptor base ──────────────────
 interface ResolvedItem {
@@ -244,10 +244,16 @@ interface BranchOverlay {
 }
 
 /**
- * Resuelve el overlay de una branch para un dataset. Valida que la branch sea legible
- * (activa) — lanza `BranchNotReadableError` si no. Devuelve `active:false` para la
- * branch por defecto o cuando no hay override committed (herencia transparente de la
- * base). Espeja la lógica que la ruta SDK tenía inline, ahora en el router.
+ * Resuelve el overlay de una branch para un dataset.
+ *
+ * D·3 · SIEMPRE INACTIVO. Las branches versionan **celdas de notebook**, no filas de
+ * dataset: el overlay Lazy-COW por rama (`dataset_branch_rows`) se retiró con el plano
+ * de datos —nunca llegó a llenarse— y la tabla ya no existe. Direccionar un `branchId`
+ * sigue siendo válido y sigue validándose (una rama archivada no es legible), pero
+ * resuelve a la base: no hay una versión distinta de las filas que servir.
+ *
+ * Se conserva la validación de legibilidad porque es de la FEATURE de branches, que
+ * sigue viva; lo que se fue es la parte de datos.
  */
 async function resolveBranchOverlay(datasetId: string, branchId: string): Promise<BranchOverlay> {
   const inactive: BranchOverlay = { active: false, branchId, currentTransactionId: null, rowCount: null };
@@ -261,33 +267,8 @@ async function resolveBranchOverlay(datasetId: string, branchId: string): Promis
   // Branch desconocida → tratar como base (no bloquear; el puerto ya validó identidad).
   if (!branchRow) return inactive;
   if (branchRow.state !== 'active') throw new BranchNotReadableError(branchId, String(branchRow.state));
-  if (branchRow.is_default !== false) return inactive; // branch por defecto = base
-
-  // ¿Override committed para este dataset en esta branch? Un overlay vacío (0 filas)
-  // committed también es un override válido (p.ej. el usuario vació el dataset aquí),
-  // por eso miramos la txn committed, no el conteo de filas.
-  const { data: latestTxns } = await supabaseAdmin
-    .from('sdk_dataset_transactions')
-    .select('id')
-    .eq('branch_id', branchId)
-    .eq('dataset_id', datasetId)
-    .eq('status', 'committed')
-    .order('committed_at', { ascending: false })
-    .limit(1);
-  if (!latestTxns || latestTxns.length === 0) return inactive;
-
-  const { count } = await supabaseAdmin
-    .from('dataset_branch_rows')
-    .select('*', { count: 'exact', head: true })
-    .eq('branch_id', branchId)
-    .eq('dataset_id', datasetId);
-
-  return {
-    active: true,
-    branchId,
-    currentTransactionId: (latestTxns[0].id as string) ?? null,
-    rowCount: count ?? 0,
-  };
+  void datasetId;
+  return inactive;
 }
 
 // ── Gobernanza: hidratación (read) + propagación (derivación) ───────────────────
@@ -383,25 +364,19 @@ export async function mergeUpstreamProvenance(sourceRefs: ItemRef[] | undefined)
 // ── Frescura (veredicto explícito) ──────────────────────────────────────────────
 function freshnessVerdict(
   src: Awaited<ReturnType<typeof resolveDatasetRowSource>>,
-  identityReady: boolean,
 ): FreshnessVerdict {
   return {
     source: src.source,
     policy: src.freshness,
     caughtUp: src.caughtUp,
     hasSnapshot: src.hasSnapshot,
-    identityReady,
     snapshotId: src.icebergSnapshotId,
     reason: src.reason,
   };
 }
 
-// ── Fallback PG genérico (dataset_rows) ─────────────────────────────────────────
-const IDENTITY_ROW_INDEX = '__row_index';
-const IDENTITY_ROW_ID = '__row_id';
-const IDENTITY_CREATED_AT = '__created_at';
-
-/** Da forma a una fila PG (data + identidad) según proyección / includeIdentity. */
+// ── Fallback PG genérico ────────────────────────────────────────────────────────
+/** Da forma a una fila PG según la proyección pedida. D-4: sin identidad reservada. */
 // ── El brazo PG de write() ────────────────────────────────────────────────────
 
 /** Los modos del contrato ↔ los del escritor PG. Una tabla, no un `if`. */
@@ -701,26 +676,14 @@ async function withDmlControlPlane(
 }
 
 function shapePgRow(
-  raw: { id: string; row_index: number; data: Record<string, unknown>; created_at?: unknown },
+  raw: { data: Record<string, unknown> },
   columns: string[] | undefined,
-  includeIdentity: boolean | undefined,
 ): Row {
-  let row: Row = { ...(raw.data ?? {}) };
-  if (columns && columns.length) {
-    const projected: Row = {};
-    for (const c of columns) projected[c] = row[c];
-    row = projected;
-  }
-  if (includeIdentity) {
-    row[IDENTITY_ROW_INDEX] = raw.row_index;
-    row[IDENTITY_ROW_ID] = String(raw.id);
-    // __created_at se acarrea junto a la identidad para que los lectores
-    // interactivos (datasets.browse) surfaceen el created_at por fila también
-    // desde el fallback PG, en paridad con la ruta Iceberg (RESERVED_CREATED_AT).
-    // Solo se añade bajo includeIdentity → nunca contamina una fila de negocio.
-    row[IDENTITY_CREATED_AT] = raw.created_at ?? null;
-  }
-  return row;
+  const row: Row = { ...(raw.data ?? {}) };
+  if (!columns || !columns.length) return row;
+  const projected: Row = {};
+  for (const c of columns) projected[c] = row[c];
+  return projected;
 }
 
 function matchFilter(data: Record<string, unknown>, f: IcebergFilter): boolean {
@@ -753,9 +716,9 @@ function isSubstringPushdown(f: IcebergFilter): boolean {
   return f.op === 'contains' || f.op === 'starts_with';
 }
 
-// Fuente PG resuelta: la tabla base, o el overlay de una branch (`dataset_branch_rows`
-// filtrado por branch_id). Ningún puerto la ve — la construye el router.
-interface PgSource { table: 'dataset_rows' | 'dataset_branch_rows'; branchId?: string }
+// Fuente PG resuelta. D·3 · Era una unión: la tabla base o el overlay de una branch.
+// El overlay se retiró con el plano, así que sólo queda la base.
+interface PgSource { table: 'dataset_rows'; branchId?: string }
 const BASE_PG: PgSource = { table: 'dataset_rows' };
 
 /** Query builder base sobre la fuente PG resuelta (tabla + filtro de dataset [+ branch]). */
@@ -763,6 +726,15 @@ function pgFrom(src: PgSource, datasetId: string, columns: string) {
   let q = supabaseAdmin.from(src.table).select(columns).eq('dataset_id', datasetId);
   if (src.branchId) q = q.eq('branch_id', src.branchId);
   return q;
+}
+
+/** P·1 · El orden que la puerta declara cuando el llamante no declara ninguno: las
+ *  columnas marcadas `isPrimaryKey` en `datasets.schema` (el SSOT que Index ya
+ *  tiene). Vacío ⇒ orden de scan, y la `Page` lo devuelve vacío para que el
+ *  consumidor sepa que su paginación es best-effort. Nunca cae en `__row_index`:
+ *  ése es exactamente el acoplamiento que P·1 retira. */
+function derivedOrderBy(schema: ItemSchemaColumn[]): OrderBy[] {
+  return schema.filter((c) => c.isPrimaryKey).map((c) => ({ column: c.name }));
 }
 
 async function pgReadPage(datasetId: string, q: PageQuery, src: PgSource = BASE_PG): Promise<Page> {
@@ -773,24 +745,30 @@ async function pgReadPage(datasetId: string, q: PageQuery, src: PgSource = BASE_
   // (memory-bounded por el cap). Con solo predicados empujados el límite es exacto.
   const pushable = filters.filter(isSubstringPushdown);
   const jsFilters = filters.filter((f) => !isSubstringPushdown(f));
-  const usingOffset = q.offset != null;
+  const offset = Math.max(0, q.offset ?? 0);
   const canPushLimit = jsFilters.length === 0;
 
-  let query = pgFrom(src, datasetId, 'id, row_index, data, created_at')
-    .order('row_index', { ascending: true });
-  // Paginación posicional (offset) o keyset (afterRowIndex) — el offset tiene precedencia.
-  if (!usingOffset && q.afterRowIndex != null) query = query.gt('row_index', q.afterRowIndex);
+  // P·1 · La ventana es del RESULTADO. En el substrato PG el orden lo da
+  // `row_index` (la columna de la tabla legacy — no la identidad estampada en la
+  // fila de negocio), y `orderBy` explícito lo reordena por `data->>col`. La
+  // ventana es `.range`, nativa.
+  let query = pgFrom(src, datasetId, 'id, row_index, data, created_at');
+  if (q.orderBy?.length) {
+    for (const o of q.orderBy) query = query.order(`data->>${o.column}`, { ascending: !o.desc });
+  } else {
+    query = query.order('row_index', { ascending: true });
+  }
   for (const f of pushable) {
     const esc = escapeIlike(f.value);
     query = query.ilike(`data->>${f.column}`, f.op === 'starts_with' ? `${esc}%` : `%${esc}%`);
   }
-  if (usingOffset) {
+  if (canPushLimit) {
     // `.range` = offset+limit posicional (nativo en PG). El `limit` es exacto.
-    const from = Math.max(0, q.offset!);
-    query = query.range(from, from + (q.limit ?? PG_FALLBACK_CAP) - 1);
+    query = query.range(offset, offset + (q.limit ?? PG_FALLBACK_CAP) - 1);
   } else {
-    // Con un post-filtro en JS no se puede empujar el límite (under-return) → cap + slice.
-    query = query.limit(canPushLimit ? (q.limit ?? PG_FALLBACK_CAP) : PG_FALLBACK_CAP);
+    // Con un post-filtro en JS no se puede empujar la ventana (under-return) →
+    // traer el cap y recortarla aquí.
+    query = query.limit(PG_FALLBACK_CAP);
   }
 
   const { data, error } = await query;
@@ -798,27 +776,26 @@ async function pgReadPage(datasetId: string, q: PageQuery, src: PgSource = BASE_
   let raw = (data ?? []) as unknown as Array<{ id: string; row_index: number; data: Record<string, unknown>; created_at?: unknown }>;
   if (jsFilters.length) {
     raw = raw.filter((r) => jsFilters.every((f) => matchFilter(r.data ?? {}, f)));
-    if (!usingOffset && q.limit) raw = raw.slice(0, q.limit);
+    raw = raw.slice(offset, q.limit != null ? offset + q.limit : undefined);
   }
-  const rows = raw.map((r) => shapePgRow(r, q.columns, q.includeIdentity));
-  const nextCursor = raw.length ? Number(raw[raw.length - 1].row_index) : null;
-  return { rows, nextCursor };
+  const rows = raw.map((r) => shapePgRow(r, q.columns));
+  const nextOffset = q.limit != null && rows.length >= q.limit ? offset + rows.length : null;
+  // PG no tiene snapshots — el ancla es sólo del substrato Iceberg.
+  return { rows, nextOffset, snapshotId: null, orderBy: q.orderBy };
 }
 
 async function* pgReadStream(datasetId: string, q: StreamQuery, src: PgSource = BASE_PG): AsyncGenerator<Row> {
-  let cursor: number | undefined;
+  let offset = 0;
   for (;;) {
     const page = await pgReadPage(datasetId, {
       columns: q.columns,
       filters: q.filters,
-      includeIdentity: q.includeIdentity,
-      afterRowIndex: cursor,
+      offset,
       limit: PG_STREAM_PAGE,
-      orderByRowIndex: true,
     }, src);
     for (const row of page.rows) yield row;
-    if (page.nextCursor == null || page.rows.length < PG_STREAM_PAGE) break;
-    cursor = page.nextCursor;
+    if (page.nextOffset == null) break;
+    offset = page.nextOffset;
   }
 }
 
@@ -858,35 +835,31 @@ async function buildHandle(
   const readerId = principal.readerId ?? principal.portId;
   const writerId = principal.writerId ?? principal.portId;
 
-  // Branch con OVERRIDE committed → el acceso resuelve al overlay PG (dataset_branch_
-  // rows); las branches NO viven en Iceberg. Sin override (o branch por defecto) →
-  // resolución normal de la base (Iceberg/PG por frescura) = herencia transparente.
-  const branchSrc: PgSource | null = overlay?.active
-    ? { table: 'dataset_branch_rows', branchId: overlay.branchId }
-    : null;
+  // D·3 · El overlay de filas por branch se retiró con el plano: `overlay.active` es
+  // siempre false, así que todo acceso —con o sin `branchId`— resuelve a la base. La
+  // herencia deja de ser «transparente cuando no hay override» para ser la única forma.
+  const branchSrc: PgSource | null = null;
+  void overlay;
 
-  // Resuelve la fuente de LECTURA (y el veredicto de frescura). El overlay de branch
-  // es siempre PG (short-circuita el seam). Para la base, resuelve el seam solo en
-  // intenciones de lectura — los ids de reader/writer son namespaces disjuntos.
+  // Resuelve la fuente de LECTURA (y el veredicto de frescura), sólo en intenciones de
+  // lectura — los ids de reader/writer son namespaces disjuntos.
   const wantRead = intent === 'read' || intent === 'stream';
   let src: Awaited<ReturnType<typeof resolveDatasetRowSource>> | null = null;
-  let identityReady = false; // ¿la tabla Iceberg lleva __row_id/__row_index? (gate para includeIdentity)
   let freshness: FreshnessVerdict;
   if (branchSrc) {
     freshness = {
       source: 'pg', policy: opts?.freshness ??'STRICT',
-      caughtUp: false, hasSnapshot: false, identityReady: false, snapshotId: null,
+      caughtUp: false, hasSnapshot: false, snapshotId: null,
       reason: `branch overlay ${overlay!.branchId} (dataset_branch_rows)`,
     };
   } else if (wantRead) {
     if (!readerId) throw new Error(`[item-consumption] intent '${intent}' requiere principal.readerId o portId`);
     src = await resolveDatasetRowSource(readerId, datasetId, { workspaceId, freshness: opts?.freshness });
-    identityReady = src.source === 'iceberg' ? await icebergIdentityReady(datasetId) : false;
-    freshness = freshnessVerdict(src, identityReady);
+    freshness = freshnessVerdict(src);
   } else {
     freshness = {
       source: 'pg', policy: opts?.freshness ??'EVENTUAL',
-      caughtUp: false, hasSnapshot: false, identityReady: false, snapshotId: null,
+      caughtUp: false, hasSnapshot: false, snapshotId: null,
       reason: `intent=${intent} (fuente de lectura no resuelta)`,
     };
   }
@@ -917,50 +890,39 @@ async function buildHandle(
     ...descriptor,
 
     read(q: PageQuery = {}): Promise<Page> {
-      if (branchSrc) return pgReadPage(datasetId, q, branchSrc);
+      // P·1 · Si el llamante no declara orden, la PUERTA lo declara por él con el
+      // mejor que tiene: la PK del descriptor. Sin ORDER BY la paginación es
+      // indefinida en cualquier motor, así que dejar la decisión al puerto sería
+      // repartir el mismo error N veces. Sin PK queda orden de scan (best-effort)
+      // — y el `orderBy` que vuelve en la `Page` lo dice sin adornos.
+      const eff: PageQuery = q.orderBy?.length ? q : { ...q, orderBy: derivedOrderBy(schema) };
+      if (branchSrc) return pgReadPage(datasetId, eff, branchSrc);
       const s = readSource();
-      // includeIdentity sobre un Iceberg SIN identidad backfilled → PG (que sí lleva
-      // id/row_index). Así `includeIdentity` es honesto y el gate de identidad vive
-      // en el ROUTER, no en cada puerto (antes lo hacía objects.sync a mano).
-      if (s.source === 'iceberg' && q.includeIdentity && !identityReady) return pgReadPage(datasetId, q);
+      // D-4 - Aqui habia un GATE: si el llamante pedia identidad y la tabla Iceberg no
+      // la llevaba, la lectura se degradaba a Postgres. Sin columnas de identidad no hay
+      // nada que gatear.
       return s.run<Page>({
-        postgres: () => pgReadPage(datasetId, q),
-        iceberg: async () => {
-          const filters = q.filters as IcebergFilter[] | undefined;
-          if (q.offset != null) {
-            // Iceberg no tiene offset nativo (ml-runner es keyset) → se emula: leer
-            // offset+limit desde el inicio y descartar el prefijo. Correcto en cualquier
-            // distribución, O(offset) → para lecturas profundas usar stream() (keyset).
-            const want = q.limit != null ? q.offset + q.limit : undefined;
-            const full = await readDatasetPage(datasetId, {
-              schema, namespace, columns: q.columns, filters,
-              afterRowIndex: -1, orderByRowIndex: true, limit: want,
-              includeIdentity: q.includeIdentity, signal: q.signal,
-            });
-            return { rows: full.rows.slice(q.offset), nextCursor: full.nextCursor };
-          }
-          return readDatasetPage(datasetId, {
-            schema, namespace, columns: q.columns, filters,
-            afterRowIndex: q.afterRowIndex, orderByRowIndex: q.orderByRowIndex,
-            limit: q.limit, includeIdentity: q.includeIdentity, signal: q.signal,
-          });
-        },
+        postgres: () => pgReadPage(datasetId, eff),
+        iceberg: () =>
+          readDatasetPage(datasetId, {
+            schema, namespace, columns: eff.columns,
+            filters: eff.filters as IcebergFilter[] | undefined,
+            offset: eff.offset, limit: eff.limit, orderBy: eff.orderBy,
+            snapshotId: eff.snapshotId, signal: eff.signal,
+          }),
       });
     },
 
     stream(q: StreamQuery = {}): AsyncIterable<Row> {
       if (branchSrc) return pgReadStream(datasetId, q, branchSrc);
       // El stream elige la fuente resuelta sin pasar por run() (que es Promise-based).
-      // Mismo gate de identidad que read(): includeIdentity sin identidad → PG.
       const s = readSource();
-      const identityGap = q.includeIdentity && !identityReady;
-      if (s.source === 'iceberg' && !identityGap) {
+      if (s.source === 'iceberg') {
         return readDatasetFromIcebergStream(datasetId, {
           schema,
           namespace,
           columns: q.columns,
           filters: q.filters as IcebergFilter[] | undefined,
-          includeIdentity: q.includeIdentity,
           signal: q.signal,
         });
       }
@@ -1329,8 +1291,11 @@ export const runQuery: RunQuery = async (rawSql, principal, opts) => {
       throw new QueryRejectedError(
         'verb-not-allowed',
         `El SQL Editor no admite "${verbo}" sobre una tabla del Warehouse. ` +
-          `Sólo ${Array.from(DML_VERBS_PERMITIDOS).join(' y ')}, que son los verbos que preservan la identidad de fila ` +
-          '(__row_index/__row_id), de la que dependen la paginación y el pruning.',
+          `Sólo ${Array.from(DML_VERBS_PERMITIDOS).join(' y ')}. ` +
+          'NB (D·4): el MOTIVO de esta restricción ha desaparecido — se rechazaban por ' +
+          'preservar una identidad de fila sintética que ya no existe, y la declaración ' +
+          'de orden que hacía a DuckDB rehusar la escritura se ha retirado. La matriz de ' +
+          'verbos está PENDIENTE DE RE-MEDIR sobre una tabla creada sin ella.',
         { verb: verbo, allowed: Array.from(DML_VERBS_PERMITIDOS) },
       );
     }
@@ -1418,8 +1383,8 @@ export const runQuery: RunQuery = async (rawSql, principal, opts) => {
           const st = await getTableStatus(target.datasetId);
           if (st.tableExists) {
             snapshotId = st.currentSnapshotId;
-            identityPresent =
-              st.columns.includes(RESERVED_ROW_INDEX) && st.columns.includes(RESERVED_ROW_ID);
+            // D-4 - Ya no existen columnas de identidad que comprobar.
+            identityPresent = false;
             if (!st.hasDeleteFiles && st.totalRecords !== null) totalRows = st.totalRecords;
             // ¿Cuántos snapshots aparecieron entre las dos lecturas? Uno ⇒ es el
             // nuestro. Varios ⇒ alguien se interleavó y no es concluyente.

@@ -44,18 +44,18 @@ beforeEach(() => {
 });
 
 describe('initLakehouseTable', () => {
-  it('POSTs the schema + write_mode and maps start_offset', async () => {
+  it('POSTs the schema + write_mode and maps existing_rows', async () => {
     const { fetchImpl, calls } = fakeFetch({
       identifier: 'datasets.ds_abc',
       location: 's3://wh/datasets/ds_abc',
-      start_offset: 0,
+      existing_rows: 0,
     });
     const res = await initLakehouseTable('abc', FIELDS, { writeMode: 'replace', fetchImpl });
 
     expect(res).toEqual({
       identifier: 'datasets.ds_abc',
       location: 's3://wh/datasets/ds_abc',
-      startOffset: 0,
+      existingRows: 0,
     });
     expect(calls[0].url).toBe('http://ml-runner.test/lakehouse/table/init');
     const sent = JSON.parse(calls[0].init.body);
@@ -72,52 +72,40 @@ describe('initLakehouseTable', () => {
 });
 
 describe('stageLakehouseParquet', () => {
-  it('streams NDJSON (meta with reserved base + rows) and maps the range back', async () => {
+  it('streams NDJSON (meta + rows) and maps the staged files back', async () => {
     const { fetchImpl, calls } = fakeFetch({
       paths: ['s3://wh/data/a.parquet', 's3://wh/data/b.parquet'],
       rows: 3,
       size_bytes: 999,
-      row_index_start: 1_000_000,
-      row_index_end: 1_000_003,
     });
     const res = await stageLakehouseParquet(
       'abc',
       FIELDS,
       aiter([{ id: 1 }, { id: 2 }, { id: 3 }]),
-      { rowIndexBase: 1_000_000, fetchImpl },
+      { fetchImpl },
     );
 
     expect(res).toEqual({
       paths: ['s3://wh/data/a.parquet', 's3://wh/data/b.parquet'],
       rows: 3,
       sizeBytes: 999,
-      rowIndexStart: 1_000_000,
-      rowIndexEnd: 1_000_003,
     });
     expect(calls[0].url).toBe('http://ml-runner.test/lakehouse/stage');
     expect(calls[0].init.duplex).toBe('half');
 
-    // First NDJSON line = meta envelope carrying the RESERVED base; rest = rows.
+    // First NDJSON line = meta envelope; rest = rows.
     const lines = (await bodyToString(calls[0].init.body)).trim().split('\n');
-    expect(JSON.parse(lines[0])).toMatchObject({
-      dataset_id: 'abc',
-      schema: FIELDS,
-      row_index_base: 1_000_000,
-    });
+    expect(JSON.parse(lines[0])).toMatchObject({ dataset_id: 'abc', schema: FIELDS });
     expect(lines.slice(1).map((l) => JSON.parse(l))).toEqual([{ id: 1 }, { id: 2 }, { id: 3 }]);
   });
 
-  it('defaults the reserved base to 0 when omitted', async () => {
-    const { fetchImpl, calls } = fakeFetch({
-      paths: [],
-      rows: 0,
-      size_bytes: 0,
-      row_index_start: 0,
-      row_index_end: 0,
-    });
+  // P·3 · el meta ya NO lleva la base reservada — el protocolo de rangos se fue con el
+  // keyset que lo justificaba.
+  it('no manda ninguna base de identidad en el meta', async () => {
+    const { fetchImpl, calls } = fakeFetch({ paths: [], rows: 0, size_bytes: 0 });
     await stageLakehouseParquet('abc', FIELDS, aiter([]), { fetchImpl });
     const meta = JSON.parse((await bodyToString(calls[0].init.body)).trim().split('\n')[0]);
-    expect(meta.row_index_base).toBe(0);
+    expect(meta).not.toHaveProperty('row_index_base');
   });
 
   it('throws on a non-2xx response', async () => {

@@ -27,10 +27,8 @@ import SchemaColumnList from '@/components/shared/SchemaColumnList';
 //
 // Datasets can hold millions of rows — we never want to load all of them at
 // once. PREVIEW_PAGE_SIZE controls how many rows the preview tab pulls per
-// page. The /api/datasets endpoint already supports `page` + `pageSize`
-// (offset-based) and `afterIndex` + `pageSize` (cursor-based) — we use the
-// offset path here for simplicity since the user almost always reads the
-// first few pages.
+// page. The /api/datasets endpoint takes `page` + `pageSize`: a window of the
+// result (P·1). There is no cursor form any more.
 // ============================================================================
 const PREVIEW_PAGE_SIZE = 100;
 
@@ -180,11 +178,8 @@ export default function DatasetDetailView({
   const [page, setPage] = useState(0);
   const [hasMore, setHasMore] = useState(false);
   const [loadingPage, setLoadingPage] = useState(false);
-  // Cursor history for keyset pagination. cursors[i] is the `afterIndex`
-  // needed to fetch page i (cursors[0] = null → first page). We append
-  // nextCursor as we move forward, so backward nav is O(1) and forward
-  // nav avoids OFFSET's O(N) skip cost — safe for million-row datasets.
-  const [cursors, setCursors] = useState<(number | null)[]>([null]);
+  // P·1 · `page` is the whole pagination state — the `cursors[]` history that used
+  // to translate it into an `afterIndex` keyset over `__row_index` is gone.
 
   const DB_SERVICES = new Set(['oracle', 'mysql', 'postgresql', 'supabase', 'sqlserver', 'dynamodb']);
   const isDatabase = DB_SERVICES.has(dataset.service);
@@ -232,7 +227,6 @@ export default function DatasetDetailView({
     const resolveDatasetId = async () => {
       // Reset paging whenever the dataset selection changes
       setPage(0);
-      setCursors([null]);
 
       if (dataset.datasetId) {
         if (!cancelled) setResolvedDatasetId(dataset.datasetId);
@@ -295,12 +289,8 @@ export default function DatasetDetailView({
       else setLoadingPage(true);
 
       try {
-        // Cursor pagination — `afterIndex` keyset is O(1) per page regardless
-        // of depth. Falls back to page=0 (no cursor) for the first page.
-        const cursor = cursors[page] ?? null;
-        const cursorParam = cursor !== null ? `&afterIndex=${cursor}` : '';
         const resp = await fetch(
-          `/api/datasets?datasetId=${resolvedDatasetId}&rows=true&pageSize=${PREVIEW_PAGE_SIZE}${cursorParam}`
+          `/api/datasets?datasetId=${resolvedDatasetId}&rows=true&page=${page}&pageSize=${PREVIEW_PAGE_SIZE}`
         );
         if (!resp.ok) throw new Error(`API error ${resp.status}`);
         const data = await resp.json();
@@ -311,15 +301,6 @@ export default function DatasetDetailView({
         setRows(data.rows || []);
         setTotalRows(data.totalRows || 0);
         setHasMore(!!data.hasMore);
-        // Remember the cursor for the next page so forward nav stays O(1).
-        if (data.hasMore && typeof data.nextCursor === 'number') {
-          setCursors(prev => {
-            if (prev[page + 1] === data.nextCursor) return prev;
-            const next = prev.slice(0, page + 1);
-            next.push(data.nextCursor);
-            return next;
-          });
-        }
         // Transactions don't change between page navigations, but the API
         // returns them anyway so we stay in sync if they do (cheap).
         setTransactions(data.transactions || []);
@@ -336,7 +317,7 @@ export default function DatasetDetailView({
     fetchPage();
     return () => { cancelled = true; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userId, resolvedDatasetId, page, cursors]);
+  }, [userId, resolvedDatasetId, page]);
 
   // ── Cross-tab refresh on rebirth ──
   // SourceDetailView dispatches `node:dataset-rebirth` after a successful

@@ -66,7 +66,7 @@ def digest_rows(rows: Iterable[dict[str, Any]], cols: list[str]) -> tuple[int, i
 def _iceberg_digest(namespace: str, dataset_id: str, cols: list[str]) -> tuple[int, int]:
     # Project to the business columns only — ignores row_index uniformly across
     # mirror and iceberg-native tables. Scanned values are already coerced types.
-    table = _read_arrow(namespace, dataset_id, cols, None)
+    table, _snapshot = _read_arrow(namespace, dataset_id, cols, None)
 
     def _iter() -> Iterable[dict[str, Any]]:
         for batch in table.to_batches():

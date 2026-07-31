@@ -8,33 +8,28 @@
 // Removing a mode = delete the file + drop the case (callers are
 // type-checked, so the build catches stragglers).
 //
-// Implementation phases:
-//   Phase A (done) — scaffolding + spec plumbing; all four modes
-//                    resolved to snapshot_replace behavior.
-//   Phase B (done) — real per-mode SQL: append_always, append_new,
-//                    snapshot_replace MERGE. PK validation pre-flight.
-//                    `default` permanently aliases snapshot_replace.
-//   Phase C (done) — error class + structured logging + WriteResult
-//                    telemetry + unit tests (pure helpers + SQL
-//                    composition assertions via mocked PoolClient).
-//   Phase D (done) — real-PG behavior tests via in-memory pglite
-//                    (`@electric-sql/pglite`). The strategies' SQL
-//                    runs against an actual PG planner per test, so
-//                    we validate end-to-end:
-//                      • snapshot_replace MERGE preserves the right
-//                        previous rows + last-wins on intra-source
-//                        duplicates
-//                      • append_new's NOT EXISTS / IS NOT DISTINCT
-//                        FROM anti-join skips colliding PKs (incl.
-//                        NULL-NULL match)
-//                      • append_always continues the row_index
-//                        sequence cleanly
-//                      • default produces byte-identical output to
-//                        snapshot_replace (alias contract)
-//                    Tests live in `./__tests__/*.behavior.test.ts`
-//                    with the shared `./__tests__/pg-fixture.ts`
-//                    helper. No Docker, no external services — runs
-//                    anywhere npm runs.
+// D·5 · qué es hoy una estrategia, y qué dejó de serlo.
+//
+// Mientras existió el plano de datos de Postgres, una estrategia era una
+// SENTENCIA: `apply(ctx)` recibía un `PoolClient` y ejecutaba, en un solo
+// statement, todo el modo —leer el target, deduplicar, borrar, insertar
+// con su `row_index`—. Su corrección se probaba contra un planificador PG
+// real (pglite, `./__tests__/*.behavior.test.ts`), porque el modo VIVÍA en
+// el SQL.
+//
+// Ese brazo era inalcanzable desde D·2 —`pipeline.output` declara
+// `iceberg_native`, y el substrato lo decide la capacidad del puerto— y se
+// ha ido con el plano, sus pruebas de comportamiento incluidas. Lo que el
+// modo hacía se ha PARTIDO EN DOS, y la partición es la que importa:
+//
+//   · lo que sigue siendo nuestro → el CÓMPUTO (`computeReplaceSql`): la
+//     proyección, y la deduplicación DENTRO del lote.
+//   · lo que pasó a ser del motor → la reconciliación con lo YA escrito:
+//     `nativeReplayMode: 'upsert' | 'append'` (ml-runner mergea o acumula
+//     server-side) y `nativeAppendNew` (el anti-join, que el materialiser
+//     resuelve leyendo los PK del target POR LA PUERTA).
+//
+// Ver docs/architecture/legacy-plane-removal.md §D·5.
 // ═══════════════════════════════════════════════════════════════════
 
 import type { WriteMode } from '@/lib/pipelines/writeMode';

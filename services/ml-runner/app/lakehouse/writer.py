@@ -248,43 +248,37 @@ def write_overwrite(
 
 # ── Iceberg-native snapshot (Stage 0c) ────────────────────────────────
 
-# ── Stage 1 · Fase 2 keystone — reserved row-identity columns ──
-# Every Fase-2 Iceberg table LEADS with two reserved identity columns (both the
-# iceberg-native writes AND the Stage-0a mirror, which used to drop identity):
-#   __row_index — monotonic long; the ordering + keyset-pagination cursor.
-#   __row_id    — stable per-logical-row id: dataset_rows.id for mirrored datasets,
-#                 a server-minted uuid for iceberg-native ones.
-# MUST mirror IDENTITY_FIELDS / RESERVED_* in lib/types/iceberg-types.ts.
-ROW_INDEX_FIELD: dict[str, Any] = {"name": "__row_index", "type": "long", "nullable": False}
-ROW_ID_FIELD: dict[str, Any] = {"name": "__row_id", "type": "string", "nullable": False}
-# __created_at — reserved row metadata (source row creation time); lets interactive
-# readers surface per-row created_at without Postgres. nullable (native ingest stamps
-# ingest time; the mirror carries dataset_rows.created_at).
-CREATED_AT_FIELD: dict[str, Any] = {"name": "__created_at", "type": "timestamptz", "nullable": True}
-IDENTITY_FIELDS: list[dict[str, Any]] = [ROW_INDEX_FIELD, ROW_ID_FIELD, CREATED_AT_FIELD]
-
-# Fixed namespace for deterministic __row_id = uuid5(ns, "<dataset_id>:<pk>") on
-# keyed (upsert) iceberg-native datasets, so a row's id is stable across merges.
-ROW_ID_NAMESPACE: uuid.UUID = uuid.UUID("d8f3a2b1-4e5c-4a6d-9b8e-0c1d2e3f4a5b")
+# ── D-4 - LAS COLUMNAS DE IDENTIDAD RESERVADAS, RETIRADAS ─────────────
+#
+# Aqui se declaraban tres columnas que TODA tabla nativa llevaba delante:
+#   __row_index (long, no nulo) - contador monotono; el cursor de paginacion keyset.
+#   __row_id    (string, no nulo) - id por fila logica.
+#   __created_at (timestamptz)   - metadata de fila.
+#
+# No eran columnas: eran el ESQUEMA DE IDENTIDAD de `dataset_rows` copiado a Parquet
+# (row_index -> __row_index, id -> __row_id, created_at -> __created_at). Con ellas se
+# copiaba tambien la semantica de paginacion de Postgres, su contador monotono y su
+# forma de direccionar una fila. Retirados sus tres consumidores -la paginacion (P-1),
+# la reserva de rangos (P-3) y el direccionamiento (P-2)- lo que quedaba era el disfraz.
+#
+# Una tabla nativa lleva ahora SOLO las columnas de negocio. Ver seccion 0 de
+# docs/architecture/legacy-plane-removal.md.
 
 
 def native_fields(fields: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Prepend the reserved identity columns to the resolved business fields."""
-    return [*IDENTITY_FIELDS, *fields]
+    """Los campos de la tabla nativa. D-4: son EXACTAMENTE los de negocio — ya no se
+    antepone ninguna columna de identidad. Se conserva la funcion como el chokepoint
+    donde antes se anadian, para que un futuro anadido pase por un solo sitio."""
+    return list(fields)
 
 
 # ── Karma-friendly table layout (Fase 4 · step 1) ─────────────────────
-# Every native/mirror table LEADS with __row_index (native_fields). We create tables
-# with an explicit layout so any engine reading them (Karma) can trust file pruning:
-#   • SortOrder ASC on __row_index — the writer already emits it monotonically (stream
-#     ordinal on ingest / continuation on append), so the declaration is TRUTHFUL. It
-#     turns the "writes land in __row_index order" contract that the keyset read path
-#     silently relies on (read_service prunes by per-file __row_index min/max) into a
-#     DECLARED table property. NB: pyiceberg 0.8/0.9 does NOT re-sort on write — this is
-#     advisory metadata, not an enforced sort; our data is pre-ordered by construction.
-#   • Bounded target-file-size + parquet row-group-size so a cold scan reads a small,
-#     prunable set of files. The chunked add_files writer (step 2+) aligns its chunk
-#     boundaries to target-file-size. Env-overridable for tuning.
+# Creamos las tablas con un layout explicito para que cualquier motor que las lea
+# pueda confiar en el pruning por fichero:
+#   - target-file-size + parquet row-group-size acotados, para que un scan en frio lea
+#     un conjunto de ficheros pequeno y podable.
+# D-4 - Aqui se declaraba ademas `SortOrder ASC` sobre __row_index. Ver
+# _create_native_table: esa declaracion es la que cerraba INSERT y UPDATE.
 TARGET_FILE_SIZE_BYTES = int(
     os.environ.get("LAKEHOUSE_TARGET_FILE_SIZE_BYTES", str(256 * 1024 * 1024))
 )
@@ -332,26 +326,26 @@ TABLE_WRITE_PROPERTIES: dict[str, str] = {
 
 
 def _create_native_table(catalog: Any, identifier: str, arrow_schema: pa.Schema) -> Any:
-    """Create an identity-bearing Iceberg table with the Karma-friendly layout: the
-    write properties (bounded file / row-group size + commit-retry) at create time, then
-    a declared SortOrder ASC on __row_index. The single chokepoint for native/mirror
-    table creation, so the layout cannot drift between the snapshot / append / upsert
-    paths.
+    """Crea la tabla Iceberg con las propiedades de escritura (tamano acotado de fichero
+    y row-group + reintento de commit). Chokepoint unico de creacion para los caminos
+    snapshot / append / upsert, para que el layout no derive entre ellos.
 
-    The sort order is applied AFTER create via update_sort_order (by column NAME), NOT
-    passed to create_table: with a pyarrow schema, passing sort_order raises
-    "Could not find in old schema" because the sort field's source_id is resolved
-    against the pre-fresh-id-assignment schema (verified against pyiceberg 0.11.1). By
-    name, pyiceberg resolves the field id itself. pyiceberg is imported lazily so the
-    module stays importable without it (mirrors build_catalog)."""
-    from pyiceberg.transforms import IdentityTransform
+    ══════════════════════════════════════════════════════════════════════════════
+    D-4 - AQUI SE DECLARABA `SortOrder ASC` SOBRE `__row_index`, Y ESA LINEA ES LA QUE
+    CERRABA LA MITAD DE LOS VERBOS.
 
-    table = catalog.create_table(
+    La cadena, documentada en la seccion 0 del entregable: la extension Iceberg de
+    DuckDB rehusa escribir en tablas ORDENADAS -> toda tabla nativa declaraba SortOrder
+    -> luego INSERT y UPDATE eran imposibles -> luego la puerta los rechazaba. Y el
+    orden se declaraba para que el pruning por min/max de fichero sirviera al cursor
+    keyset... que P-1 retiro.
+
+    Sin identidad que ordenar no hay orden que declarar. La tabla se crea SIN SortOrder.
+    ══════════════════════════════════════════════════════════════════════════════
+    """
+    return catalog.create_table(
         identifier, schema=arrow_schema, properties=TABLE_WRITE_PROPERTIES
     )
-    with table.update_sort_order() as update:
-        update.asc(ROW_INDEX_FIELD["name"], IdentityTransform())
-    return table
 
 
 def _schema_matches(table: Any, arrow_schema: pa.Schema) -> bool:
@@ -496,12 +490,9 @@ def write_append(
         table = _create_native_table(catalog, identifier, arrow_schema)
         offset = 0
 
-    # Continue __row_index from the current total (monotonic across batches).
-    n = arrow_table.num_rows
-    idx_pos = arrow_table.schema.get_field_index("__row_index")
-    if idx_pos >= 0:
-        new_idx = pa.array([offset + i for i in range(n)], type=pa.int64())
-        arrow_table = arrow_table.set_column(idx_pos, "__row_index", new_idx)
+    # D-4 - Aqui se re-estampaba el contador monotono sobre el lote antes de anexarlo.
+    # Sin columna de identidad no hay contador que continuar.
+    del offset
 
     table.append(arrow_table, snapshot_properties=_op_props(operation_id))
     snapshot = table.current_snapshot()
@@ -581,7 +572,7 @@ def write_upsert(
 # the orchestrator (ingest_service.run_lakehouse_ingest) flushes each row chunk to
 # its OWN Parquet file on S3 — RAM bounded by chunk, not by dataset — then registers
 # all chunk files in ONE Iceberg snapshot via table.add_files. Files carry a
-# contiguous __row_index range each (assigned by the orchestrator), so per-file
+# un rango de filas cada uno (asignado por el orquestador), asi que por fichero
 # min/max stats keep the keyset read path's pruning intact.
 
 
@@ -622,16 +613,14 @@ def resolve_existing_identifier(catalog: Any, namespace: str, dataset_id: str) -
 def open_or_create_native_table(
     catalog: Any, namespace: str, dataset_id: str, arrow_schema: pa.Schema, write_mode: str
 ) -> tuple[Any, int]:
-    """Resolve the target table for a chunked write and the starting __row_index.
+    """Resolve the target table for a chunked write.
 
       - replace → KEEP the existing table (its snapshot history is the dataset's
         lineage) and let commit_add_files publish the replacement as delete-all +
         add_files in ONE transaction. offset 0. Con el canary apagado
         (replace_preserves_history() == False) sigue siendo drop + create fresh.
-      - append  → load the existing table (or create if absent); __row_index continues
-        from the current table total so it stays monotonic across writes.
-      - upsert  → load the existing table (or create if absent); __row_index is
-        non-canonical for keyed datasets (the PK is identity), so offset 0.
+      - append  -> load the existing table (or create if absent).
+      - upsert  -> load the existing table (or create if absent).
 
     A schema mismatch on append/upsert raises (a schema change must re-snapshot via a
     replace), mirroring the single-shot writers. On replace it is resolved by

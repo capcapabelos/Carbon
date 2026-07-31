@@ -10,6 +10,7 @@
 // ═══════════════════════════════════════════════════════════════════
 
 import { NextRequest, NextResponse } from 'next/server';
+import { listManifest } from '@/lib/datasets/file-manifest';
 import supabaseAdmin from '@/lib/db/client';
 import { supabaseRLS, withRLSContext } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
@@ -54,12 +55,9 @@ export async function handleApplyDatasetSchema(request: NextRequest): Promise<Ne
       .single();
     if (dsErr || !ds) return NextResponse.json({ error: 'dataset_not_found' }, { status: 404 });
 
-    const { data: manifest } = await supabaseAdmin
-      .from('dataset_rows')
-      .select('row_index, data')
-      .eq('dataset_id', datasetId)
-      .order('row_index', { ascending: true });
-    const rows = (manifest || []) as Array<{ row_index: number; data: any }>;
+    // D-2 - El manifiesto vive en Index (`dataset_file_manifest`), no en el plano de
+    // datos: son punteros a bytes en Storage, no filas de una tabla.
+    const rows = (await listManifest(datasetId)) as Array<{ row_index: number; data: any }>;
 
     // Split the collection into files we can tabularize and those we can't.
     const tabularizable: Array<{ path: string; ext: string; storagePath: string }> = [];
@@ -115,66 +113,27 @@ export async function handleApplyDatasetSchema(request: NextRequest): Promise<Ne
     const sizeBytes = JSON.stringify(dataRows).length;
     const now = new Date().toISOString();
 
-    // Materialise as a SNAPSHOT: open txn → swap the manifest rows for the
-    // parsed data rows → commit. The original file blobs stay in Storage.
-    const { data: txn, error: txnErr } = await supabaseAdmin
-      .from('dataset_transactions')
-      .insert({
-        dataset_id: datasetId,
-        type: 'SNAPSHOT',
-        status: 'open',
-        row_count: dataRows.length,
-        metadata: { source: 'apply_schema', files: tabularizable.length, columns: schema.length },
-      })
-      .select('id')
-      .single<{ id: string }>();
-    if (txnErr || !txn) {
-      return NextResponse.json({ error: 'transaction_open_failed', message: txnErr?.message }, { status: 500 });
-    }
-
-    await supabaseAdmin.from('dataset_rows').delete().eq('dataset_id', datasetId);
-
-    for (let start = 0; start < dataRows.length; start += INSERT_BATCH_SIZE) {
-      const batch = dataRows.slice(start, start + INSERT_BATCH_SIZE);
-      const { error: insErr } = await supabaseAdmin.from('dataset_rows').insert(
-        batch.map((row, i) => ({ dataset_id: datasetId, transaction_id: txn.id, row_index: start + i, data: row })),
-      );
-      if (insErr) console.error('[apply-schema] row insert error:', insErr);
-    }
-
-    await supabaseAdmin
-      .from('dataset_transactions')
-      .update({ status: 'committed', committed_at: now })
-      .eq('id', txn.id);
-
-    await supabaseAdmin
-      .from('datasets')
-      .update({
-        schema,
-        column_count: schema.length,
-        row_count: dataRows.length,
-        content_type: 'table',
-        size_bytes: sizeBytes,
-        last_sync_at: now,
-      })
-      .eq('id', datasetId);
-
-    // Seed a schema version (best-effort) so the dataset has lineage.
-    try {
-      await recordSchemaVersion({
-        datasetId,
-        workspaceId,
-        columns: schema as unknown as Array<Record<string, unknown>>,
-        origin: 'parse',
-        createdBy: userId ?? null,
-      });
-    } catch (err) {
-      console.warn('[apply-schema] recordSchemaVersion failed:', err);
-    }
-
+    // D-1 - CERRADO. Aqui se materializaba el resultado como un SNAPSHOT del plano
+    // legacy: abrir txn, cambiar las filas del manifiesto por las filas parseadas,
+    // commitear, y actualizar `datasets` con el schema/row_count resultante. Es una
+    // INGESTA, y su sitio es la puerta (`ingest.api`, que ya escribe Iceberg) — pero
+    // cablearla es implementar el plano nuevo, no demoler el viejo.
+    //
+    // Se cierra entero, incluido el update de `datasets`: dejarlo escribir `schema` y
+    // `row_count` sin haber escrito las filas seria anunciar una tabla que no existe.
+    // Ver seccion 7 de docs/architecture/legacy-plane-removal.md.
+    void schema; void sizeBytes; void now;
     return NextResponse.json(
-      { columnCount: schema.length, rowCount: dataRows.length, skipped: unsupportedExts.size },
-      { status: 200 },
+      {
+        error: 'apply_schema_closed',
+        message:
+          'Aplicar un esquema a un dataset file-backed esta cerrado: materializaba las ' +
+          'filas en el plano de datos de Postgres, que ha sido retirado.',
+        parsedRows: dataRows.length,
+        skipped: unsupportedExts.size,
+      },
+      { status: 410 },
     );
+
   });
 }

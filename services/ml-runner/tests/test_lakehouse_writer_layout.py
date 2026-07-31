@@ -1,10 +1,13 @@
-"""Fase 4 · step 1 — Karma-friendly table layout on native table creation.
+"""Layout de tabla en la creacion nativa.
 
-Verifies that native/mirror Iceberg tables are created with a declared SortOrder on
-__row_index plus bounded target-file-size / parquet row-group-size (so a cold scan
-reads a small, prunable set of files and any engine can trust __row_index min/max
-pruning). The layout lives in ONE chokepoint — writer._create_native_table — so it
-cannot drift between the snapshot / append / upsert paths.
+Verifica que las tablas Iceberg se crean con target-file-size / parquet row-group-size
+acotados y reintento de commit. El layout vive en UN chokepoint
+-writer._create_native_table- para que no derive entre snapshot / append / upsert.
+
+D-4 - Aqui se verificaba ademas un `SortOrder ASC` declarado sobre __row_index. Esa
+declaracion es la que impedia INSERT y UPDATE (la extension Iceberg de DuckDB rehusa
+escribir en tablas ordenadas), asi que el test AHORA AFIRMA LO CONTRARIO: que la tabla
+se crea SIN sort order. Ver seccion 0 de docs/architecture/legacy-plane-removal.md.
 
 Needs pyiceberg (for SortOrder/SortField); skipped where it isn't installed locally
 (CI has it).
@@ -55,23 +58,16 @@ def test_create_native_table_applies_layout(tmp_path):
     )
     catalog.create_namespace("ns")
 
-    # __row_index leads, as native_fields guarantees for every native/mirror write.
-    schema = pa.schema(
-        [
-            ("__row_index", pa.int64()),
-            ("__row_id", pa.string()),
-            ("__created_at", pa.timestamp("us", tz="UTC")),
-            ("id", pa.int64()),
-        ]
-    )
+    # Solo columnas de negocio: native_fields ya no antepone identidad.
+    schema = pa.schema([("id", pa.int64()), ("nombre", pa.string())])
     table = writer._create_native_table(catalog, "ns.ds_x", schema)
 
     # Write properties (file/row-group size + commit-retry) landed at create time.
     for key, value in writer.TABLE_WRITE_PROPERTIES.items():
         assert table.properties.get(key) == value
 
-    # SortOrder ASC on __row_index, resolved by name to the real field id.
-    sort_order = table.sort_order()
-    assert len(sort_order.fields) == 1
-    row_index_id = table.schema().find_field("__row_index").field_id
-    assert sort_order.fields[0].source_id == row_index_id
+    # SIN sort order: es lo que devuelve los verbos de escritura al motor.
+    assert len(table.sort_order().fields) == 0
+
+    # Y ninguna columna reservada en el esquema creado.
+    assert all(not f.name.startswith("__") for f in table.schema().fields)

@@ -36,13 +36,18 @@ const HYDRATE_CAP = (() => {
   return Number.isFinite(raw) && raw > 0 ? raw : 100_000;
 })();
 
-export type SqlSourcePlan =
-  /** PG (mode=off / no nativo): el caller lee `dataset_rows` como siempre
-   *  (`FROM … WHERE dataset_id = $n`); `param` = el dataset id (bind como uuid). */
-  | { kind: 'pg'; param: string }
-  /** Nativo: la fuente es `hydratedFrom($n)`; `param` = las filas serializadas
-   *  (bind como jsonb). */
-  | { kind: 'hydrated'; param: string };
+/** La fuente es SIEMPRE `hydratedFrom($n)`; `param` = las filas serializadas (bind
+ *  como jsonb).
+ *
+ *  D·1 · Esto era una unión de dos: existía además `{ kind: 'pg' }`, con el que el
+ *  llamante conservaba su lectura directa del plano legacy. Ahí vivían los últimos
+ *  literales de tabla en dashboards, el SQL Editor y las expectations. Con el
+ *  plano retirado la unión colapsa a un solo caso — y como ya no hay alternativa, un
+ *  fallo de resolución se lanza en vez de desviar la lectura en silencio. */
+export interface SqlSourcePlan {
+  kind: 'hydrated';
+  param: string;
+}
 
 /**
  * Cláusula FROM para una fuente hidratada, dado su índice de placeholder ($n).
@@ -56,37 +61,25 @@ export function hydratedFrom(paramIndex: number): string {
 /**
  * Resuelve la fuente SQL de UN dataset por la facade del Data Space.
  *
- * Nativo (Iceberg) → hidrata las filas del snapshot (memory-bounded por
- * `HYDRATE_CAP`) a un array `[{ row_index, data }]` JSON para servir vía
- * `jsonb_to_recordset`. `row_index` es sintético (posición del stream, como el
- * linchpin) — la CTE no depende de la identidad reservada, así que funciona
- * incluso si el Iceberg no está identity-backfilled (y evita el fallback a PG
- * que dispararía `includeIdentity` sobre un nativo sin identidad → drenado).
+ * Hidrata las filas del item (memory-bounded por `HYDRATE_CAP`) a un array
+ * `[{ row_index, data }]` JSON para servir vía `jsonb_to_recordset`. `row_index` es
+ * sintético (posición del stream) — la CTE no depende de la identidad reservada.
  *
- * PG (mode=off hoy) o item irresoluble → `{ kind: 'pg' }`: el caller conserva su
- * lectura de `dataset_rows` de siempre (no-op estructural).
+ * Lanza si el item no se puede resolver o si excede el cap. No hay rama alternativa.
  */
 export async function resolveSqlSource(
   datasetId: string,
   readerId: string,
   workspaceId: string | null,
 ): Promise<SqlSourcePlan> {
-  let handle;
-  try {
-    handle = await loadItemForConsumption(
-      { datasetId },
-      'stream',
-      { readerId, workspaceId },
-      { workspaceId },
-    );
-  } catch {
-    // Fail-safe: un hipo de la facade no puede romper una query existente → PG.
-    return { kind: 'pg', param: datasetId };
-  }
-
-  if (handle.freshness.source !== 'iceberg') {
-    return { kind: 'pg', param: datasetId };
-  }
+  // Sin try/catch: no queda un substrato al que desviarse, y tragarse el error sólo
+  // serviría para producir un resultado distinto sin decirlo.
+  const handle = await loadItemForConsumption(
+    { datasetId },
+    'stream',
+    { readerId, workspaceId },
+    { workspaceId },
+  );
 
   if (handle.rowCount != null && handle.rowCount > HYDRATE_CAP) {
     throw new Error(

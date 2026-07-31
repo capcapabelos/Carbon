@@ -101,18 +101,31 @@ export interface HydrationScope {
 
 // ── Helpers ────────────────────────────────────────────────────
 
-/** Build a stable node ID from a data row — same logic as kuzu-engine + search endpoint. */
+/**
+ * Build a node ID from a data row — same logic as kuzu-engine + search endpoint.
+ *
+ * P·2 · Con `idColumns` el id es ESTABLE: sale de la clave que el usuario declaró, así
+ * que el mismo nodo se llama igual entre hidrataciones. Sin ellas no hay clave, y no la
+ * puede haber: el fallback `label:row:<ordinal>` es estable **sólo dentro de una
+ * hidratación**. Antes ese ordinal era el `__row_index` estampado en la fila, lo que le
+ * daba una apariencia de permanencia que no tenía — se re-estampa desde 0 en cada
+ * `replace` (ver §0.7 de legacy-plane-removal.md). Ahora es explícitamente posicional:
+ * la única forma honesta de nombrar algo que no tiene nombre.
+ *
+ * Medido el 2026-07-30: **cero etiquetas de nodo configuradas** en `graph_explorer`, así
+ * que hoy no hay ningún consumidor de esta rama.
+ */
 export function buildNodeId(
   label: string,
   idColumns: string[],
   data: Record<string, unknown>,
-  rowIndex: number,
+  ordinal: number,
 ): string {
   const encLabel = encodeURIComponent(label);
   if (idColumns.length > 0) {
     return `${encLabel}:${idColumns.map((c) => encodeURIComponent(String(data[c] ?? ''))).join(':')}`;
   }
-  return `${encLabel}:row:${rowIndex}`;
+  return `${encLabel}:row:${ordinal}`;
 }
 
 /** Pick a human-readable display string from node properties. */
@@ -124,4 +137,15 @@ export function buildDisplay(
     properties.name ?? properties.nombre ?? properties.title
       ?? properties.display_name ?? Object.values(properties)[0] ?? nodeId,
   );
+}
+
+/**
+ * ¿Es un nombre de columna seguro para interpolar en SQL? Regex pura, sin dependencias.
+ *
+ * D·1 · Vivía en `pg-edge-resolver.ts`, que se borró con el resto del camino de grafo
+ * sobre `dataset_rows`. El guard sobrevive porque no es del plano: lo usa el pushdown
+ * de filtros de `kuzu-engine`, que no toca Postgres.
+ */
+export function isSafeColumn(col: string): boolean {
+  return /^[a-zA-Z0-9_]+$/.test(col);
 }

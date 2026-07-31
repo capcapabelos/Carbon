@@ -6,9 +6,6 @@
 
 import { planIR } from './ir-planner';
 import { lowerIRToCypher } from './ir-lowering-cypher';
-import { lowerNodeToSQL } from './ir-lowering-sql';
-import { executePgChain, rowToNodeFromIR } from './pg-executor';
-import { workerDb } from '@/lib/db/worker-pool';
 import { kuzuGuidedQuery as kuzuGuidedQueryLegacy } from './kuzu-engine';
 import {
   isKuzuServiceEnabled,
@@ -82,11 +79,11 @@ export async function executeIR(
 
   switch (plan.route) {
     case 'pg-single':
-      result = await executePgSingleFromIR(ir, ctx);
+      rutaPgCerrada('pg-single');
       break;
 
     case 'pg-chain':
-      result = await executePgChainFromIR(ir, plan, ctx);
+      rutaPgCerrada('pg-chain');
       break;
 
     case 'kuzu-guided':
@@ -120,44 +117,24 @@ export async function executeIR(
   };
 }
 
-// ── PG Single ───────────────────────────────────────────────────
+// ── ⛔ Rutas PG — CERRADAS (D·1) ─────────────────────────────────
+//
+// El planificador todavía puede elegir `pg-single` / `pg-chain`, pero esas rutas
+// COMPILABAN A SQL DE POSTGRES SOBRE `dataset_rows`: bajaban el IR a un SELECT contra
+// el plano de datos legacy (`ir-lowering-sql.ts`) y lo ejecutaban (`pg-executor.ts`).
+// Los tres ficheros —esos dos más `pg-edge-resolver.ts`— se borraron con el plano.
+//
+// No se degradan a Kuzu en silencio: la ruta la eligió el planificador por una razón
+// (cardinalidad, forma del patrón), y servir otra cosa sin decirlo daría un resultado
+// distinto del pedido. Decidir SOBRE QUÉ MOTOR compila el grafo es de la spec del plano
+// Iceberg — ver §7 de docs/architecture/legacy-plane-removal.md.
 
-async function executePgSingleFromIR(
-  ir: GraphQueryIR,
-  ctx: ExecuteIRContext,
-): Promise<{ nodes: any[]; edges: any[] }> {
-  const node = ir.nodes[0];
-  const { sql, params } = lowerNodeToSQL(node, ir.limit);
-
-  const { rows } = await workerDb.query<{ row_index: number; data: Record<string, unknown> }>(sql, params);
-  const nodes = rows.map(r => rowToNodeFromIR(node, r));
-
-  return { nodes, edges: [] };
-}
-
-// ── PG Chain ────────────────────────────────────────────────────
-
-async function executePgChainFromIR(
-  ir: GraphQueryIR,
-  plan: IRExecutionPlan,
-  ctx: ExecuteIRContext,
-): Promise<{ nodes: any[]; edges: any[] }> {
-  // Convert IR edges to QueryEdgeLabel format for the legacy executor
-  const resolvedEdges: QueryEdgeLabel[] = plan.resolvedEdges.map(e => ({
-    label: e.label ?? '',
-    sourceLabel: ir.nodes.find(n => n.alias === e.source)?.label ?? '',
-    targetLabel: ir.nodes.find(n => n.alias === e.target)?.label ?? '',
-    datasetId: e.datasetId,
-    fromColumn: e.fromColumn,
-    toColumn: e.toColumn,
-  }));
-
-  if (ctx.chips) {
-    return executePgChain(ctx.chips, resolvedEdges, ir.limit);
-  }
-
-  // Fallback: no chips available (e.g. Cypher-sourced IR)
-  return executeKuzuFromIR(ir, ctx);
+function rutaPgCerrada(route: string): never {
+  throw new Error(
+    `[graph] la ruta "${route}" está cerrada: compilaba a SQL de Postgres sobre el ` +
+      `plano de datos legacy, que está retirado. Falta decidir sobre qué motor compila ` +
+      `el grafo (docs/architecture/legacy-plane-removal.md §7).`,
+  );
 }
 
 // ── Kuzu Guided ─────────────────────────────────────────────────

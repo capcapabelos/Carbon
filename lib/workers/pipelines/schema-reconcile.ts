@@ -22,14 +22,7 @@
 //
 // This module fixes that with one bounded UPDATE per deploy:
 //
-//   UPDATE dataset_rows
-//   SET data = (
-//     SELECT COALESCE(jsonb_object_agg(k, v), '{}'::jsonb)
-//     FROM jsonb_each(data) AS kv(k, v)
-//     WHERE k = ANY($2::text[])
-//   )
-//   WHERE dataset_id = $1::uuid
-//     AND data - $2::text[] != '{}'::jsonb
+//   (un UPDATE que podaba del blob JSONB las claves fuera de esquema)
 //
 // The pre-filter `data - $2::text[] != '{}'` (PG's JSONB-minus-text[]
 // operator) only writes rows that actually carry stale keys, so the
@@ -63,17 +56,12 @@ export async function reconcileDatasetSchema(
     return { rowsReconciled: 0 };
   }
 
-  const sql = `
-    UPDATE dataset_rows AS r
-    SET data = (
-      SELECT COALESCE(jsonb_object_agg(k, v), '{}'::jsonb)
-      FROM jsonb_each(r.data) AS kv(k, v)
-      WHERE k = ANY($2::text[])
-    )
-    WHERE r.dataset_id = $1::uuid
-      AND r.data - $2::text[] != '{}'::jsonb
-  `;
-
-  const res = await client.query(sql, [targetDatasetId, expectedColumnNames]);
-  return { rowsReconciled: res.rowCount ?? 0 };
+  // 🗑️ D·1 · NO-OP. Esto emitía un `UPDATE` sobre el plano legacy para PODAR del blob
+  // `data` (JSONB) las claves que el esquema ya no declara. Era un problema INTRÍNSECO
+  // a guardar cada fila como un blob: al re-añadir una columna, los valores viejos
+  // resucitaban. Un formato columnar no tiene ese problema —la evolución de esquema ES
+  // la operación—, así que esto no es una capacidad que reconstruir: es un artefacto de
+  // la forma que se retira. Se conserva la firma para no tocar a los llamantes.
+  void client; void targetDatasetId; void expectedColumnNames;
+  return { rowsReconciled: 0 };
 }

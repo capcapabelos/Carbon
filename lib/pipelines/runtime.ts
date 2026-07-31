@@ -394,24 +394,13 @@ export async function runTransformStack(input: RunInput): Promise<RunResult> {
     const sourceCte = buildSourceCTE(inputSchema, undefined, { sourceTable });
     const { ctes, finalSelect } = combineSourceWithChain(sourceCte, compiled.sql);
 
-    // Per-run "write batch" identifier. `dataset_rows.transaction_id`
-    // is NOT NULL (the legacy FK to dataset_transactions was dropped
-    // by migration 20260633, so any uuid satisfies the column without
-    // a satellite registry row). Same pattern as applyTransformPath /
-    // applyJoinPath / applySplitPath.
-    const txnId = randomUUID();
-    const fullSql =
-      `WITH ${ctes}\n` +
-      `INSERT INTO dataset_rows (dataset_id, transaction_id, row_index, data)\n` +
-      `SELECT $2::uuid, $3::uuid,\n` +
-      `       (row_number() OVER () - 1)::int,\n` +
-      `       to_jsonb(__final_rows__.*)\n` +
-      `FROM (${finalSelect}) AS __final_rows__`;
-
-    // Route the WRITE through the write-seam (pipeline.output, PG-clamped today →
-    // inert-but-ready; 2d.1 adds the iceberg arm).
+    // D-1/D-2 - Aqui se armaba un `INSERT INTO <plano legacy>` con el resultado del
+    // pipeline. Ese SQL ya era INALCANZABLE: desde D-2 el write-router resuelve
+    // `pipeline.output` a Iceberg por capacidad, y este call-site no trae brazo nativo,
+    // asi que `run()` lanza antes. Se borra el SQL muerto y se deja que lance con el
+    // mensaje del router, que nombra la causa.
     const runtimeSink = await resolveDatasetRowSink('pipeline.output', newDatasetId, { workspaceId });
-    const insertRes = await runtimeSink.run({ postgres: () => client.query(fullSql, [inputDatasetId, newDatasetId, txnId]) });
+    const insertRes = await runtimeSink.run<{ rowCount: number | null }>({});
     const rowCount = insertRes.rowCount ?? 0;
 
     // 7. Backfill row_count on the dataset.

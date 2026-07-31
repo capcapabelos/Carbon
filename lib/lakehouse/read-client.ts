@@ -7,7 +7,6 @@
 // PyIceberg through ml-runner, exactly as the Stage 0a sync-worker does for writes.
 
 import { decodeIcebergRow, type SchemaColumn } from '@/lib/types/iceberg-decode';
-import { RESERVED_IDENTITY_NAMES, RESERVED_ROW_INDEX } from '@/lib/types/iceberg-types';
 import { resolveDatasetNamespace } from './dataset-namespace';
 
 /** Predicate ops (Fase 2 WS3). `value` is unused for is_null/not_null. Most push
@@ -23,43 +22,47 @@ export interface IcebergFilter {
   value?: unknown;
 }
 
+/** One sort key of the result (P·1 — order is a property of the QUERY). */
+export interface OrderBy {
+  column: string;
+  desc?: boolean;
+}
+
 export interface IcebergReadOptions {
   /** datasets.schema (the BASE_TYPE SSOT), required to decode complex columns. */
   schema: SchemaColumn[];
   namespace?: string;
   /** Project a subset of columns (defaults to all). */
   columns?: string[];
-  /** Best-effort row cap. NB: Stage 0a has no row_index, so order is unspecified
-   *  and this is NOT pagination — ordered keyset reads land in Phase 4. */
+  /** Row cap — the size of the window. */
   limit?: number;
   /** Keep the reserved identity columns (__row_index / __row_id) on each row.
    *  Defaults to false: identity is stripped so a business-row consumer (e.g. the
-   *  column-profiling samplers) never sees the reserved columns as data. Keyset /
-   *  id-resolving readers (Fase 2 WS3) opt in. */
+   *  column-profiling samplers) never sees the reserved columns as data. */
   includeIdentity?: boolean;
   /** Predicate pushdown (Fase 2 WS3): each is pushed to the Iceberg row_filter,
    *  ANDed together. Structured column predicates only — no full-row text search. */
   filters?: IcebergFilter[];
-  /** Keyset cursor: return only rows with __row_index > afterRowIndex, ordered
-   *  ascending. Requires an identity-backfilled table. */
-  afterRowIndex?: number;
-  /** Force ordering by __row_index (implied by afterRowIndex). */
-  orderByRowIndex?: boolean;
+  /** P·1 — start position WITHIN THE ORDERED RESULT (0-based). Together with
+   *  `limit` this is the window; no row has to carry its own position. */
+  offset?: number;
+  /** P·1 — the order of the result. Empty/omitted = scan order (best-effort;
+   *  pin `snapshotId` so successive windows agree). */
+  orderBy?: OrderBy[];
+  /** P·1 — read against this snapshot instead of the current one, so paging
+   *  through a table someone else is writing stays coherent. */
+  snapshotId?: number | null;
   signal?: AbortSignal;
 }
 
-/** Decode a raw Iceberg row against the schema and (unless opted in) drop the
- *  reserved identity columns so they don't leak into business `data`. */
+/** Decodifica una fila cruda de Iceberg contra el esquema.
+ *  D-4 - Antes retiraba ademas las columnas de identidad reservadas para que no se
+ *  colaran en la fila de negocio. Ya no hay ninguna que retirar. */
 function projectRow(
   raw: Record<string, unknown>,
   schema: SchemaColumn[],
-  includeIdentity: boolean | undefined,
 ): Record<string, unknown> {
-  const row = decodeIcebergRow(raw, schema);
-  if (!includeIdentity) {
-    for (const k of RESERVED_IDENTITY_NAMES) delete row[k];
-  }
-  return row;
+  return decodeIcebergRow(raw, schema);
 }
 
 function runnerConfig(): { url: string; token: string } {
@@ -92,8 +95,9 @@ async function requestRead(datasetId: string, opts: IcebergReadOptions): Promise
       limit: opts.limit ?? null,
       format: 'ndjson',
       filters: opts.filters ?? null,
-      after_row_index: opts.afterRowIndex ?? null,
-      order_by_row_index: opts.orderByRowIndex ?? false,
+      offset: opts.offset ?? null,
+      order_by: opts.orderBy?.length ? opts.orderBy.map((o) => ({ column: o.column, desc: !!o.desc })) : null,
+      snapshot_id: opts.snapshotId ?? null,
     }),
     signal: opts.signal,
   });
@@ -104,6 +108,12 @@ async function requestRead(datasetId: string, opts: IcebergReadOptions): Promise
   return res;
 }
 
+/** Out-param for the per-read metadata that does NOT ride on the rows (P·1: the
+ *  snapshot the window was served against). Filled in before the first row. */
+export interface ReadMeta {
+  snapshotId: number | null;
+}
+
 /**
  * Stream rows from the Iceberg lakehouse, decoding each against the schema as it
  * arrives — memory-bounded for large bulk reads (no whole-result-in-memory).
@@ -112,11 +122,16 @@ async function requestRead(datasetId: string, opts: IcebergReadOptions): Promise
 export async function* readDatasetFromIcebergStream(
   datasetId: string,
   opts: IcebergReadOptions,
+  meta?: ReadMeta,
 ): AsyncGenerator<Record<string, unknown>> {
   const res = await requestRead(datasetId, opts);
+  if (meta) {
+    const h = res.headers.get('x-iceberg-snapshot-id');
+    meta.snapshotId = h ? Number(h) : null;
+  }
   if (!res.body) {
     // No web stream (unexpected) → fall back to buffered parse.
-    for (const r of parseNdjson(await res.text())) yield projectRow(r, opts.schema, opts.includeIdentity);
+    for (const r of parseNdjson(await res.text())) yield projectRow(r, opts.schema);
     return;
   }
   const reader = res.body.getReader();
@@ -131,11 +146,11 @@ export async function* readDatasetFromIcebergStream(
       while ((nl = buf.indexOf('\n')) >= 0) {
         const line = buf.slice(0, nl).trim();
         buf = buf.slice(nl + 1);
-        if (line) yield projectRow(JSON.parse(line), opts.schema, opts.includeIdentity);
+        if (line) yield projectRow(JSON.parse(line), opts.schema);
       }
     }
     const tail = (buf + decoder.decode()).trim();
-    if (tail) yield projectRow(JSON.parse(tail), opts.schema, opts.includeIdentity);
+    if (tail) yield projectRow(JSON.parse(tail), opts.schema);
   } finally {
     reader.releaseLock();
   }
@@ -157,39 +172,35 @@ export async function readDatasetFromIceberg(
 
 export interface IcebergPage {
   rows: Record<string, unknown>[];
-  /** __row_index of the last row — pass back as `afterRowIndex` for the next page.
-   *  null when the page is empty (no more rows). */
-  nextCursor: number | null;
+  /** Offset of the next window (`offset + rows.length`), or null when this window
+   *  came up short of `limit` — i.e. the result is exhausted. */
+  nextOffset: number | null;
+  /** Snapshot this window was served against; pass it back to keep paging coherent. */
+  snapshotId: number | null;
+  /** The order actually applied (empty ⇒ scan order, best-effort). */
+  orderBy?: OrderBy[];
 }
 
 /**
- * Read ONE keyset page ordered by __row_index, returning the rows + the cursor
- * for the next page. Reads with identity internally to derive the cursor, then
- * strips it unless the caller asked to keep it (includeIdentity). Pass the
- * returned `nextCursor` as `afterRowIndex` to fetch the next page; stop when it
- * is null or the row count is below `limit`.
+ * Read ONE window of the result — `offset`/`limit` over the order the caller
+ * declared (`orderBy`), served against one snapshot.
+ *
+ * P·1: no identity column is involved. The cursor used to be read OFF THE ROW
+ * (`__row_index` of the last one), which is what forced every writer to stamp a
+ * monotonic counter into the data. The position now belongs to the result, so a
+ * business-row consumer stays a business-row consumer.
  */
 export async function readDatasetPage(
   datasetId: string,
   opts: IcebergReadOptions,
 ): Promise<IcebergPage> {
-  const raw: Record<string, unknown>[] = [];
-  for await (const row of readDatasetFromIcebergStream(datasetId, {
-    ...opts,
-    orderByRowIndex: true,
-    includeIdentity: true,
-  })) {
-    raw.push(row);
-  }
-  const nextCursor =
-    raw.length > 0 ? Number(raw[raw.length - 1][RESERVED_ROW_INDEX]) : null;
-  if (opts.includeIdentity) return { rows: raw, nextCursor };
-  const rows = raw.map((r) => {
-    const c = { ...r };
-    for (const k of RESERVED_IDENTITY_NAMES) delete c[k];
-    return c;
-  });
-  return { rows, nextCursor };
+  const meta: ReadMeta = { snapshotId: null };
+  const rows: Record<string, unknown>[] = [];
+  for await (const row of readDatasetFromIcebergStream(datasetId, opts, meta)) rows.push(row);
+  const offset = opts.offset ?? 0;
+  const nextOffset =
+    opts.limit != null && rows.length >= opts.limit ? offset + rows.length : null;
+  return { rows, nextOffset, snapshotId: meta.snapshotId, orderBy: opts.orderBy };
 }
 
 /** One distinct value of a column + its occurrence count. */

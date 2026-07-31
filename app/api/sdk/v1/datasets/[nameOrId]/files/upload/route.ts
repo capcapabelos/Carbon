@@ -34,6 +34,7 @@
 // UUIDs with WORKSPACE_MISMATCH (403).
 
 import { NextRequest, NextResponse } from 'next/server';
+import { listManifest, appendManifest, deleteManifestPositions } from '@/lib/datasets/file-manifest';
 
 import { createHash } from 'node:crypto';
 
@@ -228,13 +229,16 @@ export const POST = withSdkInstrumentation(
   // ── Manifest UPSERT keyed by filename. We don't have a unique
   //    constraint on (dataset_id, data->>filename) so we look up
   //    explicitly and either UPDATE or INSERT.
-  const { data: existing, error: lookupErr } = await supabaseAdmin
-    .from('dataset_rows')
-    .select('id, row_index, data')
-    .eq('dataset_id', ds.id)
-    .filter('data->>filename', 'eq', filename)
-    .limit(1)
-    .maybeSingle<ManifestRow>();
+  // D-2 - El manifiesto es INDEX. Se direcciona por `filename`, que es la identidad
+  // real del fichero dentro del manifiesto.
+  let manifest: Array<{ row_index: number; data: any }> = [];
+  let lookupErr: { message: string } | null = null;
+  try {
+    manifest = await listManifest(ds.id);
+  } catch (e: any) {
+    lookupErr = { message: e?.message ?? 'manifest read failed' };
+  }
+  const existing = manifest.find((m) => m.data?.filename === filename) ?? null;
 
   if (lookupErr) {
     return sdkError(
@@ -254,10 +258,15 @@ export const POST = withSdkInstrumentation(
   let replaced = false;
 
   if (existing) {
-    const { error: updErr } = await supabaseAdmin
-      .from('dataset_rows')
-      .update({ data: manifestPayload })
-      .eq('id', existing.id);
+    let updErr: { message: string } | null = null;
+    try {
+      await deleteManifestPositions(ds.id, [existing.row_index]);
+      await appendManifest(ds.id, auth.claims.ws, [
+        { row_index: existing.row_index, data: manifestPayload },
+      ]);
+    } catch (e: any) {
+      updErr = { message: e?.message ?? 'manifest update failed' };
+    }
     if (updErr) {
       return sdkError(
         'INTERNAL_ERROR',
@@ -266,14 +275,9 @@ export const POST = withSdkInstrumentation(
     }
     replaced = true;
   } else {
-    // Compute next row_index for this dataset.
-    const { data: maxRow, error: maxErr } = await supabaseAdmin
-      .from('dataset_rows')
-      .select('row_index')
-      .eq('dataset_id', ds.id)
-      .order('row_index', { ascending: false })
-      .limit(1)
-      .maybeSingle<{ row_index: number }>();
+    // Siguiente posicion del manifiesto.
+    const maxRow = manifest.length ? manifest[manifest.length - 1] : null;
+    const maxErr = null as { message: string } | null;
     if (maxErr) {
       return sdkError(
         'INTERNAL_ERROR',
@@ -293,15 +297,14 @@ export const POST = withSdkInstrumentation(
     });
     const insErr = await manifestSink.run<{ message: string } | null>({
       postgres: async () => {
-        const { error } = await supabaseAdmin
-          .from('dataset_rows')
-          .insert({
-            dataset_id: ds.id,
-            transaction_id: txnId,
-            row_index: nextIndex,
-            data: manifestPayload,
-          });
-        return error;
+        try {
+          await appendManifest(ds.id, auth.claims.ws, [
+            { row_index: nextIndex, data: manifestPayload },
+          ]);
+          return null;
+        } catch (e: any) {
+          return { message: e?.message ?? 'manifest append failed' };
+        }
       },
     });
     if (insErr) {
@@ -317,12 +320,8 @@ export const POST = withSdkInstrumentation(
 
   // ── Recompute totals from the manifest (cheap; non-tabular
   //    datasets are typically O(N)<100 entries).
-  const { data: allRows } = await supabaseAdmin
-    .from('dataset_rows')
-    .select('data')
-    .eq('dataset_id', ds.id);
-
-  const totalFiles = allRows?.length ?? 0;
+  const allRows = await listManifest(ds.id);
+  const totalFiles = allRows.length;
   const totalBytes = (allRows ?? []).reduce((sum, r) => {
     const cell = (r as { data: ManifestRow['data'] }).data;
     const v = cell && typeof cell === 'object' ? cell.size_bytes : null;

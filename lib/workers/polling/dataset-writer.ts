@@ -1039,7 +1039,7 @@ export class DatasetWriter {
       workerLogger.info(
         {
           datasetName, datasetId: dataset.id, writer: sink.writerId,
-          sink: sink.sink, mode: sink.mode, requestedMode: sink.requestedMode, reason: sink.reason,
+          sink: sink.sink, mode: sink.mode, reason: sink.reason,
         },
         `🧭 [DatasetWriter] sink=${sink.sink.toUpperCase()} for ${datasetName} (writer=${sink.writerId}, mode=${sink.mode}, ${sink.reason})`,
       );

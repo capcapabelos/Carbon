@@ -149,7 +149,7 @@ export const PORT_REGISTRY: Record<string, PortSpec> = {
   ),
   'objects.sync': reader(
     'objects.sync', 'EVENTUAL', 'medium',
-    'Object sync / bulk-create (app/api/model/objects/sync.ts). Migrado a la facade loadItemForConsumption → read({afterRowIndex,limit,includeIdentity}) keyset. El gate de identidad (Iceberg identity-backfilled sirve Iceberg con __row_id/__row_index; el resto PG) ahora lo posee el ROUTER (includeIdentity sobre Iceberg no-ready → PG), no el puerto. EVENTUAL + fallback PG lo mantienen seguro.',
+    'Object sync / bulk-create (app/api/model/objects/sync.ts) por la facade loadItemForConsumption → read({offset,limit}): avanza por VENTANAS del resultado, con el orden que declara la puerta (PK). D·4: consume filas de NEGOCIO — ni identidad sintética ni puntero de procedencia.',
     'iceberg',
   ),
 
@@ -160,7 +160,11 @@ export const PORT_REGISTRY: Record<string, PortSpec> = {
   ),
   'pipeline.source': reader(
     'pipeline.source', 'STRICT', 'high',
-    'Pipeline compute SOURCE read — el input del WITH...INSERT de un pipeline (lib/pipelines/sourceCte.ts vía lib/pipelines/source-resolver.ts). STRICT: un pipeline necesita datos completos read-your-writes (un snapshot Iceberg rezagado se saltaría escrituras recientes). Hoy mode=off -> PG (branch dataset_rows); cuando el source es Iceberg-nativo, el resolver lo hidrata en una temp table con la forma de dataset_rows para que el SQL compilado corra idéntico. Cierra el linchpin (el último read hardcodeado del pipeline).',
+    'Pipeline compute SOURCE read — el input del WITH...INSERT de un pipeline (lib/pipelines/sourceCte.ts vía lib/pipelines/source-resolver.ts). STRICT: un pipeline necesita datos completos read-your-writes. D·1: ya NO hay rama PG — el resolver hidrata SIEMPRE el item en una temp table `ON COMMIT DROP` con la forma que el SQL compilado espera. El camino DELTA queda cerrado fail-loud (la ventana incremental es del ledger PG).',
+  ),
+  'pipeline.preview': reader(
+    'pipeline.preview', 'STRICT', 'medium',
+    'Preview de la pila de transforms (app/api/pipelines/[id]/transforms/preview). Corre en BEGIN READ ONLY, así que NO puede crear la temp del linchpin: usa la otra primitiva de hidratación, `resolveSqlSource` + `hydratedFrom` (jsonb_to_recordset inline, función pura). D·1: antes leía `dataset_rows` por el defecto de buildSourceCTE.',
   ),
   'datasets.rows.lookup': reader(
     'datasets.rows.lookup', 'STRICT', 'high',
@@ -168,7 +172,7 @@ export const PORT_REGISTRY: Record<string, PortSpec> = {
   ),
   'model.objects.grid': reader(
     'model.objects.grid', 'STRICT', 'high',
-    'Bulk-create de objetos desde un dataset (app/api/model/objects/route.ts handleBulkCreate). MIGRADO a la facade loadItemForConsumption → read({limit,includeIdentity}); mapea {…cols,__row_id,__row_index}→{id,data} (el loop de creación queda intacto). Ahora funciona para datasets Iceberg-nativos (antes leía dataset_rows crudo → 0 filas si drenado). Nota: el GRID en sí (el GET) NO usa este puerto — lee la vista objects_resolved (plano ontología, base_properties denormalizado, mig. 20261228), correcto fuera de la facade de filas.',
+    'Bulk-create de objetos desde un dataset (app/api/model/objects/route.ts handleBulkCreate) por la facade → read({limit}); la clave del objeto sale de su columna de PK. Nota: el GRID (el GET) NO usa este puerto — lee la vista objects_resolved (base_properties denormalizado, mig. 20261228).',
   ),
   'graph.explorer.search': reader(
     'graph.explorer.search', 'STRICT', 'high',
@@ -263,11 +267,11 @@ export const PORT_REGISTRY: Record<string, PortSpec> = {
   ),
   'row.edit': writer(
     'row.edit', 2, 'pg', 'medium',
-    'Single-row UI edit/delete (app/api/datasets/rows/route.ts PUT/DELETE). Fase 4 DEFERRED → Karma: UPDATE maps to write_upsert by __row_id, but point DELETE has NO Iceberg primitive in writer.py (needs table.delete(filter) / merge-on-read delete). Mutations are Karma domain. Stays pg.',
+    'Single-row UI edit/delete (app/api/datasets/rows/route.ts PUT/DELETE). CERRADO en P·2 (409 row_not_addressable): sólo sabía escribir el plano legacy. El brazo nativo —DELETE/MERGE por la puerta, direccionado por clave primaria— es de la spec del plano Iceberg.',
   ),
   'dataset.manifest': writer(
     'dataset.manifest', 2, 'pg', 'low',
-    'File-backed / media dataset manifest rows (notebooks + sdk/v1 files upload + fileBackedDatasetUpload). Fase 4 DECISION: STAYS PG — manifests are control-plane file pointers, not tabular data; they do not belong in Iceberg.',
+    'Manifiesto de un dataset file-backed (notebooks + sdk/v1 files upload + fileBackedDatasetUpload). D·2 · MUDADO A INDEX: los punteros a fichero viven en `dataset_file_manifest` (mig. 20261258), su propia tabla, con `lib/datasets/file-manifest.ts` como puerta única. No son dato tabular — por eso no fueron a Iceberg cuando se demolió el plano PG, volvieron a Index.',
   ),
 };
 

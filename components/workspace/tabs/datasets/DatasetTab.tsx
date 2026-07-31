@@ -714,7 +714,7 @@ function DataGrid({ dataset, rows, totalRows, page, pageSize, hasMore, loadingRo
             <div className={s.codeLabel}>REST API for <span style={{ fontFamily: '"Source Code Pro", "SF Mono", Menlo, Consolas, monospace', color: '#2D8659' }}>{dataset.display_name || dataset.name}</span></div>
             <div className={cx(s.codeBlock, s.codeBlockCompact)}>
               <div><span className={s.apiGet}>GET </span>/api/datasets?datasetId=<span className={s.sqlIdent}>{dataset.id}</span>&amp;rows=true&amp;pageSize=100</div>
-              <div><span className={s.apiGet}>GET </span>/api/datasets?datasetId=<span className={s.sqlIdent}>{dataset.id}</span>&amp;rows=true&amp;afterIndex=99</div>
+              <div><span className={s.apiGet}>GET </span>/api/datasets?datasetId=<span className={s.sqlIdent}>{dataset.id}</span>&amp;rows=true&amp;page=1&amp;pageSize=100</div>
               <div><span className={s.apiPost}>POST</span> /api/datasets  <span className={s.sqlPunct}>(create new dataset)</span></div>
               <div><span className={s.apiPost}>POST</span> /api/datasets/parse  <span className={s.sqlPunct}>(parse uploaded file)</span></div>
             </div>
@@ -834,12 +834,11 @@ export default function DatasetTab({ deepState }: { deepState?: Record<string, a
   const [totalRows, setTotalRows] = useState(0);
   const [hasMore, setHasMore] = useState(false);
   const [loadingRows, setLoadingRows] = useState(false);
+  // P·1 · `page` is the whole pagination state. There used to be a parallel
+  // `cursors[]` history here (cursors[i] = the afterIndex for page i) whose only
+  // job was to turn a keyset over `__row_index` back into the page number the UI
+  // actually wanted. The API takes the page number now.
   const [page, setPage] = useState(0);
-  // Cursor history for keyset pagination — cursors[i] is the afterIndex
-  // needed to fetch page i (cursors[0] = null → first page). Forward nav
-  // is O(1) regardless of depth, so navigating to page 10K on a 1M-row
-  // dataset stays sub-50ms instead of degrading to O(N) offset scans.
-  const [cursors, setCursors] = useState<(number | null)[]>([null]);
   // Filter is lifted to the parent so it can be pushed down to the API
   // and apply to the WHOLE dataset, not just the current page (which is
   // the trap with the previous in-grid filter). Debounced before fetch.
@@ -925,14 +924,13 @@ export default function DatasetTab({ deepState }: { deepState?: Record<string, a
     if (!userId || !selectedId) return;
     setLoadingRows(true);
     try {
-      const cursor = cursors[page] ?? null;
       const params = new URLSearchParams({
         userId,
         datasetId: selectedId,
         rows: 'true',
+        page: String(page),
         pageSize: String(PAGE_SIZE),
       });
-      if (cursor !== null) params.set('afterIndex', String(cursor));
       if (debouncedFilter) params.set('filter', debouncedFilter);
 
       const res = await fetch(`/api/datasets?${params.toString()}`);
@@ -941,28 +939,16 @@ export default function DatasetTab({ deepState }: { deepState?: Record<string, a
         setRows(json.rows || []);
         setTotalRows(json.totalRows ?? 0);
         setHasMore(json.hasMore ?? false);
-        // Append next cursor so forward nav stays O(1).
-        if (json.hasMore && typeof json.nextCursor === 'number') {
-          setCursors(prev => {
-            if (prev[page + 1] === json.nextCursor) return prev;
-            const next = prev.slice(0, page + 1);
-            next.push(json.nextCursor);
-            return next;
-          });
-        }
       }
     } catch (err) { console.error('[DatasetTab] fetch rows error:', err); }
     finally { setLoadingRows(false); }
-  }, [userId, selectedId, page, cursors, debouncedFilter]);
+  }, [userId, selectedId, page, debouncedFilter]);
 
   useEffect(() => { fetchRows(); }, [fetchRows]);
 
-  // Reset paging whenever the filter changes — the previous cursor history
-  // is meaningless against a different result set.
-  useEffect(() => {
-    setPage(0);
-    setCursors([null]);
-  }, [debouncedFilter]);
+  // Reset paging whenever the filter changes — page 3 of a different result set
+  // means nothing.
+  useEffect(() => { setPage(0); }, [debouncedFilter]);
 
   // Auto-refresh: poll for new data every 30s when selected dataset has active sync
   useEffect(() => {
@@ -972,7 +958,7 @@ export default function DatasetTab({ deepState }: { deepState?: Record<string, a
   }, [dataset?.sync_active, dataset?.id, fetchRows, fetchDatasets]);
 
   const handleSelectDataset = useCallback((id: string) => {
-    setSelectedId(id); setPage(0); setCursors([null]); setSelectedRow(null); setRows([]);
+    setSelectedId(id); setPage(0); setSelectedRow(null); setRows([]);
     const ds = datasets.find(d => d.id === id);
     if (ds) {
       trackRecent({

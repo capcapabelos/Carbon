@@ -7,11 +7,12 @@ IPC (for Python consumers). Like the writer, this stays a DUMB executor: complex
 CONSUMER decodes them against datasets.schema (lib/types/iceberg-decode.ts in
 Node, app/lakehouse/decode.py in Python), the BASE_TYPE source of truth.
 
-Fase 2 (WS3): the table now carries reserved identity columns (__row_index,
-__row_id), so this endpoint gains predicate pushdown (row_filter), ordering by
-__row_index, and keyset pagination (after_row_index). Ordering/keyset require the
-identity columns — a table not yet backfilled (no __row_index) is rejected loudly
-so the Node capability gate (WS4) keeps such datasets on Postgres.
+Fase 2 (WS3) gave this endpoint predicate pushdown (row_filter). P·1 replaced the
+keyset-over-__row_index pagination it also gained: A PAGE IS A WINDOW OF A RESULT,
+not a property of a row. The caller declares the order (`order_by`), asks for a
+window (`offset`/`limit`) and may pin a `snapshot_id` so successive windows agree.
+Nothing here requires a synthetic identity column any more — which is what let the
+writers stop stamping one. See docs/architecture/p1-pagination-of-the-result.md.
 """
 
 from __future__ import annotations
@@ -29,8 +30,8 @@ import pyarrow.compute as pc
 
 from .writer import build_catalog, catalog_config_from_env, resolve_existing_identifier
 
-ROW_INDEX_COL = "__row_index"
-ROW_ID_COL = "__row_id"
+# D-4 - Aqui vivian ROW_INDEX_COL / ROW_ID_COL: las columnas de identidad que el
+# lector arrastraba en toda proyeccion. Se fueron con el esquema de identidad.
 
 
 def _table_identifier(namespace: str, dataset_id: str) -> str:
@@ -70,19 +71,14 @@ def _predicate(p: dict[str, Any]) -> Any:
     raise ValueError(f"unsupported filter op: {op!r}")
 
 
-def build_row_filter(
-    filters: list[dict[str, Any]] | None,
-    after_row_index: int | None,
-) -> Any:
-    """Compose the AND of all predicate specs + the keyset cursor (if any) into a
-    single PyIceberg row_filter. Empty → AlwaysTrue (full scan)."""
+def build_row_filter(filters: list[dict[str, Any]] | None) -> Any:
+    """Compose the AND of all predicate specs into a single PyIceberg row_filter.
+    Empty → AlwaysTrue (full scan)."""
     from pyiceberg import expressions as E
 
     expr: Any = E.AlwaysTrue()
     for p in filters or []:
         expr = E.And(expr, _predicate(p))
-    if after_row_index is not None:
-        expr = E.And(expr, E.GreaterThan(ROW_INDEX_COL, after_row_index))
     return expr
 
 
@@ -121,69 +117,75 @@ def _read_arrow(
     columns: list[str] | None,
     limit: int | None,
     filters: list[dict[str, Any]] | None = None,
-    after_row_index: int | None = None,
-    order_by_row_index: bool = False,
-) -> pa.Table:
+    offset: int | None = None,
+    order_by: list[dict[str, Any]] | None = None,
+    snapshot_id: int | None = None,
+) -> tuple[pa.Table, int | None]:
+    """Return (rows, snapshot_id) — the window, plus the snapshot it was served
+    against so the caller can pin the next window to the SAME result."""
     catalog = build_catalog(catalog_config_from_env())
     identifier = resolve_existing_identifier(catalog, namespace, dataset_id) or _table_identifier(namespace, dataset_id)
     table = catalog.load_table(identifier)
-
-    have_identity = ROW_INDEX_COL in set(table.schema().column_names)
-    keyset = after_row_index is not None
-    ordered = order_by_row_index or keyset
-    if ordered and not have_identity:
-        raise ValueError(
-            f"{identifier} has no {ROW_INDEX_COL} (not Fase-2 backfilled) — "
-            "ordered/keyset reads require the identity columns"
-        )
 
     # `contains` predicates have no pushdown → refine post-scan. Split them out so
     # build_row_filter only sees pushable ops, and make sure the refined columns
     # survive projection.
     pushable, contains = _split_contains(filters)
 
-    # When specific columns are projected, always carry the identity columns too
-    # (cheap, two columns): the consumer needs __row_index for the keyset cursor
-    # and may want __row_id; read-client strips them unless includeIdentity.
+    present = set(table.schema().column_names)
+    order_by = [o for o in (order_by or []) if o.get("column") in present]
+
+    # When specific columns are projected, carry along anything we still need on
+    # this side: the sort keys, the post-scan-filtered columns, and — while they
+    # exist — the reserved identity columns (cheap; read-client strips them unless
+    # the caller asked for them).
     selected: tuple[str, ...] = ("*",)
     if columns:
         cols = list(columns)
-        if have_identity:
-            for c in (ROW_INDEX_COL, ROW_ID_COL):
-                if c not in cols:
-                    cols.append(c)
-        for f in contains:  # keep post-scan-filtered columns in the projection
-            if f["column"] not in cols:
-                cols.append(f["column"])
+        for extra in (
+            [o["column"] for o in order_by] + [f["column"] for f in contains]
+        ):
+            if extra not in cols:
+                cols.append(extra)
         selected = tuple(cols)
 
-    row_filter = build_row_filter(pushable, after_row_index)
+    row_filter = build_row_filter(pushable)
     has_contains = bool(contains)
+    start = max(0, offset or 0)
 
-    if ordered:
-        # Sort+head AFTER the (file-pruned) scan: the scan `limit` caps the
-        # UNORDERED scan, so it can't be used with ordering. Pruning on
-        # __row_index (writes land in order → file min/max stats) keeps the scan
-        # bounded despite no pushdown LIMIT.
-        arrow = table.scan(selected_fields=selected, row_filter=row_filter).to_arrow()
-        arrow = _apply_contains(arrow, contains)
-        arrow = arrow.sort_by([(ROW_INDEX_COL, "ascending")])
-        if limit is not None:
-            arrow = arrow.slice(0, limit)
-        return arrow
+    # The scan `limit` truncates the UNORDERED scan, so it can only be pushed down
+    # when nothing reorders or removes rows afterwards — a sort would pick a
+    # different head, and `contains` would cap rows BEFORE the substring filter and
+    # under-return. In those cases scan unbounded (still predicate/file-pruned) and
+    # window in memory.
+    can_push_limit = limit is not None and not has_contains and not order_by
+    scan_limit = (start + limit) if (can_push_limit and limit is not None) else None
 
-    # Unordered: a scan `limit` can only be pushed when nothing is refined
-    # post-scan — otherwise it would cap rows BEFORE the substring filter and
-    # under-return. With `contains`, scan unbounded (still predicate/file-pruned),
-    # refine, then head.
-    scan_limit = None if has_contains else limit
-    arrow = table.scan(
-        selected_fields=selected, row_filter=row_filter, limit=scan_limit
-    ).to_arrow()
+    scan_kwargs: dict[str, Any] = {
+        "selected_fields": selected,
+        "row_filter": row_filter,
+        "limit": scan_limit,
+    }
+    if snapshot_id is not None:
+        scan_kwargs["snapshot_id"] = snapshot_id
+
+    arrow = table.scan(**scan_kwargs).to_arrow()
     arrow = _apply_contains(arrow, contains)
-    if has_contains and limit is not None:
-        arrow = arrow.slice(0, limit)
-    return arrow
+    if order_by:
+        arrow = arrow.sort_by(
+            [(o["column"], "descending" if o.get("desc") else "ascending") for o in order_by]
+        )
+
+    # The window. `slice` is a zero-copy view, so paying O(offset) here is memory,
+    # not a second materialisation.
+    if start or limit is not None:
+        arrow = arrow.slice(start, limit)
+
+    served = snapshot_id
+    if served is None:
+        snap = table.current_snapshot()
+        served = snap.snapshot_id if snap else None
+    return arrow, served
 
 
 async def read_dataset_arrow(
@@ -192,9 +194,10 @@ async def read_dataset_arrow(
     columns: list[str] | None = None,
     limit: int | None = None,
     filters: list[dict[str, Any]] | None = None,
-    after_row_index: int | None = None,
-    order_by_row_index: bool = False,
-) -> pa.Table:
+    offset: int | None = None,
+    order_by: list[dict[str, Any]] | None = None,
+    snapshot_id: int | None = None,
+) -> tuple[pa.Table, int | None]:
     """Read the Iceberg table off the event loop (PyIceberg + S3 are blocking)."""
     return await asyncio.to_thread(
         _read_arrow,
@@ -203,8 +206,9 @@ async def read_dataset_arrow(
         columns,
         limit,
         filters,
-        after_row_index,
-        order_by_row_index,
+        offset,
+        order_by,
+        snapshot_id,
     )
 
 
