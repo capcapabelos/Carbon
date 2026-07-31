@@ -646,6 +646,18 @@ async def post_lakehouse_table_status(body: LakehouseTableStatusRequest) -> dict
         # Los hechos que hoy se COPIAN a `datasets` y que esto permite DERIVAR.
         "total_records": _sum("total-records"),
         "total_files_size": _sum("total-files-size"),
+        # El LAYOUT FISICO, que es lo que decide si una tabla se puede leer rapido:
+        # `total-data-files` con `total-files-size` da el tamano medio de fichero, y
+        # ahi se ve el problema clasico del small-files (cientos de Parquet de pocos
+        # KB obligan a abrir cientos de footers antes de leer un byte util). Sin este
+        # numero, `total_files_size` sola no dice nada sobre la forma de la tabla.
+        "total_data_files": _sum("total-data-files"),
+        "total_position_deletes": _sum("total-position-deletes"),
+        "total_equality_deletes": _sum("total-equality-deletes"),
+        # La particion y el orden declarados: los dos ejes que un motor usa para
+        # podar. `partition_spec` vacio = tabla sin particionar (scan completo).
+        "partition_spec": [f.name for f in table.spec().fields],
+        "sort_order": [str(f.source_id) for f in table.sort_order().fields],
         "columns": columns,
         "column_count": len(columns),
         # Honestidad sobre la exactitud de `total_records` (ver docstring).
