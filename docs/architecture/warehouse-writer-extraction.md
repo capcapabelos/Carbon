@@ -76,7 +76,14 @@ que parte de la extracción sea simplemente borrado.**
 La clave es que **el objetivo no es mover código: es mover la LLAVE**. Se puede conseguir el
 90% del valor de seguridad antes de tocar una línea de Python.
 
-### Fase 1 · Separar la llave *(el valor está aquí)*
+### ✅ Fase 1 · Separar la llave — **HECHA (2026-07-31)**
+
+`warehouse-writer-production.up.railway.app` · `SERVICE_PROFILE=warehouse`. `ml-runner`
+pasó a `compute` y **ya no tiene `LAKEHOUSE_S3_*`**. Node resuelve por
+`WAREHOUSE_WRITER_URL`. Verificado: `/lakehouse/*` da **404** en `ml-runner` (y 422/405 su
+compute), el writer escribe, y `facade-smoke` pasa de punta a punta.
+
+<details><summary>El plan original</summary>
 
 Crear el servicio `warehouse-writer` con **el mismo código** —el repo entero de `ml-runner`
 desplegado dos veces si hace falta— pero con configuraciones distintas:
@@ -89,6 +96,8 @@ desplegado dos veces si hace falta— pero con configuraciones distintas:
 
 Node reapunta a `warehouse-writer` los 6 endpoints. **Sin refactor, sin riesgo de
 regresión, y la llave ya no está en el proceso que corre código de usuario.**
+
+</details>
 
 ### Fase 2 · Podar
 

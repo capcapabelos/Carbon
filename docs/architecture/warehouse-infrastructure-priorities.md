@@ -53,10 +53,10 @@ permitidos, **defecto v2**.
 | `sts-enabled` | **`false`** | vending apagado |
 | `remote-signing-enabled` | **`false`** | signing apagado |
 | `storage-credential-type` | `access-key` | credencial estática, no rol |
-| `delete-profile` | **`hard`** | ⚠️ **sin soft-delete, sin undrop** |
+| `delete-profile` | ~~`hard`~~ → **`soft · 7 días`** | ✅ **corregido el 2026-07-31 (P3)** — un DROP es recuperable |
 | `flavor` | `s3-compat` | Lakekeeper sabe que no es AWS |
 | `default-format-version` | **`2`** | v3 está permitido y **no se usa** |
-| colas activas | `tabular_expiration` · `tabular_purge` · `task_log_cleanup` | el maintenance sí corre |
+| colas activas | `tabular_expiration` · `tabular_purge` · `task_log_cleanup` | ⚠️ **`expire_snapshots` NO está** ⇒ los snapshots no se expiran solos |
 
 **Endpoints del catálogo (25).** Los que deciden:
 
@@ -91,6 +91,16 @@ permitidos, **defecto v2**.
 > demás**, pero el orden de ejecución real pasa a ser:
 >
 > **P3 (soft-delete) → P2 (autorización) → P4 (formato v3) → P5 (metadata) → P1 (diferido)**
+>
+> ### 🏁 Estado al cierre de la sesión del 2026-07-31
+>
+> | | |
+> |---|---|
+> | **P1** delegación | ✅ **resuelto por encuadre** — no delegamos (cómputo server-side, como Databricks/Snowflake). El [perímetro](storage-perimeter.md) A·B·C hecho; **D (rotación) pendiente** |
+> | **P3** retención | ✅ `delete-profile: soft · 7 días`. ⛔ la expiración de snapshots **no es configurable** en Lakekeeper 0.13.0 |
+> | **P2** autorización | 📝 decidido (**Cedar**, no OpenFGA) y [políticas escritas](../../infra/lakekeeper/policies/) · **no activas**: falta separar identidades en Keycloak |
+> | **P4** formato v3 | pendiente |
+> | **P5** metadata | pendiente — y ahora sabemos que Lakekeeper **ni compacta ni expira snapshots**: las dos son trabajo nuestro |
 
 ### 🥇 P1 · La delegación de acceso — y por qué el camino obvio es el equivocado a escala
 

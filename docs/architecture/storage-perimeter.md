@@ -29,18 +29,25 @@ plurales»*.
 
 **Lo bueno, y no es poco:** la superficie ya es pequeña y tiene la forma correcta.
 
-| Componente | ¿Toca R2? | |
+**Estado ✅ tras el cutover del 2026-07-31:**
+
+| Componente | Credencial R2 | |
 |---|---|---|
-| `ml-runner` | **sí** | `writer.py` · `parquet_source.py` · `health.py` |
-| `duck-server` | **sí** | `duck.py:505` — `CREATE SECRET … KEY_ID …` |
-| **Next / Node** | **no** | ✅ pide por la puerta |
-| `kuzu-service` · `jupyterhub` | **no** | ✅ |
-| `edc-service` | ⚠️ **sí** | `diag-r2.sh` · `run-cycle-r2.sh` — ver abajo |
+| **`warehouse-writer`** | **read-write** | el único escritor · acotada al bucket |
+| **`duck-server`** | **read-only** | motor de consulta · acotada al bucket |
+| **Lakekeeper** | read-write *(propia)* | ⚠️ el 4º sitio — ver B1 |
+| **`ml-runner`** | **ninguna** ✅ | `SERVICE_PROFILE=compute`; `/lakehouse/*` → **404** |
+| **Next / Node** · `kuzu-service` · `jupyterhub` | ninguna | ✅ piden por la puerta |
+| `edc-service` | ⚠️ sí | `diag-r2.sh` · `run-cycle-r2.sh` — la grieta, ver abajo |
 | scripts | 2 | `edc-full-e2e.ts` · `f0_smoke.py` |
 
-**Los dos servicios de cómputo tocan el storage, y en el resto del runtime nadie más.** Esa
-parte *es* el paradigma Snowflake: no hay que construirlo, hay que **fijarlo** antes de que
-se erosione.
+**Verificado en vivo:** `ml-runner` devuelve **404** en los cuatro endpoints del lakehouse
+mientras su compute sigue en 422/405; `warehouse-writer` escribe (200); `facade-smoke`
+verde de punta a punta; `duck-server` lee tablas Iceberg reales.
+
+Esa forma *es* el paradigma Snowflake — **el proceso que commitea no es el que corre código
+de usuario** — con dos cosas que ellos no tienen: **cómputo plural** (Snowflake tiene uno) y
+**catálogo abierto** (Iceberg REST estándar).
 
 > ### ⚠️ El perímetro ya tiene una grieta, y está justo donde este doc predecía
 >
@@ -76,14 +83,36 @@ se erosione.
 
 ### Las cinco brechas frente a Databricks / Snowflake
 
-**B1 · La credencial está en TRES sitios.** Lakekeeper la guarda
-(`storage-credential-type: access-key`), y además está en las env vars de `ml-runner` y de
-`duck-server`. En Unity Catalog el *storage credential* es **un objeto del catálogo** —
-existe una vez y se gobierna. Aquí existe tres veces y se gobierna cero.
+**B1 · La credencial está en CUATRO sitios — y el cuarto es el que se olvida.**
+`warehouse-writer`, `duck-server`, *(ya no `ml-runner`)* … **y el propio Lakekeeper**.
 
-**B2 · Una sola credencial, con permisos plenos, para todos.** Databricks recomienda
-explícitamente separar read-only de read-write, y su doc de R2 lo dice para este caso
-exacto. Hoy `duck-server` —que sólo lee— lleva la misma llave que escribe.
+> #### 🐞 El cuarto sitio nos costó una tarde (2026-07-31)
+>
+> Al rotar el token de R2, los tres servicios recibieron el nuevo y **el catálogo se quedó
+> con el viejo**. Como Lakekeeper **valida y opera sobre el storage con SU credencial** al
+> crear o commitear una tabla, **toda escritura fallaba** aunque los servicios tuvieran
+> llaves correctas.
+>
+> **El síntoma es engañoso** y merece recordarse: `LIST tables` respondía **200** —sólo
+> toca el catálogo— mientras cualquier commit daba `S3 list failed: Unauthorized`. Parecía
+> un problema de los servicios y no lo era. Lo aisló pedir al catálogo una operación que
+> SÍ toca R2: `POST …/storage-credential` devolvía **400 · `S3 write failed: Authorization`**.
+>
+> Se actualiza con `POST /management/v1/warehouse/{id}/storage-credential`, y el propio
+> Lakekeeper **la valida contra R2 antes de aceptarla** — por eso el 400 era informativo.
+>
+> ⇒ **Cualquier rotación (D) debe cubrir los cuatro.** Tres de cuatro deja el warehouse
+> en modo sólo-lectura sin que ningún health-check lo diga.
+
+En Unity Catalog el *storage credential* es **un objeto del catálogo** — existe una vez y
+se gobierna. Aquí existe cuatro veces y se gobierna cero.
+
+**B2 · ✅ RESUELTA (2026-07-31).** Había una sola credencial con permisos plenos para
+todos. Hoy `warehouse-writer` lleva **read-write** y `duck-server` **read-only**, las dos
+acotadas al bucket `lakehouse` — antes el token alcanzaba *todos* los buckets de la cuenta.
+Es el consejo literal de Databricks para R2, y convierte «un motor comprometido» de
+catástrofe en incidente. Verificado en vivo: la llave de duck **no puede escribir** (403) y
+**no alcanza otros buckets** (403).
 
 **B3 · El catálogo no autoriza** (`authz-backend: allow-all`). Cualquier token puede todo.
 Con el perímetro cerrado el daño está contenido, pero **la contención es geográfica, no
@@ -94,10 +123,11 @@ servicio lea `LAKEHOUSE_S3_*`, o que Next empiece a hablar con R2 «sólo para e
 exactamente el modo en que se creó el plano de datos de Postgres: nadie decidió que
 creciera.
 
-**B5 · Rotar la credencial es una operación coordinada a tres bandas** y no está escrita.
-Con las llaves que están hoy en el historial de una conversación, esto no es teórico.
+**B5 · ⬅ PENDIENTE.** Rotar es una operación coordinada **a cuatro bandas** —los tres
+servicios **y el catálogo** (B1)— y sigue sin estar escrita. Con las llaves de la sesión del
+2026-07-31 en el historial de una conversación, esto no es teórico: es el trabajo D.
 
-**B6 · ⭐ La llave que escribe el warehouse vive en el proceso que ejecuta de todo.**
+**B6 · ✅ RESUELTA (2026-07-31).** La llave que escribe el warehouse vivía en el proceso que ejecuta de todo.
 `ml-runner` no es «el servicio del lakehouse»: son **100 módulos y 10 routers** —`train`,
 `train_v2`, `predict`, `llm`, `jobs`, `deploy`, `materialize`, `import_headless`— y
 `lakehouse` es **uno** de ellos. Sus variables lo confirman: `ANTHROPIC_API_KEY`,
@@ -108,16 +138,23 @@ código que entrena modelos, habla con LLMs externos e importa datos de terceros
 superficie de exposición no es «el writer»: es **toda la plataforma Python**.
 
 Y es exactamente lo que Databricks y Snowflake no hacen — **el proceso que commitea no es
-el que corre código de usuario**. De las seis, es la brecha más grave, porque las otras
-cinco acotan *quién tiene* la llave y ésta acota *qué puede pasarle a la llave que ya
-tenemos*. Censo de la extracción:
+el que corre código de usuario**. Era la más grave de las seis —las otras cinco acotan *quién tiene* la llave; ésta acotaba
+*qué puede pasarle a la llave que ya tenemos*—. **Cerrada con la Fase 1**: `warehouse-writer`
+es un servicio aparte y `ml-runner` se quedó sin credenciales de storage. Censo y plan:
 [warehouse-writer-extraction.md](warehouse-writer-extraction.md).
 
 ---
 
 ## 2 · El approach — cuatro pasos, de menor a mayor coste
 
-### A · Una sola FUENTE de la credencial *(coste: configuración)*
+### A · ✅ Una sola FUENTE de la credencial — **HECHO**
+
+Cada servicio es hoy dueño de la credencial que le corresponde, en literal: el writer la
+suya read-write, duck la suya read-only. **Nadie referencia a nadie para el storage** — que
+resultó ser lo correcto: mientras el writer referenciaba a `ml-runner`, heredó una llave
+vieja al desplegarse antes de que el otro la actualizara.
+
+<details><summary>El diseño original</summary>
 
 El `README` de `duck-server` ya apunta la solución y no se aplicó: **reference vars** de
 Railway (`${{ml-runner.LAKEHOUSE_S3_SECRET_ACCESS_KEY}}`). Una fuente, N consumidores.
@@ -129,7 +166,11 @@ rotación.
 - [ ] `duck-server` toma sus `LAKEHOUSE_S3_*` por referencia, no por valor
 - [ ] ningún `.env` de servicio contiene el secreto literal
 
-### B · Separar READ de WRITE *(coste: configuración + un token nuevo)*
+</details>
+
+### B · ✅ Separar READ de WRITE — **HECHO**
+
+<details><summary>El plan</summary>
 
 Crear en R2 un segundo token **read-only** y dárselo a quien sólo lee.
 
@@ -141,6 +182,8 @@ Crear en R2 un segundo token **read-only** y dárselo a quien sólo lee.
 
 Es el consejo literal de Databricks para R2, y convierte «un motor comprometido» de
 catástrofe en incidente.
+
+</details>
 
 ### C · El trinquete del perímetro — ✅ **HECHO**
 

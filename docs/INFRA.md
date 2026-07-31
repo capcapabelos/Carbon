@@ -31,9 +31,10 @@ curl -sS https://heroic-victory-production-41dd.up.railway.app/health
 
 ## Topología (Railway = prod)
 
-| Servicio | Qué | Estado (act. 2026-07-29) |
+| Servicio | Qué | Estado (act. **2026-07-31**) |
 |---|---|---|
-| **ml-runner** | plano de datos Python (materialize/train/predict + tridente lakehouse) | vivo; `app.main:app`; catálogo **`type=rest` → Lakekeeper** |
+| **warehouse-writer** | ⭐ **el ESCRITOR del warehouse** — el único que commitea | vivo `warehouse-writer-production…`; **mismo código que ml-runner** con `SERVICE_PROFILE=warehouse` (sólo monta el router `lakehouse`). Lleva la credencial R2 **read-write**; **ninguna clave de LLM** |
+| **ml-runner** | cómputo Python: materialize / train / predict / llm / jobs / deploy | vivo; `SERVICE_PROFILE=compute` ⇒ **`/lakehouse/*` responde 404**. **YA NO tiene credenciales de storage** |
 | **Lakekeeper** | catálogo Iceberg REST (`quay.io/lakekeeper/catalog:v0.13.0`) | vivo `heroic-victory-production-41dd…/catalog`; `/health`→200; warehouse `lakehouse` poblado (namespaces `datasets`/`bench`/`main.default`/`main.test`) |
 | **Postgres (lakekeeper)** | metastore propio de Lakekeeper | vivo (read_pool/write_pool ok) |
 | **Keycloak** | OIDC delante de Lakekeeper | vivo `charming-consideration-pro…` |
@@ -44,6 +45,27 @@ curl -sS https://heroic-victory-production-41dd.up.railway.app/health
 | **Supabase** | **INDEX** — el pilar 3: gobernanza, linaje, metadata (ver abajo) | prod; sello D2+D6b aplicado aquí directo. **Sin tracker de migraciones → el schema vivo DERIVA de `supabase/migrations` y puede driftar**: léelo con `scripts/dataspaces/audit-migration-drift.ts`, no con los ficheros ([runbook](runbooks/controlplane-db-drift.md)) |
 
 **La puerta:** ningún servicio de arriba se alcanza directamente desde una superficie. **Junction** (`lib/compute/junction.ts`) es la puerta única y agnóstica de motor: resuelve identidad → puntero → modo → frescura → gobernanza, y **selecciona** qué motor ejecuta. Ver [architecture/junction.md](architecture/junction.md).
+
+### ⭐ El PERÍMETRO del storage — quién puede tocar R2 (act. 2026-07-31)
+
+> **El storage tiene un perímetro: sólo el cómputo entra.** Todo lo demás pide por la puerta.
+
+| Quién | Credencial R2 | Alcance |
+|---|---|---|
+| **warehouse-writer** | **read-write** | acotada al bucket `lakehouse` |
+| **duck-server** | **read-only** | acotada al bucket `lakehouse` |
+| **Lakekeeper** | read-write *(la suya propia)* | ⚠️ **el 4º sitio, y el que se olvida** |
+| ml-runner · Next · workers · SDK | **ninguna** | piden por la puerta |
+
+⚠️ **Son CUATRO sitios, no tres.** El propio catálogo guarda una `storage-credential` y
+la usa para validar y operar sobre R2 al crear/commitear tablas. **Rotar sin actualizarla
+rompe TODA escritura** aunque los servicios tengan llaves buenas — pasó el 2026-07-31, y el
+síntoma es engañoso: `LIST tables` responde 200 (sólo catálogo) mientras cualquier commit
+da `S3 ... Unauthorized`. Se actualiza con
+`POST /management/v1/warehouse/{id}/storage-credential`.
+
+Vigilado por `npm run check:storage-perimeter` (en CI). Ver
+[architecture/storage-perimeter.md](architecture/storage-perimeter.md).
 
 ## ml-runner: el catálogo
 
@@ -86,15 +108,32 @@ app Next.js / workers ──────────────── ③ INDEX
 
 | Lo que es de Index (se queda) | Lo que es ANDAMIO (sale) |
 |---|---|
-| `schema` SSOT, `tier`, la coordenada `catalog.schema.name`, linaje, procedencia/dataspace, permisos, ontología, versiones de esquema, y la **intención** del ledger | `row_count`, `size_bytes`, `column_count`, `current_transaction_id`, `status`/`last_sync_at`, `iceberg_sync_log`, `iceberg_freshness()`, `lakehouse_*_flags` |
+| `schema` SSOT, `tier`, la coordenada `catalog.schema.name`, linaje, procedencia/dataspace, permisos, ontología, versiones de esquema, y la **intención** del ledger | `row_count`, `size_bytes`, `column_count`, `current_transaction_id`, `status`/`last_sync_at` |
+
+> ### 🏁 El PLANO DE DATOS de Postgres ya no existe (2026-07-31)
+>
+> `dataset_rows` **soltada** (mig. `20261262`, sin `CASCADE`), junto con
+> `dataset_row_staging`, `dataset_branch_rows` y el cortejo de control
+> (`lakehouse_read_flags` · `write_flags` · `read_parity` · `iceberg_sync_cursor`).
+> **PG queda como Index: gobernanza. El dato vive en Iceberg + Parquet.**
+>
+> Dos de aquella lista de «andamio» resultaron **no serlo** y se quedan:
+> `iceberg_sync_log` (hoy es el ledger de operaciones del JOP) e `iceberg_freshness()`
+> (conserva el uso legítimo «¿aterrizó mi escritura?»). Ver
+> [architecture/legacy-plane-removal.md](architecture/legacy-plane-removal.md).
 
 La regla: **Index guarda lo que el catálogo no puede saber; lo que el catálogo sabe, se le pregunta.** Inventario completo en [architecture/warehouse-index.md](architecture/warehouse-index.md); el plan de retirada, en [architecture/warehouse-scaffolding-retirement.md](architecture/warehouse-scaffolding-retirement.md).
 
 ⚠️ **`row_count` está hoy TRIPLICADO** (`datasets` + `dataset_transactions` + `iceberg_sync_log`) y lo estampan 28 sitios vivos. Es el ejemplo canónico de andamio: el catálogo ya lo tiene en el `total-records` del snapshot.
 
-Endpoints que disparan el tridente en el ml-runner: `POST /lakehouse/sync`
-(mirror), `/lakehouse/ingest` (native), `/lakehouse/table/{init,stage,commit}`
-(fan-out). Todos sobre el catálogo resuelto por `catalog_config_from_env()`.
+Endpoints que disparan el tridente, **hoy en `warehouse-writer`** (no en `ml-runner`):
+`/lakehouse/ingest` (native) · `/lakehouse/ingest-parquet` · `/lakehouse/stage`. Todos
+sobre el catálogo resuelto por `catalog_config_from_env()`.
+
+⚠️ **`POST /lakehouse/sync` ya NO existe.** Era el ESPEJO que copiaba `dataset_rows` al
+lakehouse; se borró con su worker en D·1c. Un 200 ahí significa que estás contra un build
+viejo. Node resuelve el writer con `WAREHOUSE_WRITER_URL ?? ML_RUNNER_URL`
+(`lib/lakehouse/runner-fetch.ts`).
 
 ## Dev vs prod (política: prod = verdad, dev por namespace)
 
