@@ -199,13 +199,16 @@ export async function materialiseEphemeralCheckpoints(
             [newId, args.pipelineId, args.deploymentId],
           );
 
-          // Cheap snapshot — copy row_index + data; transaction_id is left
-          // NULL (its legacy FK was dropped, 20260633) since the snapshot's
-          // provenance is the dataset row itself.
-          await client.query(
-            `INSERT INTO dataset_rows (dataset_id, row_index, data)
-             SELECT $1::uuid, row_index, data FROM dataset_rows WHERE dataset_id = $2`,
-            [newId, structuralId],
+          // ⛔ D·1 · Aquí se copiaban las filas del dataset estructural al checkpoint
+          // (`INSERT … SELECT` dentro del plano legacy). Era una copia física barata
+          // PORQUE ambos lados vivían en la misma tabla de Postgres; sobre Iceberg el
+          // equivalente no es copiar bytes, es una branch/clone de tabla — y eso es de
+          // la spec del plano Iceberg (§7 de legacy-plane-removal.md).
+          await client.query('ROLLBACK');
+          throw new Error(
+            '[checkpoint] el snapshot de checkpoint está cerrado: copiaba filas dentro ' +
+              'del plano de datos de Postgres, que está retirado. El equivalente nativo ' +
+              'es una branch de tabla Iceberg (docs/architecture/legacy-plane-removal.md §7).',
           );
 
           await client.query('COMMIT');
@@ -244,7 +247,7 @@ async function deleteCheckpointDatasets(datasetIds: string[]): Promise<number> {
   return workerDb.withClient(async (client) => {
     await client.query('BEGIN');
     try {
-      await client.query(`DELETE FROM dataset_rows WHERE dataset_id = ANY($1::uuid[])`, [datasetIds]);
+      // D·1 · sin filas legacy que borrar; el `datasets` de abajo sigue siendo el reap.
       const gone = await client.query(
         `DELETE FROM datasets WHERE id = ANY($1::uuid[]) AND kind = 'checkpoint' RETURNING 1`,
         [datasetIds],
@@ -278,7 +281,7 @@ async function reapSupersededCheckpoints(
       );
       const ids = targets.rows.map((r) => r.id);
       if (ids.length === 0) { await client.query('COMMIT'); return 0; }
-      await client.query(`DELETE FROM dataset_rows WHERE dataset_id = ANY($1::uuid[])`, [ids]);
+      // D·1 · sin filas legacy que borrar.
       await client.query(`DELETE FROM datasets WHERE id = ANY($1::uuid[]) AND kind = 'checkpoint'`, [ids]);
       await client.query('COMMIT');
       return ids.length;

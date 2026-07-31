@@ -59,7 +59,7 @@ interface Catalog { catalogs: CatalogNode[]; shares: Share[] }
 interface SchemaCol { name: string; type?: string; nullable?: boolean; isPrimaryKey?: boolean }
 interface Descriptor {
   datasetId: string; name?: string; kind?: string; namespace: string; schema: SchemaCol[];
-  freshness: { source: string; policy: string; caughtUp: boolean; hasSnapshot: boolean; identityReady: boolean; snapshotId: number | null; reason: string };
+  freshness: { source: string; policy: string; caughtUp: boolean; hasSnapshot: boolean; snapshotId: number | null; reason: string };
   governance: { service?: string; tags?: string[]; classification?: string; provenance?: any; schemaVersionId?: string };
 }
 interface Txn { id: string; type: string; status: string; row_count?: number; size_bytes?: number; created_at?: string; committed_at?: string }
@@ -1729,7 +1729,6 @@ function ItemDetail({ selected, path, descriptor, history, sample, sampleLoading
               <KV k="Data source" v={sourceLabel(descriptor.freshness.source)} />
               <KV k="Snapshot ID" v={descriptor.freshness.snapshotId != null ? String(descriptor.freshness.snapshotId) : '—'} mono />
               <KV k="Freshness" v={`${descriptor.freshness.policy} · ${descriptor.freshness.caughtUp ? 'caught-up' : 'lagging'} · ${descriptor.freshness.reason}`} />
-              <KV k="Identity ready" v={descriptor.freshness.identityReady ? 'yes (__row_index/__row_id)' : 'no'} />
               <KV k="Rows" v={fmtNum(selected.row_count)} />
               <KV k="Size" v={fmtBytes(selected.size_bytes)} />
               <KV k="Updated" v={fmtDate(selected.updated_at)} />

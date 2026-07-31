@@ -1,19 +1,20 @@
 // lib/pipelines/source-resolver.ts
 // ═══════════════════════════════════════════════════════════════════
-// El LINCHPIN, rutado por la facade. Resuelve la FUENTE de un pipeline
-// (el input del `WITH … INSERT`) vía `loadItemForConsumption` en vez de
-// hardcodear el read de `dataset_rows`:
+// El LINCHPIN. Resuelve la FUENTE de un pipeline (el input del `WITH … INSERT`)
+// HIDRATÁNDOLA desde el data space a una TEMP table con la forma que el SQL compilado
+// espera, en la MISMA transacción/sesión del build (la temp `ON COMMIT DROP` es visible
+// al `WITH … INSERT` y se limpia sola).
 //
-//   · source = postgres (mode=off hoy)  → { sourceTable: 'dataset_rows' } — NO-OP.
-//   · source = iceberg (nativo)         → HIDRATA el dataset en una TEMP table con
-//     la forma de dataset_rows, en la MISMA transacción/sesión del build (la temp
-//     `ON COMMIT DROP` es visible al `WITH … INSERT` y se limpia sola), y devuelve su
-//     nombre → el SQL compilado corre IDÉNTICO contra la temp.
+// D·1 · Aquí había DOS ramas: la nativa (hydrate) y una rama Postgres que devolvía
+// `{ sourceTable: 'dataset_rows' }`. Esa segunda rama era el defecto, y por eso el
+// pipeline seguía leyendo el plano legacy aunque el linchpin estuviera "cerrado".
+// Demolido el plano, no hay entre qué elegir: **queda una sola rama**. Con ella se van
+// el fallback fail-safe (un hipo de la facade ya no puede desviar silenciosamente la
+// lectura a otro substrato) y el flag `pipeline.source`, que no tenía ni fila.
 //
-// Ships inert-but-ready: hoy TODO resuelve a PG (no-op estructural — cierra el único
-// read hardcodeado de `dataset_rows`). La rama de hydrate se activa cuando el flag
-// 'pipeline.source' flipea para un dataset Iceberg-nativo (canary-gated). El WRITE del
-// pipeline (el INSERT de salida) es una frontera aparte (paso 6 / Fase 4).
+// ⛔ CERRADO: el camino DELTA. La ventana incremental es un concepto del ledger de
+// Postgres (`transaction_id` + `committed_at`) y no tiene equivalente en un snapshot
+// Iceberg. Se cierra fail-loud y queda en el hand-off (§7 de legacy-plane-removal.md).
 // ═══════════════════════════════════════════════════════════════════
 
 import { randomUUID } from 'node:crypto';
@@ -33,18 +34,18 @@ const MAX_HYDRATE_ROWS = (() => {
 const HYDRATE_BATCH = 5_000;
 
 export interface ResolvedSource {
-  /** Tabla que el CTE debe leer: 'dataset_rows' (PG) o una temp hidratada. */
+  /** Nombre de la temp table hidratada que el CTE debe leer. */
   sourceTable: string;
 }
 
-const PG_SOURCE: ResolvedSource = { sourceTable: 'dataset_rows' };
-
 /**
- * Resuelve la fuente de un pipeline por la facade. `client` es la conexión pg del
- * build (misma transacción → la temp `ON COMMIT DROP` es visible y se autolimpia).
- * `hasDelta` fuerza PG: la ventana delta es un concepto del ledger PG (transaction_id
- * + committed_at), sin equivalente en un snapshot Iceberg → el camino delta se queda
- * en dataset_rows por ahora.
+ * Resuelve la fuente de un pipeline hidratándola desde el data space. `client` es la
+ * conexión pg del build (misma transacción → la temp `ON COMMIT DROP` es visible y se
+ * autolimpia).
+ *
+ * Lanza si la resolución falla y si se pide una ventana delta — ninguno de los dos
+ * casos tiene ya un camino alternativo, y devolver uno en silencio es justo lo que
+ * hacía que el plano legacy siguiera vivo.
  */
 export async function resolvePipelineSource(
   client: PoolClient,
@@ -52,30 +53,27 @@ export async function resolvePipelineSource(
   workspaceId: string | null,
   opts?: { hasDelta?: boolean },
 ): Promise<ResolvedSource> {
-  let handle;
-  try {
-    handle = await loadItemForConsumption(
-      { datasetId },
-      'stream',
-      { readerId: 'pipeline.source', workspaceId },
-      { workspaceId },
+  // ⛔ D·1 · El build incremental leía la ventana del ledger de Postgres
+  // (`transaction_id` + `committed_at`) directamente sobre `dataset_rows`. Sin ese
+  // plano no hay ventana que leer, y un snapshot Iceberg no la puede reconstruir.
+  // Se cierra en voz alta en vez de degradar a un snapshot completo, que daría un
+  // resultado distinto sin avisar.
+  if (opts?.hasDelta) {
+    throw new Error(
+      `${LOG} el build DELTA (incremental) no tiene camino: la ventana incremental es ` +
+        `un concepto del ledger de Postgres y el plano de datos PG está retirado. ` +
+        `Reconstruye el pipeline en modo snapshot. Ver docs/architecture/legacy-plane-removal.md §7.`,
     );
-  } catch (e) {
-    // Fail-safe: si la resolución falla, seguir con PG (comportamiento actual). Fase 0
-    // no puede romper builds existentes por un hipo de la facade.
-    workerLogger.warn(
-      { datasetId, err: e instanceof Error ? e.message : String(e) },
-      `${LOG} facade resolve failed → PG fallback`,
-    );
-    return PG_SOURCE;
   }
 
-  // No-op: PG (mode=off hoy) o delta (ventana PG-ledger; native+delta no soportado aún).
-  if (handle.freshness.source !== 'iceberg' || opts?.hasDelta) {
-    return PG_SOURCE;
-  }
+  const handle = await loadItemForConsumption(
+    { datasetId },
+    'stream',
+    { readerId: 'pipeline.source', workspaceId },
+    { workspaceId },
+  );
 
-  // ── Source Iceberg-nativo → hydrate-to-temp ──
+  // ── Hydrate-to-temp — la ÚNICA rama ──
   if (handle.rowCount != null && handle.rowCount > MAX_HYDRATE_ROWS) {
     throw new Error(
       `${LOG} dataset ${datasetId} tiene ${handle.rowCount} filas > cap ${MAX_HYDRATE_ROWS} para hydrate-to-temp. ` +
@@ -84,10 +82,11 @@ export async function resolvePipelineSource(
   }
 
   // Nombre generado (hex de uuid) — de confianza, sin input de usuario. La temp lleva
-  // la MISMA forma que dataset_rows para que el CTE (WHERE dataset_id + data->>col)
-  // corra sin cambio. `row_index` es sintético: el CTE no lo proyecta (el output
-  // re-indexa con row_number()), así que no drenamos identidad — funciona incluso si
-  // el Iceberg no está identity-backfilled.
+  // la forma `(dataset_id, row_index, data)` que el SQL compilado espera (`WHERE
+  // dataset_id + data->>col`) — una FORMA heredada del plano legacy, no el plano: se
+  // arma aquí en memoria y muere con la transacción. `row_index` es sintético y el CTE
+  // no lo proyecta (el output re-indexa con `row_number()`), así que no se drena
+  // identidad de ningún sitio.
   const tempTable = `__src_${randomUUID().replace(/-/g, '')}`;
   await client.query(
     `CREATE TEMP TABLE ${tempTable} (dataset_id uuid, row_index bigint, data jsonb) ON COMMIT DROP`,

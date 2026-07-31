@@ -29,6 +29,7 @@ import supabaseAdmin from '@/lib/db/client';
 import { supabaseRLS, withRLSContext } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
 import { resolveDatasetRowSink } from '@/lib/lakehouse/write-router';
+import { appendManifest } from '@/lib/datasets/file-manifest';
 import {
   getNotebookById,
   notebookErrorResponse,
@@ -306,15 +307,15 @@ export async function POST(
     });
     const rowErr = await manifestSink.run<{ message: string } | null>({
       postgres: async () => {
-        const { error } = await supabaseAdmin
-          .from('dataset_rows')
-          .insert({
-            dataset_id: dataset.id,
-            transaction_id: txn.id,
-            row_index: 0,
-            data: manifestRow,
-          });
-        return error;
+        try {
+          // D-2 - el manifiesto es Index, no plano de datos.
+          await appendManifest(dataset.id, notebook.workspaceId, [
+            { row_index: 0, data: manifestRow as any },
+          ]);
+          return null;
+        } catch (e: any) {
+          return { message: e?.message ?? 'manifest append failed' };
+        }
       },
     });
 

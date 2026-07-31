@@ -8,6 +8,14 @@
 // ═══════════════════════════════════════════════════════════════════
 
 import { describe, expect, it, vi } from 'vitest';
+
+// D·1 · La fuente de una expectation se resuelve por la puerta y se HIDRATA (ya no hay
+// rama Postgres a la que caerse). Se mockea `resolveSqlSource` para que el unit test no
+// necesite infra; `hydratedFrom` se deja real, que es lo que fija la forma del SQL.
+vi.mock('@/lib/lakehouse/sql-source-hydration', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  resolveSqlSource: vi.fn(async () => ({ kind: 'hydrated', param: '[]' })),
+}));
 import { checkPrimaryKey } from './primaryKey';
 import type { ExpectationContext } from '../types';
 import type { SchemaColumn } from '@/lib/pipelines/sqlCompiler';
@@ -88,14 +96,17 @@ describe('checkPrimaryKey', () => {
     expect(query).not.toHaveBeenCalled();
   });
 
-  it('emits SQL bound to the dataset id with a null predicate per key column', async () => {
+  // D·1 · `$1` ya NO es el datasetId: es la carga hidratada. La expectation valida el
+  // resultado que la puerta sirve, no una tabla concreta.
+  it('emite el SQL sobre la fuente HIDRATADA, con un predicado null por columna clave', async () => {
     const { ctx, query } = makeCtx({ total_rows: 1, null_rows: 0, dup_groups: 0, dup_excess: 0 });
     await checkPrimaryKey(pk(['id', 'region']), ctx);
     const [sql, params] = query.mock.calls[0];
-    expect(params).toEqual(['ds-1']);
+    expect(params).toEqual(['[]']);
     expect(sql).toContain("(data->>'id') IS NULL");
     expect(sql).toContain("(data->>'region') IS NULL");
-    expect(sql).toContain('FROM dataset_rows');
+    expect(sql).toContain('jsonb_to_recordset($1::jsonb)');
+    expect(sql).not.toContain('dataset_rows');
     expect(sql).toContain('HAVING COUNT(*) > 1');
   });
 

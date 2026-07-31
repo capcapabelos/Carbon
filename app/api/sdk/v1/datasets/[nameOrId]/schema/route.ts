@@ -81,9 +81,9 @@ export const GET = withSdkInstrumentation(
       }
 
       if (branchRow && branchRow.is_default === false) {
-        // Check if this branch has an override for this dataset (any committed transaction).
-        // We cannot just check if dataset_branch_rows > 0 because an empty overlay (0 rows)
-        // is a valid override (e.g. user cleared the dataset on this branch).
+        // D-3 - La existencia del override se deduce del LEDGER (una txn committed en
+        // esa rama), no de contar filas del overlay: un overlay vacio tambien era un
+        // override valido. Esa deduccion sobrevive; lo que se fue es el recuento.
         const { data: latestTxns } = await supabaseAdmin
           .from('sdk_dataset_transactions')
           .select('id, committed_at')
@@ -99,14 +99,9 @@ export const GET = withSdkInstrumentation(
           currentTransactionId = latestTxn.id;
           lastCommittedAt = latestTxn.committed_at;
 
-          // Read the actual row count from dataset_branch_rows.
-          const { count: overlayCount } = await supabaseAdmin
-            .from('dataset_branch_rows')
-            .select('*', { count: 'exact', head: true })
-            .eq('branch_id', branchId)
-            .eq('dataset_id', ds.id);
-          
-          rowCount = overlayCount ?? 0;
+          // D-3 - El overlay de FILAS por branch se retiro con el plano de datos: no
+          // hay recuento propio de la rama que leer.
+          rowCount = 0;
         }
         // else: no overlay → inherit main's metadata.
       }

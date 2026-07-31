@@ -2049,19 +2049,13 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
     setSelectedDatasetId(refDs ? refDs.id : null);
   }, [datasets, attachedSources, dash, updateDash]);
 
-  // ─── Real preview data — keyset-paginated (datasets-tab paradigm) ───
-  // Datasets can hold millions of rows so we never scan by offset. Each page
-  // is fetched via `afterIndex=<row_index>` cursor — O(1) regardless of page
-  // depth — and the cursor for the NEXT page is appended to `previewCursorsRef`
-  // after every successful response. Prev nav just decrements the page and
-  // re-reads the existing cursor for that page.
+  // ─── Real preview data — paginated by page number (datasets-tab paradigm) ───
+  // P·1 · A page is a window of the result: `?page=` + `?pageSize=`. There used
+  // to be a `previewCursorsRef` history here whose only job was to translate the
+  // page number the UI wanted into an `afterIndex` keyset over `__row_index`.
   //
   // State layout:
   //   • previewPage           — 0-indexed page counter
-  //   • previewCursorsRef     — cursor history; previewCursorsRef.current[n]
-  //                             is the `afterIndex` needed to fetch page n
-  //                             (null = first page). Lives in a ref so cursor
-  //                             appends don't retrigger the fetch effect.
   //   • previewLoading        — initial big spinner (first-ever fetch)
   //   • previewLoadingPage    — inline spinner during navigation
   //   • previewHasMore        — gates the Next button; surfaced in footer
@@ -2075,16 +2069,10 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
   const [previewLoadingPage, setPreviewLoadingPage] = useState(false);
   const [previewPage, setPreviewPage] = useState(0);
   const [previewHasMore, setPreviewHasMore] = useState(false);
-  // Cursor history (ref, not state): writes don't trigger the fetch effect,
-  // and reads happen inline at fetch time so they always see the latest value.
-  const previewCursorsRef = useRef<(number | null)[]>([null]);
-
-  // Reset paging + cursor history whenever the preview source changes.
-  // A new source invalidates every cached cursor because row_index ordinals
-  // only make sense within a single dataset.
+  // Reset paging whenever the preview source changes — page 3 of another
+  // dataset means nothing.
   useEffect(() => {
     setPreviewPage(0);
-    previewCursorsRef.current = [null];
   }, [previewSource?.id, previewSource?.type, previewSource?.meta?.dataset_id]);
 
   useEffect(() => {
@@ -2117,13 +2105,12 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
 
     (async () => {
       try {
-        const cursor = previewCursorsRef.current[previewPage] ?? null;
         const params = new URLSearchParams({
           datasetId: backingDatasetId,
           rows: 'true',
+          page: String(previewPage),
           pageSize: String(PREVIEW_PAGE_SIZE),
         });
-        if (cursor !== null) params.set('afterIndex', String(cursor));
 
         const resp = await fetch(`/api/datasets?${params.toString()}`);
         if (resp.ok) {
@@ -2143,18 +2130,6 @@ export default function DashboardBuilder({ dashboard, userId, onBack, onUpdate, 
             setPreviewRows(rows);
             setPreviewTotalRows(data.totalRows ?? rows.length);
             setPreviewHasMore(!!data.hasMore);
-            // Append the cursor for the NEXT page so forward nav stays O(1).
-            // Slice to `previewPage + 1` first: if the user navigated back and
-            // then forward along a different branch, we discard any stale
-            // cursors that came after the current page.
-            if (data.hasMore && typeof data.nextCursor === 'number') {
-              const history = previewCursorsRef.current;
-              if (history[previewPage + 1] !== data.nextCursor) {
-                const next = history.slice(0, previewPage + 1);
-                next.push(data.nextCursor);
-                previewCursorsRef.current = next;
-              }
-            }
           }
           return;
         }

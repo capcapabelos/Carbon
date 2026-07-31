@@ -8,32 +8,45 @@ const schema: SchemaColumn[] = [
   { name: 'email', type: 'String', nullable: true },
 ];
 
-describe('buildSourceCTE — snapshot (default)', () => {
-  it('reads the full source, no delta predicate', () => {
-    const sql = buildSourceCTE(schema);
+// D·1 · La fuente la resuelve SIEMPRE el llamante. Estos tests fijan las dos formas
+// (temp hidratada / FROM inline) y, sobre todo, que NO queda un defecto que apunte al
+// plano legacy.
+const TEMP = { sourceTable: '__src_deadbeef' };
+
+describe('buildSourceCTE — la fuente es obligatoria', () => {
+  it('se niega si no le dan ni sourceTable ni fromClause', () => {
+    expect(() => buildSourceCTE(schema)).toThrow(/requiere `sourceTable` o `fromClause`/);
+  });
+
+  it('nunca nombra el plano legacy', () => {
+    expect(buildSourceCTE(schema, undefined, TEMP)).not.toContain('dataset_rows');
+  });
+});
+
+describe('buildSourceCTE — temp hidratada (linchpin)', () => {
+  it('lee la temp y conserva el scope por dataset_id', () => {
+    const sql = buildSourceCTE(schema, undefined, TEMP);
+    expect(sql).toContain('FROM __src_deadbeef');
     expect(sql).toContain('WHERE dataset_id = $1');
-    expect(sql).not.toContain('dataset_transactions_all');
     expect(sql).not.toContain('committed_at');
   });
 });
 
-describe('buildSourceCTE — delta window', () => {
-  it('narrows to (low, high] via the unified transactions view', () => {
-    const sql = buildSourceCTE(schema, { lowParam: '$4', highParam: '$5' });
-    expect(sql).toContain('WHERE dataset_id = $1');
-    expect(sql).toContain('dataset_transactions_all');
-    expect(sql).toContain('committed_at > $4');
-    expect(sql).toContain('committed_at <= $5');
-    // the delta subquery scopes to the same source dataset param
-    expect(sql).toMatch(/dataset_id = \$1[\s\S]*committed_at > \$4/);
+describe('buildSourceCTE — FROM inline (contextos read-only)', () => {
+  it('usa la cláusula dada y NO añade WHERE: el conjunto hidratado ya es de un dataset', () => {
+    const inline = 'FROM jsonb_to_recordset($1::jsonb) AS __hy(row_index bigint, data jsonb)';
+    const sql = buildSourceCTE(schema, undefined, { fromClause: inline });
+    expect(sql).toContain(inline);
+    expect(sql).not.toContain('WHERE dataset_id');
+    expect(sql).not.toContain('dataset_rows');
   });
+});
 
-  it('respects a custom param index + delta placeholders (join runtime)', () => {
-    const sql = buildNamedSourceCTE('__right__', schema, 2, { lowParam: '$6', highParam: '$7' });
+describe('buildNamedSourceCTE — join runtime', () => {
+  it('respeta el nombre de CTE y el índice de parámetro', () => {
+    const sql = buildNamedSourceCTE('__right__', schema, 2, undefined, { sourceTable: '__src_x' });
     expect(sql).toContain('__right__ AS (');
+    expect(sql).toContain('FROM __src_x');
     expect(sql).toContain('WHERE dataset_id = $2');
-    expect(sql).toContain('dataset_id = $2'); // delta subquery uses the same param
-    expect(sql).toContain('committed_at > $6');
-    expect(sql).toContain('committed_at <= $7');
   });
 });

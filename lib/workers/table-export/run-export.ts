@@ -201,7 +201,7 @@ async function execute(exportId: string): Promise<number> {
       if (plan.truncate) await tx.truncate(schemaName, destTable);
       for await (const page of streamRows(datasetId, plan)) {
         const tuples = page.map(p => mappings.map(m => normalizeValue((p.data ?? {})[m.dataset])));
-        const rowIndexes = page.map(p => p.rowIndex);
+        const rowIndexes = page.map(p => p.ordinal);
         const diag = { meta: destMeta, rowIndexes };
         total += conflictCols
           ? await tx.upsert(schemaName, destTable, destCols, conflictCols, tuples, batchSize, diag)
@@ -352,7 +352,7 @@ async function loadDatasetSchema(datasetId: string): Promise<Array<{ name: strin
 
 // ── Row streaming (keyset paginated over dataset_rows) ──
 
-async function* streamRows(datasetId: string, plan: ReadPlan): AsyncIterable<{ rowIndex: number; data: Record<string, any> }[]> {
+async function* streamRows(datasetId: string, plan: ReadPlan): AsyncIterable<{ ordinal: number; data: Record<string, any> }[]> {
   if (plan.transactionIds && plan.transactionIds.length === 0) return; // nothing new to export
   const PAGE = 2000;
 
@@ -365,16 +365,16 @@ async function* streamRows(datasetId: string, plan: ReadPlan): AsyncIterable<{ r
     // `export.stream` + el gate de frescura viven dentro del handle). El camino
     // delta/ledger-filtrado de abajo no tiene equivalente en la contract todavía
     // (Stage 0a no tiene metadata de txn) → sigue en raw-PG.
+    // P·2 · El `ordinal` es DIAGNÓSTICO (viaja en `diag` para poder decir "falló la
+    // fila N del export"), no una dirección de fila. Antes se pedía `includeIdentity`
+    // sólo para leer `__row_index` — y ese flag obligaba al router a servir PG cuando la
+    // tabla Iceberg no tenía identidad. Al contar aquí, el export lee Iceberg nativo y
+    // deja de depender de la identidad sintética.
     const handle = await loadItemForConsumption({ datasetId }, 'stream', { readerId: 'export.stream' });
-    let idx = 0;
-    let page: { rowIndex: number; data: Record<string, any> }[] = [];
-    for await (const row of handle.stream({ includeIdentity: true })) {
-      const r = row as Record<string, any>;
-      const rowIndex = typeof r.__row_index === 'number' ? r.__row_index : idx;
-      idx++;
-      const data = { ...r };
-      delete data.__row_index; delete data.__row_id; delete data.__created_at;
-      page.push({ rowIndex, data });
+    let ordinal = 0;
+    let page: { ordinal: number; data: Record<string, any> }[] = [];
+    for await (const row of handle.stream()) {
+      page.push({ ordinal: ordinal++, data: row as Record<string, any> });
       if (page.length >= PAGE) { yield page; page = []; }
     }
     if (page.length) yield page;
@@ -397,7 +397,10 @@ async function* streamRows(datasetId: string, plan: ReadPlan): AsyncIterable<{ r
       params,
     );
     if (r.rows.length === 0) break;
-    yield r.rows.map((x: any) => ({ rowIndex: Number(x.row_index), data: (x.data ?? {}) as Record<string, any> }));
+    // `row_index` sigue siendo aquí la COLUMNA de la tabla legacy `dataset_rows` (su
+    // keyset de arriba), no la identidad sintética de Iceberg. Hacia fuera sale como
+    // el mismo `ordinal` diagnóstico. Este brazo entero muere con P·4/P·6.
+    yield r.rows.map((x: any) => ({ ordinal: Number(x.row_index), data: (x.data ?? {}) as Record<string, any> }));
     cursor = r.rows[r.rows.length - 1].row_index;
     if (r.rows.length < PAGE) break;
   }

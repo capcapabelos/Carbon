@@ -309,12 +309,12 @@ def _patch_create(monkeypatch, catalog):
 
 def test_replace_keeps_the_table_when_the_schema_matches(monkeypatch):
     monkeypatch.setenv(writer.REPLACE_PRESERVES_HISTORY_ENV, "1")
-    existing = FakeExistingTable(["__row_index", "id"])
+    existing = FakeExistingTable(["id", "nombre"])
     catalog = FakeCatalog(existing)
     _patch_create(monkeypatch, catalog)
 
     table, offset = writer.open_or_create_native_table(
-        catalog, "datasets", "d-1", FakeArrowSchema(["__row_index", "id"]), "replace"
+        catalog, "datasets", "d-1", FakeArrowSchema(["id", "nombre"]), "replace"
     )
 
     assert table is existing
@@ -327,15 +327,15 @@ def test_replace_evolves_an_additive_schema_instead_of_dropping(monkeypatch):
     """El motivo histórico del drop —«un cambio de esquema exige re-snapshot»— es falso
     en Iceberg: añadir una columna es metadata-only."""
     monkeypatch.setenv(writer.REPLACE_PRESERVES_HISTORY_ENV, "1")
-    existing = FakeExistingTable(["__row_index", "id"])
+    existing = FakeExistingTable(["id", "nombre"])
     catalog = FakeCatalog(existing)
     _patch_create(monkeypatch, catalog)
 
     table, offset = writer.open_or_create_native_table(
-        catalog, "datasets", "d-1", FakeArrowSchema(["__row_index", "id", "email"]), "replace"
+        catalog, "datasets", "d-1", FakeArrowSchema(["id", "nombre", "email"]), "replace"
     )
 
-    assert existing.unions == [["__row_index", "id", "email"]]
+    assert existing.unions == [["id", "nombre", "email"]]
     assert table is existing
     assert offset == 0
     assert catalog.dropped == []
@@ -345,12 +345,12 @@ def test_replace_drops_only_when_the_change_is_truly_incompatible(monkeypatch):
     """Una columna eliminada (o un reorden) no es expresable como evolución
     metadata-only: ahí sí se dropea — pero deja de ser silencioso."""
     monkeypatch.setenv(writer.REPLACE_PRESERVES_HISTORY_ENV, "1")
-    existing = FakeExistingTable(["__row_index", "id", "obsoleta"])
+    existing = FakeExistingTable(["id", "nombre", "obsoleta"])
     catalog = FakeCatalog(existing)
     created = _patch_create(monkeypatch, catalog)
 
     table, offset = writer.open_or_create_native_table(
-        catalog, "datasets", "d-1", FakeArrowSchema(["__row_index", "id"]), "replace"
+        catalog, "datasets", "d-1", FakeArrowSchema(["id", "nombre"]), "replace"
     )
 
     assert existing.unions == [], "no se intenta una evolución que no puede cuadrar"
@@ -361,12 +361,12 @@ def test_replace_drops_only_when_the_change_is_truly_incompatible(monkeypatch):
 
 def test_canary_off_keeps_the_destructive_behaviour_byte_for_byte(monkeypatch):
     monkeypatch.delenv(writer.REPLACE_PRESERVES_HISTORY_ENV, raising=False)
-    existing = FakeExistingTable(["__row_index", "id"])
+    existing = FakeExistingTable(["id", "nombre"])
     catalog = FakeCatalog(existing)
     created = _patch_create(monkeypatch, catalog)
 
     table, offset = writer.open_or_create_native_table(
-        catalog, "datasets", "d-1", FakeArrowSchema(["__row_index", "id"]), "replace"
+        catalog, "datasets", "d-1", FakeArrowSchema(["id", "nombre"]), "replace"
     )
 
     assert catalog.dropped == ["datasets.ds_d1"]
@@ -380,7 +380,7 @@ def test_replace_creates_the_table_when_it_does_not_exist(monkeypatch):
     created = _patch_create(monkeypatch, catalog)
 
     table, offset = writer.open_or_create_native_table(
-        catalog, "datasets", "d-1", FakeArrowSchema(["__row_index", "id"]), "replace"
+        catalog, "datasets", "d-1", FakeArrowSchema(["id", "nombre"]), "replace"
     )
 
     assert table is created

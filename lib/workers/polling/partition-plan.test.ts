@@ -1,9 +1,6 @@
 // lib/workers/polling/partition-plan.test.ts
 import { describe, it, expect } from 'vitest';
-import {
-  PARTITION_ROW_INDEX_STRIDE,
-  planNumericPartitions,
-} from './partition-plan';
+import { planNumericPartitions } from './partition-plan';
 
 describe('planNumericPartitions', () => {
   it('splits a dense PK range into disjoint, contiguous, covering ranges', () => {
@@ -22,16 +19,13 @@ describe('planNumericPartitions', () => {
     expect(parts[parts.length - 1].hi).toBeNull();
   });
 
-  it('reserves a disjoint __row_index base per partition (index * stride)', () => {
+  // P·3 · El plan reparte el CURSOR y nada más. Antes cada partición llevaba también un
+  // `rowIndexBase` reservado (index * 2**40) para que `__row_index` quedara monótono
+  // entre escritores concurrentes; se fue con el keyset que lo justificaba.
+  it('no reserva nada de identidad — el plan es sólo el reparto del cursor', () => {
     const parts = planNumericPartitions('id', 0, 1000, 3)!;
-    expect(parts.map((p) => p.rowIndexBase)).toEqual([
-      0,
-      PARTITION_ROW_INDEX_STRIDE,
-      2 * PARTITION_ROW_INDEX_STRIDE,
-    ]);
-    // Bases are far enough apart that no realistic partition's rows overlap the next.
-    for (let i = 1; i < parts.length; i++) {
-      expect(parts[i].rowIndexBase - parts[i - 1].rowIndexBase).toBe(PARTITION_ROW_INDEX_STRIDE);
+    for (const p of parts) {
+      expect(Object.keys(p).sort()).toEqual(['cursorColumn', 'hi', 'index', 'lo']);
     }
   });
 

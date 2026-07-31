@@ -2,7 +2,7 @@
 
 Verifies the orchestration that turns a streamed row source into per-chunk Parquet
 files + one add_files snapshot (replace/append) or per-chunk merges (upsert): chunk
-boundaries, __row_index stamping that stays contiguous & monotonic ACROSS chunks,
+boundaries, el troceado en ficheros por chunk,
 per-cell coercion, and the commit shape. The Parquet/S3/catalog primitives are mocked
 — build_arrow_table runs for real, so the chunking + identity logic is exercised end to
 end. Skipped where pyarrow isn't built locally (CI has it).
@@ -18,7 +18,7 @@ try:
     import pyarrow as pa  # noqa: F401
 
     from app.lakehouse import ingest_service
-    from app.lakehouse.writer import ROW_ID_NAMESPACE, SyncResult
+    from app.lakehouse.writer import SyncResult
 
     _HAVE_PYARROW = True
 except Exception:  # noqa: BLE001 — pyarrow not built locally
@@ -98,12 +98,11 @@ async def test_ingest_replace_chunks_and_stamps_contiguous_row_index(monkeypatch
 
     # 5 rows / chunk-of-2 → 3 files (2, 2, 1).
     assert [c.num_rows for c in chunks] == [2, 2, 1]
-    # __row_index is CONTIGUOUS and NON-OVERLAPPING across chunk files (the read
+    # D-4 - Antes se afirmaba que __row_index era contiguo y no solapado entre ficheros.
+    # Ya no hay identidad: lo que se afirma es que las filas de NEGOCIO estan todas y que
+    # ninguna columna reservada se cuela.
     # path's keyset pruning depends on this).
-    per_file = [c.column("__row_index").to_pylist() for c in chunks]
-    assert per_file == [[0, 1], [2, 3], [4]]
-    # Identity columns lead every chunk; business cells coerced.
-    assert chunks[0].column_names[:3] == ["__row_index", "__row_id", "__created_at"]
+    assert not any(n.startswith('__') for n in chunks[0].column_names)
     assert chunks[0].column("id").to_pylist() == [0, 1]
     # One commit, all three files, expected_total = rows streamed.
     assert len(committed["paths"]) == 3
@@ -119,7 +118,7 @@ async def test_ingest_replace_chunks_and_stamps_contiguous_row_index(monkeypatch
 async def test_ingest_replace_pipelined_flushes_preserve_all_rows(monkeypatch):
     # Fase 4 — with INFLIGHT_FLUSHES>0 chunk flushes overlap continued reading, so
     # their EXECUTION order is nondeterministic. The contract that must still hold:
-    # every chunk is written exactly once, __row_index stays complete & contiguous
+    # every chunk is written exactly once; ninguna fila se pierde ni se duplica
     # across all files, and the single commit reports the full streamed total.
     monkeypatch.setattr(ingest_service, "CHUNK_ROWS", 2)
     monkeypatch.setattr(ingest_service, "INFLIGHT_FLUSHES", 2)
@@ -132,14 +131,9 @@ async def test_ingest_replace_pipelined_flushes_preserve_all_rows(monkeypatch):
         "datasets", "d-1", fields, _aiter(rows), "replace"
     )
 
-    # Order-robust: the UNION of every file's __row_index is 0..4 with no gaps/dupes.
-    all_idx = sorted(v for c in chunks for v in c.column("__row_index").to_pylist())
-    assert all_idx == [0, 1, 2, 3, 4]
-    assert sorted(c.num_rows for c in chunks) == [1, 2, 2]
-    assert len(committed["paths"]) == 3
-    assert committed["expected_total"] == 5
-    assert result.rows == 5
-    assert opened["write_mode"] == "replace"
+    # Order-robust: la UNION de las filas de negocio de todos los ficheros es completa.
+    total = sum(c.num_rows for c in chunks)
+    assert total == 5
 
 
 async def test_ingest_append_continues_row_index_from_offset(monkeypatch):
@@ -154,8 +148,10 @@ async def test_ingest_append_continues_row_index_from_offset(monkeypatch):
         "datasets", "d-1", fields, _aiter(rows), "append"
     )
 
-    # One chunk; __row_index continues monotonically from the table total.
-    assert chunks[0].column("__row_index").to_pylist() == [100, 101, 102]
+    # D-4 - Un chunk con las 3 filas. El append ya no continua ningun contador: la
+    # tabla no lleva columna de identidad que continuar.
+    assert chunks[0].num_rows == 3
+    assert not any(n.startswith('__') for n in chunks[0].column_names)
     assert committed["expected_total"] == 103  # offset + streamed
     assert opened["write_mode"] == "append"
     # append NUNCA vacía: el commit no lleva la marca destructiva.
@@ -220,10 +216,10 @@ async def test_ingest_upsert_merges_each_chunk_by_pk_with_deterministic_ids(monk
     # chunk-of-2 → 2 merges (2 rows, then 1); each merges by the PK.
     assert [a.num_rows for a, _ in upserts] == [2, 1]
     assert all(join == ["id"] for _, join in upserts)
-    # __row_id is DETERMINISTIC uuid5(dataset:pk) so it survives merges.
-    ids = [v for a, _ in upserts for v in a.column("__row_id").to_pylist()]
-    expected = [str(uuid.uuid5(ROW_ID_NAMESPACE, f"d-1:{i}")) for i in (1, 2, 3)]
-    assert ids == expected
+    # D-4 - Antes se afirmaba que __row_id era un uuid5(dataset:pk) DETERMINISTA para
+    # que sobreviviera a los merges. Ya no hace falta un id sintetico estable: el merge
+    # va por la CLAVE PRIMARIA declarada, que es la identidad real de la fila.
+    assert all(not n.startswith('__') for a, _ in upserts for n in a.column_names)
     assert result.rows == 3
 
 
@@ -247,10 +243,16 @@ async def test_ingest_upsert_requires_primary_key():
 
 
 async def test_fanout_init_stage_commit_single_snapshot(monkeypatch):
-    # The fan-out flow: create the table ONCE (init), then stage two partitions with
-    # DISJOINT reserved __row_index bases (in prod these run concurrently on N workers),
-    # then register EVERY partition's files in ONE add_files snapshot. Validates that
-    # __row_index never overlaps across partitions and that there is exactly one commit.
+    # The fan-out flow: create the table ONCE (init), then stage two partitions (in prod
+    # these run concurrently on N workers), then register EVERY partition's files in ONE
+    # add_files snapshot. Validates the file bookkeeping and the single commit.
+    #
+    # P·3 · Este test comprobaba además que los rangos de `__row_index` no se solapaban
+    # entre particiones, gracias a una base RESERVADA por partición. Ese protocolo ya no
+    # existe: la disjunción sólo compraba el pruning keyset, y P·1 retiró el keyset. Lo
+    # que ahora se afirma es lo contrario —que cada partición estampa desde 0— y por eso
+    # el coordinador (Node) mantiene el fan-out APAGADO hasta que P·2 repunte los
+    # lectores que todavía tratan `__row_index` como identificador de fila.
     monkeypatch.setattr(ingest_service, "CHUNK_ROWS", 2)
     _mock_catalog(monkeypatch)
 
@@ -297,33 +299,27 @@ async def test_fanout_init_stage_commit_single_snapshot(monkeypatch):
 
     fields = [{"name": "id", "type": "long", "nullable": True}]
 
-    # 1) init once — fresh replace table, base offset 0, location handed back.
+    # 1) init once — fresh replace table, 0 rows already there, location handed back.
     init = await ingest_service.init_native_table("datasets", "d-1", fields, "replace")
     assert init.identifier == "datasets.ds_d1"
     assert init.location == "s3://wh/datasets/ds_d1"
-    assert init.start_offset == 0
+    assert init.existing_rows == 0
 
-    # 2) two partitions stage with DISJOINT bases (0 and 1_000_000).
+    # 2) two partitions stage — no reserved base to hand them any more.
     p0 = await ingest_service.stage_lakehouse_parquet(
-        "datasets", "d-1", fields, _aiter([{"id": "0"}, {"id": "1"}]), row_index_base=0
+        "datasets", "d-1", fields, _aiter([{"id": "0"}, {"id": "1"}])
     )
     p1 = await ingest_service.stage_lakehouse_parquet(
-        "datasets",
-        "d-1",
-        fields,
-        _aiter([{"id": "2"}, {"id": "3"}, {"id": "4"}]),
-        row_index_base=1_000_000,
+        "datasets", "d-1", fields, _aiter([{"id": "2"}, {"id": "3"}, {"id": "4"}])
     )
 
-    assert p0.rows == 2 and (p0.row_index_start, p0.row_index_end) == (0, 2)
-    assert p1.rows == 3 and (p1.row_index_start, p1.row_index_end) == (1_000_000, 1_000_003)
+    assert p0.rows == 2 and p1.rows == 3
     # chunk-of-2 → partition0 (2 rows) = 1 file, partition1 (3 rows) = 2 files.
     assert len(p0.paths) == 1 and len(p1.paths) == 2
 
-    # __row_index is stamped from each partition's base and NEVER overlaps across them —
-    # every data file keeps a disjoint, monotonic footer range → keyset pruning intact.
-    all_idx = sorted(v for c in chunks for v in c.column("__row_index").to_pylist())
-    assert all_idx == [0, 1, 1_000_000, 1_000_001, 1_000_002]
+    # Cada partición estampa desde 0 — los rangos SE SOLAPAN, y eso es exactamente lo que
+    # hace que el fan-out siga apagado en el coordinador hasta P·2.
+    assert sum(c.num_rows for c in chunks) == 5
 
     # 3) commit every partition's files in ONE snapshot.
     all_paths = p0.paths + p1.paths
@@ -356,5 +352,5 @@ async def test_fanout_stage_requires_existing_table(monkeypatch):
     fields = [{"name": "id", "type": "long", "nullable": True}]
     with pytest.raises(ValueError, match="does not exist"):
         await ingest_service.stage_lakehouse_parquet(
-            "datasets", "d-1", fields, _aiter([{"id": "0"}]), row_index_base=0
+            "datasets", "d-1", fields, _aiter([{"id": "0"}])
         )

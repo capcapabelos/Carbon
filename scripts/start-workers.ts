@@ -137,21 +137,10 @@ import {
   stopTableExportWorker,
 } from '../lib/workers/table-export-worker';
 
-// ============================================================================
-// ICEBERG DUAL-WRITE (Stage 0a) — ledger poller + sync worker (lakehouse)
-// ============================================================================
-import {
-  startIcebergSyncWorker,
-  stopIcebergSyncWorker,
-} from '../lib/workers/iceberg/sync-worker';
-import {
-  startIcebergSyncPoller,
-  closeIcebergSyncPoller,
-} from '../lib/workers/iceberg/sync-poller';
-import {
-  startCanaryScheduler,
-  stopCanaryScheduler,
-} from '../lib/workers/lakehouse/canary-scheduler';
+// D·1 · El ESPEJO PG→Iceberg (poller de ledger + sync worker) y el CANARIO de paridad
+// se han retirado: el espejo existía para copiar el plano de datos de Postgres al
+// lakehouse, y el canario para comparar los dos lados. Demolido el plano PG no hay ni
+// copia que hacer ni lados que comparar. Ver docs/architecture/legacy-plane-removal.md §D·1.
 import {
   startRetentionScheduler,
   stopRetentionScheduler,
@@ -291,19 +280,9 @@ const CONFIG = {
   // CDC sync engine (activation worker + leader-elected WAL-tail manager)
   ENABLE_CDC: process.env.ENABLE_CDC !== 'false',
 
-  // Iceberg dual-write (Stage 0a) — OPT-IN. Requires the 20261223 migration,
-  // a writable LAKEHOUSE_CATALOG_URI, the LAKEHOUSE_S3_* env, and ML_RUNNER_URL.
-  ENABLE_ICEBERG_SYNC: process.env.ENABLE_ICEBERG_SYNC === 'true',
-  ICEBERG_SYNC_CRON: process.env.ICEBERG_SYNC_CRON || '* * * * *',
-
   // Dataspace sync (Fase 3) — OPT-IN. Avanza dataspace_transfers vía EDC.
   // Requiere EDC_MANAGEMENT_URL/_API_KEY + la migración 20261230.
   ENABLE_DATASPACE_SYNC: process.env.ENABLE_DATASPACE_SYNC === 'true',
-
-  // Lakehouse parity canary (Stage 0b) — OPT-IN. Records PG↔Iceberg parity and
-  // flags wedged datasets on a schedule. Needs ML_RUNNER_URL/TOKEN + Supabase env.
-  ENABLE_LAKEHOUSE_CANARY: process.env.ENABLE_LAKEHOUSE_CANARY === 'true',
-  LAKEHOUSE_CANARY_CRON: process.env.LAKEHOUSE_CANARY_CRON || '*/15 * * * *',
 
   // Retención de snapshots del lakehouse (R·3) — OPT-IN. Le pone techo al coste
   // de conservar el linaje (+2 snapshots por operación). Diario, porque la
@@ -358,7 +337,6 @@ let pipelineDeployWorkerInstance: Worker | null = null;
 let tableExportWorkerInstance: Worker | null = null;
 let scheduleRunWorkerInstance: Worker | null = null;
 let cdcSyncWorkerInstance: Worker | null = null;
-let icebergSyncWorkerInstance: Worker | null = null;
 let edcSyncWorkerInstance: Worker | null = null;
 let metricsCollectionCleanup: (() => void) | null = null;
 let statusIntervalId: NodeJS.Timeout | null = null;
@@ -573,18 +551,6 @@ async function startWorkers(): Promise<void> {
       }
     }
 
-    // ── ICEBERG DUAL-WRITE (Stage 0a) ──
-    if (CONFIG.ENABLE_ICEBERG_SYNC) {
-      console.log('\n🧊 Starting Iceberg Dual-Write...');
-      try {
-        icebergSyncWorkerInstance = startIcebergSyncWorker();
-        startIcebergSyncPoller(CONFIG.ICEBERG_SYNC_CRON);
-        workerLogger.info('Iceberg Dual-Write started (commit-ledger poller + sync worker)');
-      } catch (err: any) {
-        workerLogger.error({ error: err.message }, 'Failed to start Iceberg Dual-Write');
-      }
-    }
-
     // ── DATASPACE SYNC (Fase 3) ──
     if (CONFIG.ENABLE_DATASPACE_SYNC) {
       console.log('\n🛰️ Starting Dataspace Sync Worker...');
@@ -593,17 +559,6 @@ async function startWorkers(): Promise<void> {
         workerLogger.info('Dataspace Sync Worker started (EDC transfer state machine)');
       } catch (err: any) {
         workerLogger.error({ error: err.message }, 'Failed to start Dataspace Sync Worker');
-      }
-    }
-
-    // ── LAKEHOUSE PARITY CANARY (Stage 0b) ──
-    if (CONFIG.ENABLE_LAKEHOUSE_CANARY) {
-      console.log('\n🛰️ Starting Lakehouse Parity Canary...');
-      try {
-        startCanaryScheduler(CONFIG.LAKEHOUSE_CANARY_CRON);
-        workerLogger.info('Lakehouse Parity Canary started');
-      } catch (err: any) {
-        workerLogger.error({ error: err.message }, 'Failed to start Lakehouse Parity Canary');
       }
     }
 
@@ -791,27 +746,12 @@ async function shutdown(): Promise<void> {
       workerLogger.info('CDC Sync Engine stopped');
     }
 
-    // Iceberg Dual-Write (Stage 0a)
-    if (icebergSyncWorkerInstance || CONFIG.ENABLE_ICEBERG_SYNC) {
-      workerLogger.info('Shutting down Iceberg Dual-Write...');
-      await closeIcebergSyncPoller();
-      if (icebergSyncWorkerInstance) { await stopIcebergSyncWorker(icebergSyncWorkerInstance); icebergSyncWorkerInstance = null; }
-      workerLogger.info('Iceberg Dual-Write stopped');
-    }
-
     // Dataspace Sync (Fase 3)
     if (edcSyncWorkerInstance) {
       workerLogger.info('Shutting down Dataspace Sync Worker...');
       await stopEdcSyncWorker(edcSyncWorkerInstance);
       edcSyncWorkerInstance = null;
       workerLogger.info('Dataspace Sync Worker stopped');
-    }
-
-    // Lakehouse Parity Canary (Stage 0b)
-    if (CONFIG.ENABLE_LAKEHOUSE_CANARY) {
-      workerLogger.info('Shutting down Lakehouse Parity Canary...');
-      stopCanaryScheduler();
-      workerLogger.info('Lakehouse Parity Canary stopped');
     }
 
     // Lakehouse Snapshot Retention (R·3)

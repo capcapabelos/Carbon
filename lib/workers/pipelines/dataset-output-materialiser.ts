@@ -357,19 +357,15 @@ export async function materialiseDatasetOutput(
   // ── Write seam — pipeline.output surface ──
   // Route the strategy's write through resolveDatasetRowSink so the pipeline output
   // is seam-covered + flippable. defaultMode=pg → sink.run() takes postgres() today.
-  // 2d.2 (replace-first): the iceberg arm materialises the output natively (R2 +
-  // Iceberg snapshot + PG metadata via facade.write) for the REPLACE-safe case
-  // only — a first deploy (empty target) with a replace/append strategy. Delta,
-  // append_new, and re-deploys with prior rows are merge/append-preservante =
-  // Tier B (2d.3) and fail loud (never a silent wrong write). All inert under
-  // defaultMode=pg until this dataset is flipped to iceberg_native (canary).
+  // The iceberg arm materialises the output natively (R2 + Iceberg snapshot + PG
+  // metadata via facade.write). A first deploy (empty target) is a plain replace;
+  // a re-deploy preserves via the strategy's declared native semantics
+  // (`nativeReplayMode` / `nativeAppendNew`). A strategy with neither fails loud —
+  // never a silent wrong write.
   const strategyCtx: WriteContext = {
-    client,
-    targetDatasetId: producedDatasetId,
     sourceDatasetId: output.sourceDatasetId,
     sourceTable,
     primaryKeys,
-    transactionId,
     upstreamSchema,
     outputSchema,
     output,
@@ -379,7 +375,9 @@ export async function materialiseDatasetOutput(
     workspaceId,
   });
   const writeResult = await sink.run<WriteResult>({
-    postgres: () => strategy.apply(strategyCtx),
+    // D·5 · sin brazo Postgres: el `strategy.apply(ctx)` que emitía la sentencia
+    // contra `dataset_rows` se fue con el plano. `pipeline.output` declara
+    // `iceberg_native`, así que el seam resuelve iceberg SIEMPRE.
     iceberg: async (): Promise<WriteResult> => {
       // 2d.3 B4: el delta nativo (opción A) — el compute narra su source a la ventana
       // `(low,high]` (computeReplaceSql delta-aware, vía strategyCtx.sourceDelta) y el

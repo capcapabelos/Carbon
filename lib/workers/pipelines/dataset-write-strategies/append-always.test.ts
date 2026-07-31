@@ -1,60 +1,64 @@
 // lib/workers/pipelines/dataset-write-strategies/append-always.test.ts
 // ═══════════════════════════════════════════════════════════════════
-// Append-always strategy unit tests. Verifies SQL composition + the
-// WriteResult mapping by mocking the PoolClient. Real semantic checks
-// (does the SQL actually preserve previous rows?) belong in Phase D.
+// Append-always strategy unit tests.
+//
+// D·5 · estas pruebas miraban `apply()` — la sentencia contra el plano de
+// datos de Postgres— y se han REAPUNTADO a lo único que la estrategia
+// aporta hoy: el CÓMPUTO. Lo que `apply` hacía además de computar (la
+// acumulación sobre lo ya escrito) no se prueba aquí porque ya no se hace
+// aquí: la declara `nativeReplayMode: 'append'` y la ejecuta el motor.
 // ═══════════════════════════════════════════════════════════════════
 
 import { describe, expect, it } from 'vitest';
-import { apply, appendAlwaysStrategy } from './append-always';
-import { makeMockClient, makeCtx } from './_test-helpers';
+import { computeReplaceSql, appendAlwaysStrategy } from './append-always';
+import { makeCtx } from './_test-helpers';
 
-describe('append-always strategy', () => {
-  it('issues a single INSERT-SELECT statement (no DELETE, no anti-join)', async () => {
-    const handle = makeMockClient([{ rowCount: 3 }]);
-    await apply(makeCtx({ client: handle.client }));
-
-    expect(handle.calls).toHaveLength(1);
-    const sql = handle.calls[0]!.sql;
-    expect(sql).toContain('INSERT INTO dataset_rows');
-    expect(sql).not.toContain('DELETE FROM dataset_rows');
+describe('append-always compute', () => {
+  it('emits one `data jsonb` per row — no INSERT, no row_index, no target read', () => {
+    const { sql } = computeReplaceSql(makeCtx());
+    expect(sql).toContain('SELECT to_jsonb(__final__.*) AS data FROM __final__');
+    expect(sql).not.toMatch(/INSERT\s+INTO/);
+    expect(sql).not.toContain('row_index');
+    // The target is never read: no dedup, no anti-join, no MAX() continuation.
     expect(sql).not.toContain('NOT EXISTS');
     expect(sql).not.toContain('DISTINCT ON');
+    expect(sql).not.toContain('MAX(');
   });
 
-  it('offsets row_index by MAX(existing) so new rows continue the sequence', async () => {
-    const handle = makeMockClient([{ rowCount: 2 }]);
-    await apply(makeCtx({ client: handle.client }));
-    const sql = handle.calls[0]!.sql;
-    expect(sql).toContain('MAX(row_index)');
-    expect(sql).toContain('COALESCE');
-    expect(sql).toContain('row_number() OVER ()');
-  });
-
-  it('passes (sourceDatasetId, targetDatasetId, transactionId) as $1, $2, $3', async () => {
-    const handle = makeMockClient([{ rowCount: 0 }]);
-    await apply(makeCtx({
-      client: handle.client,
+  it('scans the hydrated source table the materialiser resolved, bound as $1', () => {
+    const { sql, params } = computeReplaceSql(makeCtx({
+      sourceTable: '__src_hydrated_7',
       sourceDatasetId: 'SRC',
-      targetDatasetId: 'TGT',
-      transactionId:   'TXN',
     }));
-    expect(handle.calls[0]!.params).toEqual(['SRC', 'TGT', 'TXN']);
+    expect(sql).toContain('FROM __src_hydrated_7');
+    expect(sql).toContain('WHERE dataset_id = $1');
+    expect(params).toEqual(['SRC']);
   });
 
-  it('returns rowsWritten = INSERT rowCount, rowsSkipped = 0, rowsPreserved = 0', async () => {
-    const handle = makeMockClient([{ rowCount: 17 }]);
-    const result = await apply(makeCtx({ client: handle.client }));
-    expect(result).toEqual({ rowsWritten: 17, rowsSkipped: 0, rowsPreserved: 0 });
+  it('narrows the scan to the (low, high] window on an incremental build', () => {
+    const { sql, params } = computeReplaceSql(makeCtx({
+      sourceDatasetId: 'SRC',
+      sourceDelta: { low: 'LO', high: 'HI' },
+    }));
+    // Bounds land at $2/$3 — the compute carries only the [source] prefix.
+    expect(sql).toContain('$2');
+    expect(sql).toContain('$3');
+    expect(params).toEqual(['SRC', 'LO', 'HI']);
   });
 
-  it('treats null rowCount as 0 (defensive for some pg drivers)', async () => {
-    const handle = makeMockClient([{ rowCount: null as unknown as number }]);
-    const result = await apply(makeCtx({ client: handle.client }));
-    expect(result.rowsWritten).toBe(0);
+  it('projects every upstream column under its output name', () => {
+    const { sql } = computeReplaceSql(makeCtx({
+      upstreamSchema: [
+        { name: 'id',    type: 'Integer', nullable: false },
+        { name: 'email', type: 'String',  nullable: true  },
+      ],
+    }));
+    expect(sql).toContain(`AS "id"`);
+    expect(sql).toContain(`AS "email"`);
   });
 
-  it('exports the same apply function on the strategy object', () => {
-    expect(appendAlwaysStrategy.apply).toBe(apply);
+  it('exports the same compute on the strategy object, and appends on re-deploy', () => {
+    expect(appendAlwaysStrategy.computeReplaceSql).toBe(computeReplaceSql);
+    expect(appendAlwaysStrategy.nativeReplayMode).toBe('append');
   });
 });

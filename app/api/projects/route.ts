@@ -5,7 +5,7 @@
  * v2.0: Clerk Organizations + RLS (post user_projects migration 20260427/28)
  *   - `user_projects.workspace_id` is NOT NULL; `user_id` renamed to `created_by`.
  *   - `user_projects`, `project_files`, `datasets`, `object_types`, `objects`,
- *     `link_types`, `object_links`, `dataset_rows`, `dataset_transactions` are
+ *     `link_types`, `object_links`, `dataset_transactions` are
  *     all RLS-enforced. Reads/writes go through `supabaseRLS`.
  *   - `requirePermission('view' | 'write')` replaces `?userId=` threading.
  *   - Redundant `.eq('user_id', …)` / `.eq('created_by', …)` filters dropped —
@@ -1203,7 +1203,7 @@ async function handleDELETE(request: NextRequest) {
 
       const dsIds = (linkedDs || []).map(d => d.id);
       if (dsIds.length > 0) {
-        await supabaseRLS.from('dataset_rows').delete().in('dataset_id', dsIds);
+        // D·1 · sin filas legacy que borrar (el DROP de la tabla Iceberg es de la otra spec)
         await supabaseRLS.from('dataset_transactions').delete().in('dataset_id', dsIds);
         await supabaseRLS.from('datasets').delete().in('id', dsIds);
       }
@@ -1235,7 +1235,7 @@ async function handleDELETE(request: NextRequest) {
       await dropDashboardSchemaDependencies(String(fileBeforeDelete.id), workspaceId);
     }
 
-    // 1. Delete associated dataset_rows and datasets if this is a dataset file
+    // 1. Delete the datasets linked to this file (D·1: ya no hay filas legacy)
     const { data: linkedDatasets } = await supabaseRLS
       .from('datasets')
       .select('id')
@@ -1245,7 +1245,7 @@ async function handleDELETE(request: NextRequest) {
       const datasetIds = linkedDatasets.map(d => d.id);
       // Delete rows first
       for (const dsId of datasetIds) {
-        await supabaseRLS.from('dataset_rows').delete().eq('dataset_id', dsId);
+        // D·1 · sin filas legacy que borrar
         await supabaseRLS.from('dataset_transactions').delete().eq('dataset_id', dsId);
       }
       // Delete datasets
@@ -1271,7 +1271,7 @@ async function handleDELETE(request: NextRequest) {
 
           if (childDs && childDs.length > 0) {
             for (const ds of childDs) {
-              await supabaseRLS.from('dataset_rows').delete().eq('dataset_id', ds.id);
+              // D·1 · sin filas legacy que borrar
               await supabaseRLS.from('dataset_transactions').delete().eq('dataset_id', ds.id);
             }
             await supabaseRLS.from('datasets').delete().in('id', childDs.map(d => d.id));

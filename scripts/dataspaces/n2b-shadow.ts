@@ -33,7 +33,8 @@ interface Row {
 
 /** Las columnas de identidad no son del usuario: el catálogo las cuenta y
  *  `datasets.column_count` no. Se descuentan para comparar lo comparable. */
-const IDENTITY = new Set(['__row_index', '__row_id', '__created_at']);
+// D-4 - Las columnas de identidad reservadas se retiraron: no queda ninguna que filtrar.
+const IDENTITY = new Set<string>();
 
 type Verdict = 'MATCH' | 'MISMATCH' | 'SIN_TABLA' | 'SIN_PUBLICAR' | 'ERROR';
 

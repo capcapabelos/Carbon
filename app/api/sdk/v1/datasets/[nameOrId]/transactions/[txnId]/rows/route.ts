@@ -166,43 +166,24 @@ export const POST = withSdkInstrumentation(
       }
     }
 
-    const { data, error } = await supabaseAdmin.rpc('sdk_append_dataset_rows', {
-      p_txn_id: txnId,
-      p_workspace_id: auth.claims.ws,
-      p_rows: body.rows,
-    });
-
-    if (error) return sdkRpcError(error);
-
-    // RPC returns a TABLE → array of one row.
-    const row = Array.isArray(data) ? data[0] : data;
-    const rowsWritten = Number(row?.rows_written ?? 0);
-    const totalSoFar = Number(row?.total_so_far ?? 0);
-
-    const res: AppendRowsResponse = {
-      transactionId: txnId,
-      rowsWritten,
-      totalSoFar,
-    };
-
-    const response = NextResponse.json(res, {
-      headers: { 'Cache-Control': 'no-store, max-age=0' },
-    });
-
-    if (idempotencyKey) {
-      // Cache async-aware: a slow write to sdk_idempotency_keys
-      // shouldn't push out the user's response. Fire-and-forget.
-      void recordIdempotencyResponse({
-        scope: 'append',
-        scopeId: txnId,
-        key: idempotencyKey,
-        fingerprint,
-        workspaceId: auth.claims.ws,
-        statusCode: 200,
-        body: res as unknown as Record<string, unknown>,
-      });
-      return tagIdempotencyStatus(response, 'stored');
-    }
-    return response;
+    // D-3 - CERRADO. `sdk_append_dataset_rows` es una RPC DENTRO de Postgres que
+    // insertaba las filas del lote en el plano de datos legacy y devolvia el
+    // `row_index` asignado atomicamente. El plano esta retirado, asi que la funcion se
+    // borra con el (migracion 20261256) y este endpoint deja de aceptar filas.
+    //
+    // El protocolo transaccional de la SDK v1 (open/append/commit) necesita un diseno
+    // de staging-append sobre Iceberg -bufferizar lotes y publicar UN snapshot al
+    // commit-, igual que `ingest.stream`. Es de la spec del plano Iceberg (seccion 7).
+    return NextResponse.json(
+      {
+        error: 'sdk_append_closed',
+        message:
+          'La escritura transaccional de filas de la SDK v1 esta cerrada: insertaba en ' +
+          'el plano de datos de Postgres, que ha sido retirado.',
+        transactionId: txnId,
+        rowsWritten: 0,
+      },
+      { status: 410 },
+    );
   },
 );

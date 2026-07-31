@@ -6,20 +6,14 @@
 //
 // A large table's full_sync is split into N disjoint ranges over a numeric cursor
 // (typically the integer PK) so N workers can read + stage their slice in parallel.
-// Each partition also gets a RESERVED __row_index base so its Parquet files carry a
-// monotonic, non-overlapping footer range — Karma's keyset read pruning depends on
-// disjoint per-file __row_index min/max, and the keyset is gap-tolerant (Fase 2), so a
-// huge stride between partitions (with gaps in between) is fine.
-
-/**
- * Reserved __row_index stride between partitions. Partition i stamps its rows starting
- * at `i * STRIDE`, so as long as one partition holds fewer than STRIDE rows the ranges
- * never overlap. 2^40 (~1.1e12) dwarfs any realistic partition (a 500M-row table split
- * into N gives ≪ 2^40 rows each) while leaving ~2^24 (16.7M) partitions of headroom in
- * the signed 64-bit __row_index space. The coordinator adds the table's start offset
- * (0 for a fresh replace) on top of these bases.
- */
-export const PARTITION_ROW_INDEX_STRIDE = 2 ** 40;
+//
+// P·3 · Cada partición llevaba además un `rowIndexBase` RESERVADO —un rango disjunto de
+// 2**40 valores— para que `__row_index` quedara monótono entre escritores concurrentes.
+// Eso no era una propiedad de Iceberg: era una secuencia de Postgres reimplementada a
+// mano sobre un object store, y lo único que compraba era el pruning keyset por min/max
+// de fichero. P·1 retiró el keyset, así que la reserva dejó de comprar nada y se fue.
+// El plan es ahora lo que dice ser: un reparto del CURSOR, y nada más.
+// Ver docs/architecture/legacy-plane-removal.md §P·3.
 
 export interface PartitionRange {
   /** 0-based partition ordinal. */
@@ -30,8 +24,6 @@ export interface PartitionRange {
   lo: number | null;
   /** Exclusive upper bound; null = unbounded (the last partition, catches rows ≥ max). */
   hi: number | null;
-  /** Reserved base __row_index for this partition (index * stride). */
-  rowIndexBase: number;
 }
 
 export interface PartitionPlan {
@@ -61,7 +53,6 @@ export function planNumericPartitions(
   lo: number,
   hi: number,
   targetPartitions: number,
-  stride: number = PARTITION_ROW_INDEX_STRIDE,
 ): PartitionRange[] | null {
   if (!Number.isFinite(lo) || !Number.isFinite(hi) || hi < lo) return null;
   const target = Math.floor(targetPartitions);
@@ -81,6 +72,5 @@ export function planNumericPartitions(
     cursorColumn,
     lo: i === 0 ? null : start,
     hi: i === starts.length - 1 ? null : starts[i + 1],
-    rowIndexBase: i * stride,
   }));
 }

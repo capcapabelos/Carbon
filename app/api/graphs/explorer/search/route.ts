@@ -12,7 +12,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requirePermission, requireDataset } from '@/lib/graphs/auth';
 import { loadItemForConsumption } from '@/lib/compute/junction';
-import { RESERVED_ROW_INDEX, RESERVED_ROW_ID, RESERVED_CREATED_AT } from '@/lib/types/iceberg-types';
 
 const NO_CACHE = { 'Cache-Control': 'no-store' };
 
@@ -43,11 +42,15 @@ export async function GET(req: NextRequest) {
   const owned = await requireDataset(ctx.userId, datasetId);
   if (!owned.ok) return owned.response;
 
-  // Faceted search vía la facade (enchufe del Data Space): keyset ordenado por
-  // __row_index desde el inicio, con el substring por columna empujado como filtro
+  // Faceted search vía la facade (enchufe del Data Space): la primera ventana del
+  // resultado (la puerta declara el orden), con el substring por columna empujado como filtro
   // `contains` — pushdown a PG (`data->>col ILIKE`) en el fallback y al row_filter en
   // Iceberg. Las claves/propiedades de grafo son escalares → sin decode.
-  let rows: Array<{ row_index: number; data: Record<string, unknown> }>;
+  // P·2 · El `ordinal` es la POSICIÓN en esta ventana del resultado, no la identidad
+  // estampada en la fila. Sólo lo usa el node-id de las etiquetas sin `idColumns`, que
+  // por definición no tienen nombre estable — antes ese ordinal era `__row_index`, que
+  // aparentaba permanencia sin tenerla (se re-estampa desde 0 en cada `replace`).
+  let rows: Array<{ ordinal: number; data: Record<string, unknown> }>;
   try {
     const handle = await loadItemForConsumption(
       { datasetId },
@@ -56,19 +59,11 @@ export async function GET(req: NextRequest) {
       { workspaceId: ctx.workspaceId },
     );
     const page = await handle.read({
-      afterRowIndex: -1,
+      offset: 0,
       limit,
-      includeIdentity: true,
       filters: column && searchValue ? [{ column, op: 'contains', value: searchValue }] : undefined,
     });
-    rows = page.rows.map((r) => {
-      const d: Record<string, unknown> = { ...r };
-      const row_index = Number(d[RESERVED_ROW_INDEX]);
-      delete d[RESERVED_ROW_INDEX];
-      delete d[RESERVED_ROW_ID];
-      delete d[RESERVED_CREATED_AT];
-      return { row_index, data: d };
-    });
+    rows = page.rows.map((data, ordinal) => ({ ordinal, data }));
   } catch {
     return NextResponse.json({ results: [] }, { headers: NO_CACHE });
   }
@@ -82,7 +77,7 @@ export async function GET(req: NextRequest) {
       const parts = idColumns.map((col: string) => String(data[col] ?? ''));
       nodeId = `${label}:${parts.join(':')}`;
     } else {
-      nodeId = `${label}:row:${row.row_index}`;
+      nodeId = `${label}:row:${row.ordinal}`;
     }
 
     // Map schema properties

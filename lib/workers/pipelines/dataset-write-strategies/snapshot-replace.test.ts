@@ -1,15 +1,19 @@
 // lib/workers/pipelines/dataset-write-strategies/snapshot-replace.test.ts
 // ═══════════════════════════════════════════════════════════════════
-// Snapshot-replace strategy unit tests. The SQL is the most involved
-// of the four — a CTE chain with last-wins dedup, anti-join for
-// preservation, atomic DELETE+INSERT swap. We assert the structural
-// invariants (keywords, tie-break ordering, helper-column stripping)
-// + the stat-row mapping; semantic correctness is Phase D territory.
+// Snapshot-replace strategy unit tests.
+//
+// D·5 · estas pruebas miraban `apply()` —la cadena de CTE que leía el
+// target, deduplicaba, lo borraba y reinsertaba la unión, todo contra el
+// plano de datos de Postgres— y se han reapuntado al CÓMPUTO. La partición
+// queda nítida: aquí se prueba el DEDUP dentro del lote (last-wins por PK,
+// que sigue siendo cosa nuestra); la PRESERVACIÓN de lo que ya estaba ya no
+// se prueba aquí porque ya no se hace aquí — la declara `nativeReplayMode:
+// 'upsert'` y la ejecuta el motor sobre la tabla Iceberg.
 // ═══════════════════════════════════════════════════════════════════
 
 import { describe, expect, it } from 'vitest';
-import { apply, snapshotReplaceStrategy } from './snapshot-replace';
-import { makeMockClient, makeCtx } from './_test-helpers';
+import { computeReplaceSql, snapshotReplaceStrategy } from './snapshot-replace';
+import { makeCtx } from './_test-helpers';
 
 const SCHEMA = [
   { name: 'id',     type: 'Integer', nullable: false },
@@ -17,164 +21,61 @@ const SCHEMA = [
   { name: 'region', type: 'String',  nullable: true  },
 ];
 
-const ZERO_STATS = {
-  rows: [{
-    source_count: 0,
-    new_count: 0,
-    preserved_count: 0,
-    inserted_count: 0,
-  }],
-};
+const ctx = (over: Parameters<typeof makeCtx>[0] = {}) => makeCtx({
+  primaryKeys: ['id'],
+  outputSchema: SCHEMA,
+  upstreamSchema: SCHEMA,
+  ...over,
+});
 
-describe('snapshot-replace strategy', () => {
-  it('emits one CTE-chained statement with both DELETE and INSERT', async () => {
-    const handle = makeMockClient([ZERO_STATS]);
-    await apply(makeCtx({
-      client: handle.client,
-      primaryKeys: ['id'],
-      outputSchema: SCHEMA,
-      upstreamSchema: SCHEMA,
-    }));
-    expect(handle.calls).toHaveLength(1);
-    const sql = handle.calls[0]!.sql;
-    expect(sql).toContain('DELETE FROM dataset_rows');
-    expect(sql).toContain('INSERT INTO dataset_rows');
-    expect(sql).toContain('__wipe__');
-    expect(sql).toContain('__inserted__');
-  });
-
-  it('uses DISTINCT ON + ORDER BY pk, __src_row_index__ DESC for last-wins dedup', async () => {
-    const handle = makeMockClient([ZERO_STATS]);
-    await apply(makeCtx({
-      client: handle.client,
-      primaryKeys: ['id'],
-      outputSchema: SCHEMA,
-      upstreamSchema: SCHEMA,
-    }));
-    const sql = handle.calls[0]!.sql;
+describe('snapshot-replace compute', () => {
+  it('dedupes the batch last-wins per PK via DISTINCT ON + __src_row_index__ DESC', () => {
+    const { sql } = computeReplaceSql(ctx());
     expect(sql).toContain('DISTINCT ON');
     expect(sql).toMatch(/ORDER BY[\s\S]+__src_row_index__"?\s+DESC/);
   });
 
-  it('preserves previous target rows via NOT EXISTS anti-join (NULL-safe)', async () => {
-    const handle = makeMockClient([ZERO_STATS]);
-    await apply(makeCtx({
-      client: handle.client,
-      primaryKeys: ['id'],
-      outputSchema: SCHEMA,
-      upstreamSchema: SCHEMA,
-    }));
-    const sql = handle.calls[0]!.sql;
-    expect(sql).toContain('__preserved__');
-    expect(sql).toContain('__preserved_candidates__');
-    expect(sql).toContain('NOT EXISTS');
-    expect(sql).toContain('IS NOT DISTINCT FROM');
+  it('strips the __src_row_index__ tie-break helper from the emitted JSON', () => {
+    const { sql } = computeReplaceSql(ctx());
+    expect(sql).toContain(`(to_jsonb(__new_deduped__.*) - '__src_row_index__') AS data`);
   });
 
-  it('combines new + preserved via UNION ALL', async () => {
-    const handle = makeMockClient([ZERO_STATS]);
-    await apply(makeCtx({
-      client: handle.client,
-      primaryKeys: ['id'],
-      outputSchema: SCHEMA,
-      upstreamSchema: SCHEMA,
-    }));
-    const sql = handle.calls[0]!.sql;
-    expect(sql).toContain('__combined__');
-    expect(sql).toContain('UNION ALL');
-  });
-
-  it('strips __src_row_index__ from the new-rows JSON payload', async () => {
-    const handle = makeMockClient([ZERO_STATS]);
-    await apply(makeCtx({
-      client: handle.client,
-      primaryKeys: ['id'],
-      outputSchema: SCHEMA,
-      upstreamSchema: SCHEMA,
-    }));
-    const sql = handle.calls[0]!.sql;
-    expect(sql).toContain(`to_jsonb(__new_deduped__.*) - '__src_row_index__'`);
-  });
-
-  it('maps the stat row to the right WriteResult shape', async () => {
-    const handle = makeMockClient([{
-      rows: [{
-        source_count: 10,
-        new_count: 8,        // 2 intra-source duplicates dropped
-        preserved_count: 5,
-        inserted_count: 13,  // = new + preserved
-      }],
-    }]);
-    const result = await apply(makeCtx({
-      client: handle.client,
-      primaryKeys: ['id'],
-      outputSchema: SCHEMA,
-      upstreamSchema: SCHEMA,
-    }));
-    expect(result).toEqual({
-      rowsWritten: 13,
-      rowsSkipped: 2,   // intra-source dedup count
-      rowsPreserved: 5,
-    });
-  });
-
-  it('clamps rowsSkipped to 0 when new_count exceeds source_count (defensive)', async () => {
-    const handle = makeMockClient([{
-      rows: [{
-        source_count: 3,
-        new_count: 5,
-        preserved_count: 0,
-        inserted_count: 5,
-      }],
-    }]);
-    const result = await apply(makeCtx({
-      client: handle.client,
-      primaryKeys: ['id'],
-      outputSchema: SCHEMA,
-      upstreamSchema: SCHEMA,
-    }));
-    expect(result.rowsSkipped).toBe(0);
-  });
-
-  it('falls back to zero counts when stat query returns no rows', async () => {
-    const handle = makeMockClient([{ rows: [] }]);
-    const result = await apply(makeCtx({
-      client: handle.client,
-      primaryKeys: ['id'],
-      outputSchema: SCHEMA,
-      upstreamSchema: SCHEMA,
-    }));
-    expect(result).toEqual({ rowsWritten: 0, rowsSkipped: 0, rowsPreserved: 0 });
-  });
-
-  it('passes (sourceDatasetId, targetDatasetId, transactionId) as $1, $2, $3', async () => {
-    const handle = makeMockClient([ZERO_STATS]);
-    await apply(makeCtx({
-      client: handle.client,
-      sourceDatasetId: 'SRC',
-      targetDatasetId: 'TGT',
-      transactionId:   'TXN',
-      primaryKeys: ['id'],
-      outputSchema: SCHEMA,
-      upstreamSchema: SCHEMA,
-    }));
-    expect(handle.calls[0]!.params).toEqual(['SRC', 'TGT', 'TXN']);
-  });
-
-  it('honours composite PK ordering in DISTINCT ON / ORDER BY', async () => {
-    const handle = makeMockClient([ZERO_STATS]);
-    await apply(makeCtx({
-      client: handle.client,
-      primaryKeys: ['region', 'id'],
-      outputSchema: SCHEMA,
-      upstreamSchema: SCHEMA,
-    }));
-    const sql = handle.calls[0]!.sql;
-    // DISTINCT ON list mirrors the user's pick order
+  it('honours composite PK ordering in DISTINCT ON / ORDER BY', () => {
+    const { sql } = computeReplaceSql(ctx({ primaryKeys: ['region', 'id'] }));
     expect(sql).toMatch(/DISTINCT ON \("region", "id"\)/);
   });
 
-  it('exports the same apply function on the strategy object', () => {
-    expect(snapshotReplaceStrategy.apply).toBe(apply);
+  it('never reads the target — preservation is the engine\'s (upsert), not the SQL\'s', () => {
+    const { sql } = computeReplaceSql(ctx());
+    expect(sql).not.toMatch(/INSERT\s+INTO/);
+    expect(sql).not.toMatch(/DELETE\s+FROM/);
+    expect(sql).not.toContain('__preserved__');
+    expect(sql).not.toContain('__wipe__');
+    expect(sql).not.toContain('NOT EXISTS');
+    expect(snapshotReplaceStrategy.nativeReplayMode).toBe('upsert');
+  });
+
+  it('scans the hydrated source table, bound as $1', () => {
+    const { sql, params } = computeReplaceSql(ctx({
+      sourceTable: '__src_hydrated_2',
+      sourceDatasetId: 'SRC',
+    }));
+    expect(sql).toContain('FROM __src_hydrated_2');
+    expect(sql).toContain('WHERE dataset_id = $1');
+    expect(params).toEqual(['SRC']);
+  });
+
+  it('narrows the scan to the (low, high] window on an incremental build', () => {
+    const { sql, params } = computeReplaceSql(ctx({
+      sourceDatasetId: 'SRC',
+      sourceDelta: { low: 'LO', high: 'HI' },
+    }));
+    expect(sql).toContain('$2');
+    expect(sql).toContain('$3');
+    expect(params).toEqual(['SRC', 'LO', 'HI']);
+  });
+
+  it('exports the same compute on the strategy object', () => {
+    expect(snapshotReplaceStrategy.computeReplaceSql).toBe(computeReplaceSql);
   });
 });

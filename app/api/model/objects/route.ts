@@ -25,7 +25,6 @@ import { supabaseRLS } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
 import { generatePrimaryKey } from '@/lib/utils/primary-key';
 import { loadItemForConsumption } from '@/lib/compute/junction';
-import { RESERVED_ROW_INDEX, RESERVED_ROW_ID } from '@/lib/types/iceberg-types';
 
 // ============================================================================
 // GET
@@ -266,13 +265,17 @@ async function handleBulkCreate(body: any, userId: string, workspaceId: string) 
   const { data: objectType } = await supabaseRLS
     .from('object_types').select('name, color, icon, primary_key_column, title_column').eq('id', objectTypeId).single();
 
-  // Read rows WITH their IDs (para crear referencias) por la facade
-  // loadItemForConsumption — UNA sola puerta: resuelve fuente (Iceberg-nativo /
-  // PG) + frescura + fallback. Así el bulk-create funciona también para datasets
-  // Iceberg-nativos (antes leía dataset_rows CRUDO → 0 filas si estaba drenado).
-  // includeIdentity conserva __row_id (el dataset_row_id de la referencia); la
-  // facade devuelve {…columnas, __row_id, __row_index} → lo mapeamos a {id, data}.
-  let rows: Array<{ id: string; data: Record<string, any> }>;
+  // Read rows por la facade loadItemForConsumption — UNA sola puerta: resuelve fuente
+  // (Iceberg-nativo / PG) + frescura + fallback. Así el bulk-create funciona también
+  // para datasets Iceberg-nativos (antes leía dataset_rows CRUDO → 0 filas si estaba
+  // drenado).
+  //
+  // P·2 · Ya no pide `includeIdentity`. El objeto estampaba `dataset_row_id = __row_id`
+  // como puntero de procedencia a la fila origen, y ese puntero está RETIRADO: la
+  // migración 20261228 ya denormalizó los datos de fila en `objects.base_properties`,
+  // así que el puntero no daba acceso a nada que el objeto no tuviera ya. Además el
+  // flag obligaba al router a servir PG cuando la tabla Iceberg no tenía identidad.
+  let rows: Array<{ data: Record<string, any> }>;
   try {
     const handle = await loadItemForConsumption(
       { datasetId: resolvedDatasetId },
@@ -280,14 +283,8 @@ async function handleBulkCreate(body: any, userId: string, workspaceId: string) 
       { readerId: 'model.objects.grid', workspaceId },
       { workspaceId },
     );
-    const page = await handle.read({ limit: 1000, includeIdentity: true });
-    rows = page.rows.map((r) => {
-      const data: Record<string, any> = { ...r };
-      const id = String(data[RESERVED_ROW_ID]);
-      delete data[RESERVED_ROW_INDEX];
-      delete data[RESERVED_ROW_ID];
-      return { id, data };
-    });
+    const page = await handle.read({ limit: 1000 });
+    rows = page.rows.map((data) => ({ data: data as Record<string, any> }));
   } catch (e) {
     console.error('[Objects API] Bulk read error:', e);
     return NextResponse.json({ error: 'Failed to read dataset rows' }, { status: 500 });
@@ -352,7 +349,10 @@ async function handleBulkCreate(body: any, userId: string, workspaceId: string) 
         workspace_id: workspaceId,
         user_id: userId, // legacy
         name: finalName.substring(0, 200), primary_key: primaryKey.substring(0, 200),
-        dataset_row_id: row.id, // Reference to the source row
+        // P·2 · `dataset_row_id` RETIRADO: el puntero a la fila origen apuntaba a una
+        // identidad sintética (`__row_id`) que se re-acuña en cada snapshot de los
+        // datasets sin clave — justo los que lo necesitarían. La procedencia real vive
+        // en `source_dataset_ids` + `base_properties`.
         properties: {}, // Empty — resolved view merges base_properties
         property_overrides: {}, // No overrides yet
         // Fase 3 · Track A — denormalise the synced row data so objects_resolved

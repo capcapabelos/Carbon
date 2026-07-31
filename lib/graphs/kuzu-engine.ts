@@ -12,36 +12,33 @@ import { mkdirSync, writeFileSync, rmSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
 import type { HydrationScope } from './query-types';
-import { isSafeColumn } from './pg-edge-resolver';
+import { isSafeColumn } from './query-types';
 import { buildNodeId } from './query-types';
 import { loadItemForConsumption } from '@/lib/compute/junction';
 import type { IcebergFilter } from '@/lib/lakehouse/read-client';
-import { RESERVED_ROW_INDEX, RESERVED_ROW_ID, RESERVED_CREATED_AT } from '@/lib/types/iceberg-types';
 
 // ── Lectura por la facade (reader 'graph.kuzu') — enchufe del Data Space. Lee hasta
-//    `limit` filas (bounded) con identidad → {row_index, data}. Sirve Iceberg (nativo)
-//    o PG por frescura, así los outputs nativos ya NO leen un dataset_rows vacío. ──
+//    `limit` filas (bounded) → filas de negocio. Sirve Iceberg (nativo) o PG por
+//    frescura, así los outputs nativos ya NO leen un dataset_rows vacío.
+//
+//    P·2 · Ya no pide `includeIdentity`. La PRIMARY KEY de la tabla de nodos de Kuzu
+//    (`_row_id INT64`) NUNCA fue `__row_index`: es un ordinal LOCAL de la hidratación
+//    (`rawMap.size`, más abajo). Lo único que sacaba de la identidad era el ordinal del
+//    node-id sin `idColumns`, que ahora se cuenta aquí. Pedir identidad además forzaba
+//    al router a servir PG cuando la tabla Iceberg no la tenía. ──
 async function kuzuFacadeRead(
   datasetId: string,
   limit: number,
   filters?: IcebergFilter[],
-): Promise<Array<{ row_index: number; data: Record<string, unknown> }>> {
+): Promise<Array<{ ordinal: number; data: Record<string, unknown> }>> {
   const handle = await loadItemForConsumption(
     { datasetId },
     'read',
     { readerId: 'graph.kuzu', workspaceId: null },
     { workspaceId: null },
   );
-  const page = await handle.read({ limit, filters, includeIdentity: true });
-  return page.rows.map((r) => {
-    const d: Record<string, unknown> = { ...r };
-    const ri = d[RESERVED_ROW_INDEX];
-    const row_index = typeof ri === 'number' ? ri : Number(ri) || 0;
-    delete d[RESERVED_ROW_INDEX];
-    delete d[RESERVED_ROW_ID];
-    delete d[RESERVED_CREATED_AT];
-    return { row_index, data: d };
-  });
+  const page = await handle.read({ limit, filters });
+  return page.rows.map((data, ordinal) => ({ ordinal, data }));
 }
 
 /** Mapea los IR filters del scope a filtros estructurados de la facade (pushdown a
@@ -290,7 +287,7 @@ async function hydrateEngine(userId: string): Promise<CachedEngine> {
       await conn.query(`CREATE NODE TABLE ${lbl} (_row_id INT64, _node_id STRING${propCols ? ', ' + propCols : ''}, PRIMARY KEY(_row_id))`);
 
       // Enchufe del Data Space: lee por la facade — sirve Iceberg nativo o PG por
-      // frescura, con __row_index real (includeIdentity). Un output nativo ya no
+      // frescura. Un output nativo ya no
       // hidrata vacío.
       const rows = await kuzuFacadeRead(def.datasetId, MAX_ROWS_PER_LABEL);
 
@@ -303,7 +300,7 @@ async function hydrateEngine(userId: string): Promise<CachedEngine> {
         const data = (row.data ?? {}) as Record<string, unknown>;
         rawMap.set(rowId, data);
 
-        const nodeId = buildNodeId(def.label, def.idColumns, data, row.row_index);
+        const nodeId = buildNodeId(def.label, def.idColumns, data, row.ordinal);
 
         for (const col of def.idColumns) {
           const v = String(data[col] ?? '');
@@ -526,7 +523,7 @@ export async function kuzuGuidedQuery(
         const data = (row.data ?? {}) as Record<string, unknown>;
         rawMap.set(rowId, data);
 
-        const nodeId = buildNodeId(ns.label, ns.idColumns, data, row.row_index);
+        const nodeId = buildNodeId(ns.label, ns.idColumns, data, row.ordinal);
 
         for (const col of ns.idColumns) {
           const v = String(data[col] ?? '');

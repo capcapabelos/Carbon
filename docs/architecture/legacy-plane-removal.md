@@ -1,209 +1,435 @@
-# Suprimir el plano de datos de Postgres — el entregable, medido
+# Demoler el plano de datos de Postgres
 
-> **Entregable de dimensionado (2026-07-30).** Decisión del owner: **Iceberg + Parquet son el plano de datos; Postgres se queda en gobernanza con Index. Separación completa de responsabilidades.** Los datasets actuales son prescindibles.
+> **Qué es esta spec.** Retirar `dataset_rows` y su cortejo del repo y de la base. **Nada más.**
 >
-> Esto no es un plan de diseño —ése es [warehouse-clean-cut.md](warehouse-clean-cut.md)— sino **la medida exacta de lo que hay que tocar**, fichero a fichero, para que el trabajo se pueda repartir y seguir.
+> **Qué NO es.** Implementar el plano de datos Iceberg + Parquet. Eso es **otra spec** ([§7](#7--lo-que-hereda-la-otra-spec) lista lo que se le entrega). Aquí no se escribe ni una capacidad nueva sobre Iceberg: se borra la vieja, y donde la capacidad sólo existía sobre Postgres **se cierra con un error honesto** y se anota.
+>
+> **Index se queda en Postgres.** `datasets`, `project_files`, `schemas`, `catalogs`, las transacciones-como-intención: son gobernanza, no dato. No los toca nadie. Ver [warehouse-index.md](warehouse-index.md).
 
 ---
 
-## 0 · Cómo se llegó a «Postgres disfrazado de Iceberg», y por qué hay que suprimirlo
+## ▶ ESTADO (2026-07-31) — **el código está listo; la BASE no**
 
-### 0.1 · La cadena de evidencia, en el orden en que apareció
+| Paquete | Estado |
+|---|---|
+| Desacople (P·1 paginación · P·2 identidad · P·3 reserva de rangos) | ✅ |
+| **D·1** · que nadie LEA el plano | ✅ |
+| **D·2** · que nadie ESCRIBA el plano | ✅ |
+| **D·3** · las RPC dentro de Postgres | ✅ *(en el repo — ver el veto)* |
+| **D·4** · el cortejo de control + las 3 columnas de identidad | ✅ |
+| **D·5** · el DDL | ⬅ paso 0 ✅ · **`DROP` VETADO** |
 
-No se partió de una tesis. Se partió de una pregunta operativa —*«¿por qué el SQL Editor no puede hacer `INSERT`?»*— y **la respuesta la dio el propio código, eslabón a eslabón**:
-
-**① El mensaje de rechazo de la puerta nombra al culpable.** `junction.ts`, literal:
-
-> *«Sólo `DELETE` y `MERGE`, que son los verbos que **preservan la identidad de fila (`__row_index`/`__row_id`)**, de la que dependen **la paginación** y el pruning.»*
-
-**② Tirando del hilo, la cadena se cierra sobre sí misma:**
+**El marcador — los tres trinquetes, a cero:**
 
 ```
-no hay INSERT ← la puerta lo rechaza          (D·2, decisión nuestra)
+check:dataset-rows-seam    21 bypasses + 39 pineados  →  0 + 18  ⭐
+check:row-index-seam       47 ficheros · 185 usos     →  0 ✅
+check:dataset-births       1 fuera de la puerta       →  1
+```
+
+> ### ⛔ Lo que hay que saber antes de seguir: **el repo y la BD no están en el mismo sitio**
+>
+> Todo lo verde de esta tabla es **código**. El censo de pre-vuelo (§D·5) midió el control-plane vivo el 2026-07-31 y el resultado es que **el `DROP` no puede darse todavía** — y no por el dato, que sigue intacto (73/73 espejados, cero filas que perder), sino porque:
+>
+> - de las 6 migraciones que esta línea dejó escritas, **2 ya están aplicadas** (`20261228` ✅ + `20261258` ✅, 2026-07-31) y **4 no pueden aplicarse hasta desplegar el código**: `main` sólo tiene commits de docs desde D·1, y `read-router`/`write-router` **consultan `lakehouse_read_flags`/`write_flags` en cada operación**;
+> - **quedan 4 funciones dentro de Postgres que D·3 no catalogó, y una ESCRIBE el plano** (`sdk_commit_file_batch`, viva y llamada desde la SDK);
+> - **la mudanza del manifiesto está a medias**: 11 punteros siguen sólo en el plano, y el criterio «tiene espejo» no los detecta.
+>
+> Dos lecciones, y la segunda sólo apareció al aplicar: **un trinquete a cero mide el repo, no el sistema** —el punto ciego que ya obligó a escribir D·3—; y **una migración no es un cambio de la base, es un contrato entre el esquema y el código**, así que su orden lo manda el despliegue, no el plan.
+>
+> **El siguiente paso es COMMITEAR Y DESPLEGAR D·1–D·4.** Todo lo demás cuelga de ahí.
+
+**Migraciones que ha dejado esta spec:** `20261255` (reserva de rangos) · `20261256` (RPC del plano) · `20261257` (flags/paridad/cursor) · `20261258` (manifiesto → Index) · `20261259` (overlay de branch).
+
+**Verde al cerrar:** `tsc` limpio · **1.383** tests JS en las suites tocadas · **734** pytest de ml-runner · los tres trinquetes.
+
+> **Rojos PRE-EXISTENTES, medidos con `git stash` — no son de esta línea de trabajo:** `lib/executors`, `lib/nodes`, `lib/services`, `lib/datasets/intermediate` (10 ficheros / 9 tests) y las 4 de `dataset-write-strategies` (8 tests). También el drift de `check:sdk-spec`.
+
+> **Lo que se rompió A PROPÓSITO** (decisión del owner: *«es obvio que tienen que romperse, viven en el plano PG que estamos suprimiendo; volverán con la spec Iceberg»*): los builds de pipeline (`runtime.ts` sin brazo nativo), la ingesta transaccional de la SDK v1, el grafo compilado a SQL, el hydrator de `kuzu-service`, el apply-schema file-backed, el snapshot de checkpoint y la edición de fila. Todos con un **410/409 que nombra la causa**, nunca un no-op silencioso. Inventario completo en [§7](#7--lo-que-hereda-la-otra-spec).
+
+---
+
+## 0 · Por qué se demuele — la cadena de evidencia, en corto
+
+No se partió de una tesis, sino de una pregunta operativa —*«¿por qué el SQL Editor no puede hacer `INSERT`?»*— y la respuesta la dio el código, eslabón a eslabón:
+
+```
+no hay INSERT ← la puerta lo rechaza
               ← rompería la monotonía de __row_index
               ← y la extensión de DuckDB rehúsa escribir en tablas ORDENADAS
               ← y TODA tabla nativa declara SortOrder ASC sobre __row_index
-              ← porque read_service.py:133-138 LANZA si se pide lectura ordenada sin él
+              ← porque read_service.py LANZABA si se pedía lectura ordenada sin él
               ← porque así paginaba dataset_rows, la tabla POSTGRES a la que sustituye
 ```
 
-**③ El esquema es una copia, columna a columna, de la tabla Postgres.** No es una coincidencia de nombres: es un mapeo 1:1 documentado en `writer.py` y en `warehouse-scaffolding-retirement.md` §1.
+El esquema era una copia columna a columna de la tabla Postgres (`row_index`→`__row_index`, `id`→`__row_id`, `created_at`→`__created_at`); se reimplementó sobre R2 un contador monótono que en PG es una secuencia (reserva distribuida de rangos de `2**40`); y **Postgres decidía si Iceberg se podía leer** (`iceberg_freshness()` comparaba dos tablas de PG para autorizar una lectura del lakehouse).
 
-| `dataset_rows` (Postgres) | La tabla «Iceberg» | Para qué |
-|---|---|---|
-| `row_index` | `__row_index` | que la paginación keyset siguiera funcionando **sin tocar un lector** |
-| `id` | `__row_id` | que «editar esta fila» siguiera resolviendo |
-| `created_at` | `__created_at` | simetría — y hoy **cero consumidores** |
-
-**④ Se reimplementó una capacidad de Postgres que el object store no da.** Un contador monótono entre escritores concurrentes es gratis en PG (una secuencia). Sobre R2 no existe — así que se construyó un **protocolo distribuido de reserva de rangos**: `2**40` por partición, con una columna de control `row_index_base` (`20260643`). **Nadie construye eso salvo para preservar una propiedad de Postgres.**
-
-**⑤ Postgres decide si Iceberg se puede leer.** `iceberg_freshness()` compara **dos tablas de Postgres** (`iceberg_sync_log` contra el ledger) para autorizar una lectura del lakehouse. La autoridad sobre el lakehouse **no está en el lakehouse**.
-
-**⑥ Y el escritor nativo se disfraza para pasar ese control.** No hay sincronización que reportar en una escritura nativa, y aun así inserta una fila de `iceberg_sync_log` con `status='succeeded'`. El código lo dice sin rodeos (`iceberg-native-write.ts:14`): *«this is what makes the Stage 0b read-seam oracle report the dataset caught-up»*.
-
-**⑦ El remate: la identidad sintética no cumple lo que promete.** Medido — es estable en datasets espejados y en nativos `upsert` **con clave**; pero en `replace`/`append` **sin clave** se re-acuña un `uuid4` por fila **en cada snapshot**, y `__row_index` se re-estampa desde 0. **Justo en las tablas que no tienen clave —las únicas que necesitarían un identificador sintético— la identidad cambia entera en cada sincronización.**
-
-> **La conclusión no es interpretativa: la tabla no es una tabla Iceberg que arrastra deuda. Es una tabla Postgres cuyo almacenamiento se cambió a Parquet, conservando su esquema de identidad, su semántica de paginación, su contador monótono y su autoridad de lectura.** Cambiar dónde se guardan los bytes no cambia el contrato — y es el contrato, no el almacenamiento, lo que decide quién puede participar.
+> **La conclusión no es interpretativa: no era una tabla Iceberg con deuda, era una tabla Postgres cuyo almacenamiento se cambió a Parquet, conservando su esquema de identidad, su semántica de paginación, su contador monótono y su autoridad de lectura.**
 >
-> **Nada de esto fue un error.** Iceberg llegó como **espejo**, y la migración tenía que ser invisible para decenas de lectores ya escritos. **El disfraz era la funcionalidad.** El problema es que la factura sigue llegando cuando la razón —que hubiera datos que preservar— ya no existe: son **6.039 filas**.
-
-### 0.2 · La razón de peso para suprimirlo
-
-Si el objetivo es un plano de datos **Iceberg + Parquet puro**, con Postgres reducido a Index, hay una razón que no es de limpieza y que subsume a las demás:
-
-> ### **Hoy Postgres no sólo guarda dato: DECIDE si el lakehouse se puede leer y qué forma tiene cada fila. Mientras eso siga siendo cierto no hay separación de responsabilidades — hay una jerarquía con Postgres arriba.**
-
-Y de ahí cuelgan cuatro consecuencias, todas verificadas en este repo:
-
-**1 · La cintura estrecha no aguanta, y ése era el argumento entero.** [warehouse-as-narrow-waist.md](warehouse-as-narrow-waist.md) sostiene que el punto único es el **formato**, para que los motores sean plurales. Pero `__row_index` **no es una columna: es un protocolo**. Un motor nuevo no necesita hablar Iceberg — necesita implementar **nuestra** reserva distribuida de rangos. **Metimos un contrato propietario y no documentado dentro de un formato abierto**, que es exactamente lo que prohíbe el invariante 5 de [index-frontier.md](index-frontier.md): *«el día que hable sólo lo suyo, es lock-in con otro nombre»*.
-
-**2 · Es la causa directa de que el producto no pueda escribir.** No es una limitación de Iceberg ni de DuckDB: **6 de 10 verbos los cerramos nosotros**, y el motivo escrito en el rechazo es proteger una propiedad emulada de Postgres. La paridad con Snowflake/Databricks/Neon es inalcanzable mientras el contrato sea más ancho que el formato.
-
-**3 · Cuesta correctitud, no sólo elegancia.** Cada hecho que un escritor tiene que *reportar* es un hecho que puede *mentir*, y ya ha mentido: `has_identity` era un literal `true` sin comprobar; `iceberg_snapshot_id` se estampaba `null`; y los dos substratos **divergen hoy** (`fighter_jets`: 20 filas en PG, 40 en el catálogo) con lectores que servirían la mitad **sin error**.
-
-**4 · Inhabilita el formato que se ha pagado.** Time travel, branches de tabla, evolución de esquema, `MERGE`, compactación, particionado oculto, row lineage v3: Iceberg los da. **No se pueden usar** porque nuestras tablas llevan encima una capa de identidad hecha a mano y los lectores no van al formato — van a la emulación. **Estamos pagando el precio de un lakehouse y usando la funcionalidad de una tabla Postgres.**
-
-> **Y el corolario que ordena el trabajo:** las tres columnas de identidad son **gobernanza untada sobre las filas**. La identidad, la clave y la procedencia son cosas que el catálogo no puede saber — y por eso son de Index, que ya las tiene (`isPrimaryKey` vive en `datasets.schema`). Suprimir el plano legacy no es sólo borrar tablas: es **devolver cada responsabilidad a su pilar**. Iceberg *es* el dato; Index *sabe* del dato. Hoy Postgres hace las dos cosas, y por eso ninguna de las dos está limpia.
+> **Nada de esto fue un error.** Iceberg llegó como **espejo**, y la migración tenía que ser invisible para decenas de lectores ya escritos: **el disfraz era la funcionalidad.** El problema es que la factura sigue llegando cuando la razón —que hubiera datos que preservar— ya no existe.
 
 ---
 
-## 1 · La asimetría que define el trabajo
+## 1 · Los tres hechos que la dimensionan (medidos en la BD viva, 2026-07-30)
+
+### ① No hay NADA que migrar. Cero.
+
+| | |
+|---|---|
+| Datasets con filas en `dataset_rows` | **73** |
+| De ésos, con espejo Iceberg `succeeded` | **73** |
+| **Datasets que viven SÓLO en Postgres** | **0** |
+| **Filas que se perderían al soltar el plano** | **0** |
+| Tamaño total de `dataset_rows` | **15 MB** · 6.039 filas |
+
+**No hace falta migrar los ~100 datasets uno por uno.** El espejo ya hizo ese trabajo. Soltar el plano PG no pierde un byte.
+
+### ② 7 de los 10 escritores YA tienen brazo Iceberg
+
+El techo de cada writer está declarado en `lib/lakehouse/port-registry.ts`:
+
+| `maxMode: iceberg_native` (7) | `maxMode: pg` (3) |
+|---|---|
+| `sync.full` · `sync.incremental` · `sync.append` · `pipeline.output` · `manual.table` · `ingest.api` · `cdc.append` | `row.edit` · `ingest.stream` · `dataset.manifest` |
+
+⇒ Para siete caminos, **quitar Postgres es borrar la rama muerta de un `if`**, no perder una capacidad. Sólo tres se cierran — y uno de ellos ni siquiera es dato (ver ③).
+
+### ③ El dato no es el trabajo. El código sí.
 
 ```
-   DATOS a suprimir                  CÓDIGO a reescribir
-   ────────────────                  ───────────────────
-   6.039 filas                       94 ficheros de producción tocan dataset_rows
-   (todo lo demás: 0)                43 ficheros tocan la identidad de fila
-                                     ~20 funciones RPC dentro de Postgres
+   DATOS a suprimir              CÓDIGO a retirar
+   ────────────────              ────────────────
+   6.039 filas · 15 MB           21 bypasses catalogados + 39 ficheros con conteo pineado
+   (todo lo demás: 0)            ~20 funciones RPC dentro de Postgres
+                                 33 migraciones que la mencionan
 ```
-
-**El dato es un error de redondeo. El código es el entregable.** Toda la dificultad está en que el producto sabe leer una forma que va a dejar de existir.
-
-### Los datos, tabla por tabla (medido en la BD viva)
-
-| Tabla | Filas | Veredicto |
-|---|---|---|
-| `dataset_rows` | **6.039** | el plano de datos legacy, entero |
-| `dataset_branch_rows` | **0** | el overlay Lazy-COW **nunca se usó para datos** |
-| `dataset_row_staging` · `sdk_file_staging` · `lakehouse_sync_partitions` | **0** | vacías |
-| `iceberg_sync_log` | 131 | control, no dato |
-| `lakehouse_read_flags` · `write_flags` · `read_parity` | 19 · 47 · 20 | control |
-| `iceberg_sync_cursor` | 1 | control |
-| `objects` · `object_links` | **27.042** · 24 | ⚠️ **la ontología — NO se toca, ver §3** |
-| `dataset_transactions` | 884 | la mitad *intención* se queda (Index) |
-| `sdk_dataset_transactions` · `pipeline_build_transactions` | 5 · 8 | anecdóticos |
 
 ---
 
-## 2 · Los paquetes de trabajo, con su superficie exacta
+## 2 · La regla que resuelve cada sitio
 
-### P·1 · La paginación pasa a ser del RESULTADO — **10 ficheros** ⭐
-El keystone: mientras exista, `__row_index` no se puede quitar y la matriz de verbos sigue cerrada.
+Todo fichero que hoy toca el plano PG cae en **exactamente uno** de tres veredictos. No hay un cuarto, y en particular **no existe «portarlo a Iceberg»** — eso es la otra spec.
 
-```
-app/api/datasets/route.ts                    app/api/graphs/explorer/data/route.ts
-app/api/graphs/explorer/search/route.ts      app/api/model/objects/sync.ts
-lib/compute/contract.ts                      lib/compute/junction.ts
-lib/lakehouse/port-registry.ts               lib/lakehouse/read-client.ts
-services/ml-runner/app/lakehouse/read_service.py
-services/ml-runner/app/routers/lakehouse.py
-```
-
-⚠️ `read_service.py:133-138` **lanza** si se pide lectura ordenada sin `__row_index`: hay que quitar la exigencia, no sólo dejar de pasarla.
-
-### P·2 · Direccionar la fila por CLAVE PRIMARIA — **17 ficheros tocan `__row_id`/`dataset_row_id`**, pero sólo 5 *direccionan*
-Los que de verdad resuelven «esta fila»: `app/api/datasets/rows/route.ts` · `app/api/model/objects/route.ts` · `app/api/model/objects/sync.ts` · `lib/graphs/kuzu-engine.ts` · `lib/workers/table-export/run-export.ts`. El resto sólo transporta la columna.
-
-**Bloqueante propio: 25 de 106 datasets no tienen clave primaria declarada** (67 sí, 14 sin esquema). Para ésos hay que decidir —§4·2 de [warehouse-writes-parity.md](warehouse-writes-parity.md)— y **`lib/graphs/kuzu-engine.ts` es el caso duro**: usa `__row_index` como `PRIMARY KEY`.
-
-### P·3 · La asignación (el protocolo de rangos) — **8 ficheros, y cae SOLO**
-```
-lib/lakehouse/fanout-client.ts               lib/lakehouse/sync-partition-manifest.ts
-lib/pipelines/transformPaths.ts              lib/workers/polling/base-polling-worker.ts
-lib/workers/polling/fanout-orchestrator.ts   lib/workers/polling/partition-plan.ts
-services/ml-runner/app/lakehouse/ingest_service.py
-services/ml-runner/app/routers/lakehouse.py
-```
-Reservar rangos disjuntos de `2**40` por partición sólo existe para que `__row_index` sea monótono entre escritores concurrentes. **Nadie estampa lo que nadie lee**: con P·1 hecho, esto es borrado puro.
-
-### P·4 · Los accesos crudos a `dataset_rows` — **21 catalogados, ya inventariados**
-`scripts/check-dataset-rows-seam.ts` lleva la lista curada **con el motivo de cada uno**. Por familia:
-
-| Familia | Ficheros | Qué pasa al suprimir el plano |
+| Veredicto | Cuándo | Qué se hace |
 |---|---|---|
-| write de pipeline (materialise) | `runtime.ts` · `transformPaths.ts` · las 3 `dataset-write-strategies` | → escriben Iceberg (es paso 6 / Fase 4, ya empezado) |
-| SQL de grafos (PG-native) | `ir-lowering-sql.ts` · `pg-executor.ts` · `pg-edge-resolver.ts` | → DuckDB, o el grafo deja de compilar a SQL de PG |
-| defaults *source-respecting* | `dashboards/query` · `sql-editor/execute` · `expectations/_shared` | **desaparecen solos**: el literal es la rama PG de un `if` |
-| ciclo de vida | `delete-dataset.ts` · `projects/route.ts` | → `DROP TABLE` en Iceberg |
-| espejo y canario | `sync-worker.ts` · `canary.ts` | **se borran enteros** |
-| externo | `services/kuzu-service/src/hydrator.ts` | ⚠️ **paquete aparte, no puede importar el seam** |
+| 🗑️ **BORRAR** | El otro brazo (Iceberg) ya existe, o la capacidad ya se movió | Se borra la rama PG. Coste cero, riesgo cero. |
+| 🏛️ **MUDAR A INDEX** | No es dato tabular: es control-plane que se alojó en `dataset_rows` porque era el único almacén de filas a mano | Se queda en Postgres, **en su propia tabla**. No es una regresión: es devolverle su sitio. |
+| ⛔ **CERRAR** | La capacidad sólo existe sobre PG y no tiene brazo Iceberg | **Fail-loud** con un mensaje que nombra la causa, + una entrada en [§7](#7--lo-que-hereda-la-otra-spec). Nunca un no-op silencioso. |
+
+> **Por qué «cerrar» y no «dejarlo funcionando en PG»:** porque mientras el camino PG exista, el plano no se puede soltar — y un camino que sigue vivo es un camino que sigue creciendo. El precedente ya está sentado: la edición de fila **mentía** (devolvía `success: true` sin escribir nada sobre 14 datasets / 556.775 filas) precisamente porque se dejó apuntando a un plano que para ella ya no existía.
+
+---
+
+## 3 · La frontera: qué es dato y qué es Index
+
+Lo que **se demuele** (plano de datos):
+
+```
+dataset_rows              6.039 filas   ← el plano entero
+dataset_branch_rows       0 filas       ← ✅ SOLTADA (mig. 20261259); el Lazy-COW nunca se llenó
+dataset_row_staging       0 filas
+sdk_file_staging          0 filas
+lakehouse_sync_partitions 0 filas       ← ya sin sus columnas de identidad (mig. 20261255)
+```
+
+Lo que **se queda en Postgres** (Index — [warehouse-index.md](warehouse-index.md)):
+
+```
+datasets · project_files · schemas · catalogs · objects · object_links
+dataset_transactions (la mitad INTENCIÓN) · credentials
+dataset_file_manifest   ← NUEVA (mig. 20261258): el manifiesto de ficheros, que VOLVIÓ a Index
+iceberg_sync_log        ← se queda: hoy es el ledger de operaciones del JOP, no el log del espejo
+```
+
+Lo que **se demuele con el plano** porque es su andamiaje, no gobernanza:
+
+```
+iceberg_sync_cursor (1)                                          ← ✅ soltado (mig. 20261257)
+lakehouse_read_flags (19) · write_flags (47) · read_parity (20)  ← ✅ soltados (mig. 20261257)
+las 3 columnas de identidad (__row_index / __row_id / __created_at) ← ✅ a CERO
+```
+
+⚠️ **Dos de esta lista resultaron NO ser andamiaje** (ver §D·4): `iceberg_sync_log` cambió de significado —hoy es el ledger de operaciones del JOP, o sea Index— y `iceberg_freshness()` conserva un uso legítimo («¿aterrizó mi escritura?») distinto de su papel de autoridad. **Los dos se quedan.**
+
+⚠️ **La ontología NO se toca.** 27.042 objetos sobreviven intactos: la migración `20261228` ya los desacopló (`objects.base_properties` denormaliza los datos de fila) y P·2 retiró el último puntero (`objects.dataset_row_id`).
+
+---
+
+## 4 · Lo ya hecho — el desacople (2026-07-30)
+
+Tres paquetes, todos verdes, todos con su trinquete. **Esto ya no es plan: es historia.**
+
+| | Qué era | Resultado |
+|---|---|---|
+| **P·1** | La paginación era un atributo de la FILA (keyset sobre `__row_index`) | Pasa a ser una VENTANA del RESULTADO (`offset`/`limit` sobre un `orderBy` que declara la puerta, anclado a un `snapshotId`). Contrato de la puerta `v1.2 → v1.3`. **El `raise` de `read_service.py` que exigía identidad para toda lectura ordenada ya no existe.** → [p1-pagination-of-the-result.md](p1-pagination-of-the-result.md) |
+| **P·3** | Reserva distribuida de rangos `2**40`/partición | Borrada, + fan-out **OFF por defecto**. Sobrevive el conteo del init, renombrado `start_offset` → `existing_rows`, porque alimenta el `expectedTotal` anti-escritura-parcial. Migración `20261255`. |
+| **P·2** | La identidad sintética como dirección de fila | Fuera de 8 ficheros. Retirado el puntero `objects.dataset_row_id`. **Cerrado el no-op silencioso de la edición de fila** (409 `row_not_addressable`). |
+
+**Trinquete `check:row-index-seam`:** 47·185 → **0·0** tras D·4. En `ci.yml`, y ahora vigila que la identidad sintética **no vuelva**.
+
+> **Tres premisas del plan original resultaron FALSAS al medirlas**, y conviene recordarlo antes de creerse las que quedan: (a) P·3 «cae solo» — no caía, la reserva también daba la unicidad que consumían los lectores de P·2; (b) `kuzu-engine` «es el caso duro, usa `__row_index` como PRIMARY KEY» — su PK es un ordinal local, nunca fue `__row_index`; (c) «25 datasets sin clave + 14 sin esquema» — son 39 sin PK y 0 sin esquema, y además **`graph_explorer` no tiene ni una etiqueta de nodo configurada**, así que no bloqueaban nada.
+
+---
+
+## 5 · Los paquetes que quedan
+
+### D·1 · Que nadie LEA el plano — ✅ **HECHO** (2026-07-30)
+
+**El trinquete pasó de 21 bypasses catalogados + 39 conteos pineados a 5 + 23.** Lo que queda no son lectores: son los **writes** del pipeline (`transformPaths` + las 3 `dataset-write-strategies`, ya inalcanzables porque el router resuelve `pipeline.output` a Iceberg) y **el manifiesto file-backed** (`applyDatasetSchema`, que es el `dataset.manifest` pendiente de D·2). Por familia:
+
+| Familia | Ficheros | Veredicto |
+|---|---|---|
+| espejo + canario | `workers/iceberg/sync-worker.ts` · `sync-poller.ts` · `lakehouse/canary.ts` · `workers/lakehouse/canary-scheduler.ts` · `scripts/lakehouse-canary.ts` | ✅ **BORRADOS** (D·1c) — el espejo copiaba PG→Iceberg y el canario comparaba los dos lados; sin PG no hay ni copia ni comparación. Desenchufados de `start-workers.ts` (imports, arranque, apagado, `CONFIG`) y del `package.json` |
+| las dos primitivas de hidratación | `pipelines/source-resolver.ts` (temp) · `lakehouse/sql-source-hydration.ts` (inline) | ✅ **HECHO** (D·1a/b) — ambas pierden su rama PG. `SqlSourcePlan` colapsa de unión de 2 a un miembro |
+| defaults *source-respecting* | `dashboards/query` · `expectations/checks/_shared` · `pipelines/[id]/transforms/preview` | ✅ **HECHO** (D·1b) — el literal era la rama PG de un `if`; desapareció con ella |
+| ciclo de vida | `datasets/delete-dataset.ts` · `projects/route.ts` | 🗑️ **borrar** el borrado de filas (el `DROP TABLE` de Iceberg es de la otra spec) |
+| SQL de grafos PG-native | `graphs/ir-lowering-sql.ts` · `pg-executor.ts` · `pg-edge-resolver.ts` | ✅ **BORRADOS** (D·1) — el grafo compilaba a SQL de Postgres **sobre `dataset_rows`**. Las rutas `pg-single`/`pg-chain` del `ir-executor` y la ruta `explorer/expand` **se cierran** (`410 graph_expand_closed`), sin degradar a Kuzu en silencio: el planificador eligió esa ruta por una razón. El guard puro `isSafeColumn` se mudó a `query-types.ts` |
+| ciclo de vida | `datasets/delete-dataset.ts` · `projects/route.ts` | ✅ **HECHO** (D·1) — los 4 `delete` de filas se fueron; el resto de la cascada (transacciones, dataset, project_files) queda intacta. ⚠️ El `DROP` de la tabla Iceberg es de la otra spec: hasta entonces borrar un dataset **deja su tabla huérfana en el catálogo** |
+| externo | `services/kuzu-service/src/hydrator.ts` | ✅ **CERRADO** — paquete aparte que leía el plano en crudo (no puede importar el seam). La salida para un paquete externo no es hablar SQL contra la base: es consumir la puerta por HTTP → §7 |
+| compiladores de pipeline | `compilers/{arrayPredicate/parser,split}.ts` | ✅ **eran sólo comentarios** — reescritos, fuera de la lista |
+| checkpoint efímero | `workers/pipelines/checkpoint-ephemeral.ts` | ✅ **CERRADO el snapshot** (copiaba filas dentro del plano; sobre Iceberg el equivalente es una branch/clone de tabla → §7). Los dos `DELETE` del reaper: 🗑️ borrados |
+| reconciliación de esquema | `workers/pipelines/schema-reconcile.ts` | ✅ **NO-OP** 🗑️ — podaba del blob JSONB las claves fuera de esquema. Es un problema **intrínseco a guardar la fila como blob**; un formato columnar no lo tiene. No es capacidad que reconstruir, es artefacto de la forma retirada |
+| apply-schema file-backed | `projects/applyDatasetSchema.ts` | ✅ **CERRADO el write** (materializaba un snapshot en el plano). Se cerró **entero, incluido el update de `datasets`**: escribir `schema`/`row_count` sin haber escrito filas sería anunciar una tabla que no existe. Queda la LECTURA del manifiesto → `dataset.manifest`, D·2 |
+| write del pipeline | `pipelines/runtime.ts` | ✅ **SQL muerto borrado** — el `INSERT` ya era inalcanzable (D·2 hace que el router lance antes) |
 
 Más **39 ficheros con conteo pineado** que el trinquete ya vigila.
 
-### P·5 · Las funciones RPC dentro de Postgres — **~20, y el trinquete NO las ve**
-Dos familias, y las dos con **cero o casi cero filas**:
-- **SDK transaccional:** `sdk_append_dataset_rows`, `sdk_commit_dataset_transaction(_v2)`, `sdk_abort_*`, `sdk_commit_file_batch`… (`sdk_dataset_transactions` = **5 filas**)
-- **Branches y PRs:** `create_workspace_branch`, `merge_pull_request`, `compute_pr_diff`, `close_pull_request`, `reap_archived_branch_overlays`… (`dataset_branch_rows` = **0 filas**)
+### D·2 · Que nadie ESCRIBA el plano — ✅ **HECHO** (2026-07-30)
 
-**33 migraciones mencionan `dataset_rows`.**
+**El cambio de fondo, en una línea: el substrato dejó de ELEGIRSE y pasó a decidirlo la CAPACIDAD del puerto.** `lib/lakehouse/write-router.ts` ya no lee `lakehouse_write_flags` ni aplica clamp: `maxMode` *es* el destino.
 
-### P·6 · La demolición
-Tablas del plano de datos + poller del espejo + oráculo (`iceberg_freshness`) + `iceberg_sync_log` + las tres tablas de flags + el cursor + las tres columnas de identidad + los 106 datasets de prueba.
+| Writer | Techo | Veredicto |
+|---|---|---|
+| `sync.full` · `sync.incremental` · `sync.append` · `pipeline.output` · `manual.table` · `ingest.api` · `cdc.append` | `iceberg_native` | ✅ **siempre iceberg**. Y con ello los **40 pins por dataset dejaron de significar nada, sin tocarlos** — exactamente como se predijo |
+| `ingest.stream` | `pg` | ✅ **CERRADO** — `410 ingest_stream_closed`. El protocolo open/write/commit no tiene equivalente (un append por lote = un snapshot por lote); necesita staging-append → §7 |
+| `row.edit` | `pg` | ✅ **ya cerrado** en P·2 (`409 row_not_addressable`) |
+| `dataset.manifest` | `pg` | ✅ **MUDADO A INDEX** (mig. `20261258`) — `dataset_file_manifest`, con `lib/datasets/file-manifest.ts` como puerta única. **No se fue a Iceberg: volvió a Index**, que es donde le tocaba |
 
----
+> ### 🏛️ El manifiesto de ficheros — el único caso de «mudar», y por qué no era dato
+>
+> Un dataset file-backed (media set, unstructured) **no tiene filas: tiene ficheros**, y de cada uno guardaba un puntero a sus bytes en Storage. Vivían en `dataset_rows` porque era el único almacén de filas a mano — y por eso *parecían* dato tabular. El propio registry ya lo desmentía: *«manifests are control-plane file pointers, not tabular data»*.
+>
+> **Hay DOS vocabularios y no se han unificado:** un media set habla de `{media_reference, media_item_rid, timestamp, path}`; la SDK, de `{filename, size_bytes, mime_type, storage_path, uploaded_at}`. La tabla tipa lo **común** (posición, clave del fichero, ruta, tamaño, mime) y conserva la forma completa en `payload`, así que **ningún consumidor cambia de vocabulario**: la galería, el pipeline de media sets, la SDK y el apply-schema ven exactamente lo que veían.
+>
+> Y hay un detalle que lo justifica solo: el manifiesto **siempre se direccionó por la identidad REAL del fichero** —`media_item_rid` o `filename`—, nunca por la identidad sintética que P·2 retiró. Nunca la necesitó.
+>
+> Repuntados: `fileBackedDatasetUpload` · `notebooks/[id]/datasets/upload` · `projects/media-set/item` · `sdk/v1/…/files` (listado) · `sdk/v1/…/files/upload` · `applyDatasetSchema` · y el **browse**, que para un dataset `content_type='file'` sirve el manifiesto en vez de preguntarle a la puerta por filas que no existen.
 
-## 3 · Lo que resulta que NO es un bloqueante (y se creía que sí)
+**Consecuencias asumidas y queridas:** un call-site de un puerto capaz que sólo traiga brazo Postgres **lanza** (`lib/pipelines/runtime.ts:414`, el write de output del runtime de pipelines). No se le puso brazo: los builds de pipeline se rompen a propósito, porque viven sobre el plano que se demuele y vuelven cuando aterrice la spec de Iceberg.
 
-**La ontología — 27.042 objetos — sobrevive intacta.** La migración `20261228` **ya la desacopló**: denormalizó los datos de fila en `objects.base_properties` y, en sus propias palabras, *«the ontology stops touching `dataset_rows`»*. Lo que queda de `dataset_row_id` son **tres usos**, y ninguno lee la fila:
+**Trinquete:** `dataset-rows-seam` **19 → 18 bypasses**, **37 → 36 conteos**; `expectations/_shared` salió de la lista por completo.
 
-| Sitio | Uso |
+> ### ⛔ NO SE FLIPEA NADA. Los flags son andamiaje, no herramienta
+>
+> Hubo una propuesta —mía— de «flipear los 7 escritores a `iceberg_native`» como primer paso. **Es un error de encuadre y queda anulada.** Flipear un flag es *elegir* substrato: tiene sentido en una migración gradual y reversible. Esta spec no migra, **demuele**, y el final tiene **un solo substrato** — así que no hay nada que elegir. `lakehouse_read_flags` / `write_flags` / `read_parity` están en la lista de [§3](#3--la-frontera-qué-es-dato-y-qué-es-index): **se borran con el plano**, junto con el `pickPortMode` que los lee.
+>
+> El corolario práctico: **los pins por dataset no se quitan, se quedan irrelevantes.** En cuanto D·1/D·2 borren la rama PG del código, nadie consulta la tabla y da igual lo que diga. Ningún canario, ningún rollout, ninguna ventana de observación.
+>
+> Se conserva aquí el censo del pre-vuelo porque **describe la superficie a borrar** — no porque haya que operarla. Medido en el control-plane de **producción** el 2026-07-30 (`lakehouse_write_flags`, 47 filas):
+>
+> | Escritor | Estado real |
+> |---|---|
+> | `sync.full` · `sync.incremental` · `sync.append` · `cdc.append` | **YA tienen fila GLOBAL `iceberg_native`** (desde 2026-06-30). No hay nada que flipear |
+> | `pipeline.output` · `manual.table` · `ingest.api` · `sql-editor.dml` | Techo `iceberg_native`, pero **sin fila global** ⇒ caen a `defaultMode: 'pg'` del registry |
+>
+> **Lo que hoy mantiene vivo el plano PG son 40 filas de pin por dataset** (4 escritores × 10 datasets), todas con la misma nota:
+>
+> > `F4 pipeline-input pin (sourceCte reads dataset_rows; deferred to Karma)` — puestas el 2026-06-30 por `_pin-tmp`.
+>
+> **El dato útil que sale de ahí no es operativo, es de INVENTARIO:** el pin señala con el dedo el sitio de código que hay que borrar. `lib/pipelines/source-resolver.ts` ya está rutado por la facade y **ya tiene la rama de hidratación escrita** — lo que hace que siga leyendo Postgres es que su rama PG existe y es el defecto. Borrar esa rama deja una sola, y el pin deja de significar nada.
+>
+> Lo mismo con `pipeline.source`, que **no tiene NINGUNA fila en `lakehouse_read_flags`** (10 readers la tienen; él no): no hay que darle una, hay que quitarle la alternativa.
+
+### D·3 · Las RPC dentro de Postgres — ✅ **HECHO** (2026-07-30)
+
+Es el último sitio donde el plano se escribe **sin que el trinquete se entere**: viven dentro de Postgres, así que ningún fichero del repo las delata.
+
+**✅ Soltadas** (migración `20261256`): `sdk_append_dataset_rows` · `sdk_commit_dataset_transaction(_v2)` · `sdk_abort_dataset_transaction` · `sdk_open_branch_transaction` · `sdk_commit_branch_transaction` · `reap_archived_branch_overlays`. En Node, la superficie transaccional de la SDK v1 (open-branch / append / commit / abort) responde **410**. `sdk_commit_file_batch` / `sdk_abort_file_batch` **NO** se tocan: son lotes de FICHERO, o sea `dataset.manifest` (🏛️ Index).
+
+> ### ⚠️ Corrección: branches y PRs **NO son una feature del plano de datos**
+>
+> El plan decía «las branches/PRs se retiran». **Falso, y por poco no se borra una feature viva.** Medido: de las RPC de branch, sólo **5 tocan el plano** (`merge_pull_request`, `compute_pr_diff`, `sdk_open/commit_branch_transaction`, `create_workspace_branch`). Las demás —`open/close/reopen_pull_request`, `archive_workspace_branch`, `reap_old_closed_prs`— versionan **celdas de notebook**, con UI viva en el tab de Jupyter (`BranchSelector`, `CreateBranchModal`, `PullRequestsView`, el diff de celdas…). **Se quedan.**
+>
+> Lo que sí se retira es **el overlay de FILAS** por branch (`dataset_branch_rows`, **0 filas** — el Lazy-COW nunca se llenó).
+
+**✅ Las funciones mixtas, resueltas** (migración `20261259`) — y sólo eran **dos**:
+
+| Función | Qué se le quitó |
 |---|---|
-| `app/api/model/objects/route.ts:355` · `sync.ts:282` | lo **escribe** al crear el objeto (puntero de procedencia) |
-| `app/api/data-lineage/route.ts:104` | lo **muestra** en el linaje |
-| `app/api/datasets/rows/route.ts:112,182` | la **cascada** de borrado — que desaparece con `dataset_rows` |
+| `create_workspace_branch` | **Nada: estaba limpia.** Su única mención al overlay era un comentario de `archive_workspace_branch` |
+| `compute_pr_diff` | **Todo su cuerpo.** Su `RETURNS TABLE` era enteramente del plano (contaba filas del overlay de cada rama contra `dataset_rows`). Conserva la FIRMA y la validación —pedir el diff de un PR inexistente sigue siendo un error— y devuelve **conjunto vacío**: el endpoint y su UI siguen vivos, y «este PR no toca ningún dataset» es literalmente cierto ahora |
+| `merge_pull_request` | **El paso 3 de seis.** Hacía: (1) bloquear el PR, (2) bloquear y validar ambas ramas, **(3) volcar las filas del overlay de head al plano o al overlay de base**, (4) mover el head pointer de base, (5) marcar head `merged`, (6) marcar el PR `merged`. Sólo el 3 era del plano. Mergear sigue cambiando el estado de rama y PR; lo que ya no hace es mover filas |
 
-⇒ **No hay que migrar la ontología. Hay que reapuntar un puntero** (a la clave primaria) o retirarlo.
+**Y con eso se soltó `dataset_branch_rows`** (0 filas). También cayeron sus últimos consumidores en código: el conteo de overlay en `lib/branches/queries.ts` y en `sdk/v1/…/schema`, y —el más profundo— **la resolución de overlay de `junction.ts`**: `PgSource` era una unión (`dataset_rows | dataset_branch_rows`) y ahora tiene un solo miembro. Direccionar un `branchId` sigue siendo válido y sigue validándose (una rama archivada no es legible), pero **resuelve siempre a la base**.
 
-**Las branches y los PRs no tienen datos.** `dataset_branch_rows` = **0**. Hay 5 branches y 1 PR, pero el overlay Lazy-COW nunca se llenó. **La feature se retira o se rediseña sobre branches de Iceberg — no hay estado que preservar.**
+### D·4 · El cortejo de control — ✅ **HECHO** (2026-07-30)
 
-**Las tablas de staging están vacías.** `dataset_row_staging`, `sdk_file_staging`, `lakehouse_sync_partitions`: cero.
+**El seam de LECTURA dejó de elegir**, igual que el de escritura en D·2: `read-router` ya no consulta `lakehouse_read_flags` ni el oráculo. Con ello se van el modo por puerto (`off`/`shadow`/`iceberg`/`iceberg_only`), el gate de frescura y **el fallback transparente a Postgres** — caerse a PG era correcto mientras hubiera un PG con los mismos datos; ahora serviría vacío, que es peor que fallar.
+
+**✅ Soltadas** (migración `20261257`): `lakehouse_read_flags` · `lakehouse_write_flags` · `lakehouse_read_parity` · `iceberg_sync_cursor`. Ningún código las leía ya. Borrados también `lib/lakehouse/parity.ts` (+test) y las tres CLIs de operador de la migración — `lakehouse:flags`, `lakehouse:write-flags`, `lakehouse:cutover` —, que gobernaban un proceso terminado.
+
+> ### ⚠️ Dos cosas del §3 que resultaron NO ser del plano
+>
+> **`iceberg_sync_log` CAMBIÓ DE SIGNIFICADO y se queda.** Nació como el log del espejo PG→Iceberg —y §0·6 lo señala como parte del disfraz—, pero hoy es el **ledger de operaciones del JOP**: `ratify` lo escribe y lo repara para que una escritura nativa sea atribuible, y `reconcile`/`compensate` lo leen. Eso es gobernanza: **es Index**. Merece un rename; renombrar no es demoler.
+>
+> **`iceberg_freshness()` pierde su papel de AUTORIDAD pero conserva un uso legítimo.** Comparar dos tablas de Postgres para *autorizar* una lectura del lakehouse —el eslabón más grave de §0— ha desaparecido con la elección de substrato. Pero la misma función responde también «¿aterrizó mi escritura?» (`dataset-output-materialiser`), que no es autorización sino observación. Se queda por eso.
+
+> ### ✅ Las tres columnas de identidad — **CERO** (2026-07-30)
+>
+> `__row_index` · `__row_id` · `__created_at` **ya no aparecen en ninguna línea de código del repo.** El trinquete `check:row-index-seam` pasa de vigilar una retirada a vigilar que **no vuelva**.
+>
+> Recorrido: **47·185** (contando prosa) → **28·94** al recalibrar a sólo-código → **22·75** tras P·2 → **0·0**.
+>
+> **Y la línea que más pesaba de todas:** `_create_native_table` declaraba `SortOrder ASC` sobre `__row_index`. Ésa es la punta de la cadena de §0 —*la extensión Iceberg de DuckDB rehúsa escribir en tablas ORDENADAS → toda tabla nativa declaraba SortOrder → INSERT y UPDATE eran imposibles → la puerta los rechazaba*—. Sin identidad que ordenar no hay orden que declarar: **las tablas se crean sin SortOrder**.
+>
+> ⇒ **El motivo por el que 6 de los 10 verbos estaban cerrados ha desaparecido.** El rechazo sigue en pie (no es esta spec quien abre verbos), pero su mensaje ya lo dice y **la matriz está pendiente de RE-MEDIR** sobre una tabla creada sin la declaración. Es la primera entrega concreta que esta demolición le hace a la spec del plano Iceberg.
+>
+> Se fue con ellas: el estampado por fila (`_stamp_row`), la continuación del contador en el writer chunked, `withIdentityFields`, `RESERVED_*`, `includeIdentity` en todo el contrato de la puerta, el gate «identidad ausente → degrada a PG», `FreshnessVerdict.identityReady` e `icebergIdentityReady`. Y el **espejo en Python** (`sync_service.py` + la ruta `POST /lakehouse/sync`), que sobrevivía al borrado de su worker en D·1c.
+
+### D·5 · El DDL — ⬅ **EN CURSO · paso 0 HECHO · el `DROP` está VETADO**
+
+#### ✅ Paso 0 — el SQL muerto (2026-07-31)
+
+`lib/pipelines/transformPaths.ts` y las tres `dataset-write-strategies` **seguían construyendo SQL contra `dataset_rows`**. Era inalcanzable desde D·2 —el router resuelve `pipeline.output` a Iceberg—, pero SQL en texto: el `DROP` no lo rompe en compilación, lo convierte en un error de runtime el día que algo lo alcance.
+
+Borrado. **Trinquete `check:dataset-rows-seam`: 4 bypasses → 0.** La `ALLOWLIST` está vacía y, como le pasó a `check:row-index-seam`, cambia de oficio: ya no vigila una retirada, vigila que el plano **no vuelva**.
+
+Lo que se llevó por delante merece nombrarse, porque es la tesis de la spec en pequeño: al caer `apply()`, una write-strategy **dejó de ser una sentencia y pasó a ser un cómputo**. Lo que la sentencia hacía ADEMÁS de computar no se perdió — **cambió de lado**: preservar y acumular son hoy del motor (`nativeReplayMode: 'upsert' | 'append'`, que ml-runner ejecuta server-side), y el anti-join de `append_new` lo hace Node leyendo los PK del target **por la puerta**. Con `apply` se fueron también el `PoolClient`, el `targetDatasetId` y el `transactionId` del `WriteContext`: una estrategia ya no habla con la base. Sus pruebas de comportamiento contra pglite se borraron con el SQL que probaban, y los unitarios se reapuntaron al cómputo — que **no tenía ni una prueba**.
+
+#### ⛔ El `DROP` está VETADO — y no por el dato
+
+`scripts/dataspaces/d5-preflight-census.ts` (sólo-lectura) es la comprobación previa. **El dato da vía libre y el `DROP` sigue sin poder darse**, que es justo la lección: el censo tiene dos mitades, y la que veta es la segunda.
+
+Medido contra el control-plane vivo el **2026-07-31**:
+
+| | |
+|---|---|
+| ① filas · datasets · tamaño | **6.039** · **73** · 15 MB — idéntico a §1·① |
+| ② con espejo `succeeded` | **73/73** · datasets sólo en PG: **0** · filas que se perderían: **0** |
+| ③ la ventana D·1→D·2 | **ninguna** fila posterior a su último espejo |
+| ④ las satélite | las tres a **0 filas** |
+
+Y entonces la segunda mitad:
+
+**1 · Seis migraciones SIN APLICAR** — de las que **2 ya se aplicaron el 2026-07-31** (ver abajo) y **4 siguen bloqueadas**. El control-plane no lleva tracker, así que esto no salta solo — ver [controlplane-db-drift.md](../runbooks/controlplane-db-drift.md).
+
+> #### ✅ Aplicadas a producción (2026-07-31): `20261228` + `20261258`
+>
+> **`20261228` era la que PROTEGE el dato, no la que lo arriesga**, y eso se vio al medir: los 5.193 objetos con puntero tenían **`properties = '{}'`, los 5.193**. Toda su información vivía únicamente en `dr.data` — o sea, sólo en el plano PG. Sin este backfill, el `DROP` los habría dejado vacíos.
+>
+> Verificado tras aplicarla: backfill **5.193/5.193**, **divergencia 0** entre `base_properties` y `dr.data` (la vista sirve exactamente lo mismo que antes: cambio invisible), **0 vistas dependen ya de `dataset_rows`**, y las dos `fn_instantiate_links_*` fuera de ⑦. `20261258` es aditiva pura (`CREATE TABLE`), segura con cualquier versión del código.
+>
+> *(De paso: el detector de ⑦ contaba comentarios. Una función recién migrada conserva un `-- … no dataset_rows read` explicando el cambio y quedaba marcada para siempre. Ahora descuenta los comentarios de línea antes de buscar.)*
+
+> #### ⛔ Las 4 restantes están acopladas al DESPLIEGUE, no a una decisión
+>
+> `main` sólo tiene commits de **docs** desde D·1: todo el código de D·1–D·4 está sin commitear, así que **producción corre el código pre-demolición**. Contra ese código, las cuatro no son «pendientes», son **roturas inmediatas** — verificado en `main`, no supuesto:
+>
+> | Migración | Qué suelta | Qué lo usa en `main` |
+> |---|---|---|
+> | **`20261257`** | `lakehouse_read_flags` · `write_flags` · `read_parity` · `iceberg_sync_cursor` | `read-router.ts:79` y `write-router.ts:89` las consultan vía `makeFlagLoader` **en cada lectura y cada escritura del seam**. Soltarlas tumba producción en el acto |
+> | **`20261259`** | `dataset_branch_rows` | **8 sitios**, incluidos `junction.ts` (la puerta) y `lib/branches/queries.ts` |
+> | **`20261256`** | las RPC transaccionales de la SDK | 3 rutas vivas de `sdk/v1/…/transactions` las llaman (aún no devuelven 410) |
+> | **`20261255`** | 2 columnas de `lakehouse_sync_partitions` | el fan-out del sync-worker, que en `main` sigue existiendo (D·1c lo borró sólo en el árbol) |
+>
+> **Van con el despliegue de D·1–D·4, no antes.** El orden es: commitear + desplegar el código → aplicar las cuatro → re-correr el censo.
+
+> ##### ⚠️ Corrección: «La ontología NO se toca» es FALSO en la BD viva
+>
+> [§3](#3--la-frontera-qué-es-dato-y-qué-es-index) lo daba por hecho: *«la migración `20261228` ya los desacopló (`objects.base_properties` denormaliza los datos de fila)»*. Esa migración **existe en el repo y no está aplicada**: `objects.base_properties` no existe.
+>
+> Hoy, en la BD viva, la ontología **lee el plano en tres sitios**: la vista `objects_resolved` (`LEFT JOIN dataset_rows dr ON dr.id = o.dataset_row_id`) y las dos funciones de auto-link, que el audit de drift reporta divergiendo — el repo dice `base_properties`, la base dice `dr.data`.
+>
+> Y no es cosmético: **5.193 objetos** llevan puntero, **0 rotos**, y **los 5.193 DIVERGEN** de `o.properties`. La vista sirve hoy datos que **sólo existen en el plano PG** — y `objects_resolved` es superficie viva de producto (el grid de objetos, los links, el mapa/geo, el twin).
+>
+> **El orden es duro, no una preferencia:** el paso 1 de `20261228` es un backfill que LEE `dataset_rows`. Si el `DROP` va primero, ese backfill deja de ser posible y esos 5.193 objetos pierden sus propiedades resueltas para siempre.
+
+**2 · Cuatro funciones dentro de Postgres que D·3 no catalogó** — el mismo punto ciego que obligó a escribir D·3: una función PL/pgSQL no aparece en ningún fichero del repo, así que **el trinquete puede estar a CERO y el plano seguir teniendo escritores**.
+
+| Función | Qué hace | Nota |
+|---|---|---|
+| `sdk_commit_file_batch` | **ESCRIBE** (`INSERT INTO dataset_rows`) | Viva: la llama `sdk/v1/…/files/batches/[batchId]/commit`. **D·3 la excluyó a propósito** —«son lotes de FICHERO, o sea `dataset.manifest` (🏛️ Index)»—. La clasificación es correcta; la consecuencia no se sacó: **escribe el manifiesto EN el plano**. Había que mudarle el destino, no dejarla |
+| `reap_orphan_checkpoint_datasets` | **ESCRIBE** (`DELETE FROM dataset_rows`) | D·1 borró los dos `DELETE` del reaper **en TypeScript**; éste es otro reaper, dentro de Postgres |
+| `fn_sync_objects_after_ingest` | lee (×4) | Sincroniza objetos tras ingesta |
+| `sdk_healthz_strict` | lee | Sólo comprueba una constraint sobre `dataset_rows`; el `DROP` la rompe |
+
+**3 · La mudanza del manifiesto está a medias.** `20261258` **crea la tabla vacía y no arrastra lo que ya había**: hay **13 datasets file-backed con 11 punteros que sólo viven en el plano**. Y —esto es lo importante— **② no lo canta**, porque esas filas SÍ tienen espejo Iceberg. Un manifiesto espejado a Parquet no es un manifiesto en Index: el criterio «tiene espejo» no aplica a lo que nunca fue dato.
+
+**4 · Lo que quedaría huérfano**, a resolver explícitamente y nunca con `DROP … CASCADE` —que borraría en silencio una vista que sirve producto—: la FK `objects.objects_dataset_row_id_fkey` (la columna `dataset_row_id` puede quedarse: es procedencia, o sea Index; lo que cae es la FK), la vista `objects_resolved` (que `20261228` reescribe sin el join) y la policy RLS `dataset_rows_workspace`.
+
+#### El orden que sale de ahí
+
+```
+✅ 1. aplicar 20261228 + 20261258      ← el backfill LEE el plano: iba antes o no iba
+   2. COMMITEAR Y DESPLEGAR D·1–D·4    ← el bloqueante real: main aún corre el código viejo
+   3. aplicar 20261255 · 56 · 57 · 59  ← con ellas caen 5 de las 9 funciones de ⑦
+   4. mudar sdk_commit_file_batch → dataset_file_manifest + backfillear los 11 punteros
+   5. cerrar reap_orphan_checkpoint_datasets · fn_sync_objects_after_ingest · sdk_healthz_strict
+   6. soltar la FK objects.objects_dataset_row_id_fkey  (la COLUMNA se queda: es procedencia)
+   7. DROP TABLE dataset_rows + las tres satélite       ← 33 migraciones la mencionan
+```
+
+El censo se re-corre en cada paso, y sólo autoriza el 7 cuando da **VÍA LIBRE**.
+
+> **El paso 2 es el que gobierna todo lo demás**, y no estaba en el plan original porque el plan sólo miraba el repo. Cuatro de las seis migraciones no se pueden aplicar *antes* de desplegar el código que las acompaña: en un sistema donde el esquema y el código se despliegan por separado, **una migración no es un cambio de la base, es un contrato entre las dos mitades**.
 
 ---
 
-## 4 · Lo que sí es duro, sin adornos
+## 6 · El orden, y el marcador
 
-1. **`lib/graphs/kuzu-engine.ts`** — usa `__row_index` como `PRIMARY KEY` del grafo. Es el acoplamiento más profundo y probablemente el que marca el calendario.
-2. **`services/kuzu-service/src/hydrator.ts`** — paquete externo que **no puede importar el seam**; su acceso a `dataset_rows` es crudo por construcción.
-3. **Los 3 ficheros de SQL de grafos** (`ir-lowering-sql`, `pg-executor`, `pg-edge-resolver`) compilan a SQL de Postgres sobre `dataset_rows`. Suprimir el plano obliga a decidir **sobre qué motor compila el grafo**.
-4. **25 datasets sin clave primaria** — sin ella no hay direccionamiento de fila. Es decisión de producto, no técnica.
-5. **La SDK v1 es superficie publicada.** Sus RPC transaccionales tienen 5 filas de uso, pero **si hay clientes externos, el contrato es un compromiso.** *No lo puedo medir desde aquí — es la única pregunta abierta que bloquea el dimensionado.*
-6. **El browse filtrado** (`data::text ILIKE`) está documentado como capacidad Postgres-only. DuckDB lo hace, pero hay que escribirlo.
+| | Paquete | Qué desbloquea |
+|---|---|---|
+| **1** | ✅ **D·1** — los bypasses de lectura (**21 → 4**, y los 4 no son lectores) | Que `dataset_rows` no tenga lectores |
+| **2** | ✅ **D·2** — el substrato lo decide la capacidad · `ingest.stream` cerrado · `dataset.manifest` mudado a Index | Que no tenga escritores |
+| **3** | ✅ **D·3** — las RPC + SDK transaccional + las funciones mixtas de branch (`dataset_branch_rows` soltada) | Que no tenga escritores *dentro* de Postgres |
+| **4** | ✅ **D·4** — el cortejo de control + **las 3 columnas de identidad a CERO** | Que nadie tenga que ELEGIR substrato |
+| **5** | ⬅ **D·5** — paso 0 ✅ (SQL muerto · trinquete a 0) · el **DDL VETADO** por el censo | — |
 
----
+**No hay paso 0** *en el código*: cada paquete D·1–D·4 es borrado, y el estado de los flags no condiciona el orden porque los flags mueren en D·4 sin haberse tocado antes. **Sí lo hay en la BASE**, y no se vio hasta medirla: las migraciones que estos paquetes dejaron escritas hay que aplicarlas, y `20261228` va antes que todo porque su backfill es la última lectura del plano.
 
-## 5 · El orden, y el marcador
+**El marcador honesto de ESTA spec no es la matriz de verbos** (ésa mide el plano Iceberg, y es de la otra). Aquí el marcador son los tres trinquetes, y ya están abajo:
 
-| | Paquete | Superficie | Desbloquea |
-|---|---|---|---|
-| **1** | P·1 paginación por resultado | 10 ficheros | **la matriz de verbos entera** |
-| **2** | P·3 borrar la asignación | 8 ficheros | — (cae solo tras P·1) |
-| **3** | P·2 direccionar por PK | 5 ficheros + decisión | edición de fila, ontología, export |
-| **4** | P·4 los 21 bypasses | 21 ficheros catalogados | que `dataset_rows` no tenga lectores |
-| **5** | P·5 las RPC + branches/SDK | ~20 funciones | que no tenga escritores |
-| **6** | P·6 demolición | DDL | — |
+```
+check:dataset-rows-seam    21 bypasses + 39 pineados   →  0 + 18  ⭐ ALLOWLIST vacía
+check:row-index-seam       47 ficheros · 185 usos      →  0 ✅
+check:dataset-births       1 fuera de la puerta        →  1
+```
 
-**El marcador es la matriz de 10 verbos** de [warehouse-writes-parity.md](warehouse-writes-parity.md) §1, como harness ejecutable sobre una tabla limpia. **Hoy: 4/10.** P·1 debería llevarla a 8/10 (todo menos el DDL); P·4-P·6 no la mueven — retiran el camino viejo.
-
-**Guardas ya puestas y que sirven tal cual:** `check:dataset-rows-seam` (sólo puede bajar) y `check:dataset-births` (14 → 1). Falta una tercera: **un trinquete de `__row_index`**, con la misma forma, que empiece en 43 ficheros y sólo pueda bajar.
+…con la advertencia que esta spec se ha ganado a pulso dos veces: **los tres miden el REPO.** Lo que mide el sistema es el censo de pre-vuelo, y hoy veta.
 
 ---
 
-## 6 · Lo que NO se puede medir desde el repo
+## 7 · Lo que hereda la otra spec
 
-- **Si la SDK v1 tiene consumidores externos.** Bloquea P·5.
-- **Si los 5 branches / 1 PR representan trabajo de un usuario** o son pruebas.
-- **Coste de reescribir Kuzu** — hace falta leer `kuzu-engine.ts` a fondo, que no entra en este dimensionado.
-- **Latencia de la paginación nueva.** Nada medido, ni de lo viejo ni de lo nuevo.
+Lo que aquí se **cierra** no desaparece del producto para siempre: se apunta. Ésta es la entrada, explícita, de la spec del plano Iceberg + Parquet:
+
+| Capacidad | Estado hoy | Lo que necesita |
+|---|---|---|
+| **Editar / borrar una fila** | ⛔ cerrada (409 `row_not_addressable`) | `DELETE`/`MERGE` por la puerta direccionando por PK. **Son los 2 verbos que Junction YA permite** — el motivo del registry («point DELETE has NO Iceberg primitive») está rancio: DuckDB los hace, medido el 2026-07-29 en `scripts/duckdb/verb-conformance.ts` |
+| **`ingest.stream`** (write_rows transaccional) | ⛔ cerrada | Un diseño de staging-append: bufferizar lotes → un snapshot al commit. `open/write/commit` no mapea a Iceberg tal cual |
+| **El grafo** | ⛔ cerrado | Decidir **sobre qué motor compila** (DuckDB, o dejar de compilar a SQL) |
+| **`kuzu-service` hydrator** | ⛔ cerrado | Es un paquete externo: necesita leer por HTTP contra la puerta, no por SQL |
+| **Fan-out de sync paralelo** | apagado (P·3) | La concurrencia la da Iceberg; ya no un contador nuestro |
+| **Branches / PRs de dataset** | retiradas (D·3) | Rediseñar sobre branches de Iceberg, si se quieren |
+| **Build DELTA / incremental de pipeline** | ⛔ cerrado (D·1) | Su ventana era del ledger PG (`transaction_id` + `committed_at`); una fuente hidratada no la arrastra. Hay que decidir qué es un incremental sobre snapshots |
+| **Apply-schema de un dataset file-backed** | ⛔ cerrado (D·1) | Es una INGESTA: su sitio es `ingest.api`, que ya escribe Iceberg. Sólo hay que cablearla |
+| **Snapshot de checkpoint de pipeline** | ⛔ cerrado (D·1) | Copiaba filas dentro del plano; el equivalente nativo es una **branch/clone de tabla Iceberg** |
+| **Write de output del runtime de pipelines** | ⛔ lanza (D·2) | `lib/pipelines/runtime.ts:414` no trae brazo nativo. El helper YA existe (`native-output-write.ts`, el que usa `transformPaths`): es cablear un call-site |
+| **Los 39 datasets sin PK** | sin dirección de fila | Decisión de producto: declarar clave, o aceptar que sus filas no son direccionables |
+
+> ### ⭐ Y lo que esta demolición le ENTREGA, no sólo le pide
+>
+> `_create_native_table` ya **no declara `SortOrder`** sobre ninguna columna. Ésa era la punta de la cadena del §0 —*DuckDB rehúsa escribir en tablas ordenadas → toda tabla nativa declaraba SortOrder → INSERT y UPDATE imposibles*—. **El motivo por el que 6 de los 10 verbos estaban cerrados ha desaparecido.**
+>
+> El rechazo de la puerta sigue en pie (abrir verbos no es esta spec) pero su mensaje ya lo dice. **Primera tarea recomendada de la spec Iceberg: re-medir la matriz de verbos** con `scripts/duckdb/verb-conformance.ts` sobre una tabla creada sin la declaración. Marcador de referencia: **4/10** antes de todo esto.
 
 ---
-*Cruza con: [warehouse-as-narrow-waist.md](warehouse-as-narrow-waist.md) (la tesis que el disfraz rompe) · [warehouse-clean-cut.md](warehouse-clean-cut.md) (por qué se corta) · [warehouse-writes-parity.md](warehouse-writes-parity.md) (el objetivo y el marcador) · [pasarela.md](pasarela.md) (qué es lo que se demuele) · [warehouse-index.md](warehouse-index.md) (lo que se queda en PG).*
+
+## 8 · Lo que NO se puede medir desde el repo
+
+- **Si la SDK v1 tiene consumidores externos.** Sus RPC transaccionales tienen 5 filas de uso, pero si hay clientes fuera, el contrato es un compromiso. **Es la única pregunta abierta que puede cambiar D·3.**
+- **Si los 5 branches / 1 PR representan trabajo de un usuario** o son pruebas. (Sin filas detrás en cualquier caso.)
+- **Latencia.** Nada medido, ni de lo viejo ni de lo nuevo.
+
+---
+*Cruza con: [warehouse-as-narrow-waist.md](warehouse-as-narrow-waist.md) (la tesis que el disfraz rompía) · [warehouse-index.md](warehouse-index.md) (lo que se queda en PG) · [p1-pagination-of-the-result.md](p1-pagination-of-the-result.md) (el desacople de la paginación) · [warehouse-writes-parity.md](warehouse-writes-parity.md) (el marcador de la OTRA spec) · [junction.md](junction.md) (la puerta).*

@@ -14,13 +14,10 @@
 
 import {
   getReaderSpec,
-  makeFlagLoader,
-  pickPortMode,
   type ReadMode,
   type Freshness,
   type FlagRow,
 } from './port-registry';
-import { icebergFreshness, type IcebergFreshness } from './freshness';
 // El vocabulario de los DOS EJES vive en la piedra del contrato (Junction). El
 // router resuelve el SUBSTRATO; el MOTOR viaja en el resuelto (F2, inerte hasta que
 // `runQuery` despache por EngineAdapter). Import type-only → cero ciclo en runtime.
@@ -35,8 +32,8 @@ export interface ResolveOpts {
 
 /** Injectable seams for testing (defaults hit Supabase + the oracle). */
 export interface RouterDeps {
+  /** D·4 · Conservados por firma; ya no se consultan (ni flags ni oráculo). */
   loadFlags?: (readerId: string) => Promise<FlagRow<ReadMode>[]>;
-  getFreshness?: (datasetId: string) => Promise<IcebergFreshness>;
 }
 
 export interface ReadExecutors<T> {
@@ -74,28 +71,27 @@ export interface DatasetRowSource {
   run<T>(executors: ReadExecutors<T>): Promise<T>;
 }
 
-// Loader de flags con cache TTL — máquina compartida en port-registry.
-const defaultLoadFlags = makeFlagLoader<ReadMode>(
-  'lakehouse_read_flags',
-  'reader_id',
-  'read-router',
-);
+// D·4 · Aquí vivía el loader de `lakehouse_read_flags`. Se fue con la elección de
+// substrato: la tabla es andamiaje y se suelta en la migración 20261257.
 
 /**
- * Resolve the read source for a reader+dataset.
+ * Resuelve la fuente de lectura de un puerto.
  *
- * Decision:
- *   - mode 'off'                  → Postgres.
- *   - mode shadow/iceberg/only    → consult the freshness oracle:
- *       · STRICT   eligible iff caughtUp
- *       · EVENTUAL eligible iff a succeeded snapshot exists
- *     If not eligible → Postgres (transparent fallback, correctness preserved).
- *     If eligible:
- *       · 'shadow'        → Postgres authoritative (Iceberg fired async by run()).
- *       · 'iceberg'       → Iceberg, with try/catch → Postgres on any error.
- *       · 'iceberg_only'  → Iceberg, no fallback (errors loudly if it fails).
+ * ══════════════════════════════════════════════════════════════════════════════
+ * D·4 · YA NO SE ELIGE SUBSTRATO, PORQUE SÓLO QUEDA UNO.
  *
- * Any oracle error fails SAFE to Postgres.
+ * Aquí vivía la maquinaria de la migración: un modo por puerto
+ * (off/shadow/iceberg/iceberg_only) resuelto desde `lakehouse_read_flags` con scope
+ * dataset > workspace > global, y un ORÁCULO DE FRESCURA (`iceberg_freshness()`) que
+ * comparaba dos tablas de Postgres para autorizar —o no— una lectura del lakehouse.
+ * Ese oráculo es el eslabón que §0 del entregable señala como el más grave: **la
+ * autoridad sobre el lakehouse no estaba en el lakehouse**.
+ *
+ * Con el plano de datos de Postgres demolido no hay segundo substrato al que caerse,
+ * así que no hay nada que autorizar ni contra qué estar fresco: la lectura ES la
+ * verdad. Se van con ello el modo, el oráculo, el fallback transparente y el brazo
+ * `postgres` de los ejecutores.
+ * ══════════════════════════════════════════════════════════════════════════════
  */
 export async function resolveDatasetRowSource(
   readerId: string,
@@ -110,88 +106,36 @@ export async function resolveDatasetRowSource(
     );
   }
 
-  const loadFlags = deps.loadFlags ?? defaultLoadFlags;
-  const getFreshness = deps.getFreshness ?? icebergFreshness;
   const freshness = opts.freshness ?? spec.freshness;
-
-  const flags = await loadFlags(readerId);
-  const mode = pickPortMode(flags, datasetId, opts.workspaceId ?? null, spec.defaultMode);
-
-  let source: Substrate = 'pg';
-  let caughtUp = false;
-  let hasSnapshot = false;
-  let icebergSnapshotId: number | null = null;
-  let reason = 'mode=off';
-
-  if (mode !== 'off') {
-    let fr: IcebergFreshness | null = null;
-    try {
-      fr = await getFreshness(datasetId);
-    } catch (err: any) {
-      // fail safe → Postgres; reason captured for observability
-      reason = `freshness-error→pg: ${err?.message ?? err}`;
-    }
-
-    if (fr) {
-      caughtUp = fr.caughtUp;
-      hasSnapshot = fr.hasSucceededSnapshot;
-      icebergSnapshotId = fr.latestSucceededSnapshotId;
-      const eligible = freshness === 'STRICT' ? fr.caughtUp : fr.hasSucceededSnapshot;
-      if (!eligible) {
-        reason = freshness === 'STRICT' ? 'strict-not-caught-up→pg' : 'no-succeeded-snapshot→pg';
-      } else if (mode === 'shadow') {
-        reason = 'shadow→pg-authoritative';
-      } else {
-        source = 'iceberg';
-        reason = `${mode}@${freshness.toLowerCase()}`;
-      }
-    }
-    // fr null → getFreshness threw; reason already set in the catch.
-  }
-
-  // Motor por substrato: `pg` computa el propio caller (query JSONB); sobre `iceberg`
-  // el ejecutor de HOY es siempre ml-runner, salvo que el puerto declare otro (F2).
-  const engine: Engine = source === 'pg' ? 'pg' : (spec.engine ?? 'mlrunner');
+  const source: Substrate = 'iceberg';
+  // Motor por substrato: sobre `iceberg` el ejecutor de HOY es ml-runner, salvo que el
+  // puerto declare otro (F2).
+  const engine: Engine = spec.engine ?? 'mlrunner';
 
   const resolved: DatasetRowSource = {
     readerId,
     datasetId,
     source,
     engine,
-    mode,
+    mode: 'iceberg_only',
     freshness,
-    caughtUp,
-    hasSnapshot,
-    icebergSnapshotId,
-    reason,
+    // Sin oráculo: no hay dos substratos que comparar, así que «estar al día» dejó de
+    // ser una pregunta. Se conservan los campos por firma, con el único valor honesto.
+    caughtUp: true,
+    hasSnapshot: true,
+    icebergSnapshotId: null,
+    reason: 'substrato-unico',
     async run<T>(executors: ReadExecutors<T>): Promise<T> {
-      // Shadow keeps Postgres authoritative (source resolves to 'pg');
-      // parity evidence is gathered by the canary at the dataset level
-      // (scripts/lakehouse-canary.ts), not by diffing every request on the
-      // hot path.
-      if (source === 'pg') {
-        return executors.postgres();
-      }
-
-      // source === 'iceberg'
       if (!executors.iceberg) {
-        if (mode === 'iceberg_only') {
-          throw new Error(
-            `[read-router] ${readerId}: iceberg_only resolved but no iceberg executor was provided`,
-          );
-        }
-        return executors.postgres();
-      }
-
-      try {
-        return await executors.iceberg(resolved);
-      } catch (err: any) {
-        if (mode === 'iceberg_only') throw err;
-        console.warn(
-          `[read-router] ${readerId} ds=${datasetId} iceberg read failed → PG fallback: ${err?.message ?? err}`,
+        throw new Error(
+          `[read-router] ${readerId}: este puerto lee del lakehouse, pero el call-site ` +
+            `sólo trae brazo Postgres. El plano de datos PG está demolido ` +
+            `(docs/architecture/legacy-plane-removal.md §D·4).`,
         );
-        return executors.postgres();
       }
+      // Sin fallback: caerse a Postgres era correcto mientras hubiera un Postgres con
+      // los mismos datos. Ahora serviría vacío, que es peor que fallar.
+      return executors.iceberg(resolved);
     },
   };
 

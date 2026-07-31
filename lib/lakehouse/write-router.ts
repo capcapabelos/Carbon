@@ -1,44 +1,33 @@
 // lib/lakehouse/write-router.ts
 //
-// The Stage 0c write seam (doc 04 §3) — the mirror image of read-router.ts.
-// Every dataset-row writer stops hard-coding "write dataset_rows" and instead
-// resolves through resolveDatasetRowSink(), which decides — per writer and per
-// dataset — whether to land rows in Postgres (today) or write a snapshot
-// straight to the Iceberg lakehouse (iceberg_native), via a per-dataset,
-// DB-flippable mode.
+// El seam de escritura. Resuelve, por puerto, DÓNDE aterriza una escritura de filas.
 //
-// What is DIFFERENT from the read seam:
-//   - No freshness oracle. A write PRODUCES the truth; there is nothing to be
-//     fresh against. The decision is purely the resolved mode.
-//   - No silent fallback. A read can fall back to Postgres on an Iceberg error
-//     and stay correct. A WRITE cannot: falling back to dataset_rows after
-//     committing (or failing to commit) an Iceberg snapshot would split-brain
-//     the source of truth. So iceberg_native is fail-LOUD, like iceberg_only on
-//     the read side.
+// ══════════════════════════════════════════════════════════════════════════════
+// D·2 · EL SUBSTRATO YA NO SE ELIGE: LO DECIDE LA CAPACIDAD DEL PUERTO.
 //
-// Modes (lib/lakehouse/port-registry.ts):
-//   pg              → PostgresBackend, exactly as today.
-//   dual            → Postgres-authoritative. In P1 behaves as `pg` at the
-//                     writer (the async poller mirror already runs globally under
-//                     ENABLE_ICEBERG_SYNC); the SYNCHRONOUS reverse-shadow dual
-//                     write lands in P3. Reserved here so the flag value exists.
-//   iceberg_native  → write the snapshot to the lakehouse, skip dataset_rows.
-//                     The poller must skip these datasets (doc 04 §3, fact 3).
+// Hasta aquí el destino salía de un flag en `lakehouse_write_flags`, con scope por
+// dataset > workspace > global > defecto del registry. Ese mecanismo existía para
+// MIGRAR gradualmente entre dos substratos. Esta spec no migra: demuele el plano de
+// datos de Postgres, y el final tiene un solo substrato — así que no hay nada que
+// elegir y los flags son andamiaje (se borran con el resto en D·4).
 //
-// P1 scope: the seam, mode resolution + capability clamp, and the run() helper.
-// The iceberg executor itself (POST /lakehouse/ingest) is wired in P2; until then
-// the seam is inert — every writer defaults to `pg`, so run() never touches the
-// iceberg branch in production.
+// La regla, ahora:
+//   · `maxMode: 'iceberg_native'` → SIEMPRE iceberg. El puerto sabe hacerlo; el flag
+//     que lo mantenía en Postgres ya no se consulta. Aquí es donde 40 pins por dataset
+//     («F4 pipeline-input pin») dejan de significar nada, sin tocarlos.
+//   · `maxMode: 'pg'`            → el puerto SÓLO sabe escribir el plano legacy. No es
+//     una opción, es una capacidad que se cierra: `ingest.stream` y `row.edit` fallan
+//     en voz alta; `dataset.manifest` es control-plane (punteros a fichero, no dato
+//     tabular) y se muda a una tabla de Index — ver §D·2 de
+//     docs/architecture/legacy-plane-removal.md.
+//
+// Sigue sin haber fallback silencioso: una lectura puede caerse a otro substrato y
+// seguir siendo correcta; una ESCRITURA no —volver a `dataset_rows` tras haber (o no
+// haber) commiteado un snapshot partiría la fuente de verdad en dos—. Un puerto capaz
+// cuyo call-site no traiga brazo iceberg LANZA.
+// ══════════════════════════════════════════════════════════════════════════════
 
-import {
-  getWriterSpec,
-  clampSinkMode,
-  rankSinkMode,
-  makeFlagLoader,
-  pickPortMode,
-  type SinkMode,
-  type FlagRow,
-} from './port-registry';
+import { getWriterSpec, type SinkMode, type FlagRow } from './port-registry';
 // Mismo vocabulario de ejes que el read seam (la piedra del contrato de Junction):
 // el router resuelve el SUBSTRATO; el MOTOR viaja en el resuelto. Type-only.
 import type { Substrate, Engine } from '../compute/contract';
@@ -48,15 +37,18 @@ export interface ResolveSinkOpts {
   workspaceId?: string | null;
 }
 
-/** Injectable seam for testing (default hits Supabase). */
+/** Seam inyectable, conservado por firma. D·2 · ya no se consultan flags, así que no
+ *  se usa; desaparece con el resto del andamiaje en D·4. */
 export interface SinkRouterDeps {
   loadFlags?: (writerId: string) => Promise<FlagRow<SinkMode>[]>;
 }
 
 export interface WriteExecutors<T> {
-  /** The existing Postgres write (untouched). Always required. */
-  postgres: () => Promise<T>;
-  /** The Iceberg-native write (POST /lakehouse/ingest). Optional in P1. */
+  /** La escritura al plano legacy. D·2 · OPCIONAL: sólo la ejecutan los puertos que
+   *  únicamente saben escribir Postgres, y ésos están en cierre. */
+  postgres?: () => Promise<T>;
+  /** La escritura Iceberg-nativa. Obligatoria de hecho para todo puerto con
+   *  `maxMode: 'iceberg_native'` — sin ella, `run()` lanza. */
   iceberg?: (sink: DatasetRowSink) => Promise<T>;
 }
 
@@ -72,24 +64,17 @@ export interface DatasetRowSink {
    *  caller's own writer (`pg`); substrate `iceberg` → `mlrunner` (the native
    *  control-plane) unless the port declares otherwise. */
   engine: Engine;
-  /** Effective mode after clamping to the writer's maxMode. */
+  /** El modo efectivo = la capacidad declarada del puerto (D·2: ya no hay resolución
+   *  de flags, así que `mode` y la capacidad son la misma cosa). */
   mode: SinkMode;
-  /** Mode resolved from flags BEFORE the clamp (observability). */
-  requestedMode: SinkMode;
-  /** True when requestedMode was clamped down to the writer's ceiling. */
-  clamped: boolean;
   /** Human-readable why, for logging/observability. */
   reason: string;
   /** Run the right executor (no fallback for iceberg — see module header). */
   run<T>(executors: WriteExecutors<T>): Promise<T>;
 }
 
-// Loader de flags con cache TTL — máquina compartida en port-registry.
-const defaultLoadFlags = makeFlagLoader<SinkMode>(
-  'lakehouse_write_flags',
-  'writer_id',
-  'write-router',
-);
+// D·2 · Aquí vivía el loader de `lakehouse_write_flags` (con cache TTL). Se fue con la
+// resolución por flags: el destino lo decide la capacidad del puerto.
 
 /**
  * Resolve the write sink for a writer+dataset.
@@ -114,27 +99,15 @@ export async function resolveDatasetRowSink(
     );
   }
 
-  const loadFlags = deps.loadFlags ?? defaultLoadFlags;
-  const flags = await loadFlags(writerId);
-  const requestedMode = pickPortMode(
-    flags,
-    datasetId,
-    opts.workspaceId ?? null,
-    spec.defaultMode,
-  );
-  const mode = clampSinkMode(requestedMode, spec.maxMode);
-  const clamped = rankSinkMode(requestedMode) > rankSinkMode(spec.maxMode);
-
+  // D·2 · El destino es la CAPACIDAD del puerto, no un flag. `lakehouse_write_flags`
+  // ya no se lee: era el mando de una migración gradual entre dos substratos, y aquí
+  // sólo va a quedar uno.
+  const mode: SinkMode = spec.maxMode;
   const sink: Substrate = mode === 'iceberg_native' ? 'iceberg' : 'pg';
   // Motor por substrato (F2): sobre `pg` escribe el writer del propio caller; sobre
   // `iceberg` el ejecutor de HOY es el control-plane nativo (ml-runner).
   const engine: Engine = sink === 'pg' ? 'pg' : (spec.engine ?? 'mlrunner');
-
-  const reason = clamped
-    ? `clamped ${requestedMode}→${mode} (max=${spec.maxMode})`
-    : mode === 'dual'
-      ? 'dual→pg-authoritative'
-      : `mode=${mode}`;
+  const reason = `capacidad=${mode}`;
 
   const resolved: DatasetRowSink = {
     writerId,
@@ -142,24 +115,29 @@ export async function resolveDatasetRowSink(
     sink,
     engine,
     mode,
-    requestedMode,
-    clamped,
     reason,
     async run<T>(executors: WriteExecutors<T>): Promise<T> {
-      // pg and dual both land in Postgres today. The synchronous reverse-shadow
-      // dual write (PG + Iceberg in lockstep for the parity soak) is a P3 add;
-      // until then `dual` is a label, not a second write.
-      if (sink === 'pg') {
-        return executors.postgres();
+      if (sink === 'iceberg') {
+        // Sin fallback, nunca: volver a Postgres tras haber (o no haber) commiteado un
+        // snapshot partiría la fuente de verdad. Un puerto capaz sin brazo iceberg es
+        // un call-site sin migrar, y se dice en voz alta.
+        if (!executors.iceberg) {
+          throw new Error(
+            `[write-router] ${writerId}: este puerto escribe Iceberg, pero el call-site ` +
+              `sólo trae brazo Postgres. El plano de datos PG está en demolición ` +
+              `(docs/architecture/legacy-plane-removal.md §D·2).`,
+          );
+        }
+        return executors.iceberg(resolved);
       }
 
-      // sink === 'iceberg' (iceberg_native) — NO fallback to Postgres, ever.
-      if (!executors.iceberg) {
+      // ⛔ substrato `pg` — el puerto SÓLO sabe escribir el plano legacy.
+      if (!executors.postgres) {
         throw new Error(
-          `[write-router] ${writerId}: iceberg_native resolved but no iceberg executor was provided`,
+          `[write-router] ${writerId}: sin brazo de escritura disponible.`,
         );
       }
-      return executors.iceberg(resolved);
+      return executors.postgres();
     },
   };
 

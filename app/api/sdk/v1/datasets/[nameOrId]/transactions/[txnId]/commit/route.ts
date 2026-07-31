@@ -242,134 +242,20 @@ export const POST = withSdkInstrumentation(
 
     const canonicalSchema = toCanonicalSchema(inferredShape);
 
-    // ── Branch-aware commit routing (Phase 7) ────────────────────
-    // Determine whether this transaction's branch is the workspace's
-    // default. Read from the txn row's branch_id (set at open-time,
-    // more robust than JWT — see implementation plan Q: "Why read
-    // from txn row, not JWT?").
-    //
-    // Default branch → sdk_commit_dataset_transaction_v2 (canonical rows)
-    // Non-default    → sdk_commit_branch_transaction (overlay rows)
-    const txnBranchId = txn.branch_id as string | null;
-    let useBranchCommit = false;
-
-    if (txnBranchId) {
-      const { data: branchRow } = await supabaseAdmin
-        .from('workspace_branches')
-        .select('is_default')
-        .eq('id', txnBranchId)
-        .maybeSingle();
-      if (branchRow && branchRow.is_default === false) {
-        useBranchCommit = true;
-      }
-    }
-
-    // strict-full collapses to 'strict' for the RPC's bookkeeping
-    // (p_validation_mode is informational; the v2 contract from
-    // 20260641 enumerates 'strict'|'evolve' only). The full-scan
-    // verifier ran above; by the time we reach commit RPC the
-    // validation work is complete regardless.
-    const rpcValidationMode = validationMode === 'strict-full' ? 'strict' : validationMode;
-
-    let rpcData: unknown;
-    let rpcError: { message?: string } | null = null;
-
-    if (useBranchCommit) {
-      // ── Non-default branch: overlay commit ──────────────────────
-      // sdk_commit_branch_transaction routes rows to
-      // dataset_branch_rows and does NOT advance the dataset's
-      // canonical schema (non-default branches inherit schema from
-      // main until per-branch schema lands in H1+H2).
-      const result = await supabaseAdmin.rpc(
-        'sdk_commit_branch_transaction',
-        {
-          p_txn_id: txnId,
-          p_inferred_columns: advanceSchema ? canonicalSchema : null,
-          p_advance_schema: advanceSchema,
-          p_validation_mode: rpcValidationMode,
-          p_actor: auth.claims.sub ?? null,
-        },
-      );
-      rpcData = result.data;
-      rpcError = result.error;
-    } else {
-      // ── Default branch (or branchless legacy): canonical commit ─
-      const result = await supabaseAdmin.rpc(
-        'sdk_commit_dataset_transaction_v2',
-        {
-          p_txn_id: txnId,
-          p_workspace_id: auth.claims.ws,
-          p_inferred_columns: advanceSchema ? canonicalSchema : null,
-          p_advance_schema: advanceSchema,
-          p_validation_mode: rpcValidationMode,
-          p_actor: auth.claims.sub ?? null,
-        },
-      );
-      rpcData = result.data;
-      rpcError = result.error;
-    }
-
-    if (rpcError) return sdkRpcError(rpcError as Parameters<typeof sdkRpcError>[0]);
-
-    const rpcRow = Array.isArray(rpcData) ? rpcData[0] : rpcData;
-    if (!rpcRow) {
-      return sdkError(
-        'INTERNAL_ERROR',
-        `${useBranchCommit ? 'sdk_commit_branch_transaction' : 'sdk_commit_dataset_transaction_v2'} returned no row`,
-      );
-    }
-
-    // ── Optimistic-lock failure: STALE_BASE ──────────────────────
-    // The RPC sets ok=false and stale_base=true (without raising) so
-    // the txn stays `open` — the kernel can abort + retry against a
-    // fresh base without losing its staged rows.
-    if (rpcRow.ok === false && rpcRow.stale_base === true) {
-      return sdkError(
-        'STALE_BASE',
-        'Dataset moved since this transaction was opened. ' +
-          'Abort and reopen with the new current_transaction_id, or open ' +
-          'without an expectedCurrentTransactionId to clobber.',
-        {
-          details: {
-            observedCurrentTransactionId:
-              rpcRow.observed_current_txn_id != null
-                ? String(rpcRow.observed_current_txn_id)
-                : null,
-          },
-        },
-      );
-    }
-
-    if (rpcRow.ok === false) {
-      // Defensive: any future ok=false branch we don't recognise.
-      return sdkError(
-        'INTERNAL_ERROR',
-        'commit RPC returned ok=false without a recognised reason',
-      );
-    }
-
-    const res: CommitTransactionResponse = {
-      transactionId: String(rpcRow.transaction_id ?? txnId),
-      committedAt: String(
-        rpcRow.committed_at ?? new Date().toISOString(),
-      ),
-      totalRows: Number(rpcRow.total_rows ?? 0),
-      previousTransactionId:
-        rpcRow.previous_transaction_id != null
-          ? String(rpcRow.previous_transaction_id)
-          : null,
-      schemaVersionId:
-        rpcRow.schema_version_id != null
-          ? String(rpcRow.schema_version_id)
-          : null,
-      schemaVersionNumber:
-        rpcRow.schema_version_number != null
-          ? Number(rpcRow.schema_version_number)
-          : null,
-      schemaVersionIsNew: !!rpcRow.schema_version_is_new,
-    };
-    return NextResponse.json(res, {
-      headers: { 'Cache-Control': 'no-store, max-age=0' },
-    });
+    // D-3 - CERRADO. Ver la migracion 20261256: `sdk_commit_dataset_transaction_v2` y
+    // `sdk_commit_branch_transaction` escribian el plano de datos de Postgres (y su
+    // overlay de branch) desde DENTRO de Postgres, y se han soltado con el. El
+    // protocolo open/append/commit necesita staging-append sobre Iceberg -bufferizar
+    // lotes y publicar UN snapshot al commit-, que es de la spec del plano nuevo:
+    // seccion 7 de docs/architecture/legacy-plane-removal.md.
+    return NextResponse.json(
+      {
+        error: 'sdk_transactions_closed',
+        message:
+          'El protocolo transaccional de la SDK v1 esta cerrado: escribia el plano de ' +
+          'datos de Postgres, que ha sido retirado.',
+      },
+      { status: 410 },
+    );
   },
 );

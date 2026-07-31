@@ -210,7 +210,9 @@ async function main() {
       .select('status, has_identity, rows, iceberg_snapshot_id')
       .eq('dataset_id', outId).order('finished_at', { ascending: false }).limit(1).maybeSingle();
     assert(syncLog?.status === 'succeeded', `sync_log succeeded (fue ${syncLog?.status})`);
-    assert(syncLog?.has_identity === true, 'sync_log has_identity=true (native lleva __row_index/__row_id)');
+    // D-4 - Antes se afirmaba que la tabla nativa LLEVABA identidad sintetica. Se
+    // retiro, asi que la afirmacion honesta es la contraria.
+    assert(syncLog?.has_identity === false, 'sync_log has_identity=false (sin identidad sintetica)');
     assert(syncLog?.rows === 4, `sync_log rows=4 (fue ${syncLog?.rows})`);
 
     const { data: dsStat } = await supabaseAdmin

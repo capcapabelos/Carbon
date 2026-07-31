@@ -42,7 +42,6 @@ from ..lakehouse.read_service import (
     read_dataset_arrow,
     table_to_ipc,
 )
-from ..lakehouse.sync_service import run_lakehouse_sync
 from ..lakehouse.verify_service import verify_datasets
 from ..pg import AsyncPgClient
 
@@ -126,57 +125,9 @@ class LakehouseSyncResponse(BaseModel):
     size_bytes: int
 
 
-@router.post(
-    "/lakehouse/sync",
-    dependencies=[Depends(require_token)],
-    response_model=LakehouseSyncResponse,
-)
-async def post_lakehouse_sync(
-    body: LakehouseSyncRequest, request: Request
-) -> LakehouseSyncResponse:
-    pg: AsyncPgClient | None = request.app.state.pg
-    if pg is None:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="postgres_unavailable",
-        )
-
-    fields = [c.model_dump() for c in body.columns]
-
-    try:
-        result = await run_lakehouse_sync(pg, body.namespace, body.dataset_id, fields)
-    except RuntimeError as err:
-        # Misconfiguration (missing LAKEHOUSE_* env / catalog).
-        logger.error("lakehouse sync config error: %s", err)
-        raise HTTPException(status_code=500, detail=str(err)) from err
-    except Exception as err:  # noqa: BLE001 — surface a clean 500 to the worker
-        logger.exception("lakehouse sync failed", extra={"dataset_id": body.dataset_id})
-        raise HTTPException(status_code=500, detail=f"lakehouse_sync_failed: {err}") from err
-
-    return LakehouseSyncResponse(
-        identifier=result.identifier,
-        rows=result.rows,
-        snapshot_id=result.snapshot_id,
-        location=result.location,
-        size_bytes=result.size_bytes,
-    )
-
-
-async def _aiter_ndjson(byte_stream: AsyncIterator[bytes]) -> AsyncIterator[str]:
-    """Yield complete NDJSON lines from a chunked byte stream (lines may straddle
-    chunk boundaries). Trailing bytes without a newline are yielded last."""
-    buf = b""
-    async for chunk in byte_stream:
-        buf += chunk
-        while True:
-            nl = buf.find(b"\n")
-            if nl < 0:
-                break
-            line = buf[:nl]
-            buf = buf[nl + 1:]
-            yield line.decode("utf-8")
-    if buf.strip():
-        yield buf.decode("utf-8")
+# D-4 - La ruta POST /lakehouse/sync se ha BORRADO con el espejo. Leia dataset_rows
+# de Postgres y publicaba un snapshot Iceberg; su unico llamante era el sync-worker,
+# eliminado en D-1c. Ver docs/architecture/legacy-plane-removal.md.
 
 
 @router.post("/lakehouse/ingest", dependencies=[Depends(require_token)])
@@ -322,7 +273,10 @@ class LakehouseInitRequest(BaseModel):
 class LakehouseInitResponse(BaseModel):
     identifier: str
     location: str
-    start_offset: int
+    # Filas que la tabla YA tenía (0 en replace, el total actual en append). Es un
+    # CONTEO para el `expected_total` del commit — P·3 le quitó el segundo trabajo de
+    # ser la base de `__row_index`, y con él el nombre `start_offset`.
+    existing_rows: int
 
 
 class LakehouseCommitRequest(BaseModel):
@@ -365,15 +319,19 @@ async def post_lakehouse_table_init(
         logger.exception("lakehouse table init failed", extra={"dataset_id": body.dataset_id})
         raise HTTPException(status_code=500, detail=f"lakehouse_init_failed: {err}") from err
     return LakehouseInitResponse(
-        identifier=res.identifier, location=res.location, start_offset=res.start_offset
+        identifier=res.identifier, location=res.location, existing_rows=res.existing_rows
     )
 
 
 @router.post("/lakehouse/stage", dependencies=[Depends(require_token)])
 async def post_lakehouse_stage(request: Request) -> dict:
     """Stage ONE partition's rows as Parquet files on R2 — NO commit. Body is NDJSON:
-    the FIRST line is meta {dataset_id, namespace?, schema, row_index_base?}, then one
-    row per line. Returns {paths, rows, size_bytes, row_index_start, row_index_end}.
+    the FIRST line is meta {dataset_id, namespace?, schema}, then one row per line.
+    Returns {paths, rows, size_bytes}.
+
+    P·3 · meta no longer carries `row_index_base`: the reserved-range protocol that made
+    __row_index unique across concurrent partitions is gone with the keyset that
+    justified it. See docs/architecture/legacy-plane-removal.md §P·3.
 
     Goes through G2 admission (bounds peak RAM) but deliberately NOT the per-dataset G3
     lock that /lakehouse/ingest holds: N partitions of the SAME dataset must stage
@@ -394,7 +352,6 @@ async def post_lakehouse_stage(request: Request) -> dict:
     if not dataset_id or not fields:
         raise HTTPException(status_code=400, detail="meta requires dataset_id + schema")
     namespace = meta.get("namespace", "datasets")
-    row_index_base = int(meta.get("row_index_base", 0))
 
     async def _rows() -> AsyncIterator[dict]:
         async for line in line_iter:
@@ -405,8 +362,7 @@ async def post_lakehouse_stage(request: Request) -> dict:
     async with _ingest_admission(request):
         try:
             res = await stage_lakehouse_parquet(
-                namespace, dataset_id, fields, _rows(),
-                row_index_base=row_index_base, executor=executor,
+                namespace, dataset_id, fields, _rows(), executor=executor,
             )
         except ValueError as err:
             raise HTTPException(status_code=400, detail=str(err)) from err
@@ -414,13 +370,7 @@ async def post_lakehouse_stage(request: Request) -> dict:
             logger.exception("lakehouse stage failed", extra={"dataset_id": dataset_id})
             raise HTTPException(status_code=500, detail=f"lakehouse_stage_failed: {err}") from err
 
-    return {
-        "paths": res.paths,
-        "rows": res.rows,
-        "size_bytes": res.size_bytes,
-        "row_index_start": res.row_index_start,
-        "row_index_end": res.row_index_end,
-    }
+    return {"paths": res.paths, "rows": res.rows, "size_bytes": res.size_bytes}
 
 
 @router.post(
@@ -983,16 +933,24 @@ class LakehouseFilterPredicate(BaseModel):
     value: Any = None
 
 
+class LakehouseOrderBy(BaseModel):
+    column: str
+    desc: bool = False
+
+
 class LakehouseReadRequest(BaseModel):
     dataset_id: str
     namespace: str = "datasets"
     columns: list[str] | None = None
     limit: int | None = Field(default=None, ge=1)
     format: Literal["ndjson", "arrow"] = "ndjson"
-    # Fase 2 WS3 — predicate pushdown + keyset pagination over __row_index.
+    # Fase 2 WS3 — predicate pushdown.
     filters: list[LakehouseFilterPredicate] | None = None
-    after_row_index: int | None = None
-    order_by_row_index: bool = False
+    # P·1 — the window (`offset`/`limit`) of a result ordered by `order_by`,
+    # optionally pinned to `snapshot_id`. Replaces the keyset over __row_index.
+    offset: int | None = Field(default=None, ge=0)
+    order_by: list[LakehouseOrderBy] | None = None
+    snapshot_id: int | None = None
 
 
 @router.post("/lakehouse/read", dependencies=[Depends(require_token)])
@@ -1001,20 +959,23 @@ async def post_lakehouse_read(body: LakehouseReadRequest) -> Response:
 
     Rows come back AS STORED — complex/semantic columns are JSON strings the
     CONSUMER decodes against datasets.schema (lib/types/iceberg-decode.ts /
-    app/lakehouse/decode.py). Fase 2 (WS3): optional predicate pushdown (filters),
-    ordering + keyset pagination over __row_index (after_row_index / order_by_row_index)
-    — these require an identity-backfilled table. format=ndjson (default, for Node)
-    or arrow (Arrow IPC stream, for PyArrow consumers).
+    app/lakehouse/decode.py). Optional predicate pushdown (`filters`) and
+    RESULT-level pagination: a window (`offset`/`limit`) over the order the caller
+    declares (`order_by`), served against `snapshot_id` if pinned. The snapshot
+    actually served comes back in the `x-iceberg-snapshot-id` header — that is what
+    the caller pins on the next window so the result stays the same one.
+    format=ndjson (default, for Node) or arrow (Arrow IPC stream, for PyArrow).
     """
     try:
-        table = await read_dataset_arrow(
+        table, snapshot_id = await read_dataset_arrow(
             body.namespace,
             body.dataset_id,
             body.columns,
             body.limit,
             [f.model_dump() for f in body.filters] if body.filters else None,
-            body.after_row_index,
-            body.order_by_row_index,
+            body.offset,
+            [o.model_dump() for o in body.order_by] if body.order_by else None,
+            body.snapshot_id,
         )
     except Exception as err:  # noqa: BLE001 — surface a clean 500 to the caller
         logger.exception("lakehouse read failed", extra={"dataset_id": body.dataset_id})
@@ -1022,12 +983,16 @@ async def post_lakehouse_read(body: LakehouseReadRequest) -> Response:
             status_code=500, detail=f"lakehouse_read_failed: {err}"
         ) from err
 
+    headers = {"x-iceberg-snapshot-id": str(snapshot_id)} if snapshot_id is not None else {}
     if body.format == "arrow":
         return Response(
             content=table_to_ipc(table),
             media_type="application/vnd.apache.arrow.stream",
+            headers=headers,
         )
-    return StreamingResponse(ndjson_lines(table), media_type="application/x-ndjson")
+    return StreamingResponse(
+        ndjson_lines(table), media_type="application/x-ndjson", headers=headers
+    )
 
 
 class LakehouseAggregateRequest(BaseModel):

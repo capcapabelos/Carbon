@@ -33,8 +33,6 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseRLS } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
 import { executeReadOnlyQuery } from '@/lib/db/sql-query-pool';
-import { resolveDatasetRowSource } from '@/lib/lakehouse/read-router';
-import { loadItemForConsumption } from '@/lib/compute/junction';
 import { resolveSqlSource, hydratedFrom } from '@/lib/lakehouse/sql-source-hydration';
 import { qualifiedName } from '@/lib/warehouse/qualified-name';
 
@@ -140,7 +138,7 @@ async function resolveDataset(sourceId: string): Promise<DatasetSchema | null> {
 function buildReferenceQuery(
   req: QueryRequest,
   dataset: DatasetSchema,
-): { sql: string; params: any[]; error?: string } {
+): { sql: string; error?: string } {
   const schemaMap = new Map(dataset.schema.map(c => [c.name.toLowerCase(), c]));
   const tableName = dataset.name;
   const limit = Math.min(Math.max(1, req.limit || DEFAULT_LIMIT), MAX_LIMIT);
@@ -156,11 +154,11 @@ function buildReferenceQuery(
   };
 
   const xResult = validateField(req.fieldX, 'X-axis');
-  if (xResult.error) return { sql: '', params: [], error: xResult.error };
+  if (xResult.error) return { sql: '', error: xResult.error };
   const yResult = validateField(req.fieldY, 'Y-axis');
-  if (yResult.error) return { sql: '', params: [], error: yResult.error };
+  if (yResult.error) return { sql: '', error: yResult.error };
   const colorResult = validateField(req.fieldColor, 'Color');
-  if (colorResult.error) return { sql: '', params: [], error: colorResult.error };
+  if (colorResult.error) return { sql: '', error: colorResult.error };
 
   // Build CTE
   const colExtracts = dataset.schema.map(col => {
@@ -170,10 +168,14 @@ function buildReferenceQuery(
       : `data->>'${col.name}' AS "${col.name}"`;
   });
 
+  // D·1 · La CTE lee la fuente HIDRATADA (`jsonb_to_recordset`, función pura → válida
+  // en read-only), no `dataset_rows`. Con esto el camino de referencia vuelve a tener
+  // UNA sola implementación: antes había esta SQL (sobre el plano legacy) y un
+  // `aggregateReferenceViaFacade` que replicaba la agregación en memoria para los
+  // datasets nativos. `$1` es el jsonb de las filas, no el datasetId.
   const cte = `WITH "${tableName}" AS (
   SELECT row_index, ${colExtracts.join(', ')}
-  FROM dataset_rows
-  WHERE dataset_id = $1
+  ${hydratedFrom(1)}
 )`;
 
   // Build WHERE from filters
@@ -240,14 +242,14 @@ function buildReferenceQuery(
 
   // Mode: distinct_values
   if (req.mode === 'distinct_values' && req.fieldX) {
-    return { sql: `${cte}\nSELECT DISTINCT "${req.fieldX}" AS value FROM "${tableName}" WHERE "${req.fieldX}" IS NOT NULL ORDER BY "${req.fieldX}" ASC LIMIT ${Math.min(limit, 1000)}`, params: [dataset.id] };
+    return { sql: `${cte}\nSELECT DISTINCT "${req.fieldX}" AS value FROM "${tableName}" WHERE "${req.fieldX}" IS NOT NULL ORDER BY "${req.fieldX}" ASC LIMIT ${Math.min(limit, 1000)}` };
   }
 
   // Mode: kpi
   if (req.mode === 'kpi' && req.fieldY) {
     const agg = req.aggregation || 'SUM';
     const aggExpr = agg === 'COUNT_DISTINCT' ? `COUNT(DISTINCT "${req.fieldY}")` : agg === 'COUNT' ? `COUNT(*)` : `${agg}("${req.fieldY}")`;
-    return { sql: `${cte}\nSELECT ${aggExpr} AS value, COUNT(*) AS row_count FROM "${tableName}" ${whereStr}`, params: [dataset.id] };
+    return { sql: `${cte}\nSELECT ${aggExpr} AS value, COUNT(*) AS row_count FROM "${tableName}" ${whereStr}` };
   }
 
   // Mode: raw
@@ -258,12 +260,12 @@ function buildReferenceQuery(
     const baseCols = req.fields?.length ? req.fields.map(f => `"${f}"`) : ['*'];
     const selectCols = [...baseCols, ...displaySelectClauses].join(', ');
     const orderStr = req.orderBy ? `ORDER BY "${req.orderBy.field}" ${req.orderBy.direction || 'ASC'}` : 'ORDER BY row_index ASC';
-    return { sql: `${cte}\nSELECT ${selectCols} FROM "${tableName}" ${whereStr} ${orderStr} LIMIT ${limit}${req.offset ? ` OFFSET ${req.offset}` : ''}`, params: [dataset.id] };
+    return { sql: `${cte}\nSELECT ${selectCols} FROM "${tableName}" ${whereStr} ${orderStr} LIMIT ${limit}${req.offset ? ` OFFSET ${req.offset}` : ''}` };
   }
 
   // Mode: aggregate
   if (!req.fieldX || !req.fieldY) {
-    return { sql: '', params: [], error: 'Aggregate mode requires both fieldX and fieldY' };
+    return { sql: '', error: 'Aggregate mode requires both fieldX and fieldY' };
   }
 
   const agg = req.aggregation || 'SUM';
@@ -286,7 +288,7 @@ function buildReferenceQuery(
   const defaultOrder = isTemporalX ? `ORDER BY "${req.fieldX}" ASC` : `ORDER BY "value" DESC`;
   const orderStr = req.orderBy ? `ORDER BY "${req.orderBy.field}" ${req.orderBy.direction || 'ASC'}` : defaultOrder;
 
-  return { sql: `${cte}\nSELECT ${selectFields.join(', ')} FROM "${tableName}" ${whereStr} GROUP BY ${groupFields.join(', ')} ${orderStr} LIMIT ${limit}`, params: [dataset.id] };
+  return { sql: `${cte}\nSELECT ${selectFields.join(', ')} FROM "${tableName}" ${whereStr} GROUP BY ${groupFields.join(', ')} ${orderStr} LIMIT ${limit}` };
 }
 
 // ============================================================================
@@ -380,9 +382,10 @@ async function executeQueryDataset(
           : `data->>'${col.name}' AS "${col.name}"`;
       });
       params.push(plans[idx].param);
-      const from = plans[idx].kind === 'hydrated'
-        ? hydratedFrom(params.length)
-        : `FROM dataset_rows\n  WHERE dataset_id = $${params.length}`;
+      // D·1 · Una sola forma. Aquí había un ternario cuyo brazo PG emitía
+      // una clausula sobre el plano legacy - el «default source-respecting»
+      // que mantenía vivo el plano legacy en esta ruta.
+      const from = hydratedFrom(params.length);
       return `"${userTable}" AS (\n  SELECT ${colExtracts.join(', ')}\n  ${from}\n)`;
     });
 
@@ -536,38 +539,6 @@ async function executeSql(sql: string, params: any[]): Promise<{ rows: any[]; er
   }
 }
 
-/**
- * REFERENCE path para un dataset NATIVO (Iceberg). La CTE `FROM dataset_rows` leería
- * VACÍO (el `dataset_rows` está drenado), así que leemos las filas por la facade
- * (memory-bounded vía stream) y agregamos EN MEMORIA con la MISMA lógica que el path
- * QUERY (`aggregateInMemory`) — cierra el "gate inerte" para outputs nativos. Cap
- * defensivo (como el fallback PG de la facade); datasets nativos enormes truncan el
- * agregado — la agregación pushdown a Iceberg es un enriquecimiento posterior del
- * contrato.
- */
-const FACADE_AGG_CAP = 100_000;
-async function aggregateReferenceViaFacade(
-  dataset: DatasetSchema,
-  req: QueryRequest,
-): Promise<{ rows: any[]; error?: string }> {
-  try {
-    const handle = await loadItemForConsumption(
-      { datasetId: dataset.id },
-      'read',
-      { readerId: 'dashboards.aggregate', workspaceId: null },
-      { workspaceId: null },
-    );
-    const collected: Record<string, any>[] = [];
-    for await (const row of handle.stream()) {
-      collected.push(row as Record<string, any>);
-      if (collected.length >= FACADE_AGG_CAP) break;
-    }
-    return { rows: aggregateInMemory(collected, req) };
-  } catch (err: any) {
-    return { rows: [], error: err?.message ?? 'facade read failed' };
-  }
-}
-
 // ============================================================================
 // POST HANDLER
 // ============================================================================
@@ -614,18 +585,17 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: `Dataset not found (sourceId: ${sourceId})` }, { status: 404 });
     }
 
-    const { sql, params, error: buildError } = buildReferenceQuery(body, dataset);
+    const { sql, error: buildError } = buildReferenceQuery(body, dataset);
     if (buildError) {
       return NextResponse.json({ success: false, error: buildError, executionTimeMs: Date.now() - start }, { status: 400 });
     }
 
-    const __src = await resolveDatasetRowSource('dashboards.aggregate', dataset.id, { workspaceId: null });
-    // Gate inerte CERRADO: si el dataset resolvió a Iceberg (nativo), la CTE
-    // `FROM dataset_rows` leería vacío → se lee por la facade y se agrega en memoria;
-    // si PG (mode=off hoy), el path SQL de siempre (no-op).
-    const { rows, error: execError } = __src.source === 'iceberg'
-      ? await aggregateReferenceViaFacade(dataset, body)
-      : await __src.run({ postgres: () => executeSql(sql, params) });
+    // D·1 · Un solo camino: la fuente se hidrata y la MISMA SQL corre contra ella.
+    // Aquí había un `if (source === 'iceberg') → agregar en memoria : SQL sobre
+    // dataset_rows` — dos implementaciones de la misma agregación, una por substrato.
+    const plan = await resolveSqlSource(dataset.id, 'dashboards.aggregate', null);
+    const params = [plan.param];
+    const { rows, error: execError } = await executeSql(sql, params);
     const execTime = Date.now() - start;
 
     if (execError) {

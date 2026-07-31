@@ -1,62 +1,19 @@
 // lib/workers/pipelines/dataset-write-strategies/_test-helpers.ts
 // ═══════════════════════════════════════════════════════════════════
-// Shared fixtures + mock builders for the strategy unit tests.
-// Underscore-prefixed so vitest's auto-discovery + glob patterns
-// (anything that matches `*.test.ts`) skip it; only the test files
-// import from here directly.
+// Shared fixtures for the strategy unit tests. Underscore-prefixed so
+// vitest's auto-discovery + glob patterns (anything that matches
+// `*.test.ts`) skip it; only the test files import from here.
 //
-// Mock approach: every strategy talks to PG through a single
-// `client.query(sql, params)` interface. We capture the call list
-// and let each test assert against the rendered SQL + the params it
-// would have sent to a real DB. No actual SQL execution happens —
-// that lives in Phase D once test-DB infrastructure exists.
+// D·5 · aquí vivía también un `makeMockClient`: mientras las estrategias
+// EJECUTABAN su sentencia contra el plano de datos de Postgres, la única
+// forma de probarlas era capturar lo que le habrían mandado a un
+// `PoolClient`. Ya no ejecutan nada — componen SQL y lo devuelven — así
+// que las pruebas miran el valor de retorno directamente y el mock sobra.
 // ═══════════════════════════════════════════════════════════════════
 
-import { vi, type Mock } from 'vitest';
-import type { PoolClient, QueryResult } from 'pg';
 import type { SchemaColumn } from '@/lib/pipelines/sqlCompiler';
 import type { WriteContext } from './types';
 import type { DatasetOutputNodeSpec } from '../dataset-output-materialiser';
-
-export interface CapturedCall {
-  sql: string;
-  params: unknown[];
-}
-
-export interface MockClientHandle {
-  client: PoolClient;
-  calls: CapturedCall[];
-  queryMock: Mock;
-}
-
-/** Build a `PoolClient` stub whose `query` captures every call into
- *  `calls` and returns `responses[i]` for the i-th invocation. A
- *  single-element responses array is used for every call (simulates
- *  one big INSERT statement); pass an array to give different
- *  responses to sequential calls (rare in this layer). */
-export function makeMockClient(
-  responses: Array<Partial<QueryResult>> = [{ rowCount: 0, rows: [] }],
-): MockClientHandle {
-  const calls: CapturedCall[] = [];
-  let i = 0;
-  const queryMock = vi.fn(async (sql: string, params: unknown[] = []) => {
-    calls.push({ sql, params });
-    const r = responses[Math.min(i, responses.length - 1)];
-    i += 1;
-    return {
-      rowCount: r.rowCount ?? 0,
-      rows: r.rows ?? [],
-      command: 'SELECT',
-      oid: 0,
-      fields: [],
-    };
-  });
-  return {
-    client: { query: queryMock } as unknown as PoolClient,
-    calls,
-    queryMock,
-  };
-}
 
 /** Single-source minimal `WriteContext` for strategy tests. Override
  *  any field per test — defaults are deliberately small so the SQL
@@ -73,14 +30,14 @@ export function makeCtx(overrides: Partial<WriteContext> = {}): WriteContext {
     sourceDatasetId: 'src-ds',
   };
   return {
-    client: overrides.client ?? makeMockClient().client,
-    targetDatasetId:   overrides.targetDatasetId   ?? 'tgt-ds',
     sourceDatasetId:   overrides.sourceDatasetId   ?? 'src-ds',
-    sourceTable:       overrides.sourceTable       ?? 'dataset_rows',
+    // The materialiser always hands the strategy a source hydrated into a TEMP
+    // for this transaction (`resolvePipelineSource`) — never a base table.
+    sourceTable:       overrides.sourceTable       ?? '__src_hydrated_1',
     primaryKeys:       overrides.primaryKeys       ?? [],
-    transactionId:     overrides.transactionId     ?? 'txn-uuid',
     upstreamSchema,
     outputSchema,
     output,
+    sourceDelta:       overrides.sourceDelta,
   };
 }

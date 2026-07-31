@@ -6,6 +6,14 @@
 // ═══════════════════════════════════════════════════════════════════
 
 import { describe, expect, it, vi } from 'vitest';
+
+// D·1 · La fuente de una expectation se resuelve por la puerta y se HIDRATA (ya no hay
+// rama Postgres a la que caerse). Se mockea `resolveSqlSource` para que el unit test no
+// necesite infra; `hydratedFrom` se deja real, que es lo que fija la forma del SQL.
+vi.mock('@/lib/lakehouse/sql-source-hydration', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  resolveSqlSource: vi.fn(async () => ({ kind: 'hydrated', param: '[]' })),
+}));
 import { runExpectations } from './runExpectations';
 import { ExpectationCheckError } from './errors';
 import type { ExpectationContext } from './types';

@@ -13,7 +13,7 @@
 // CTE convention: the compiler emits SQL assuming the source CTE is
 // in scope as `__source__`. The runtime wraps the compiler output
 // with `WITH __source__ AS (<actual source SQL>) ...` before framing
-// the INSERT INTO dataset_rows.
+// the output INSERT.
 //
 // NULL semantics — three-valued logic over the predicate:
 //   pred = TRUE  → matched

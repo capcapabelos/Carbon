@@ -5,8 +5,12 @@
 //
 //   1. initLakehouseTable()   — the coordinator creates the fresh table ONCE.
 //   2. stageLakehouseParquet() — N workers stream their partition's rows to Parquet on
-//      R2 concurrently, each with a RESERVED __row_index base (no commit).
+//      R2 concurrently (no commit).
 //   3. commitLakehouseFiles() — the coordinator registers EVERY file in one snapshot.
+//
+// P·3 · El paso 2 llevaba un `rowIndexBase` RESERVADO por partición (rangos disjuntos de
+// 2**40) para que `__row_index` fuera monótono entre escritores concurrentes. Se fue con
+// el keyset que lo justificaba (P·1). Ver docs/architecture/legacy-plane-removal.md §P·3.
 //
 // init/commit are short JSON POSTs (global fetch). stage is a long streaming NDJSON POST
 // (the timeout-disabled long-lived transport, shared with ingest-client). Every call
@@ -21,8 +25,12 @@ export type FanoutField = IcebergIngestField;
 export interface InitTableResult {
   identifier: string;
   location: string;
-  /** Base __row_index: 0 for a fresh replace table, the current total for append. */
-  startOffset: number;
+  /** Filas que la tabla YA tenía: 0 en un replace fresco, el total actual en append.
+   *  Es un CONTEO, no una base de identidad — el commit lo usa para calcular el
+   *  `expectedTotal` con el que `commit_add_files` detecta una escritura parcial.
+   *  (Se llamaba `startOffset` cuando además era la base de `__row_index`; P·3 le
+   *  quitó ese segundo trabajo, así que ahora se llama por lo que es.) */
+  existingRows: number;
 }
 
 export interface StageParquetResult {
@@ -30,9 +38,6 @@ export interface StageParquetResult {
   paths: string[];
   rows: number;
   sizeBytes: number;
-  /** Half-open [start, end) __row_index range this partition stamped. */
-  rowIndexStart: number;
-  rowIndexEnd: number;
 }
 
 export interface CommitFilesResult {
@@ -55,9 +60,6 @@ export interface InitTableOptions {
 
 export interface StageParquetOptions {
   namespace?: string;
-  /** Reserved base __row_index for this partition (disjoint across partitions so every
-   *  data file keeps a monotonic, non-overlapping footer range → keyset pruning intact). */
-  rowIndexBase?: number;
   signal?: AbortSignal;
   /** Test seam — inject a fetch. Defaults to the timeout-disabled long-lived transport. */
   fetchImpl?: RunnerFetch;
@@ -66,7 +68,7 @@ export interface StageParquetOptions {
 export interface CommitFilesOptions {
   namespace?: string;
   paths: string[];
-  /** Expected table total-records AFTER this commit (start offset + all staged rows). */
+  /** Expected table total-records AFTER this commit (filas existentes + las stageadas). */
   expectedTotal: number;
   sizeBytes?: number;
   /**
@@ -110,8 +112,8 @@ export async function initLakehouseTable(
     const body = await res.text().catch(() => '');
     throw new Error(`ml-runner /lakehouse/table/init ${res.status}: ${body.slice(0, 300)}`);
   }
-  const j = (await res.json()) as { identifier: string; location: string; start_offset: number };
-  return { identifier: j.identifier, location: j.location, startOffset: j.start_offset };
+  const j = (await res.json()) as { identifier: string; location: string; existing_rows: number };
+  return { identifier: j.identifier, location: j.location, existingRows: j.existing_rows };
 }
 
 /** Stage ONE partition's rows as Parquet files on R2 (NO commit). Safe to run
@@ -128,7 +130,6 @@ export async function stageLakehouseParquet(
     dataset_id: datasetId,
     namespace: opts.namespace ?? (await resolveDatasetNamespace(datasetId)),
     schema: fields,
-    row_index_base: opts.rowIndexBase ?? 0,
   };
   const res = await doFetch(`${url}/lakehouse/stage`, {
     method: 'POST',
@@ -145,16 +146,8 @@ export async function stageLakehouseParquet(
     paths: string[];
     rows: number;
     size_bytes: number;
-    row_index_start: number;
-    row_index_end: number;
   };
-  return {
-    paths: j.paths,
-    rows: j.rows,
-    sizeBytes: j.size_bytes,
-    rowIndexStart: j.row_index_start,
-    rowIndexEnd: j.row_index_end,
-  };
+  return { paths: j.paths, rows: j.rows, sizeBytes: j.size_bytes };
 }
 
 /** Register every partition's staged Parquet paths in ONE add_files snapshot. */

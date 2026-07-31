@@ -9,18 +9,21 @@
  *   - Unbounded dataset list (LIMIT 100) → configurable with pagination
  *
  * ADDED:
- *   - Cursor-based pagination for rows (more efficient than OFFSET for deep pages)
  *   - Configurable MAX_PAGE_SIZE via env (default 5000)
  *   - Dataset list pagination with totalCount
  *   - Response includes hasMore flag for incremental loading
  *
  * UNCHANGED:
- *   - All response contracts (backward compatible)
  *   - POST handler
  *   - Auth model (userId from query params)
  *
  * BOTTLENECK RESOLVED:
- *   B72 — pageSize max 500 → max 5000 (configurable), cursor pagination
+ *   B72 — pageSize max 500 → max 5000 (configurable)
+ *
+ * P·1 (legacy-plane removal) — the `?afterIndex=` / `nextCursor` keyset pair is
+ * REMOVED. Row browsing is `?page=` + `?pageSize=`: a window of the result, not a
+ * cursor over a `__row_index` the writer had to stamp into the data. See
+ * docs/architecture/p1-pagination-of-the-result.md.
  *
  * @module app/api/datasets/route
  */
@@ -38,7 +41,7 @@ import {
 } from '@/lib/datasets/intermediate';
 import { resolveDatasetRowSource } from '@/lib/lakehouse/read-router';
 import { loadItemForConsumption } from '@/lib/compute/junction';
-import { RESERVED_ROW_INDEX, RESERVED_ROW_ID, RESERVED_CREATED_AT } from '@/lib/types/iceberg-types';
+import { pageManifest } from '@/lib/datasets/file-manifest';
 import { datasetCoordinate, qualifiedName } from '@/lib/warehouse/qualified-name';
 import { getRuntimePool } from '@/lib/pipelines/runtime';
 import { createDatasetArtifact } from '@/lib/workers/pipelines/dataset-output-materialiser';
@@ -92,8 +95,10 @@ async function handleGET(request: NextRequest) {
     MAX_PAGE_SIZE,
   );
 
-  // Cursor-based pagination: if provided, use afterIndex instead of offset
-  const afterIndex = sp.get('afterIndex') ? parseInt(sp.get('afterIndex')!, 10) : null;
+  // P·1 · Pagination is `?page=`+`?pageSize=` and nothing else. The `?afterIndex=`
+  // keyset cursor is GONE: it addressed a page by the `__row_index` stamped on the
+  // row, which is the coupling the legacy-plane removal is retiring. Every surface
+  // that used it was keeping a cursor-history array to fake exactly this.
 
   // Server-side row filter — substring match on the JSONB row contents.
   // Pushed down so the user filters the WHOLE dataset, not just the
@@ -132,21 +137,14 @@ async function handleGET(request: NextRequest) {
     if (includeRows) {
       totalRows = dataset.row_count || 0;
 
-      // Reshapes the facade's flat identity-bearing rows (business columns +
-      // reserved __row_index/__row_id/__created_at) back to the browse response
-      // shape {row_index, data, created_at}. Also used to shape the seam's Iceberg
-      // executor output on the filtered path (there is none today, but the map is
-      // source-agnostic).
-      type BrowseRow = { row_index: number; data: Record<string, unknown>; created_at: unknown };
-      const mapBrowseRow = (r: Record<string, unknown>): BrowseRow => {
-        const data: Record<string, unknown> = { ...r };
-        const row_index = Number(data[RESERVED_ROW_INDEX]);
-        const created_at = data[RESERVED_CREATED_AT] ?? null;
-        delete data[RESERVED_ROW_INDEX];
-        delete data[RESERVED_ROW_ID];
-        delete data[RESERVED_CREATED_AT];
-        return { row_index, data, created_at };
-      };
+      // D-4 - La fila de browse ya no arrastra identidad. `row_index` es ahora la
+      // POSICION en la pagina (lo que la rejilla necesita para numerar filas), no un
+      // valor estampado en el dato; y `created_at` por fila desaparece: era metadata
+      // reservada sin ningun consumidor (la UI muestra el created_at del DATASET y el de
+      // las transacciones, no el de cada fila).
+      type BrowseRow = { row_index: number; data: Record<string, unknown> };
+      const mapBrowseRow = (r: Record<string, unknown>, i: number): BrowseRow =>
+        ({ row_index: page * pageSize + i, data: r });
 
       if (filter) {
         // ── Filtered browse — a full-row substring over the JSONB (data::text
@@ -168,57 +166,45 @@ async function handleGET(request: NextRequest) {
         const __src = await resolveDatasetRowSource('datasets.browse', datasetId, { workspaceId });
         type FilteredRead = { data: BrowseRow[] | null; error: { message: string } | null };
 
-        if (afterIndex !== null) {
-          const { data: rowData, error: rowErr } = await __src.run<FilteredRead>({
-            postgres: () => query.gt('row_index', afterIndex).limit(pageSize + 1),
-          });
-          if (!rowErr && rowData) {
-            hasMore = rowData.length > pageSize;
-            rows = rowData.slice(0, pageSize);
-          }
-        } else {
-          const { data: rowData, error: rowErr } = await __src.run<FilteredRead>({
-            postgres: () => query.range(page * pageSize, (page + 1) * pageSize - 1),
-          });
-          if (!rowErr) rows = rowData || [];
-          // With a filter, totalRows (cached on the dataset) no longer reflects
-          // the visible set → "more if we got a full page".
-          hasMore = rows.length === pageSize;
-        }
+        const { data: rowData, error: rowErr } = await __src.run<FilteredRead>({
+          postgres: () => query.range(page * pageSize, (page + 1) * pageSize - 1),
+        });
+        if (!rowErr) rows = rowData || [];
+        // With a filter, totalRows (cached on the dataset) no longer reflects
+        // the visible set → "more if we got a full page".
+        hasMore = rows.length === pageSize;
       } else {
         // ── Unfiltered browse — enchufe del Data Space vía la facade. UNA sola
         // llamada resuelve identidad + puntero + modo + frescura + fallback PG; el
         // handle.read() sirve Iceberg (tabla nativa / al día) o cae a Postgres, sin
-        // que la ruta orqueste el seam a mano. Keyset por __row_index para AMBOS
-        // modos (cursor y offset), unificando PG↔Iceberg: el offset se mapea a un
-        // keyset desde page*pageSize-1 (exacto con row_index denso; la aproximación
-        // ya aceptada del browse cuando hay huecos, antes solo en la ruta Iceberg).
-        const handle = await loadItemForConsumption(
-          { datasetId },
-          'read',
-          { readerId: 'datasets.browse', workspaceId },
-          { workspaceId },
-        );
-
-        if (afterIndex !== null) {
-          // Cursor-based — O(1) per page; over-fetch by 1 to detect hasMore.
-          const pageResult = await handle.read({
-            afterRowIndex: afterIndex,
-            limit: pageSize + 1,
-            includeIdentity: true,
-          });
-          const shaped = pageResult.rows.map(mapBrowseRow);
-          hasMore = shaped.length > pageSize;
-          rows = shaped.slice(0, pageSize);
+        // que la ruta orqueste el seam a mano.
+        //
+        // P·1 · La página es una VENTANA del resultado: `offset`/`limit`, y el orden
+        // lo declara la puerta (PK del descriptor). Antes esta rama traducía
+        // `page*pageSize` a un keyset sobre `__row_index` y el comentario admitía que
+        // sólo era exacto «con row_index denso» — la aproximación desaparece con el
+        // keyset.
+        // D-2 - Un dataset FILE-BACKED (media set / unstructured) no tiene filas: tiene
+        // un MANIFIESTO de ficheros, que es Index y vive en `dataset_file_manifest`. No
+        // se le pregunta a la puerta del data space por filas que no existen.
+        if (dataset.content_type === 'file') {
+          const entries = await pageManifest(datasetId, page * pageSize, pageSize);
+          rows = entries.map((e) => ({ row_index: e.row_index, data: e.data }));
+          hasMore = (page + 1) * pageSize < totalRows;
         } else {
-          // Offset-based (first page, or a caller that supplies no cursor).
+          const handle = await loadItemForConsumption(
+            { datasetId },
+            'read',
+            { readerId: 'datasets.browse', workspaceId },
+            { workspaceId },
+          );
+
           const pageResult = await handle.read({
-            afterRowIndex: page * pageSize - 1,
+            offset: page * pageSize,
             limit: pageSize,
-            includeIdentity: true,
           });
           rows = pageResult.rows.map(mapBrowseRow);
-          hasMore = rows.length === pageSize && (page + 1) * pageSize < totalRows;
+          hasMore = pageResult.nextOffset != null && (page + 1) * pageSize < totalRows;
         }
       }
     }
@@ -242,10 +228,6 @@ async function handleGET(request: NextRequest) {
       page: includeRows ? page : undefined,
       pageSize: includeRows ? pageSize : undefined,
       hasMore: includeRows ? hasMore : undefined,
-      // Cursor for next page (last row_index in current page)
-      nextCursor: includeRows && hasMore && rows.length > 0
-        ? rows[rows.length - 1].row_index
-        : undefined,
       transactions: txns || [],
     });
   }

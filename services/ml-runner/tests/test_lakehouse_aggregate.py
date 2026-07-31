@@ -90,9 +90,10 @@ def test_apply_contains_null_value_is_noop():
 # ── pyiceberg integration: aggregate + contains search over a real table ──
 
 
-def _catalog_with_rows(tmp_path, rows):
-    """Scratch SqlCatalog holding datasets.ds_x with (__row_index, city)."""
-    schema = pa.schema([("__row_index", pa.int64()), ("city", pa.string())])
+def _catalog_with_rows(tmp_path, rows, schema=None):
+    """Scratch SqlCatalog holding datasets.ds_x with (orden, city) — or any
+    schema the caller hands in (P·1 exercises identity-FREE tables)."""
+    schema = schema or pa.schema([("orden", pa.int64()), ("city", pa.string())])
     catalog = SqlCatalog(
         "t",
         uri=f"sqlite:///{tmp_path}/c.db",
@@ -113,11 +114,11 @@ def _use_scratch(monkeypatch, catalog):
 @iceberg
 def test_aggregate_counts_globally_ordered_desc_skips_null(tmp_path, monkeypatch):
     rows = [
-        {"__row_index": 0, "city": "Madrid"},
-        {"__row_index": 1, "city": "Madrid"},
-        {"__row_index": 2, "city": "Oviedo"},
-        {"__row_index": 3, "city": "Madrid"},
-        {"__row_index": 4, "city": None},
+        {"orden": 0, "city": "Madrid"},
+        {"orden": 1, "city": "Madrid"},
+        {"orden": 2, "city": "Oviedo"},
+        {"orden": 3, "city": "Madrid"},
+        {"orden": 4, "city": None},
     ]
     _use_scratch(monkeypatch, _catalog_with_rows(tmp_path, rows))
     out = read_service._aggregate_distinct_values("datasets", "x", "city", None, 10)
@@ -129,7 +130,7 @@ def test_aggregate_counts_globally_ordered_desc_skips_null(tmp_path, monkeypatch
 
 @iceberg
 def test_aggregate_limit_and_value_tiebreak(tmp_path, monkeypatch):
-    rows = [{"__row_index": i, "city": c} for i, c in enumerate(["b", "a", "c"])]
+    rows = [{"orden": i, "city": c} for i, c in enumerate(["b", "a", "c"])]
     _use_scratch(monkeypatch, _catalog_with_rows(tmp_path, rows))
     out = read_service._aggregate_distinct_values("datasets", "x", "city", None, 2)
     # all count 1 → stable value-asc tie-break, then top-2
@@ -139,7 +140,7 @@ def test_aggregate_limit_and_value_tiebreak(tmp_path, monkeypatch):
 @iceberg
 def test_aggregate_contains_narrows_case_insensitive(tmp_path, monkeypatch):
     rows = [
-        {"__row_index": i, "city": c}
+        {"orden": i, "city": c}
         for i, c in enumerate(["Madrid", "madrid", "Oviedo"])
     ]
     _use_scratch(monkeypatch, _catalog_with_rows(tmp_path, rows))
@@ -153,54 +154,118 @@ def test_aggregate_contains_narrows_case_insensitive(tmp_path, monkeypatch):
 @iceberg
 def test_aggregate_missing_column_raises(tmp_path, monkeypatch):
     _use_scratch(
-        monkeypatch, _catalog_with_rows(tmp_path, [{"__row_index": 0, "city": "X"}])
+        monkeypatch, _catalog_with_rows(tmp_path, [{"orden": 0, "city": "X"}])
     )
     with pytest.raises(ValueError, match="has no column"):
         read_service._aggregate_distinct_values("datasets", "x", "nope", None, 10)
 
 
 @iceberg
-def test_contains_search_orders_by_row_index_and_limits(tmp_path, monkeypatch):
+def test_contains_search_orders_by_declared_key_and_limits(tmp_path, monkeypatch):
     rows = [
-        {"__row_index": 0, "city": "Madrid"},
-        {"__row_index": 1, "city": "Barcelona"},
-        {"__row_index": 2, "city": "madrid capital"},
-        {"__row_index": 3, "city": "Valladolid"},
+        {"orden": 0, "city": "Madrid"},
+        {"orden": 1, "city": "Barcelona"},
+        {"orden": 2, "city": "madrid capital"},
+        {"orden": 3, "city": "Valladolid"},
     ]
     _use_scratch(monkeypatch, _catalog_with_rows(tmp_path, rows))
-    table = read_service._read_arrow(
+    table, _snap = read_service._read_arrow(
         "datasets",
         "x",
         None,
         10,
         filters=[{"column": "city", "op": "contains", "value": "mad"}],
-        after_row_index=-1,  # keyset from start → ordered path
+        order_by=[{"column": "orden"}],  # an ordinary column, declared by the caller
     )
     got = table.to_pylist()
     assert [r["city"] for r in got] == ["Madrid", "madrid capital"]
-    assert [r["__row_index"] for r in got] == [0, 2]
+    assert [r["orden"] for r in got] == [0, 2]
 
 
 @iceberg
 def test_contains_search_limit_counts_matches_not_scanned(tmp_path, monkeypatch):
-    # 4 rows match "a"; limit=2 must return the FIRST TWO matches by row_index,
-    # proving the limit is applied AFTER the substring refine (not to the scan).
+    # 4 rows match "a"; limit=2 must return the FIRST TWO matches in the declared
+    # order, proving the limit is applied AFTER the substring refine (not to the scan).
     rows = [
-        {"__row_index": 0, "city": "alpha"},
-        {"__row_index": 1, "city": "zzz"},
-        {"__row_index": 2, "city": "beta"},
-        {"__row_index": 3, "city": "gamma"},
-        {"__row_index": 4, "city": "delta"},
+        {"orden": 0, "city": "alpha"},
+        {"orden": 1, "city": "zzz"},
+        {"orden": 2, "city": "beta"},
+        {"orden": 3, "city": "gamma"},
+        {"orden": 4, "city": "delta"},
     ]
     _use_scratch(monkeypatch, _catalog_with_rows(tmp_path, rows))
-    table = read_service._read_arrow(
+    table, _snap = read_service._read_arrow(
         "datasets",
         "x",
         None,
         2,
         filters=[{"column": "city", "op": "contains", "value": "a"}],
-        after_row_index=-1,
+        order_by=[{"column": "orden"}],
     )
     got = table.to_pylist()
     # alpha(0), beta(2), gamma(3), delta(4) contain "a"; zzz(1) does not → first 2
     assert [r["city"] for r in got] == ["alpha", "beta"]
+
+
+# ── P·1 · the window is a property of the RESULT ──────────────────────────
+
+
+def _plain(tmp_path, monkeypatch, cities):
+    """A table with NO reserved identity column — the shape that used to be
+    rejected outright for any ordered/paged read."""
+    schema = pa.schema([("city", pa.string())])
+    rows = [{"city": c} for c in cities]
+    _use_scratch(monkeypatch, _catalog_with_rows(tmp_path, rows, schema=schema))
+
+
+@iceberg
+def test_paged_read_needs_no_identity_column(tmp_path, monkeypatch):
+    """The keystone regression: before P·1 this raised
+    "has no orden (not Fase-2 backfilled)". A window over a declared order is
+    now just a query — the table carries nothing for it."""
+    _plain(tmp_path, monkeypatch, ["d", "a", "c", "b"])
+    table, _snap = read_service._read_arrow(
+        "datasets", "x", None, 2, order_by=[{"column": "city"}]
+    )
+    assert [r["city"] for r in table.to_pylist()] == ["a", "b"]
+
+
+@iceberg
+def test_offset_walks_the_ordered_result(tmp_path, monkeypatch):
+    _plain(tmp_path, monkeypatch, ["d", "a", "c", "b"])
+    order = [{"column": "city"}]
+    page1, _ = read_service._read_arrow("datasets", "x", None, 2, offset=0, order_by=order)
+    page2, _ = read_service._read_arrow("datasets", "x", None, 2, offset=2, order_by=order)
+    page3, _ = read_service._read_arrow("datasets", "x", None, 2, offset=4, order_by=order)
+    assert [r["city"] for r in page1.to_pylist()] == ["a", "b"]
+    assert [r["city"] for r in page2.to_pylist()] == ["c", "d"]
+    assert page3.num_rows == 0  # short page ⇒ the caller stops
+
+
+@iceberg
+def test_order_by_desc_and_unknown_column_is_dropped(tmp_path, monkeypatch):
+    _plain(tmp_path, monkeypatch, ["a", "b", "c"])
+    table, _ = read_service._read_arrow(
+        "datasets", "x", None, None, order_by=[{"column": "city", "desc": True}]
+    )
+    assert [r["city"] for r in table.to_pylist()] == ["c", "b", "a"]
+
+    # A sort key the table doesn't have is ignored rather than blowing up — the
+    # door derives orderBy from the schema, and a stale schema must not 500.
+    table2, _ = read_service._read_arrow(
+        "datasets", "x", None, None, order_by=[{"column": "orden"}]
+    )
+    assert table2.num_rows == 3
+
+
+@iceberg
+def test_read_reports_the_snapshot_it_served(tmp_path, monkeypatch):
+    _plain(tmp_path, monkeypatch, ["a", "b"])
+    _table, snap = read_service._read_arrow("datasets", "x", None, None)
+    assert isinstance(snap, int)
+    # Pinning that snapshot reads the same result back.
+    pinned, snap2 = read_service._read_arrow(
+        "datasets", "x", None, None, snapshot_id=snap
+    )
+    assert snap2 == snap
+    assert pinned.num_rows == 2

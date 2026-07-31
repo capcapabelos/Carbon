@@ -1,50 +1,39 @@
 // lib/workers/pipelines/dataset-write-strategies/types.ts
 // ═══════════════════════════════════════════════════════════════════
 // Shared interfaces for the dataset write-strategy family. Each
-// strategy implements `apply(ctx)` against the same WriteContext
-// shape — the strategy decides HOW the rows land (full snapshot,
-// merge by PK, append only, …) while the materialiser around it
-// keeps owning everything else (schema resolution, dataset creation
-// / lookup, metadata bookkeeping).
+// strategy COMPOSES the SQL that computes its output rows — the
+// strategy decides WHAT lands (full snapshot, merge by PK, append
+// only, …) while the materialiser around it owns everything else
+// (schema resolution, dataset creation / lookup, the write itself,
+// metadata bookkeeping).
 //
-// Phase A scope: every strategy delegates to the canonical
-// `snapshot_replace` implementation so behavior matches the legacy
-// TRUNCATE+INSERT path. Phase B replaces three of the four with
-// their real semantics.
+// D·5 · una estrategia ya NO habla con la base. Mientras existió el plano
+// de datos de Postgres, el contexto llevaba un `PoolClient` —la estrategia
+// EJECUTABA su sentencia— más el `targetDatasetId` y el `transactionId`
+// con que estampaba cada fila. Los tres se han ido con el plano: el
+// destino ya no es una fila de `dataset_rows` que haya que direccionar y
+// sellar, es un snapshot que escribe la puerta. Lo que queda aquí es lo
+// único que la estrategia siempre supo de verdad: cómo se LEE la fuente y
+// cómo se PROYECTA el resultado.
 // ═══════════════════════════════════════════════════════════════════
 
-import type { PoolClient } from 'pg';
 import type { SchemaColumn } from '@/lib/pipelines/sqlCompiler';
 import type { DatasetOutputNodeSpec } from '../dataset-output-materialiser';
 
 export interface WriteContext {
-  /** PG client bound to the caller's transaction / SAVEPOINT. Strategies
-   *  MUST NOT open their own transactions — every write lives inside
-   *  the materialiser's atomic envelope. */
-  client: PoolClient;
-  /** The produced dataset id (already created or reused by the
-   *  materialiser). All rows written by the strategy land here. */
-  targetDatasetId: string;
-  /** The upstream dataset id. Strategies that need to READ rows
-   *  (e.g. to merge with previous) query `dataset_rows WHERE
-   *  dataset_id = $sourceDatasetId`. */
+  /** The upstream dataset id — bound as `$1` of the composed compute. */
   sourceDatasetId: string;
   /** The table the strategy must read the SOURCE from — resolved by the
-   *  materialiser through the linchpin (`resolvePipelineSource`): `dataset_rows`
-   *  (PG / delta) or a hydrated TEMP (a native source drained to this tx). The
-   *  strategy uses `FROM ${sourceTable} WHERE dataset_id = $1` for its source scan
-   *  so a native upstream reads its rows instead of a drained dataset_rows. The
-   *  TARGET read (merge/append) stays `dataset_rows` for now (Tier B → facade). */
+   *  materialiser through the linchpin (`resolvePipelineSource`), which
+   *  hydrates the source into a TEMP of shape `(dataset_id, row_index, data)`
+   *  living only for this transaction. The strategy scans it with
+   *  `FROM ${sourceTable} WHERE dataset_id = $1`. */
   sourceTable: string;
   /** User-picked primary key columns (output-side names — post-rename).
    *  Empty for modes that don't need PKs (`default`, `append_always`).
    *  For `snapshot_replace` / `append_new` the materialiser validates
    *  these against the projected schema before invoking the strategy. */
   primaryKeys: string[];
-  /** Transaction id stamped on each newly-written row. Stable per
-   *  strategy invocation so a single deploy lands as one logical
-   *  txn even if the strategy issues multiple statements. */
-  transactionId: string;
   /** Upstream schema BEFORE user edits — used by strategies to build
    *  the JSONB → typed-columns CTE projection. */
   upstreamSchema: SchemaColumn[];
@@ -60,13 +49,11 @@ export interface WriteContext {
    *  the projection-sql helpers to compute the final SELECT. */
   output: DatasetOutputNodeSpec;
   /** Incremental computation: when set, the strategy narrows its SOURCE
-   *  read (`dataset_rows WHERE dataset_id = $1`) to only the delta —
-   *  rows whose transaction committed in `(low, high]`. Both are the
-   *  actual timestamp VALUES; each strategy appends them to its own
-   *  param array (always at $4/$5 — every strategy shares the
-   *  [source, target, txn] prefix) and AND-s the predicate onto the
-   *  source scan only (never the previous-output read). Absent → full
-   *  snapshot scan (the legacy path, byte-identical SQL). */
+   *  scan to the delta — rows whose transaction committed in `(low, high]`.
+   *  Both are the actual timestamp VALUES; the strategy appends them to its
+   *  own param array (at $2/$3 — every compute shares the `[source]` prefix)
+   *  and AND-s the predicate onto the source scan. Absent → full snapshot
+   *  scan. */
   sourceDelta?: { low: string; high: string };
 }
 
@@ -86,17 +73,22 @@ export interface WriteResult {
 }
 
 export interface WriteStrategy {
-  apply(ctx: WriteContext): Promise<WriteResult>;
   /**
-   * 2d.2 (replace-first): the strategy's compute as a SELECT that yields one
-   * `data jsonb` column per output row — its `__source__ → __final__` projection
-   * (respecting the strategy's dedup semantics) WITHOUT the `INSERT` / `row_index`
-   * envelope and WITHOUT any target read. Fed to `writeOutputToTrident` →
-   * `facade.write({replace})` when the produced dataset is flipped to
-   * `iceberg_native` AND the target is empty (first deploy). Only replace-safe
-   * strategies implement it; merge / anti-join strategies (`append_new`) and
-   * re-deploys with prior rows are Tier B (2d.3) and omit it → the materialiser
-   * fails loud. Delta is never native here (full-rebuild-first).
+   * The strategy's compute, as a SELECT that yields one `data jsonb` column per
+   * output row — its `__source__ → __final__` projection (respecting the
+   * strategy's dedup semantics) WITHOUT any `INSERT` / `row_index` envelope and
+   * WITHOUT any target read. Fed to `writeOutputToTrident` → `facade.write()`.
+   *
+   * D·5 · esto es AHORA todo lo que una estrategia aporta al write. Hasta la
+   * demolición del plano PG el interface tenía también un `apply(ctx)` que emitía
+   * la sentencia entera —leer el target, deduplicar, borrar, insertar con su
+   * `row_index`— contra `dataset_rows`. Ese brazo era inalcanzable desde D·2 (el
+   * puerto `pipeline.output` declara `iceberg_native`, y desde entonces el
+   * substrato lo decide la capacidad, no un flag) y se ha ido con el plano. Lo
+   * que la sentencia hacía ADEMÁS del cómputo —preservar, acumular, anti-join—
+   * no se ha perdido: vive en `nativeReplayMode` / `nativeAppendNew`, abajo.
+   *
+   * Una estrategia sin cómputo hace fallar al materialiser en voz alta.
    */
   computeReplaceSql?(ctx: WriteContext): { sql: string; params: unknown[] };
   /**

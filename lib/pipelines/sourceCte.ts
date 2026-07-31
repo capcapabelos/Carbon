@@ -26,7 +26,11 @@ export interface SourceCteDelta {
  *  y las proyecciones `data->>col` corren sin cambio. Así el linchpin (el único read
  *  hardcodeado de `dataset_rows`) pasa a ser el branch-PG de una lectura rutada. */
 export interface SourceCteOptions {
+  /** TEMP hidratada con forma `(dataset_id, row_index, data)` — `resolvePipelineSource`. */
   sourceTable?: string;
+  /** Cláusula `FROM` inline ya fabricada — `hydratedFrom()`, para `BEGIN READ ONLY`,
+   *  donde no se puede crear una temp. Excluyente con `sourceTable`. */
+  fromClause?: string;
 }
 
 // BASE_TYPES.value → Postgres SQL type the JSONB cast produces.
@@ -105,22 +109,45 @@ export function buildNamedSourceCTE(
     throw new Error('Cannot project a dataset with empty schema');
   }
   const projections = schema.map(projectionForColumn).join(',\n    ');
+
+  // D·1 · La fuente la resuelve SIEMPRE el llamante. Ya no hay defecto: el
+  // `?? 'dataset_rows'` que había aquí era el último sitio del compilador que nombraba
+  // el plano legacy, y un defecto silencioso es exactamente cómo un plano retirado
+  // sigue recibiendo lecturas. Dos formas, según lo que el llamante pueda ejecutar:
+  //
+  //   · `sourceTable`  — una TEMP hidratada con forma `(dataset_id, row_index, data)`
+  //     (`resolvePipelineSource`). Lleva `dataset_id`, así que conserva el `WHERE`.
+  //   · `fromClause`   — una cláusula `FROM` inline (`hydratedFrom`, jsonb_to_recordset),
+  //     para contextos `BEGIN READ ONLY` donde no se puede crear una temp. El conjunto
+  //     hidratado es YA de un solo dataset ⇒ sin `WHERE dataset_id`.
+  //
+  // `cteName`, `sourceTable` y `fromClause` son de confianza (constantes del runtime /
+  // nombres generados / SQL fabricado por hydratedFrom), nunca input de usuario.
+  const { sourceTable, fromClause } = opts ?? {};
+  if (!sourceTable && !fromClause) {
+    throw new Error(
+      'buildSourceCTE requiere `sourceTable` o `fromClause` — resuélvela con ' +
+        'resolvePipelineSource() (temp) o resolveSqlSource()+hydratedFrom() (read-only). ' +
+        'El plano de datos de Postgres está retirado (docs/architecture/legacy-plane-removal.md).',
+    );
+  }
+
   // Incremental computation: when a delta window is supplied, narrow the
-  // scan to only the rows whose transaction committed in (low, high] —
-  // the new data since the last build. Without it, a full snapshot scan
-  // (the legacy behaviour, and what snapshot mode always uses).
-  const where = delta
-    ? `WHERE dataset_id = $${paramIndex}\n    AND ${deltaPredicate(`$${paramIndex}`, delta.lowParam, delta.highParam)}`
-    : `WHERE dataset_id = $${paramIndex}`;
-  // Tabla resuelta por la facade (source-resolver): 'dataset_rows' (PG, no-op) o una
-  // temp hidratada con la misma forma para un source Iceberg-nativo. `cteName` y
-  // `sourceTable` son de confianza (constantes del runtime / nombre generado), nunca
-  // input de usuario.
-  const sourceTable = opts?.sourceTable ?? 'dataset_rows';
+  // scan to only the rows whose transaction committed in (low, high].
+  // ⛔ D·1 · El delta se apoya en el ledger PG por `transaction_id`, que una fuente
+  // hidratada no arrastra. `resolvePipelineSource` ya lo cierra en la frontera; esto
+  // queda inalcanzable hasta que la spec del plano Iceberg decida qué es un
+  // incremental allí (§7 de legacy-plane-removal.md).
+  const where = fromClause
+    ? ''
+    : delta
+      ? `WHERE dataset_id = $${paramIndex}\n    AND ${deltaPredicate(`$${paramIndex}`, delta.lowParam, delta.highParam)}`
+      : `WHERE dataset_id = $${paramIndex}`;
+  const from = fromClause ?? `FROM ${sourceTable}`;
   return (
     `${cteName} AS (\n` +
     `  SELECT\n    ${projections}\n` +
-    `  FROM ${sourceTable}\n` +
+    `  ${from}\n` +
     `  ${where}\n` +
     `)`
   );

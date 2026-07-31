@@ -334,19 +334,20 @@ describe('runQuery · N·2c-bis · de dónde sale el total tras un DML', () => {
     });
   });
 
-  it('registra el SNAPSHOT observado y COMPRUEBA la identidad — ya no los inventa', async () => {
+  it('registra el SNAPSHOT observado — ya no lo inventa', async () => {
     tableStatusMock
       .mockResolvedValueOnce(status() as any)
-      .mockResolvedValueOnce(
-        status({ currentSnapshotId: 777, columns: ['__row_index', '__row_id', 'ciudad'] }) as any,
-      );
+      .mockResolvedValueOnce(status({ currentSnapshotId: 777, columns: ['ciudad'] }) as any);
     await runQuery('DELETE FROM ventas WHERE id = 1', principal, { writeTarget: 'ventas' });
     const log = inserts.find((i: any) => i.table === 'iceberg_sync_log');
     expect(log.payload.iceberg_snapshot_id).toBe(777);   // antes: null POR DEFINICIÓN
-    expect(log.payload.has_identity).toBe(true);          // antes: literal sin comprobar
   });
 
-  it('sin columnas de identidad lo dice — el literal `true` era el defecto H7', async () => {
+  // D-4 - Aqui se comprobaba `has_identity` mirando si la tabla llevaba
+  // __row_index/__row_id. Las columnas de identidad se retiraron, asi que la respuesta
+  // honesta es SIEMPRE false: ninguna tabla las lleva. El campo sobrevive en el ledger
+  // hasta que se le haga sitio (o se suelte) en un paso posterior.
+  it('ninguna tabla declara ya identidad sintetica', async () => {
     tableStatusMock
       .mockResolvedValueOnce(status() as any)
       .mockResolvedValueOnce(status({ currentSnapshotId: 5, columns: ['ciudad', 'importe'] }) as any);

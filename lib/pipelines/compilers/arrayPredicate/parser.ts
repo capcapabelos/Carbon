@@ -5,7 +5,7 @@
 // Replaces the legacy token-aware rewriter in `arrayLambda.ts`. That
 // rewriter passed unknown tokens verbatim into the WHERE clause,
 // which let an adversary smuggle subqueries / function calls / casts
-// through (`x.price > 0 OR EXISTS (SELECT … FROM dataset_rows …)`).
+// through (p.ej. `x.price > 0 OR EXISTS (SELECT … FROM <otra tabla> …)`).
 // The pipeline runtime executes under a service-role pool that
 // bypasses RLS, so the rewriter's permissiveness was a cross-workspace
 // exfiltration vector.

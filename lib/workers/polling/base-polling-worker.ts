@@ -580,8 +580,9 @@ export abstract class BaseDatabaseAdapter {
   /**
    * Fase 5 — fan-out. Split a table into up to `targetPartitions` disjoint ranges over a
    * numeric cursor (the PK) so a single full_sync can be read + staged by N workers in
-   * parallel (the Snowflake/Spark "partitioned read" pattern). Each partition carries a
-   * reserved __row_index base so the coordinated add_files keeps per-file ranges disjoint.
+   * parallel (the Snowflake/Spark "partitioned read" pattern).
+   *
+   * ⚠️ Apagado por defecto desde P·3 — ver `fanoutPartitions`.
    *
    * Returns `null` when the source can't be range-partitioned — no numeric PK, too few
    * rows, or the adapter hasn't implemented it — and the caller falls back to the
@@ -836,15 +837,26 @@ export abstract class BasePollingWorker {
 
   /**
    * Fase 5 · F2b — how many partitions a large table's full_sync fans out into (= the
-   * number of concurrent stage POSTs to the ml-runner). Default 8 ≈ the ml-runner's
-   * max_concurrent_ingest, so a single big sync saturates the ingest admission pool
-   * without starving other datasets. Set to 1 (or `SYNC_FANOUT_PARTITIONS=1`) to disable
-   * the fan-out entirely and keep the sequential path.
+   * number of concurrent stage POSTs to the ml-runner). 1 = fan-out disabled (sequential
+   * path). Antes 8 ≈ el `max_concurrent_ingest` del ml-runner.
+   *
+   * ⚠️ P·3 · **APAGADO POR DEFECTO.** El fan-out coordinaba la unicidad de `__row_index`
+   * entre particiones reservándole a cada una un rango disjunto de 2**40 — una secuencia
+   * de Postgres reimplementada sobre un object store. P·1 retiró el keyset que la
+   * justificaba y P·3 borró el protocolo; sin él dos particiones estamparían el MISMO
+   * `__row_index`, y todavía quedan lectores que lo usan como identificador de fila
+   * (`kuzu-engine` lo usa de PRIMARY KEY, `graph.explorer` arma `label:row:N`).
+   *
+   * No se pierde nada medible: el fan-out **nunca ha corrido** (0 filas de manifiesto) y
+   * no podía — exige ≥1M filas estimadas y el mayor dataset tiene 112.650. Volver a
+   * encenderlo (`SYNC_FANOUT_PARTITIONS=8`) exige P·2 antes: repuntar esos lectores a la
+   * clave primaria. Entonces la concurrencia la da Iceberg, no un contador nuestro.
+   * Ver docs/architecture/legacy-plane-removal.md §P·3.
    */
   get fanoutPartitions(): number {
     const raw = parseInt(process.env.SYNC_FANOUT_PARTITIONS || '', 10);
     if (Number.isFinite(raw) && raw >= 1) return raw;
-    return 8;
+    return 1;
   }
 
   constructor() {
@@ -1448,7 +1460,7 @@ export abstract class BasePollingWorker {
                     sync_run_id: syncRunId,
                     fanout_partitions: plan.partitions.length,
                   },
-                  onInit: (init) => insertPartitionPlan(manifestCtx, plan, init.startOffset),
+                  onInit: () => insertPartitionPlan(manifestCtx, plan),
                   onPartitionStaged: (o) => markPartitionStaged(syncRunId, o),
                 });
                 await markPartitionsCommitted(syncRunId);

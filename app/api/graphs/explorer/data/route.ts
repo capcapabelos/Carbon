@@ -13,7 +13,6 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseRLS } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
 import { loadItemForConsumption } from '@/lib/compute/junction';
-import { RESERVED_ROW_INDEX, RESERVED_ROW_ID, RESERVED_CREATED_AT } from '@/lib/types/iceberg-types';
 
 const NO_CACHE = { 'Cache-Control': 'no-store' };
 const DEFAULT_LIMIT = 15;
@@ -146,24 +145,21 @@ export async function GET(req: NextRequest) {
   for (const nl of nodeLabelMap.values()) {
     const totalRows = rowCountMap.get(nl.datasetId) ?? 0;
 
-    // Muestreo acotado de nodos vía la facade (enchufe del Data Space): keyset
-    // ordenado desde el inicio, Iceberg (tabla nativa/al día) o fallback PG. Las
-    // claves/propiedades de grafo son escalares → sin decode (identidad retirada
-    // salvo __row_index, que se mapea a row_index).
+    // Muestreo acotado de nodos vía la facade (enchufe del Data Space): la primera
+    // ventana del resultado, Iceberg (tabla nativa/al día) o fallback PG. Las
+    // claves/propiedades de grafo son escalares → sin decode.
+    //
+    // P·2 · Esta ruta pedía `includeIdentity` para extraer un `row_index` que NO USABA:
+    // su `buildNodeId` local (arriba) hashea los datos cuando no hay `idColumns`. El
+    // flag no era gratis — obligaba al router a servir PG cuando la tabla Iceberg no
+    // llevaba identidad. Retirado, lee Iceberg nativo.
     const nodeHandle = await loadItemForConsumption(
       { datasetId: nl.datasetId },
       'read',
       { readerId: 'graph.explorer.data', workspaceId },
       { workspaceId },
     );
-    const rows = (await nodeHandle.read({ afterRowIndex: -1, limit, includeIdentity: true })).rows.map((r) => {
-      const d: Record<string, unknown> = { ...r };
-      const row_index = Number(d[RESERVED_ROW_INDEX]);
-      delete d[RESERVED_ROW_INDEX];
-      delete d[RESERVED_ROW_ID];
-      delete d[RESERVED_CREATED_AT];
-      return { row_index, data: d };
-    });
+    const rows = (await nodeHandle.read({ offset: 0, limit })).rows.map((data) => ({ data }));
 
     if (!rows || rows.length === 0) {
       labelSummaries.push({ label: nl.label, count: 0, totalRows, datasetId: nl.datasetId });

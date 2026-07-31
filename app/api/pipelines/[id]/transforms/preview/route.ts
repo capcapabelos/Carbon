@@ -22,6 +22,7 @@ import { supabaseRLS, withRLSContext } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
 import { compileStack } from '@/lib/pipelines/sqlCompiler';
 import { buildSourceCTE, combineSourceWithChain } from '@/lib/pipelines/sourceCte';
+import { resolveSqlSource, hydratedFrom } from '@/lib/lakehouse/sql-source-hydration';
 import { executePipelineReadOnly, getRuntimeCapabilities } from '@/lib/pipelines/runtime';
 import type { WidgetState } from '@/lib/pipelines/transformSpecs';
 import type { SchemaColumn } from '@/lib/pipelines/sqlCompiler';
@@ -158,13 +159,21 @@ export async function POST(
       }
 
       // Wrap with the JSONB→typed projection + LIMIT.
-      const sourceCte = buildSourceCTE(inputSchema);
+      //
+      // D·1 · El preview leía `dataset_rows` por el defecto de `buildSourceCTE`. Ese
+      // defecto ya no existe, y aquí no vale la hidratación a TEMP del linchpin: esto
+      // corre en `BEGIN READ ONLY`. Se usa la otra primitiva —`resolveSqlSource` +
+      // `hydratedFrom`, un `jsonb_to_recordset` inline, función pura— que es la misma
+      // que ya emplean el SQL Editor y dashboards. `$1` deja de ser el datasetId y pasa
+      // a ser el jsonb de las filas.
+      const plan = await resolveSqlSource(inputDatasetId, 'pipeline.preview', ctx.workspaceId ?? null);
+      const sourceCte = buildSourceCTE(inputSchema, undefined, { fromClause: hydratedFrom(1) });
       const { ctes, finalSelect } = combineSourceWithChain(sourceCte, compiled.sql);
       const fullSql =
         `WITH ${ctes}\n` +
         `${finalSelect}\nLIMIT ${limit}`;
 
-      const result = await executePipelineReadOnly(fullSql, [inputDatasetId]);
+      const result = await executePipelineReadOnly(fullSql, [plan.param]);
 
       // T1.2 — for any runtime fallback in the chain (lenient casts,
       // lenient JSON parse, unmapped Map values, …), count rows whose

@@ -55,69 +55,21 @@ const SEAM_INTERNAL = new Set<string>([
 
 // ── The ratchet allowlist — known remaining bypasses, by category ──
 // REMOVE an entry the moment its file is wired through the seam or migrated.
-const ALLOWLIST = new Set<string>([
-  // ── PARTIAL — facade-routed, `dataset_rows` literal is the PG-mode-off default ──
-  // Both the reference path (resolveDatasetRowSource) and the multi-dataset live-SQL
-  // path (executeQueryDataset) are now source-respecting: each referenced dataset
-  // resolves through the facade and, when native, its rows are hydrated to an inline
-  // `jsonb_to_recordset` CTE source (lib/lakehouse/sql-source-hydration.ts). The
-  // `FROM dataset_rows` text that keeps this file on the allowlist is only the PG
-  // no-op default emitted when a source resolves to Postgres (mode=off today).
-  'app/api/dashboards/query/route.ts',
-
-  // ── External service (own package; cannot import the @/lib seam) ──
-  'services/kuzu-service/src/hydrator.ts',
-
-  // ── PG-native constructs (Fase 4 — SQL compilers, graph SQL) ──
-  // LINCHPIN CERRADO: the pipeline source READ is now facade-routed
-  // (lib/pipelines/source-resolver.ts → loadItemForConsumption); sourceCte.ts just
-  // emits the PG-branch default table name and dropped off this allowlist. What
-  // remains in runtime.ts / transformPaths.ts is the pipeline WRITE (INSERT/DELETE
-  // + output row_index/count reads) — the materialise, which moves to Iceberg-native
-  // with pipeline.output (paso 6 / Fase 4).
-  'lib/pipelines/runtime.ts',
-  'lib/pipelines/transformPaths.ts',
-  'lib/pipelines/compilers/arrayPredicate/parser.ts',
-  'lib/pipelines/compilers/split.ts',
-  'lib/graphs/ir-lowering-sql.ts',
-  'lib/graphs/pg-edge-resolver.ts',
-  'lib/graphs/pg-executor.ts',
-  'lib/workers/pipelines/checkpoint-ephemeral.ts',
-  'lib/workers/pipelines/schema-reconcile.ts',
-  'lib/projects/applyDatasetSchema.ts',
-  // Write-strategies execute the raw DELETE/INSERT/MERGE but are dispatched ONLY
-  // by the seam-aware materialiser (pipeline.output); they carry no resolve()
-  // call of their own.
-  'lib/workers/pipelines/dataset-write-strategies/append-always.ts',
-  'lib/workers/pipelines/dataset-write-strategies/append-new.ts',
-  'lib/workers/pipelines/dataset-write-strategies/snapshot-replace.ts',
-
-  // ── Dataset-lifecycle deletes + seam-internal tooling (Fase 5 table-drop) ──
-  // Deleting a whole dataset's rows is a lifecycle op (an Iceberg table DROP, not
-  // a row-sink decision); these land with decommission in Fase 5.
-  'lib/datasets/delete-dataset.ts',
-  'app/api/projects/route.ts',
-  // The async PG→Iceberg mirror poller must read dataset_rows raw to mirror it.
-  'lib/workers/iceberg/sync-worker.ts',
-  // The parity canary diffs PG vs Iceberg — it reads both sides by design.
-  'lib/lakehouse/canary.ts',
-  // The user-facing SQL editor runs arbitrary SQL, sandboxed at the DB-role layer
-  // (BEGIN READ ONLY), not the seam. It is now source-respecting: each referenced
-  // dataset resolves through the facade and, when native, hydrates to an inline
-  // `jsonb_to_recordset` CTE source (lib/lakehouse/sql-source-hydration.ts, a pure
-  // function → valid in read-only). The `FROM dataset_rows` text that keeps this
-  // file on the allowlist is only the PG no-op default (mode=off today).
-  'app/api/sql-editor/execute/route.ts',
-
-  // pipeline.expectations validators build their aggregation SQL (COUNT FILTER /
-  // GROUP BY / compiled predicates) over the freshly-produced output. The source
-  // is facade-routed via resolveSqlSource (hydrate-to-inline-jsonb when native,
-  // like sql-editor/dashboards-QUERY); the `FROM dataset_rows` literal here is only
-  // the PG-default clause resolveExpectationSource returns (mode=off today). The
-  // per-check files (rowCount/primaryKey/rowLevel) carry no literal — they consume
-  // this clause — so only this builder is catalogued.
-  'lib/workers/pipelines/expectations/checks/_shared.ts',
-]);
+//
+// ⭐ D·5 · ESTÁ VACÍA, y ése es el marcador de la spec: cero bypasses catalogados.
+// Empezó con 21. Lo último que se fue (paso 0 de D·5) fue SQL MUERTO: `transformPaths`
+// y las tres `dataset-write-strategies` seguían COMPONIENDO sentencias contra el plano
+// —`INSERT`/`DELETE` con su `row_index`— que desde D·2 ya nadie podía alcanzar, porque
+// el router resuelve `pipeline.output` a Iceberg. Inalcanzable no es inofensivo: es SQL
+// en texto, así que el `DROP TABLE` no lo habría roto en compilación, sólo el día que
+// algo lo alcanzara. Lo demás cayó antes: el hidratador de kuzu-service (paquete
+// externo, se CERRÓ: su salida es consumir la puerta por HTTP), el espejo y el canario
+// de paridad (BORRADOS — sin plano PG no hay ni copia ni comparación), y el ciclo de
+// vida, que ya no borra filas porque no hay ninguna.
+//
+// A partir de aquí el trinquete cambia de oficio, igual que le pasó a
+// `check:row-index-seam`: ya no vigila una retirada, vigila que el plano NO VUELVA.
+const ALLOWLIST = new Set<string>([]);
 
 // ── The count ratchet — access-level hardening over the file-level exemptions ──
 // A file exempt from the raw-violation check (allowlisted, seam-internal, or
@@ -129,51 +81,36 @@ const ALLOWLIST = new Set<string>([
 // NOT baselined also fails (it must be catalogued on purpose). Regenerate the map
 // with:  SEAM_BASELINE_REPORT=1 npm run check:dataset-rows-seam
 const EXEMPT_BASELINE: Record<string, number> = {
-  'app/api/dashboards/query/route.ts': 4,
-  'app/api/datasets/ingest/route.ts': 4,
+  // Apretado 4→1 (D·1): el camino de referencia y el de agregación leen la fuente
+  // HIDRATADA; sólo queda la mención del docblock.
+  // Apretado 4→3 (D·2): `ingest.stream` cerrado (410), su INSERT se fue.
+  'app/api/datasets/ingest/route.ts': 3,
   'app/api/datasets/parse/route.ts': 1,
   'app/api/datasets/route.ts': 1,
-  'app/api/datasets/rows/route.ts': 4,
+  // Apretado 4→2 (P·2): el lookup previo desapareció; quedan el UPDATE y el DELETE.
+  'app/api/datasets/rows/route.ts': 2,
   'app/api/model/objects/route.ts': 1,
   'app/api/notebooks/[id]/datasets/upload/route.ts': 1,
   'app/api/pipelines/[id]/manual-table/route.ts': 2,
   'app/api/projects/media-set/item/route.ts': 1,
-  'app/api/projects/route.ts': 3,
   'app/api/sdk/v1/datasets/[nameOrId]/files/route.ts': 1,
   'app/api/sdk/v1/datasets/[nameOrId]/files/upload/route.ts': 5,
   // Apretado 2→1 (2026-07-29): F4a cerró el bypass de lectura del SQL Editor, así
   // que la única mención que queda es el no-op PG del docblock. El propio ratchet
   // lo venía avisando como «stale allowlist entry».
-  'app/api/sql-editor/execute/route.ts': 1,
-  'lib/datasets/delete-dataset.ts': 1,
-  'lib/graphs/ir-lowering-sql.ts': 1,
-  'lib/graphs/pg-edge-resolver.ts': 4,
-  'lib/graphs/pg-executor.ts': 2,
-  'lib/lakehouse/canary.ts': 2,
   'lib/lakehouse/read-router.ts': 1,
-  'lib/pipelines/compilers/arrayPredicate/parser.ts': 1,
-  'lib/pipelines/compilers/split.ts': 1,
-  'lib/pipelines/runtime.ts': 1,
-  'lib/pipelines/transformPaths.ts': 9,
-  'lib/projects/applyDatasetSchema.ts': 3,
   'lib/projects/fileBackedDatasetUpload.ts': 6,
   'lib/workers/cdc/sink.ts': 2,
-  'lib/workers/iceberg/sync-worker.ts': 1,
-  'lib/workers/pipelines/checkpoint-ephemeral.ts': 4,
   // NB: dataset-output-materialiser.ts no longer appears here — 2d.3 replaced its
   // target-count probe (count(*) FROM dataset_rows) with the freshness oracle
   // (icebergFreshness), so the iceberg arm no longer touches dataset_rows at all.
-  'lib/workers/pipelines/dataset-write-strategies/append-always.ts': 2,
-  'lib/workers/pipelines/dataset-write-strategies/append-new.ts': 3,
-  'lib/workers/pipelines/dataset-write-strategies/snapshot-replace.ts': 3,
-  'lib/workers/pipelines/expectations/checks/_shared.ts': 1,
+  // NB (D·5): las tres `dataset-write-strategies` tampoco — su `apply()` se fue con
+  // el plano y lo que queda es cómputo puro, sin mención de la tabla.
   'lib/workers/pipelines/model-node-materialiser.ts': 2,
-  'lib/workers/pipelines/schema-reconcile.ts': 2,
   'lib/workers/polling/dataset-writer.ts': 9,
   'lib/workers/studio/digest-worker.ts': 2,
   'lib/workers/studio/training-pair-worker.ts': 2,
   'lib/workers/table-export/run-export.ts': 1,
-  'services/kuzu-service/src/hydrator.ts': 2,
 };
 
 function walk(dir: string, out: string[]): void {

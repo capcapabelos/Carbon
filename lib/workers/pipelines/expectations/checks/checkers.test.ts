@@ -7,6 +7,14 @@
 // ═══════════════════════════════════════════════════════════════════
 
 import { describe, expect, it, vi } from 'vitest';
+
+// D·1 · La fuente de una expectation se resuelve por la puerta y se HIDRATA (ya no hay
+// rama Postgres a la que caerse). Se mockea `resolveSqlSource` para que el unit test no
+// necesite infra; `hydratedFrom` se deja real, que es lo que fija la forma del SQL.
+vi.mock('@/lib/lakehouse/sql-source-hydration', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  resolveSqlSource: vi.fn(async () => ({ kind: 'hydrated', param: '[]' })),
+}));
 import { checkRowCount } from './rowCount';
 import { checkValueIsNotNull } from './valueIsNotNull';
 import { checkFloatsNotNan } from './floatsNotNan';
@@ -92,8 +100,9 @@ describe('checkValueIsNotNull', () => {
     const { ctx, query } = makeCtx([{ hit_0: 0, total: 1 }]);
     await checkValueIsNotNull(vnn(['region']), ctx);
     const [sql, params] = query.mock.calls[0];
-    expect(params).toEqual(['ds-1']);
+    expect(params).toEqual(['[]']);          // D·1 · la carga hidratada, no el datasetId
     expect(sql).toContain("(data->>'region') IS NULL");
+    expect(sql).not.toContain('dataset_rows');
   });
 });
 
@@ -158,8 +167,9 @@ describe('checkRowLevel', () => {
     const { ctx, query } = makeCtx([{ total_rows: 1, violations: 0 }]);
     await checkRowLevel(rl(GT), ctx);
     const [sql, params] = query.mock.calls[0];
-    expect(params).toEqual(['ds-1']);
-    expect(sql).toContain('FROM dataset_rows');
+    expect(params).toEqual(['[]']);          // D·1 · la carga hidratada, no el datasetId
+    expect(sql).toContain('jsonb_to_recordset($1::jsonb)');
+    expect(sql).not.toContain('dataset_rows');
     expect(sql).toContain('IS NOT TRUE');
     expect(sql).toContain('"amount"');
   });

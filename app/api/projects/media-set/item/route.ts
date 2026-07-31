@@ -13,7 +13,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
 import { supabaseRLS, withRLSContext } from '@/lib/db/supabase-rls';
 import { requirePermission } from '@/lib/graphs/auth';
-import { resolveDatasetRowSource } from '@/lib/lakehouse/read-router';
+import { listManifest } from '@/lib/datasets/file-manifest';
 
 const BUCKET = 'project-files';
 const SIGNED_URL_TTL_SECONDS = 300;
@@ -42,18 +42,12 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'not_found' }, { status: 404 });
     }
 
-    // Resolve the manifest row carrying this media item, then its storage path.
-    const __src = await resolveDatasetRowSource('mediaset.item', datasetId, { workspaceId: ctx.workspaceId });
-    const { data: row } = await __src.run({
-      postgres: () =>
-        supabaseAdmin
-          .from('dataset_rows')
-          .select('data')
-          .eq('dataset_id', datasetId)
-          .eq('data->>media_item_rid', rid)
-          .limit(1)
-          .maybeSingle<{ data: Record<string, any> }>(),
-    });
+    // D-2 - El manifiesto es INDEX: se lee de `dataset_file_manifest`, no del plano de
+    // datos. Y se direcciona por `media_item_rid`, que es la identidad REAL del fichero
+    // dentro del manifiesto (por eso esto nunca necesito la identidad sintetica que P-2
+    // retiro).
+    const entries = await listManifest(datasetId);
+    const row = entries.find((e) => e.data.media_item_rid === rid) ?? null;
     if (!row) {
       return NextResponse.json({ error: 'item_not_found' }, { status: 404 });
     }
