@@ -40,11 +40,11 @@ que resuelve contra Index y la puerta que gobierna.
 
 | Fichero | Piezas | Destino |
 |---|---|---|
-| `lib/warehouse/query/sql-parse.ts` (308 L) | `extractTableNames` · `rewriteDottedFromRefs` · `extractCteNames` · `scanTableRefs` · `extractExplainPrefix` · `extractDmlTarget` · `ALLOWED_TABLE_FUNCTIONS` | **BORRAR** (M3) — lo sustituye el pase sobre el AST |
-| `lib/warehouse/query/pre-qualify.ts` (61 L) | `preQualifyForDuck` · `replaceTableToken` | **BORRAR** (M3) — la reescritura pasa a ser estructural |
-| `lib/warehouse/query/duck-plan.ts` (222 L) | `buildDuckReadPlan` · `duckExplainPrefix` | **REESCRIBIR** (M3) sobre AST; conserva la expansión de vistas |
-| `lib/compute/junction.ts` | `classifyForRouting` · `dmlVerb` · `ledgerTypeForSql` · `qualifyWriteTarget` · `DML_VERBS_PERMITIDOS` | `classifyForRouting`/`qualifyWriteTarget` **BORRAR** (M2/M3); `DML_VERBS_PERMITIDOS` **RE-MEDIR** (M7) |
-| `app/api/sql-editor/execute/route.ts` (1126 L) | `mergeWithCtes` · `isReadOnly` · `unquoteIdent` · `stripSqlComments` · `parseAlterRename(+Batch)` · `parseDescribe` · `ensureLimit` · `parseCreateView` · `parseDropView` · `globToRegex` · `parseInLike` · `parseShow` · `referencesInfoSchema` · `rewriteInfoSchemaRefs` | **BORRAR** (M4) — reemplazadas por la gramática de catálogo declarada |
+| `lib/warehouse/query/sql-parse.ts` (308 L) | `extractTableNames` · `rewriteDottedFromRefs` · `extractCteNames` · `scanTableRefs` · `extractExplainPrefix` · `extractDmlTarget` · `ALLOWED_TABLE_FUNCTIONS` | **BORRAR** (M2) — lo sustituye el pase sobre el AST |
+| `lib/warehouse/query/pre-qualify.ts` (61 L) | `preQualifyForDuck` · `replaceTableToken` | **BORRAR** (M2) — la reescritura pasa a ser estructural |
+| `lib/warehouse/query/duck-plan.ts` (222 L) | `buildDuckReadPlan` · `duckExplainPrefix` | **REESCRIBIR** (M2) sobre AST; conserva la expansión de vistas |
+| `lib/compute/junction.ts` | `classifyForRouting` · `dmlVerb` · `ledgerTypeForSql` · `qualifyWriteTarget` · `DML_VERBS_PERMITIDOS` | `classifyForRouting`/`qualifyWriteTarget` **BORRAR** (M2); `DML_VERBS_PERMITIDOS` **RE-MEDIR** (M6) |
+| `app/api/sql-editor/execute/route.ts` (1126 L) | `mergeWithCtes` · `isReadOnly` · `unquoteIdent` · `stripSqlComments` · `parseAlterRename(+Batch)` · `parseDescribe` · `ensureLimit` · `parseCreateView` · `parseDropView` · `globToRegex` · `parseInLike` · `parseShow` · `referencesInfoSchema` · `rewriteInfoSchemaRefs` | **BORRAR** (M3) — reemplazadas por la gramática de catálogo declarada |
 
 ### Gramática nº 2 — Python, dentro de duck-server (5 funciones)
 
@@ -61,10 +61,10 @@ que resuelve contra Index y la puerta que gobierna.
 | Qué | Por qué es obsoleto | Milestone |
 |---|---|---|
 | **Matriz de capacidades** de `docs/warehouse-sql/01-` y `02-` | medida contra el shim de Postgres, retirado el 2026-07-10 | M1 (se re-genera) |
-| **`datasets.view_definition`** como cadena desnuda | sin dialecto, sin `default_namespace`, sin versión, mutable | M5 |
-| **`buildInfoSchemaRows` → `duckColumns`** | le pregunta al motor metadata que el catálogo conoce | M6 |
-| **Restricción `DELETE`/`MERGE`** | el propio código dice que el motivo ya no existe (`junction.ts:1295`) | M7 |
-| **Extensiones sin pinear** (`install_mode=REPOSITORY`) | «un solo parser» exige que parser y ejecutor sean la misma versión | **M0** |
+| **`datasets.view_definition`** como cadena desnuda | sin dialecto, sin `default_namespace`, sin versión, mutable | M4 |
+| **`buildInfoSchemaRows` → `duckColumns`** | le pregunta al motor metadata que el catálogo conoce | M5 |
+| **Restricción `DELETE`/`MERGE`** | el propio código dice que el motivo ya no existe (`junction.ts:1295`) | M6 |
+| ~~Extensiones sin pinear~~ → en realidad: **`avro` transitivo descargado en cada boot** | «un solo parser» exige que parser y ejecutor sean el mismo binario | **M0 ✅** |
 
 ---
 
@@ -108,12 +108,12 @@ sería un error es mantenerlo ahora que el substrato lo da.
 ### Efecto sobre el plan
 
 - **M1** mide también **qué preguntas contesta el motor gratis**, no sólo qué SQL acepta.
-- **M4** (gramática de catálogo) cambia de naturaleza: seguimos siendo dueños de **la
+- **M3** (gramática de catálogo) cambia de naturaleza: seguimos siendo dueños de **la
   superficie**, pero los **datos** salen de llamadas nativas (`iceberg_snapshots`,
   `iceberg_metadata`, `DESCRIBE`) cruzadas con Index para nombre, tenencia y tier. Es
   bastante menos código del previsto.
-- **M6** gana un objetivo: retirar el `row_count` triplicado — el catálogo ya lo tiene.
-- **Milestone nuevo M8 · format-version 3** (ver §3): sin v3 no hay row lineage nativo,
+- **M5** gana un objetivo: retirar el `row_count` triplicado — el catálogo ya lo tiene.
+- **Milestone nuevo M7 · format-version 3** (ver §3): sin v3 no hay row lineage nativo,
   y con él se puede jubilar la identidad sintética. Es el de mayor alcance y el que
   necesita más evidencia antes de comprometerse.
 
@@ -140,17 +140,43 @@ Salen de la investigación; no se negocian por conveniencia de un milestone.
 
 ## 3 · Los milestones
 
-### M0 · Pinear el motor — *prerrequisito, no higiene*
-**Por qué primero.** Toda la tesis «un solo parser» descansa en que el parser y el
-ejecutor sean el mismo binario. Hoy `iceberg`, `httpfs` y `avro` se rebajan del
-repositorio en cada arranque (`install_mode=REPOSITORY`, medido: `iceberg 75726455`,
-`httpfs c3f215a`, `avro f9d5902`). Un default que cambia entre despliegues ya nos
-costó una tarde.
+### M0 · Pinear el motor — ✅ **HECHO (2026-07-31)**
+**Corrección al diagnóstico inicial.** Este documento decía que «las extensiones se
+rebajan del repositorio en cada arranque». Medido, la verdad era más precisa y más
+interesante: **DuckDB ya estaba pineado** (`duckdb==1.5.4` en `requirements.txt`) y el
+Dockerfile ya pre-descargaba `iceberg`/`httpfs`/`icu` a la imagen. El agujero era otro:
 
-- **Entregable:** versiones fijas de DuckDB y extensiones en la imagen; el arranque
-  falla si no coinciden con las declaradas.
-- **Gate:** `/config` reporta las versiones pineadas · CI falla ante deriva.
-- **Borra:** la dependencia de red en el arranque.
+> `LOAD iceberg` **arrastra `avro`** de forma transitiva, y el build sólo hacía
+> `INSTALL`, nunca `LOAD`. Así que **`avro` se descargaba de `extensions.duckdb.org`
+> en cada arranque en frío** — dependencia de egress en el boot, y una versión capaz
+> de moverse sin que nadie tocara el repo.
+
+Lo entregado:
+
+1. **El build materializa lo transitivo.** `INSTALL` **y `LOAD`** en el Dockerfile →
+   `avro` aterriza en la imagen (verificado: el fichero aparece en el directorio de
+   extensiones).
+2. **Manifiesto de build.** El Dockerfile escribe `/opt/duckdb-ext/manifest.json` con
+   las versiones exactas del build. **No hay hashes escritos a mano en el repo**: el
+   manifiesto lo genera el propio build.
+3. **Verificación en el arranque** (`verify_extension_pin`). Si en runtime se carga
+   algo que no está en el manifiesto, o con otra versión, **se bajó de la red** → el
+   motor no es el que creemos y **se falla ruidosamente**. Sin manifiesto (dev local,
+   tests) avisa y sigue: el pin es propiedad de la imagen, no del código.
+4. **El contrato de dialecto, declarado** (`apply_dialect_contract`, spec §7.6):
+   `old_implicit_casting=false` · `ieee_floating_point_ops=true` ·
+   `scalar_subquery_error_on_multiple_rows=true` · **`errors_as_json=true`**.
+   Se declaran **aunque coincidan con el default**, que es justo la lección de
+   `SUPPORT_NESTED_NAMESPACES`: un default ajeno no puede gobernar nuestro contrato.
+5. **`parse_duck_error` consume la estructura del motor** — `exception_type`,
+   `error_subtype`, `position` y `candidates` («¿quisiste decir…?») — en vez de sacar
+   el número de línea con una regex sobre el texto. *(Obligatorio, no opcional:
+   activar `errors_as_json` cambia la forma del mensaje.)*
+
+- **Gate:** ✅ `tests/test_m0_pin.py` **13/13** · suite completa **119/119** · el
+  comando del Dockerfile verificado en local (manifiesto correcto, `avro` presente).
+- **Borra:** la dependencia de egress en el arranque · la regex de extracción de línea.
+- **Pendiente:** desplegar. El pin no protege nada hasta que la imagen se reconstruya.
 
 ### M1 · Carbon SQL v0 — el contrato, y **medido**
 El documento que hoy no existe: qué acepta Carbon SQL, en qué versión, con qué
@@ -166,38 +192,45 @@ se escribe a mano** — es lo que falló la vez anterior.
 - **Gate:** la matriz publicada es salida del harness, con fecha y versión de motor.
 - **Borra:** los avisos «SIN VERIFICAR» de `01-` y `02-`, sustituidos por medición.
 
-### M2 · El oráculo — un solo juez de lectura/escritura
-`json_serialize_sql` como autoridad. **Medido: acepta SELECT/CTE/FQN-citado/SHOW/
-DESCRIBE y rechaza `WITH…INSERT`, `EXPLAIN`, `ATTACH`, `COPY`** — la clase entera de
-bypass write-as-read cae sin una sola regex.
+### M2 · Una sola llamada: parsear · resolver · ejecutar
+*(funde los antiguos M2 «oráculo» y M3 «resolución por AST» — decisión ratificada §7.1
+de la spec)*
 
-- **M2a · sombra.** El oráculo corre junto a `classifyForRouting`, se LOGuea el diff,
-  no decide. Responde con datos «¿cuántas veces discrepan hoy?».
-- **M2b · decide.** Node declara la intención (`read`|`write` + destino);
-  duck-server la **verifica y falla cerrado** ante discrepancia.
-- **Decisión previa:** dónde vive el parser (§7.1 de la spec). *Recomendado: endpoint
-  `/parse` en duck-server* — la propiedad comprada es «no puede divergir del
-  ejecutor», y meterlo en Node la debilita.
+**Por qué se fundieron.** El suelo de un salto Node→duck-server son **221 ms de
+mediana**; una lectura real, 236 ms. El salto ES el coste. Un endpoint `/parse`
+separado serían dos saltos (~450 ms) y duplicaría la latencia del editor. Parsear,
+resolver y ejecutar en la misma llamada da lo mismo por el mismo precio que hoy.
+
+**La forma.** Node manda: SQL lógico · **rebanada de catálogo ya autorizada**
+(nombre → identidad física; `buildWarehouseCatalog` ya la construye entera) ·
+**intención declarada** (`read` | `write` + destino). duck-server parsea con su propio
+parser (`json_serialize_sql`), resuelve estructuralmente contra la rebanada, verifica
+que la intención concuerda y ejecuta. **Lo que no está en la rebanada, no existe.**
+
+Lo que esto compra, medido o por construcción:
+
+| | |
+|---|---|
+| Divergencia parser↔ejecutor | **inexistente** — hay un solo DuckDB |
+| Bypass write-as-read | **imposible**: `WITH…INSERT`, `EXPLAIN ANALYZE DELETE`, `ATTACH`, `COPY` los rechaza la gramática del motor, no una regex |
+| Tabla no autorizada | **rechazo duro** — hoy un escáner puede no verla y dejarla pasar |
+| Latencia | **igual que hoy** (un salto) |
+
+- **M2a · sombra.** El camino nuevo corre junto al viejo, se LOGuea el diff, no decide.
+  Responde con datos «¿cuántas veces discrepan?» antes de tocar nada.
+- **M2b · decide.** El viejo se retira.
 - **Gate:** ventana de sombra sin discrepancias inexplicadas · **el corpus red-team de
-  `test_redteam.py` pasa entero** · el `EXPLAIN` (caso cerrado) se pela antes.
-- **Borra:** `classifyForRouting` (Node) · `isReadOnly` (route) · `classify_statement`
-  como autoridad (queda como verificador).
+  `test_redteam.py` pasa entero** · **paridad diferencial** sobre el corpus real de
+  queries (`f3-equivalence`, `f1-differential-parity`) · el `EXPLAIN` se pela antes
+  (caso cerrado y conocido).
+- **Borra:** `sql-parse.ts` y `pre-qualify.ts` **completos** · `classifyForRouting` ·
+  `qualifyWriteTarget` · `extractDmlTarget` · `isReadOnly` (route) ·
+  `classify_statement`/`is_read_only` como **autoridad** (siguen como verificador que
+  falla cerrado). `duck-plan.ts` se reescribe sobre AST.
+- **NO borra:** `extract_write_target` / `write_target_matches` (cerrojo de tenencia,
+  F4.2) ni `safe_namespace` / `safe_table_fqn` (anti-inyección, H4).
 
-### M3 · Resolución por AST — el pase contra Index
-Sustituye escaneo y sustitución de texto por reescritura estructural. Verificado:
-`AST → reescribir nodos BASE_TABLE → SQL cualificado`, con el motor citando la
-identidad física él mismo.
-
-- **Entregable:** el pase de resolución (descubre tablas · autoriza cada una contra
-  Index · reescribe a identidad física · expande vistas con SU dialecto y SU
-  `default_namespace`) + Index exponiendo su mapa como
-  `{catalog: {schema: {table: {col: type}}}}`.
-- **Gate:** **paridad diferencial** sobre el corpus real de queries, con el harness que
-  ya sabemos escribir (`f3-equivalence`, `f1-differential-parity`).
-- **Borra:** `sql-parse.ts` y `pre-qualify.ts` **completos** · `qualifyWriteTarget` ·
-  `extractDmlTarget`. `duck-plan.ts` se reescribe sobre AST.
-
-### M4 · La gramática de catálogo — cerrada, declarada, nuestra
+### M3 · La gramática de catálogo — cerrada, declarada, nuestra
 Hoy son **15 funciones de regex dispersas en una route de 1126 líneas**. Pasa a ser
 una gramática **declarada como datos** (comandos, formas, parámetros), con un
 reconocedor único y versionado. Aquí es donde Carbon SQL *es* propio.
@@ -211,7 +244,7 @@ reconocedor único y versionado. Aquí es donde Carbon SQL *es* propio.
   reconocedor de catálogo fuera del módulo.
 - **Borra:** las 15 funciones listadas en §1.
 
-### M5 · Vistas con dialecto — adoptar la forma del Iceberg View Spec
+### M4 · Vistas con dialecto — adoptar la forma del Iceberg View Spec
 - **Entregable:** en Index, `dialect` (req.) · `default_catalog` (opt.) ·
   `default_namespace` (req., **lista de niveles**) · `schema_id` · `version_id`
   inmutable. El cuerpo se persiste **cualificado**.
@@ -220,13 +253,13 @@ reconocedor único y versionado. Aquí es donde Carbon SQL *es* propio.
 - **Gate:** cero vistas sin dialecto · un `CREATE OR REPLACE` crea versión, no machaca.
 - **Borra:** `view_definition` como cadena desnuda.
 
-### M6 · `information_schema` y `SHOW`/`DESCRIBE` 100% desde Index
+### M5 · `information_schema` y `SHOW`/`DESCRIBE` 100% desde Index
 El patrón Unity Catalog: lo sirve el catálogo, por catálogo, **filtrado por
 privilegios** — porque el motor no sabe quién pregunta.
 - **Gate:** ninguna llamada al motor por metadata · el filtrado por privilegios tiene test.
 - **Borra:** `duckColumns` desde `buildInfoSchemaRows`.
 
-### M7 · Publicar la superficie y re-medir los verbos
+### M6 · Publicar la superficie y re-medir los verbos
 - **Entregable:** los límites de Carbon SQL publicados (como hace Cloudflare con R2
   SQL) + la matriz de verbos **re-medida** contra el motor actual.
 - **Gate:** si la medición lo permite, `DML_VERBS_PERMITIDOS` se amplía **por
@@ -235,7 +268,7 @@ privilegios** — porque el motor no sabe quién pregunta.
   ya no existe.
 - **Borra:** el resto no medido.
 
-### M8 · Format-version 3 — jubilar la identidad sintética *(a evaluar, no comprometido)*
+### M7 · Format-version 3 — jubilar la identidad sintética *(a evaluar, no comprometido)*
 Nuestras tablas son **v2**, así que `_row_id` existe en el motor pero llega `null`.
 Iceberg v3 trae **row lineage nativo**; DuckDB 1.5.3+ y Snowflake ya soportan v3.
 
@@ -259,20 +292,19 @@ contrato de portabilidad. **No antes**: hoy sería complejidad sin consumidor.
 ## 4 · Orden, y por qué
 
 ```
-M0 pinear ──▶ M1 contrato ──▶ M2 oráculo ──▶ M3 resolución AST ──▶ M4 gramática catálogo
-   (base)      (mide)          (una autoridad)   (un pase)            (lo propio)
-                                                        │
-                                    M5 vistas ◀─────────┤ (necesita el pase para cualificar)
-                                    M6 metadata ◀───────┘
-                                                        │
-                                                   M7 publicar
+M0 pinear ──▶ M1 contrato ──▶ M2 una sola llamada ──▶ M3 gramática de catálogo
+  (base)        (mide)        (parse+resuelve+ejecuta)      (lo propio)
+                                        │
+                          M4 vistas ◀───┤  (necesitan la resolución para cualificar)
+                          M5 metadata ◀─┘
+                                        │
+                                   M6 publicar        M7 format-v3 (a evaluar)
 ```
 
 - **M0 antes que nada:** sin pineado, «un solo parser» es falso.
 - **M1 antes que M2:** hay que saber qué se promete antes de cambiar quién lo decide.
-- **M2 antes que M3:** primero una sola autoridad, luego lo que hace con el AST.
-- **M4 después de M3:** la gramática de catálogo se diseña sabiendo qué queda fuera.
-- **M5/M6 dependen de M3:** cualificar vistas y servir metadata necesitan el pase.
+- **M3 después de M2:** la gramática de catálogo se diseña sabiendo qué queda fuera.
+- **M4/M5 dependen de M2:** cualificar vistas y servir metadata necesitan la resolución.
 
 ---
 

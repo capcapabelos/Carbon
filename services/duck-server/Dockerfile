@@ -31,10 +31,27 @@ RUN apt-get update \
 WORKDIR /app
 COPY --from=builder /opt/venv /opt/venv
 
-# Pre-descarga las extensiones (iceberg/httpfs/icu) EN LA IMAGEN → el boot no
-# depende de egress a extensions.duckdb.org y arranca en frío más rápido.
-RUN mkdir -p /opt/duckdb-ext \
- && python -c "import duckdb; c=duckdb.connect(config={'extension_directory':'/opt/duckdb-ext'}); [c.execute('INSTALL '+e) for e in ('iceberg','httpfs','icu')]"
+# ⭐ M0 · Materializa las extensiones EN LA IMAGEN y deja constancia de QUÉ versión.
+#
+# `INSTALL` NO basta: `LOAD iceberg` arrastra `avro` de forma transitiva, y el
+# build anterior sólo instalaba iceberg/httpfs/icu. Resultado medido: `avro` se
+# descargaba de extensions.duckdb.org **en cada arranque en frío** — dependencia de
+# egress en el boot, y una versión que puede cambiar sin que nadie toque el repo.
+# Aquí se hace INSTALL **y LOAD**, así lo transitivo también aterriza en la imagen.
+#
+# Y se escribe un MANIFIESTO con las versiones exactas del build. El arranque lo
+# compara (ver `verify_extension_pin` en app/duck.py): si en runtime se carga algo
+# que no está en el manifiesto, o con otra versión, es que se bajó de la red — y eso
+# significa que el motor NO es el que creíamos. Se falla ruidosamente.
+RUN mkdir -p /opt/duckdb-ext && python -c "\
+import duckdb, json; \
+c = duckdb.connect(config={'extension_directory': '/opt/duckdb-ext'}); \
+[c.execute(f'INSTALL {e}') for e in ('iceberg','httpfs','icu')]; \
+[c.execute(f'LOAD {e}') for e in ('iceberg','httpfs','icu')]; \
+rows = c.execute(\"SELECT extension_name, extension_version FROM duckdb_extensions() WHERE install_mode = 'REPOSITORY' ORDER BY 1\").fetchall(); \
+m = {n: v for n, v in rows}; \
+open('/opt/duckdb-ext/manifest.json','w').write(json.dumps(m, indent=2)); \
+print('extensiones pineadas en la imagen:', m)"
 
 COPY app /app/app
 

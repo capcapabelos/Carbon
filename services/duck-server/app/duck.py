@@ -11,7 +11,9 @@ Cuando la concurrencia importe, migrar a cursor-por-query (con.cursor()).
 
 from __future__ import annotations
 
+import json
 import logging
+import os
 import random
 import re
 import threading
@@ -447,8 +449,26 @@ _LINE_RE = re.compile(r"LINE (\d+):")
 
 
 def parse_duck_error(exc: Exception) -> dict:
-    """Excepción DuckDB → error estructurado para el marker Monaco del editor."""
+    """Excepción DuckDB → error estructurado para el marker Monaco del editor.
+
+    M0 · Con `errors_as_json=true` (contrato de dialecto) el motor ENTREGA la
+    estructura en vez de hacérnosla adivinar: `exception_type`, `error_subtype`,
+    `position` (offset de carácter) y `candidates` («¿quisiste decir…?»). Antes esto
+    era una regex buscando «LINE n» en el texto — otra rueda reinventada.
+
+    Se conserva la ruta por texto porque el JSON llega **precedido** de un prefijo
+    humano (`Catalog Error: {...}`) y porque en dev local el ajuste puede no estar
+    puesto. El contrato de salida no cambia: la route ya consume estas claves.
+    """
     msg = str(exc)
+    datos: dict = {}
+    inicio = msg.find("{")
+    if inicio != -1:
+        try:
+            datos = json.loads(msg[inicio:])
+        except (ValueError, TypeError):
+            datos = {}
+
     line = None
     m = _LINE_RE.search(msg)
     if m:
@@ -456,12 +476,29 @@ def parse_duck_error(exc: Exception) -> dict:
             line = int(m.group(1))
         except ValueError:
             line = None
-    return {
-        "error_type": type(exc).__name__,
-        "message": msg.splitlines()[0][:500] if msg else "query_failed",
+
+    mensaje = datos.get("exception_message") or (msg.splitlines()[0] if msg else "query_failed")
+    salida = {
+        # El tipo del motor ('Catalog', 'Parser', 'Conversion') es más útil que el de
+        # la clase Python, que ya venía envuelta.
+        "error_type": datos.get("exception_type") or type(exc).__name__,
+        "message": str(mensaje)[:500],
         "line": line,
         "detail": msg[:2000],
     }
+    if datos.get("error_subtype"):
+        salida["error_subtype"] = datos["error_subtype"]
+    if datos.get("position") is not None:
+        # Offset de CARÁCTER en la sentencia — más preciso que el número de línea y
+        # lo que Monaco necesita para subrayar el token exacto.
+        try:
+            salida["position"] = int(datos["position"])
+        except (TypeError, ValueError):
+            pass
+    if datos.get("candidates"):
+        # «¿Quisiste decir…?» — el motor ya lo calcula; regalarlo al usuario es gratis.
+        salida["candidates"] = str(datos["candidates"])[:200]
+    return salida
 
 
 def _lit(value: str) -> str:
@@ -472,6 +509,87 @@ def _lit(value: str) -> str:
 def _s3_host(endpoint: str) -> str:
     """DuckDB S3 SECRET quiere el host sin esquema."""
     return re.sub(r"^https?://", "", endpoint).rstrip("/")
+
+
+def loaded_extensions(con: "duckdb.DuckDBPyConnection") -> "dict[str, str]":
+    """Las extensiones NO enlazadas estáticamente y su versión exacta."""
+    rows = con.execute(
+        "SELECT extension_name, extension_version FROM duckdb_extensions() "
+        "WHERE install_mode = 'REPOSITORY' ORDER BY 1"
+    ).fetchall()
+    return {n: v for n, v in rows}
+
+
+def verify_extension_pin(con: "duckdb.DuckDBPyConnection", settings: Settings) -> None:
+    """M0 · El motor debe ser EXACTAMENTE el de la imagen.
+
+    Toda la tesis «un solo parser» (y con ella el contrato de dialecto) descansa en
+    que parser y ejecutor sean el mismo binario. Las extensiones NO van dentro de
+    `duckdb==1.5.4`: se resuelven aparte, y una puede moverse sin que nadie toque el
+    repo. Ya nos pasó con un DEFAULT ajeno gobernando nuestro comportamiento
+    (`SUPPORT_NESTED_NAMESPACES`), y costó una tarde.
+
+    El manifiesto lo escribe el Dockerfile con las versiones del build. Aquí se
+    compara: si en runtime hay una extensión que no estaba, o con otra versión, se
+    bajó de la red — el motor no es el que creemos y **no se sirve**.
+
+    Sin manifiesto (dev local, tests) se avisa y se sigue: el pin es una propiedad de
+    la imagen, no del código.
+    """
+    real = loaded_extensions(con)
+    if not settings.duckdb_extension_dir:
+        logger.warning("sin DUCKDB_EXTENSION_DIR — extensiones SIN pinear: %s", real)
+        return
+
+    ruta = os.path.join(settings.duckdb_extension_dir, "manifest.json")
+    if not os.path.exists(ruta):
+        logger.warning("sin manifiesto en %s — extensiones SIN verificar: %s", ruta, real)
+        return
+
+    with open(ruta, encoding="utf-8") as fh:
+        esperado: dict = json.load(fh)
+
+    desvios = [
+        f"{n}: imagen={esperado.get(n, '(ausente)')} runtime={v}"
+        for n, v in sorted(real.items())
+        if esperado.get(n) != v
+    ]
+    if desvios:
+        raise RuntimeError(
+            "extension_pin_violado: el motor NO es el de la imagen — "
+            + " · ".join(desvios)
+            + ". Algo se descargó en runtime; el contrato de dialecto no está garantizado."
+        )
+    logger.info("extensiones verificadas contra el manifiesto: %s", real)
+
+
+def apply_dialect_contract(con: "duckdb.DuckDBPyConnection") -> None:
+    """M0 · Declara la ESTRICTEZ, aunque coincida con el default (spec §7.6).
+
+    Medido sobre 1.5.4: DuckDB ya lanza en desbordamiento, casts inválidos, casts
+    estrechantes y fechas imposibles — ANSI justo donde Spark 4 rompió compatibilidad.
+    No hay nada que activar. Lo que sí hay que hacer es **no heredarlo en silencio**:
+    sin declararlo, nuestra estrictez es lo que DuckDB decida y puede moverse entre
+    versiones. Estas líneas convierten un default ajeno en contrato propio.
+
+    Divergencia CONOCIDA y publicada: la división por cero devuelve `inf`/`NULL` en vez
+    de lanzar, y **no existe palanca** para cambiarlo (`ieee_floating_point_ops=false`
+    la pasa de `inf` a `NULL`, pero sigue sin lanzar). Se documenta, no se simula.
+    """
+    for sql in (
+        # Casting implícito desde VARCHAR: apagado (ya es el default).
+        "SET old_implicit_casting=false",
+        # Semántica IEEE754 en flotantes: declarada.
+        "SET ieee_floating_point_ops=true",
+        # Un subquery escalar con varias filas es un ERROR, no una fila al azar.
+        "SET scalar_subquery_error_on_multiple_rows=true",
+        # ⭐ Errores ESTRUCTURADOS: exception_type · error_subtype · position ·
+        #    candidates («¿quisiste decir?»). Hoy `parse_duck_error` saca la línea con
+        #    una regex sobre el texto; esto lo entrega el motor.
+        "SET errors_as_json=true",
+    ):
+        con.execute(sql)
+    logger.info("contrato de dialecto aplicado (Carbon SQL · estrictez declarada)")
 
 
 def build_engine(settings: Settings) -> "DuckEngine":
@@ -489,6 +607,10 @@ def build_engine(settings: Settings) -> "DuckEngine":
     for ext in _EXTENSIONS:
         con.execute(f"INSTALL {ext}")
         con.execute(f"LOAD {ext}")
+
+    # M0 · el motor tiene que ser EL QUE CREEMOS antes de declarar nada más.
+    verify_extension_pin(con, settings)
+    apply_dialect_contract(con)
 
     client_id, _, client_secret = settings.lakehouse_catalog_credential.partition(":")
     con.execute(

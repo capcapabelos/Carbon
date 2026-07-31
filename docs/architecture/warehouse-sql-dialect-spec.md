@@ -340,14 +340,37 @@ el resto de la arquitectura:
 
 ## 7 · Decisiones del owner (antes de implementar)
 
-1. **Dónde vive el parser.** `json_serialize_sql` es de DuckDB, y nuestro DuckDB está
-   en duck-server (Python). Tres formas, y hay que elegir una:
-   (a) **endpoint `/parse`** en duck-server — una llamada de red por query, pero es
-   *el mismo binario* que ejecuta; (b) **`duckdb` en proceso en Node** — sin red, pero
-   dos binarios que hay que mantener a la misma versión; (c) **`sqlglot-ts`** — sin
-   red ni binario, pero 0.1.5 y no es el parser del ejecutor.
-   *Recomendación: (a).* La propiedad que compramos es «no puede divergir del
-   ejecutor», y (b) la debilita y (c) la pierde.
+1. ✅ **RATIFICADA (2026-07-31) · Dónde vive el parser: en duck-server, y en la MISMA
+   llamada que ejecuta.**
+
+   Las tres opciones que se barajaban cayeron por medición. El **suelo de un salto
+   Node→duck-server es 221 ms de mediana** (7 muestras), y una lectura real de
+   `main.test` son 236 ms: **el salto ES el coste; el trabajo de la query es ruido**.
+   Luego un endpoint `/parse` separado —la recomendación previa— son *dos* saltos:
+   ~450 ms donde hoy hay ~236. Duplicar la latencia del editor para ganar corrección
+   no es un intercambio aceptable. `duckdb` en proceso en Node mantiene dos binarios
+   en sincronía; `sqlglot-ts` (v0.1.5) no es el parser del ejecutor.
+
+   **La forma adoptada — parsear, resolver y ejecutar en UNA llamada.** Node manda:
+   SQL lógico · **la rebanada de catálogo ya autorizada** (nombre → identidad física,
+   que `buildWarehouseCatalog` ya construye entera hoy) · la **intención declarada**.
+   duck-server parsea con su propio parser, resuelve estructuralmente contra esa
+   rebanada y ejecuta.
+
+   | Propiedad | Cómo queda |
+   |---|---|
+   | Latencia | **un salto**, igual que hoy |
+   | Divergencia parser↔ejecutor | **inexistente**: hay un solo DuckDB |
+   | Tablas no autorizadas | **rechazo duro por construcción** — hoy un escáner de regex puede no ver una tabla y dejarla pasar |
+   | Tamaño de la rebanada | ~143 tablas del mayor workspace ≈ 11 KB |
+
+   **La objeción, y por qué se acepta:** contradice literalmente el principio «el motor
+   recibe identidades ya resueltas». No lo contradice en lo que importa — el motor no
+   *decide*: aplica una lista blanca que Node ya decidió. La política se toma aguas
+   arriba; lo que baja es su resultado. El cerrojo de tenencia en escritura
+   (`write_target`, F4.2) queda intacto.
+
+   **Consecuencia en el plan: M2 y M3 se funden en un solo milestone.**
 2. **`SHOW`/`DESCRIBE` parsean como SELECT en DuckDB** (medido). ¿Los sigue
    interceptando Index antes del oráculo —recomendado, son preguntas de catálogo— o
    se deja que el motor conteste algunas? Afecta a qué ve el usuario en un warehouse
@@ -361,11 +384,39 @@ el resto de la arquitectura:
 5. **Pineado de DuckDB y extensiones.** Toda la propiedad «un solo parser» descansa en
    que el parser y el ejecutor sean la misma versión. Hoy las extensiones se rebajan
    con `install_mode=REPOSITORY` en cada arranque. **Es prerrequisito, no higiene.**
-6. **Estrictez del dialecto (sale del cotejo, §2-bis).** Databricks activó ANSI por
-   defecto y con ello **lanza excepción en vez de devolver `null`** ante entradas
-   inválidas. Al fijar `duckdb` como dialecto de registro hay que fijar también la
-   postura ante desbordamiento, división por cero y casts imposibles: es parte del
-   contrato, no configuración.
+6. ✅ **RATIFICADA (2026-07-31) · Estrictez: los defaults de DuckDB SON el contrato —
+   pero se declaran explícitamente.**
+
+   Medido sobre DuckDB 1.5.4, no supuesto:
+
+   | Caso | Comportamiento por defecto | ¿ANSI? |
+   |---|---|---|
+   | Desbordamiento de entero | **lanza** `OutOfRangeException` | ✅ |
+   | Cast `'abc'::INTEGER` | **lanza** `ConversionException` | ✅ |
+   | Cast estrechante `300::TINYINT` | **lanza** | ✅ |
+   | Fecha inválida `'2026-02-30'` | **lanza** | ✅ |
+   | Casting implícito desde VARCHAR | ya desactivado (`old_implicit_casting=false`) | ✅ |
+   | **División por cero** | `inf` (float) · `NULL` (entera) | ❌ |
+
+   **DuckDB ya es ANSI-estricto exactamente donde Spark 4 rompió compatibilidad.** No
+   hay nada que activar. Y para el único hueco **no existe palanca**: con
+   `ieee_floating_point_ops=false`, `1/0` pasa de `inf` a `NULL` pero **sigue sin
+   lanzar**. Hacerlo ANSI exigiría reescribir el SQL del usuario — justo la clase de
+   cosa que este pilar existe para no hacer.
+
+   Lo adoptado:
+   - **Los defaults de DuckDB son la estrictez de Carbon SQL.** No se pelea con el motor.
+   - **La divergencia se PUBLICA** (división por cero → `NULL`/`inf`, no error). Principio
+     Cloudflare: una limitación declarada es una decisión; una callada es un resto.
+   - ⭐ **Se fijan EXPLÍCITAMENTE en `build_engine` aunque coincidan con el default.**
+     Sin declararlas, nuestra estrictez es *lo que DuckDB decida* y puede moverse entre
+     versiones sin que nadie toque el repo. **Es exactamente el fallo de
+     `SUPPORT_NESTED_NAMESPACES`**, que costó una tarde: un default ajeno gobernando
+     nuestro contrato.
+   - **`errors_as_json=true`.** No es estrictez: es otra rueda reinventada. Hoy
+     `parse_duck_error` extrae el número de línea con una regex sobre el texto; el motor
+     entrega `exception_type`, `error_subtype`, `position` y `candidates` (sugerencias
+     «¿quisiste decir?») estructurados.
 7. **¿Publicamos la superficie? (sale del cotejo, §2-bis).** Cloudflare documenta los
    límites de R2 SQL. Recomendado: publicar los nuestros —verbos admitidos, funciones
    de tabla, lo no soportado— en `docs/warehouse-sql/`. Es el entregable natural de F5.
