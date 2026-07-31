@@ -499,17 +499,31 @@ def build_engine(settings: Settings) -> "DuckEngine":
         f"OAUTH2_SERVER_URI {_lit(settings.lakehouse_catalog_oauth2_server_uri)},"
         f"OAUTH2_SCOPE {_lit(settings.lakehouse_catalog_scope)})"
     )
+    # B · Prefiere la credencial de SÓLO LECTURA si está configurada. duck-server
+    # consulta; no escribe snapshots (su DML va por la puerta, no por esta secret).
+    # Ver docs/architecture/storage-perimeter.md §2·B.
+    _ro = bool(settings.lakehouse_s3_ro_access_key_id and settings.lakehouse_s3_ro_secret_access_key)
+    _key = settings.lakehouse_s3_ro_access_key_id if _ro else settings.lakehouse_s3_access_key_id
+    _sec = settings.lakehouse_s3_ro_secret_access_key if _ro else settings.lakehouse_s3_secret_access_key
     con.execute(
         "CREATE OR REPLACE SECRET r2 ("
         "TYPE S3,"
-        f"KEY_ID {_lit(settings.lakehouse_s3_access_key_id)},"
-        f"SECRET {_lit(settings.lakehouse_s3_secret_access_key)},"
+        f"KEY_ID {_lit(_key)},"
+        f"SECRET {_lit(_sec)},"
         f"ENDPOINT {_lit(_s3_host(settings.lakehouse_s3_endpoint))},"
         f"REGION {_lit(settings.lakehouse_s3_region)},"
         + (f"SCOPE {_lit(settings.duck_s3_scope)}," if settings.duck_s3_scope else "")
         + "URL_STYLE 'path',"
         "USE_SSL true)"
     )
+    if _ro:
+        logger.info("r2 secret usa la credencial de SOLO LECTURA (perimetro B)")
+    else:
+        logger.warning(
+            "r2 secret usa la credencial COMPARTIDA read-write. duck-server solo "
+            "consulta: fija LAKEHOUSE_S3_RO_ACCESS_KEY_ID / _SECRET_ACCESS_KEY con un "
+            "token de R2 de solo lectura. Ver docs/architecture/storage-perimeter.md"
+        )
     if settings.duck_s3_scope:
         logger.info("r2 secret SCOPED to %s", settings.duck_s3_scope)
     else:

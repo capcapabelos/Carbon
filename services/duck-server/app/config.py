@@ -44,6 +44,18 @@ class Settings(BaseSettings):
     lakehouse_s3_access_key_id: str = Field(...)
     lakehouse_s3_secret_access_key: str = Field(...)
     lakehouse_s3_region: str = "auto"
+
+    # ── B · La credencial de SÓLO LECTURA (docs/architecture/storage-perimeter.md) ──
+    # duck-server EJECUTA CONSULTAS: no escribe snapshots. Que lleve la misma llave que
+    # escribe todo el warehouse convierte «un motor comprometido» en catástrofe en vez
+    # de en incidente. Databricks recomienda exactamente esto para R2: un token
+    # read-write para quien escribe y uno read-only para los motores que consultan.
+    #
+    # OPCIONALES a propósito: si no están, se cae a las de arriba y el servicio arranca
+    # igual — así el código puede desplegarse ANTES de que exista el token en Cloudflare,
+    # sin ventana de rotura. En cuanto se pongan, esta credencial deja de poder escribir.
+    lakehouse_s3_ro_access_key_id: str | None = None
+    lakehouse_s3_ro_secret_access_key: str | None = None
     # H5 · SCOPE de la SECRET de R2. Sin él la credencial alcanza TODO `s3://`, así
     # que una función de tabla (`read_parquet('s3://ajeno/…')`) leería cualquier
     # bucket con la llave compartida. Con él, DuckDB no le asigna credencial a nada
