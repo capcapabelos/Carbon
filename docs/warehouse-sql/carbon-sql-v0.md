@@ -16,7 +16,7 @@
 | **Medido** | 2026-07-31 |
 | **Motor** | DuckDB 1.5.4 · duck-server 0.1.2 |
 | **Extensiones** | avro=f9d5902 · httpfs=c3f215a · iceberg=75726455 · icu=v1.5.4 |
-| **Conformidad** | **63/68** sondas |
+| **Conformidad** | **65/69** sondas |
 
 ---
 
@@ -81,7 +81,8 @@ Index. Las escrituras sólo aparecen si el harness se corre con `--verbos`.
 | `ARRAY_AGG` · `STRING_AGG` | ✅ |  |
 | Cláusula `FILTER (WHERE …)` | ✅ |  |
 | `GROUPING SETS` · `ROLLUP` · `CUBE` | ✅ |  |
-| `PIVOT` | ⚠️ puerta | **lo bloquea NUESTRA puerta, no el motor** — `write_blocked: el verbo 'PIVOT' no es de lectura; usa allow_writes=true para DML (camino gobernado, F4)` · paridad Databricks |
+| `PIVOT … USING` (dinámico, sin `IN`) | ⚠️ puerta | **lo bloquea NUESTRA puerta, no el motor** — `write_blocked: el verbo 'PIVOT' no es de lectura; usa allow_writes=true para DML (camino gobernado, F4)` · paridad Databricks · el motor lo tipa `CREATE`+`SELECT` (materializa los valores distintos): **no es lectura pura** |
+| `PIVOT … ON … IN (…) USING` (estático) | ⚠️ puerta | **lo bloquea NUESTRA puerta, no el motor** — `write_blocked: el verbo 'PIVOT' no es de lectura; usa allow_writes=true para DML (camino gobernado, F4)` · paridad Databricks · con los valores explícitos SÍ es una lectura |
 | `UNPIVOT` | ⚠️ puerta | **lo bloquea NUESTRA puerta, no el motor** — `write_blocked: el verbo 'UNPIVOT' no es de lectura; usa allow_writes=true para DML (camino gobernado, F4)` |
 
 ### Cadenas y regex
@@ -141,8 +142,8 @@ Index. Las escrituras sólo aparecen si el harness se corre con `--verbos`.
 | Fecha imposible `'2026-02-30'` | ✅ rechaza | **lanza** — ANSI |
 | Subconsulta escalar con varias filas | ✅ rechaza | error, no fila al azar |
 | `TRY_CAST` | ✅ | devuelve `NULL` — la vía de escape explícita |
-| División por cero | ❌ | no soportado — `cuerpo no parseable (JSON inválido)` · ⚠️ **divergencia publicada**: devuelve `Infinity`, no lanza |
-| No-finitos en el sobre JSON | ❌ | no soportado — `cuerpo no parseable (JSON inválido)` · se serializan como string (`"Infinity"`, `"NaN"`) |
+| División por cero | ✅ | ⚠️ **divergencia publicada**: devuelve `Infinity`, no lanza |
+| No-finitos en el sobre JSON | ✅ | se serializan como string (`"Infinity"`, `"NaN"`) |
 
 ### Lo que el motor contesta gratis
 

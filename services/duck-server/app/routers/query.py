@@ -108,6 +108,32 @@ async def post_query(
     # Clasificación ROBUSTA (no primer-keyword): pela EXPLAIN/ANALYZE + CTEs para
     # que `WITH … INSERT …` y `EXPLAIN ANALYZE INSERT …` NO se cuelen como lectura.
     is_read = is_read_only(sql)
+
+    # ── M2a · SOMBRA: el parser del motor clasifica en paralelo y NO decide ──────
+    #
+    # Hoy la decisión la toma `is_read_only`, una heurística de texto que debe
+    # coincidir con su gemela en Node. La autoridad futura es el parser del motor —
+    # la única fuente que no puede divergir del ejecutor. Antes de darle el mando se
+    # mide cuánto discrepan, sobre tráfico real. Discrepar NO altera la respuesta.
+    try:
+        via_parser = engine.clasificar(sql)
+        if via_parser != ("read" if is_read else "write"):
+            logger.info(
+                "[m2-sombra] %s",
+                json.dumps({
+                    "heuristica": "read" if is_read else "write",
+                    "parser": via_parser,
+                    # El parser gana en ambas direcciones, pero por motivos distintos:
+                    # 'parser=write' = la heurística dejaba pasar una escritura (riesgo);
+                    # 'parser=read'  = la heurística rechazaba una lectura (capacidad).
+                    "clase": "escritura-colada" if via_parser == "write" else "lectura-rechazada",
+                    "ws": principal.workspace_id,
+                    "sql": sql[:200],
+                }),
+            )
+    except Exception as err:  # noqa: BLE001 — la sombra JAMÁS puede tumbar una query
+        logger.warning("[m2-sombra] fallo al clasificar (ignorado): %s", err)
+
     if not body.allow_writes and not is_read:
         raise HTTPException(
             status_code=400,

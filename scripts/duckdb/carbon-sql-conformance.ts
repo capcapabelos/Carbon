@@ -106,7 +106,8 @@ const CATALOGO: Record<string, Sonda[]> = {
     { sintaxis: '`ARRAY_AGG` · `STRING_AGG`', sql: `SELECT array_agg(id), string_agg(event_type, ',') FROM ${T}` },
     { sintaxis: 'Cláusula `FILTER (WHERE …)`', sql: `SELECT count(*) FILTER (WHERE id > 1) FROM ${T}` },
     { sintaxis: '`GROUPING SETS` · `ROLLUP` · `CUBE`', sql: `SELECT event_type, count(*) FROM ${T} GROUP BY ROLLUP (event_type)` },
-    { sintaxis: '`PIVOT`', sql: `PIVOT ${T} ON event_type USING count(*)`, nota: 'paridad Databricks' },
+    { sintaxis: '`PIVOT … USING` (dinámico, sin `IN`)', sql: `PIVOT ${T} ON event_type USING count(*)`, nota: 'paridad Databricks · el motor lo tipa `CREATE`+`SELECT` (materializa los valores distintos): **no es lectura pura**' },
+    { sintaxis: '`PIVOT … ON … IN (…) USING` (estático)', sql: `PIVOT ${T} ON event_type IN ('Avistamiento') USING count(*)`, nota: 'paridad Databricks · con los valores explícitos SÍ es una lectura' },
     { sintaxis: '`UNPIVOT`', sql: `UNPIVOT (SELECT 1 AS a, 2 AS b) ON a, b INTO NAME k VALUE v` },
   ],
   'Cadenas y regex': [

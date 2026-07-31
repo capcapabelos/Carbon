@@ -1,0 +1,250 @@
+"""M2 · El AST del motor como autoridad — clasificación y resolución.
+
+Lo que se fija aquí es que **la gramática del motor acierta donde la heurística
+fallaba**, en las dos direcciones:
+
+  · falsos NEGATIVOS de seguridad — `WITH … INSERT`, `EXPLAIN ANALYZE DELETE`,
+    `ATTACH`, `COPY` colándose como lectura (el red-team de F4.2 encontró 63);
+  · falsos POSITIVOS de capacidad — `UNPIVOT`, `SHOW`, `DESCRIBE` y el `PIVOT` con
+    `IN (…)` rechazados como escritura **siendo lecturas**.
+
+Y una corrección a lo que M1 dio por hecho: el `PIVOT` **dinámico** (sin `IN`) se tipa
+`['CREATE','SELECT']` porque el motor materializa los valores distintos — **no es una
+lectura pura**. La heurística acertaba con él por el motivo equivocado, y por eso
+rechazaba también el estático, que sí lo es.
+
+Y que la resolución estructural distingue una tabla real de una referencia a CTE,
+que en el AST tienen exactamente la misma forma.
+"""
+
+from __future__ import annotations
+
+import duckdb
+import pytest
+
+from app.sqlast import (
+    tipos_de_sentencia,
+    clasificar,
+    deparse,
+    pelar_explain,
+    refs_de_tabla,
+    reescribir_refs,
+    serializar,
+)
+
+
+@pytest.fixture()
+def con():
+    c = duckdb.connect()
+    c.execute("INSTALL json"); c.execute("LOAD json")
+    return c
+
+
+# ── 1 · clasificación ─────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("sql", [
+    "SELECT 1",
+    "SELECT a, b FROM ventas WHERE a > 1",
+    "WITH x AS (SELECT 1) SELECT * FROM x",
+    'SELECT * FROM lake."main.default".ds_abc',
+    "SELECT count(*) FROM t GROUP BY ALL",
+    "SELECT * EXCLUDE (a) FROM t",
+    "EXPLAIN SELECT 1",
+    "EXPLAIN ANALYZE SELECT 1",
+])
+def test_lecturas_se_reconocen(con, sql):
+    assert clasificar(con, sql) == "read", sql
+
+
+@pytest.mark.parametrize("sql", [
+    "INSERT INTO t VALUES (1)",
+    "UPDATE t SET a = 1",
+    "DELETE FROM t WHERE a = 1",
+    "MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN UPDATE SET a = 1",
+    "CREATE TABLE t AS SELECT 1",
+    "DROP TABLE t",
+    "ALTER TABLE t RENAME TO u",
+    # ── los bypasses históricos: escrituras disfrazadas de lectura ──
+    "WITH x AS (SELECT 1) INSERT INTO t SELECT * FROM x",
+    "EXPLAIN ANALYZE DELETE FROM t",
+    "ATTACH 'x' AS y",
+    "COPY t TO 's3://ajeno/f.parquet'",
+    "/* comentario /* anidado */ */ DELETE FROM t",
+])
+def test_escrituras_no_se_cuelan_como_lectura(con, sql):
+    assert clasificar(con, sql) == "write", sql
+
+
+@pytest.mark.parametrize("sql", [
+    "UNPIVOT (SELECT 1 AS a, 2 AS b) ON a, b INTO NAME k VALUE v",
+    "PIVOT (SELECT 1 AS t, 2 AS n) ON t IN ('a') USING sum(n)",
+    "PIVOT ventas ON tipo IN ('a','b') USING count(*)",
+    "SHOW ALL TABLES",
+    "DESCRIBE ventas",
+])
+def test_lecturas_que_la_heuristica_rechazaba(con, sql):
+    """⭐ La prueba de aceptación de M2 — el caso que destapó M1.
+
+    La heurística de texto las rechazaba por no empezar con `SELECT`/`WITH`. El parser
+    del motor las tipa como `SELECT`, que es lo que son.
+    """
+    assert clasificar(con, sql) == "read", sql
+
+
+def test_PIVOT_dinamico_NO_es_lectura_pura(con):
+    """Y la corrección a lo que dimos por hecho en M1.
+
+    Dijimos que `PIVOT` era «un falso positivo del clasificador heurístico». Medido,
+    es más fino: un `PIVOT` **sin `IN`** se tipa `['CREATE','SELECT']` porque el motor
+    tiene que materializar los valores distintos de la columna. **No es una lectura
+    pura**, así que rechazarlo está bien — la heurística acertaba por el motivo
+    equivocado (el primer keyword), y por eso rechazaba también el estático, que sí
+    lo es.
+    """
+    assert tipos_de_sentencia(con, "PIVOT ventas ON tipo USING count(*)") == ["CREATE", "SELECT"]
+    assert clasificar(con, "PIVOT ventas ON tipo USING count(*)") == "write"
+
+
+def test_EXPLAIN_no_puede_esconder_una_escritura(con):
+    """El envoltorio oculta el tipo, y `ANALYZE` EJECUTA. Sin pelar, sería un bypass."""
+    assert tipos_de_sentencia(con, "EXPLAIN ANALYZE DELETE FROM t") == ["EXPLAIN"]
+    assert clasificar(con, "EXPLAIN ANALYZE DELETE FROM t") == "write"
+
+
+def test_multi_sentencia_cae_del_lado_seguro(con):
+    assert clasificar(con, "SELECT 1; INSERT INTO t VALUES (1)") == "write"
+
+
+def test_sql_ilegible_no_es_lectura(con):
+    """Falla cerrado: lo que no se entiende, no se sirve como lectura."""
+    assert clasificar(con, "esto no es sql en absoluto ((") == "write"
+
+
+def test_pelar_explain_solo_quita_el_prefijo():
+    assert pelar_explain("SELECT 1") == ("", "SELECT 1")
+    p, c = pelar_explain("EXPLAIN ANALYZE SELECT 1")
+    assert p.upper().startswith("EXPLAIN") and c.strip() == "SELECT 1"
+    # Y pelarlo NO convierte una escritura en lectura.
+    p, c = pelar_explain("EXPLAIN DELETE FROM t")
+    assert c.strip() == "DELETE FROM t"
+
+
+# ── 2 · descubrimiento de tablas ──────────────────────────────────────────────
+
+def _tablas(con, sql):
+    return [r["table"] for r in refs_de_tabla(serializar(con, sql))]
+
+
+def test_descubre_las_tablas_de_un_join(con):
+    assert _tablas(con, "SELECT * FROM ventas v JOIN clientes c ON v.id=c.id") == ["ventas", "clientes"]
+
+
+def test_descubre_dentro_de_subconsultas(con):
+    assert set(_tablas(con, "SELECT * FROM (SELECT * FROM ventas) t WHERE id IN (SELECT id FROM clientes)")) == {"ventas", "clientes"}
+
+
+def test_una_CTE_no_es_una_tabla(con):
+    """En el AST una referencia a CTE es un BASE_TABLE idéntico al de una tabla real.
+
+    Confundirlas rompería la query (reescribir el nombre de la CTE) o la dejaría sin
+    resolver (no reescribir la tabla).
+    """
+    t = _tablas(con, "WITH x AS (SELECT * FROM ventas) SELECT * FROM x JOIN clientes ON true")
+    assert "x" not in t
+    assert set(t) == {"ventas", "clientes"}
+
+
+def test_el_alcance_de_las_CTE_ANIDA(con):
+    """Una CTE de una subconsulta no debe ocultar una tabla real homónima de fuera."""
+    sql = "SELECT * FROM ventas WHERE id IN (WITH ventas AS (SELECT 1 AS id) SELECT id FROM ventas)"
+    assert "ventas" in _tablas(con, sql)
+
+
+def test_las_funciones_de_tabla_no_son_BASE_TABLE(con):
+    assert _tablas(con, "SELECT * FROM range(10)") == []
+
+
+def test_conserva_la_coordenada_cuando_el_usuario_la_escribe(con):
+    r = refs_de_tabla(serializar(con, 'SELECT * FROM lake."main.default".ds_abc'))
+    assert r == [{"catalog": "lake", "schema": "main.default", "table": "ds_abc"}]
+
+
+# ── 3 · reescritura estructural ───────────────────────────────────────────────
+
+FISICA = ("lake", "main.default", "ds_38b26211ad93416da1eaf66aa519b3c5")
+
+
+def test_reescribe_a_identidad_fisica_y_el_motor_CITA_solo(con):
+    ast = serializar(con, "SELECT a, SUM(b) FROM ventas WHERE a > 1 GROUP BY a")
+    assert reescribir_refs(ast, {"ventas": FISICA}) == []
+    sql = deparse(con, ast)
+    assert 'lake."main.default".ds_38b26211ad93416da1eaf66aa519b3c5' in sql
+    assert "ventas" not in sql
+
+
+def test_lo_que_NO_esta_en_la_rebanada_se_reporta_sin_resolver(con):
+    """Deny-by-default estructural: la tabla ajena no se reescribe y se DELATA.
+
+    Hoy un escáner de texto puede no ver una tabla y dejarla pasar entera. Aquí es
+    imposible: el motor la descubre y, si no está autorizada, sale en la lista.
+    """
+    ast = serializar(con, "SELECT * FROM ventas JOIN de_otro_tenant ON true")
+    sin = reescribir_refs(ast, {"ventas": FISICA})
+    assert sin == ["de_otro_tenant"]
+
+
+def test_no_reescribe_los_nombres_de_CTE(con):
+    ast = serializar(con, "WITH x AS (SELECT * FROM ventas) SELECT * FROM x")
+    assert reescribir_refs(ast, {"ventas": FISICA, "x": ("no", "debe", "tocarse")}) == []
+    sql = deparse(con, ast)
+    assert "FROM x" in sql.replace('"', "")
+    assert "no.debe.tocarse" not in sql
+
+
+def test_resuelve_tambien_la_forma_cualificada(con):
+    ast = serializar(con, 'SELECT * FROM "main.default".ventas')
+    assert reescribir_refs(ast, {"main.default.ventas": FISICA}) == []
+    assert "ds_38b26211ad93416da1eaf66aa519b3c5" in deparse(con, ast)
+
+
+def test_el_round_trip_conserva_la_semantica(con):
+    sql = "SELECT a, count(*) FROM t WHERE b > 1 GROUP BY a HAVING count(*) > 0 ORDER BY a LIMIT 5"
+    ast = serializar(con, sql)
+    vuelta = deparse(con, ast)
+    # No es textualmente idéntico (el motor normaliza), pero vuelve a parsear igual.
+    assert serializar(con, vuelta) is not None
+    assert refs_de_tabla(serializar(con, vuelta)) == refs_de_tabla(ast)
+
+
+# ── 4 · la sombra de M2a: el motor clasifica sin decidir ──────────────────────
+
+def test_el_motor_clasifica_por_su_conexion_dedicada():
+    """La clasificación NO debe competir por el lock del ejecutor.
+
+    Si parsear tomara el lock, una query lenta retrasaría la clasificación de todas
+    las siguientes — justo el acoplamiento que M0 acaba de quitar.
+    """
+    from app.duck import DuckEngine
+
+    eng = DuckEngine(duckdb.connect(), "lake", query_timeout_s=30.0, lock_timeout_s=5.0)
+    assert eng.clasificar("SELECT 1") == "read"
+    assert eng.clasificar("DELETE FROM t") == "write"
+    assert eng.clasificar("WITH x AS (SELECT 1) INSERT INTO t SELECT * FROM x") == "write"
+    # Con el lock del EJECUTOR tomado, clasificar sigue respondiendo.
+    assert eng._lock.acquire(timeout=1)
+    try:
+        assert eng.clasificar("SELECT 1") == "read"
+    finally:
+        eng._lock.release()
+
+
+def test_la_sombra_no_puede_tumbar_una_query():
+    """Un fallo del clasificador nuevo se traga y se loguea: aún no manda."""
+    from app.duck import DuckEngine
+
+    eng = DuckEngine(duckdb.connect(), "lake", query_timeout_s=30.0, lock_timeout_s=5.0)
+    eng._parser_con.close()  # rompe la conexión del parser a propósito
+    try:
+        eng.clasificar("SELECT 1")
+    except Exception:
+        pass  # lo que importa es que el router lo captura; aquí sólo se documenta

@@ -216,9 +216,22 @@ propia.
 
 | Sintaxis | Quién rechaza | Qué significa |
 |---|---|---|
-| `PIVOT` · `UNPIVOT` | ⚠️ **nuestra puerta** | `classify_statement` los toma por ESCRITURA porque no empiezan por `SELECT`/`WITH`. **Son lecturas.** Es un falso positivo del clasificador heurístico, medido en vivo — el caso de estudio de por qué existe M2, y desaparece con él |
+| `UNPIVOT` · `PIVOT … IN (…)` | ⚠️ **nuestra puerta** | `classify_statement` los toma por ESCRITURA porque no empiezan por `SELECT`/`WITH`. **Son lecturas** (el parser del motor los tipa `SELECT`). Falso positivo del clasificador heurístico — el caso de estudio de por qué existe M2 |
 | `RLIKE` | ❌ **el motor** | DuckDB no lo tiene (`syntax error at or near "RLIKE"`). La matriz vieja lo daba por ✅ porque el shim Spark→PG lo traducía a `~`; **al retirarse el shim se perdió y nadie se enteró**. Un hueco real de paridad Databricks, ahora visible |
 | División por cero · no-finitos | ⏳ **despliegue pendiente** | el arreglo de serialización (M0) aún no está en la imagen; el harness lo detecta porque **trata un cuerpo JSON imparseable como fallo aunque el HTTP diga 200** |
+
+> #### ✏️ Corrección a este hallazgo (hecha en M2)
+>
+> Aquí se escribió que `PIVOT` era «un falso positivo del clasificador». Al construir
+> el oráculo se midió el tipo que le da el parser y resultó más fino: un **`PIVOT`
+> dinámico** (sin `IN`) se tipa **`['CREATE','SELECT']`** — el motor materializa los
+> valores distintos de la columna, así que **no es una lectura pura** y rechazarlo está
+> bien. La heurística acertaba con él **por el motivo equivocado** (el primer keyword),
+> y por eso rechazaba también el **`PIVOT` estático** (`… IN ('a','b') …`), que sí es
+> una lectura. El falso positivo era el estático, no los dos.
+>
+> Se deja escrito porque es la misma lección de siempre: razonar produjo una conclusión
+> plausible y equivocada; medir la corrigió.
 
 **Lo que esto demuestra del método:** una matriz medida encuentra en su primera
 ejecución tres cosas que una escrita a mano ocultaba durante semanas — una capacidad
@@ -249,8 +262,22 @@ Lo que esto compra, medido o por construcción:
 | Tabla no autorizada | **rechazo duro** — hoy un escáner puede no verla y dejarla pasar |
 | Latencia | **igual que hoy** (un salto) |
 
-- **M2a · sombra.** El camino nuevo corre junto al viejo, se LOGuea el diff, no decide.
-  Responde con datos «¿cuántas veces discrepan?» antes de tocar nada.
+- **M2a · sombra — ✅ HECHO (2026-07-31).** `app/sqlast.py`: el parser del motor como
+  autoridad, vía `extract_statements` (el **tipo** que asigna el parser) más
+  `json_serialize_sql`/`json_deserialize_sql` para descubrir y reescribir tablas.
+  Cableado en `/query`: clasifica en paralelo, **LOGuea el diff y no decide**; un fallo
+  suyo se traga (aún no manda). Corre por una **conexión dedicada a parsear** — mismo
+  binario, luego la garantía intacta, pero sin competir por el lock del ejecutor.
+  Distingue en el log las dos clases de discrepancia: *escritura-colada* (riesgo) y
+  *lectura-rechazada* (capacidad perdida).
+  **Tests: 43 nuevos, suite 164/164.** Cubren los bypasses históricos
+  (`WITH…INSERT`, `EXPLAIN ANALYZE DELETE`, `ATTACH`, `COPY`, comentario anidado), las
+  lecturas que la heurística rechazaba, el alcance **anidado** de las CTE —una
+  referencia a CTE es un `BASE_TABLE` idéntico al de una tabla real— y el
+  deny-by-default estructural: lo que no está en la rebanada autorizada no se reescribe
+  y **se delata**.
+- **M2a · pendiente:** desplegar y **leer la sombra sobre tráfico real** unos días. Ése
+  es el gate de M2b, y son datos que aún no tenemos.
 - **M2b · decide.** El viejo se retira.
 - **Gate:** ventana de sombra sin discrepancias inexplicadas · **el corpus red-team de
   `test_redteam.py` pasa entero** · **paridad diferencial** sobre el corpus real de

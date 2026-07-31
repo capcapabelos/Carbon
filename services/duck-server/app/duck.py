@@ -749,6 +749,12 @@ class DuckEngine:
         self._query_timeout_s = query_timeout_s
         self._lock_timeout_s = lock_timeout_s
         self._interrupt_grace_s = interrupt_grace_s
+        # M2 · Conexión DEDICADA a parsear. Es el mismo binario —misma librería, misma
+        # versión— así que la garantía «el parser no puede divergir del ejecutor» se
+        # mantiene entera; lo que se evita es que parsear compita por el lock de la
+        # conexión que ejecuta. Parsear no toca catálogo ni red: es en memoria.
+        self._parser_con = duckdb.connect()
+        self._parser_lock = threading.Lock()
         # Se pone a True cuando una query ignora el interrupt: la conexión quedó
         # ocupada para siempre y el proceso ya no sirve. Lo lee /health.
         self._wedged = False
@@ -764,6 +770,19 @@ class DuckEngine:
     @property
     def wedged(self) -> bool:
         return self._wedged
+
+    # ── M2 · El parser del motor como autoridad (hoy en SOMBRA) ────────────────
+
+    def clasificar(self, sql: str) -> str:
+        """`'read'` | `'write'` según el parser del propio motor. Ver `app/sqlast.py`.
+
+        Va por la conexión dedicada a parsear: no toma el lock del ejecutor, así que
+        una query en curso no retrasa la clasificación de la siguiente.
+        """
+        from . import sqlast
+
+        with self._parser_lock:
+            return sqlast.clasificar(self._parser_con, sql)
 
     # ── El envoltorio de ejecución: turno acotado + query acotada ──────────────
     #
