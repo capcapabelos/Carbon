@@ -1,9 +1,13 @@
-"""POST /lakehouse/sync — publish a dataset as an Iceberg snapshot (Stage 0a).
+"""El router del lakehouse: ingesta, lectura, agregación y las operaciones de tabla.
 
-The Node iceberg-sync-worker resolves BASE_TYPE → Iceberg type (the single
-source of truth in lib/types/iceberg-types.ts) and POSTs the resolved schema
-here. We read the rows and write a full-overwrite Iceberg snapshot. This
-service holds no BASE_TYPES knowledge — it's a dumb executor.
+Este servicio es un EJECUTOR TONTO: no sabe nada de `BASE_TYPES`. Quien resuelve
+BASE_TYPE → tipo Iceberg es Node (`lib/types/iceberg-types.ts`, la única fuente de
+verdad) y manda aquí el esquema ya resuelto.
+
+D·1c · aquí se anunciaba `POST /lakehouse/sync`, que publicaba un dataset como
+snapshot Iceberg a petición del `iceberg-sync-worker` de Node. **Los dos se han
+borrado**: eran el ESPEJO que copiaba el plano de datos de Postgres al lakehouse, y
+sin plano que copiar no hay espejo. Ver docs/architecture/legacy-plane-removal.md.
 """
 
 from __future__ import annotations

@@ -37,7 +37,10 @@ check:dataset-births       1 fuera de la puerta       →  1
 >
 > Dos lecciones, y la segunda sólo apareció al aplicar: **un trinquete a cero mide el repo, no el sistema** —el punto ciego que ya obligó a escribir D·3—; y **una migración no es un cambio de la base, es un contrato entre el esquema y el código**, así que su orden lo manda el despliegue, no el plan.
 >
-> **El siguiente paso es COMMITEAR Y DESPLEGAR D·1–D·4.** Todo lo demás cuelga de ahí.
+> **El siguiente paso es DESPLEGAR** — el código ya está en `main` (merge `11bf08d`). Todo lo demás
+> cuelga de ahí, y el orden **no es libre**: `ml-runner` va ANTES que Next, porque al revés Pydantic
+> ignora los campos nuevos sin error ni log y la paginación devuelve la primera página para todas las
+> páginas. Runbook: [legacy-plane-removal-deploy.md](../runbooks/legacy-plane-removal-deploy.md).
 
 **Migraciones que ha dejado esta spec:** `20261255` (reserva de rangos) · `20261256` (RPC del plano) · `20261257` (flags/paridad/cursor) · `20261258` (manifiesto → Index) · `20261259` (overlay de branch).
 
