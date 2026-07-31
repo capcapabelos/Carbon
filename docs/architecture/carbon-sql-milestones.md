@@ -339,6 +339,19 @@ adversariedad. Esperar a que el tráfico real tropiece con la frontera es espera
 alguien la ataque. Las dos pistas son complementarias y **el diferencial va primero**,
 porque es el que encuentra.
 
+#### Las `lectura_rechazada` YA EXPLICADAS — no re-litigarlas al leer el canary
+
+El gate de M2b pide que **todas** estén explicadas. Estas tres ya lo están, y van a
+aparecer en `/shadow` durante toda la ventana:
+
+| SQL | Por qué discrepa | Veredicto |
+|---|---|---|
+| `PIVOT … ON … IN (…) USING …` | la heurística mira el primer keyword; el parser lo tipa `SELECT` | **capacidad perdida real** — se recupera con M2b |
+| `UNPIVOT … INTO NAME … VALUE …` | ídem | **capacidad perdida real** |
+| `PRAGMA version` | el parser lo tipa `SELECT`; la heurística lo manda a `write` **a propósito** desde el arreglo de seguridad | **pérdida ACEPTADA** — el precio de cerrar `PRAGMA memory_limit='1B'`; hay `SELECT version()` |
+
+Lo que hay que mirar en el canary es lo que **no** esté en esta tabla.
+
 #### Lo medido al iterar sobre `main.test` (2026-07-31)
 
 | | |
