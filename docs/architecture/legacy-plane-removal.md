@@ -8,16 +8,20 @@
 
 ---
 
-## ▶ ESTADO (2026-07-31) — **el código está listo; la BASE no**
+## 🏁 ESTADO (2026-07-31) — **HECHO. El plano de datos de Postgres ya no existe.**
 
 | Paquete | Estado |
 |---|---|
 | Desacople (P·1 paginación · P·2 identidad · P·3 reserva de rangos) | ✅ |
 | **D·1** · que nadie LEA el plano | ✅ |
 | **D·2** · que nadie ESCRIBA el plano | ✅ |
-| **D·3** · las RPC dentro de Postgres | ✅ *(en el repo — ver el veto)* |
+| **D·3** · las RPC dentro de Postgres | ✅ |
 | **D·4** · el cortejo de control + las 3 columnas de identidad | ✅ |
-| **D·5** · el DDL | ⬅ paso 0 ✅ · **`DROP` VETADO** |
+| **D·5** · el DDL | ✅ **`DROP` emitido** (mig. `20261262`) |
+
+**Postgres queda como Index: gobernanza. El dato vive en Iceberg + Parquet.**
+
+Verificado con el sistema desplegado, no sólo aplicado: `facade-smoke.ts` verde de punta a punta **sin plano PG**, `sdk_healthz_strict()` con 0 componentes no sanos, la ontología intacta (27.042 objetos) y 11.466 tests pasando — idéntico a antes del `DROP`.
 
 **El marcador — los tres trinquetes, a cero:**
 
@@ -27,48 +31,17 @@ check:row-index-seam       47 ficheros · 185 usos     →  0 ✅
 check:dataset-births       1 fuera de la puerta       →  1
 ```
 
-> ### ⛔ Lo que hay que saber antes de seguir: **el repo y la BD no están en el mismo sitio**
+> ### ⭐ Las cuatro lecciones, que valen más que la demolición
 >
-> Todo lo verde de esta tabla es **código**. El censo de pre-vuelo (§D·5) midió el control-plane vivo el 2026-07-31 y el resultado es que **el `DROP` no puede darse todavía** — y no por el dato, que sigue intacto (73/73 espejados, cero filas que perder), sino porque:
+> **1 · Un trinquete a cero mide el REPO, no el SISTEMA.** Los tres bajaron a cero y el plano seguía teniendo **seis** escritores — funciones PL/pgSQL, que no aparecen en ningún fichero. Es el punto ciego que ya obligó a escribir D·3, y volvió a aparecer en D·5.
 >
-> - de las 6 migraciones que esta línea dejó escritas, **2 ya están aplicadas** (`20261228` ✅ + `20261258` ✅, 2026-07-31) y **4 no pueden aplicarse hasta desplegar el código**: `main` sólo tiene commits de docs desde D·1, y `read-router`/`write-router` **consultan `lakehouse_read_flags`/`write_flags` en cada operación**;
-> - **quedan 4 funciones dentro de Postgres que D·3 no catalogó, y una ESCRIBE el plano** (`sdk_commit_file_batch`, viva y llamada desde la SDK);
-> - **la mudanza del manifiesto está a medias**: 11 punteros siguen sólo en el plano, y el criterio «tiene espejo» no los detecta.
+> **2 · Una migración no es un cambio de la base: es un contrato entre el esquema y el código.** Cuatro de las siete no podían aplicarse antes de desplegar el código que las acompaña — `read-router` consultaba las tablas de flags en cada operación. El orden lo manda el despliegue, no el plan.
 >
-> Dos lecciones, y la segunda sólo apareció al aplicar: **un trinquete a cero mide el repo, no el sistema** —el punto ciego que ya obligó a escribir D·3—; y **una migración no es un cambio de la base, es un contrato entre el esquema y el código**, así que su orden lo manda el despliegue, no el plan.
+> **3 · No basta con que el comando no falle: hay que mirar el resultado.** `20261256` se reportó aplicada sin hacer nada (`DROP FUNCTION IF EXISTS` con firma que no casa **no falla, no hace nada**), y tres RPC que escribían el plano sobrevivieron. Desde entonces las migraciones de esta línea **se auto-verifican**, y eso cazó dos errores más: un `RETURNS TABLE` renombrado y un regex que quitó 30 asserts en vez de 8.
 >
-> ### ✅ DESPLEGADO Y VERIFICADO EN VIVO (2026-07-31)
+> **4 · Borrar código no lo caza el compilador — depende del lenguaje.** En Python los nombres se resuelven en ejecución: al borrar la ruta del espejo se fue con ella un helper **compartido**, el módulo siguió importando, `/health` siguió dando 200 y `/lakehouse/ingest` estuvo caído hasta que un e2e lo pisó. **Un health-check dice que el proceso vive; sólo un e2e que ESCRIBA dice que el camino de escritura existe.**
 >
-> `main` = `233f65e`. Next en Vercel, ml-runner en Railway, **las 7 migraciones aplicadas** y
-> `facade-smoke.ts` **verde de punta a punta** contra infra real: write nativo → snapshot Iceberg en
-> R2 → read/aggregate/schemaOnly → gobernanza hidratada y propagada. Dos señales que valen: el read
-> responde `reason: 'substrato-unico'` (D·4 — ya no se elige substrato) y `offset=1` salta la primera
-> fila (P·1 vivo contra el ml-runner nuevo). Runbook:
-> [legacy-plane-removal-deploy.md](../runbooks/legacy-plane-removal-deploy.md).
->
-> **Y el despliegue costó dos incidentes, los dos del mismo tipo — el no-op silencioso**, que es lo
-> que esta spec persigue:
->
-> - **`/lakehouse/ingest` cayó entero (500).** Al borrar la ruta del espejo se fue con ella
->   `_aiter_ndjson`, un helper **compartido**. Había tres nombres huérfanos así. **Python resuelve
->   los nombres en ejecución**: el módulo importa, el servicio arranca, `/health` da 200, y el 500
->   sólo aparece cuando alguien pisa esa línea. Cerrado con un lint de `undefined name` en CI
->   (auto-verificado con un caso de control) y partiendo el guard de import de los tests, que
->   convertía una rotura propia en un skip silencioso.
-> - **`20261256` se reportó aplicada sin hacer nada.** Declaró `DROP FUNCTION IF EXISTS` con firmas
->   que no existían, y con firma que no casa **no falla: no hace nada**. Tres RPC que ESCRIBEN el
->   plano sobrevivieron. Cerrado con `20261260`, que suelta por `oid` y **se auto-verifica**.
->
-> Lo pilló el censo y el e2e — no los tests unitarios, y no el `/health`. **Un health-check dice que
-> el proceso vive; sólo un e2e que ESCRIBA dice que el camino de escritura existe.**
-
-**Migraciones que ha dejado esta spec:** `20261255` (reserva de rangos) · `20261256` (RPC del plano) · `20261257` (flags/paridad/cursor) · `20261258` (manifiesto → Index) · `20261259` (overlay de branch).
-
-**Verde al cerrar:** `tsc` limpio · **1.383** tests JS en las suites tocadas · **734** pytest de ml-runner · los tres trinquetes.
-
-> **Rojos PRE-EXISTENTES, medidos con `git stash` — no son de esta línea de trabajo:** `lib/executors`, `lib/nodes`, `lib/services`, `lib/datasets/intermediate` (10 ficheros / 9 tests) y las 4 de `dataset-write-strategies` (8 tests). También el drift de `check:sdk-spec`.
-
-> **Lo que se rompió A PROPÓSITO** (decisión del owner: *«es obvio que tienen que romperse, viven en el plano PG que estamos suprimiendo; volverán con la spec Iceberg»*): los builds de pipeline (`runtime.ts` sin brazo nativo), la ingesta transaccional de la SDK v1, el grafo compilado a SQL, el hydrator de `kuzu-service`, el apply-schema file-backed, el snapshot de checkpoint y la edición de fila. Todos con un **410/409 que nombra la causa**, nunca un no-op silencioso. Inventario completo en [§7](#7--lo-que-hereda-la-otra-spec).
+> Y un corolario que atraviesa las cuatro: **§3 clasificó mal tres elementos** (`iceberg_sync_log`, `iceberg_freshness()`, y dos de las tres satélite). Siempre por lo mismo — se clasificó por **dónde vivía** la cosa, no por **lo que hacía**. Que es, exactamente, el error que creó el plano de datos de Postgres.
 
 ---
 
@@ -416,6 +389,32 @@ Migración `20261261` — un veredicto por función, con la regla de [§2](#2--l
 ⑥ migraciones    las 7 ✅
                                         ✅ VÍA LIBRE
 ```
+
+### 🏁 EL DDL — **EMITIDO (2026-07-31)**
+
+Migración `20261262`. `DROP TABLE public.dataset_rows` — **sin `CASCADE`**: si algo hubiera dependido todavía, queríamos que fallara en vez de arrastrarlo en silencio. Que no hiciera falta `CASCADE` es, precisamente, el resultado de D·1..D·5.
+
+El pre-vuelo se repite **dentro de la misma transacción** que el borrado (funciones, FK, vistas, cobertura del manifiesto): el censo corre desde fuera y puede quedarse rancio entre su medición y el `DROP`. Es barato, y lo que viene detrás es irreversible.
+
+```
+`dataset_rows` no existe: el plano ya está demolido. Nada que medir.
+```
+
+**Verificado tras soltarlo:** `facade-smoke.ts` **verde de punta a punta sin plano PG** (write nativo → read/aggregate/schemaOnly → paginación por offset → gobernanza propagada) · `sdk_healthz_strict()` da **30 componentes, 0 no sanos** · la ontología **intacta**: 27.042 objetos, los 5.193 con sus `base_properties` y su procedencia conservada, y `objects_resolved` sirviendo 21.918 objetos con contenido · suite JS **11.466 pasan**, idéntico a antes del `DROP`.
+
+> #### ⚠️ Y una tercera corrección a [§3](#3--la-frontera-qué-es-dato-y-qué-es-index): de las tres satélite, **dos NO eran andamiaje**
+>
+> §3 las listaba como «se demuelen con el plano porque son su andamiaje». Medido antes de soltarlas —**estar VACÍA no es estar SIN USAR**, y el censo sólo contaba filas—:
+>
+> | | |
+> |---|---|
+> | `dataset_row_staging` | ✅ **soltada**. Era el aterrizaje del protocolo transaccional de la SDK, que está cerrado |
+> | `sdk_file_staging` | ⛔ **SE QUEDA. VIVA**: la ruta de upload de batches escribe en ella y `sdk_commit_file_batch` la lee y la vacía. Es exactamente lo mismo que el manifiesto — control-plane, o sea 🏛️ **Index** |
+> | `lakehouse_sync_partitions` | ⛔ **SE QUEDA. VIVA**: la usa `base-polling-worker`. Nació para el fan-out del espejo, pero el espejo se borró y ella siguió sirviendo al polling |
+>
+> Van ya **tres veces** que un elemento de esa lista resulta no serlo (antes: `iceberg_sync_log`, que había cambiado de significado, e `iceberg_freshness()`, que conservaba un uso legítimo). El patrón es siempre el mismo: **se clasificó por dónde vivía la cosa, no por lo que hacía.**
+>
+> De paso salió un daño evitado: la ruta de commit de la SDK **cerraba al FINAL**, tras ~110 líneas de trabajo que incluían leer `dataset_row_staging`. Soltar la tabla habría convertido su 410 honesto en un 500 opaco. El cierre se movió arriba y el cuerpo muerto se suprimió — con sus imports y helpers huérfanos, que es el mismo resto que en Python dejó `/lakehouse/ingest` caído.
 
 > #### Dos trampas que costaron un intento cada una, y las dos las cazó la auto-verificación
 >

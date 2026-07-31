@@ -42,40 +42,20 @@ import { NextRequest, NextResponse } from 'next/server';
 
 import supabaseAdmin from '@/lib/db/client';
 import { authenticateSdkRequest } from '@/lib/sdk/auth';
-import { sdkError, sdkRpcError } from '@/lib/sdk/error';
+import { sdkError } from '@/lib/sdk/error';
 import { withSdkInstrumentation, setSdkRequestScope } from '@/lib/sdk/instrumentation';
 import { resolveDatasetForKernel } from '@/lib/sdk/resolveDatasetForKernel';
-import {
-  validateStrict,
-  inferStagedColumns,
-  summarizeMismatch,
-  type DeclaredColumn,
-  type InferredColumn,
-} from '@/lib/sdk/validateStagedSchema';
-import type { CommitTransactionResponse } from '@/lib/sdk/types';
+// D-3 - se fueron con el cuerpo que cerraba: `validateStagedSchema` (validateStrict /
+// inferStagedColumns / summarizeMismatch y sus tipos), `sdkRpcError` y el tipo
+// `CommitTransactionResponse`. Un import huerfano no rompe el build de TypeScript,
+// pero es exactamente el resto que en Python dejo `/lakehouse/ingest` caido.
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-// How many staged rows we sample for inference. The inference is
-// statistical (mode-of-types per column) so a couple hundred rows
-// give a solid signal even for very large writes; larger samples
-// trade more PG round-trip time for marginal accuracy gains.
-//
-// Phase 3 of the hardening plan introduces a `validation: 'strict-full'`
-// mode that runs server-side aggregation across all staged rows; this
-// constant stays as the strict-mode default.
-const VALIDATION_SAMPLE_SIZE = 200;
-
-function toCanonicalSchema(
-  inferred: InferredColumn[],
-): Array<{ name: string; type: string; nullable: boolean }> {
-  return inferred.map((c) => ({
-    name: c.name,
-    type: c.type,
-    nullable: c.nullable,
-  }));
-}
+// D-3 - aqui vivian `VALIDATION_SAMPLE_SIZE` (cuantas filas de staging se muestreaban
+// para inferir la forma) y `toCanonicalSchema`. Se van con el cuerpo que servian: sin
+// commit transaccional no hay staging que muestrear ni esquema que canonizar.
 
 export const POST = withSdkInstrumentation(
   'POST /datasets/:ref/transactions/:tx/commit',
@@ -131,116 +111,14 @@ export const POST = withSdkInstrumentation(
       );
     }
 
-    const validationMode: 'strict' | 'strict-full' | 'evolve' =
-      txn.validation_mode === 'evolve'
-        ? 'evolve'
-        : txn.validation_mode === 'strict-full'
-          ? 'strict-full'
-          : 'strict';
-
-    // ── Pre-commit validation (sample-based) ─────────────────────
-    const { data: stagedSample, error: sampleErr } = await supabaseAdmin
-      .from('dataset_row_staging')
-      .select('data')
-      .eq('transaction_id', txnId)
-      .order('row_index', { ascending: true })
-      .limit(VALIDATION_SAMPLE_SIZE);
-    if (sampleErr) {
-      return sdkError(
-        'INTERNAL_ERROR',
-        `staging sample failed: ${sampleErr.message}`,
-      );
-    }
-    const stagedRows = (stagedSample ?? [])
-      .map((r) => r.data)
-      .filter((d): d is Record<string, unknown> => !!d && typeof d === 'object');
-
-    const declared: DeclaredColumn[] = Array.isArray(ds.schema)
-      ? (ds.schema as DeclaredColumn[])
-      : [];
-
-    let inferredShape = inferStagedColumns(stagedRows);
-    let advanceSchema = false; // set when bootstrap or evolve emits v+1
-
-    // Empty staging → degenerate "commit nothing". Let it through —
-    // the RPC clears the dataset on swap, schema stays untouched.
-    if (stagedRows.length > 0) {
-      if (validationMode === 'strict' || validationMode === 'strict-full') {
-        const result = validateStrict(stagedRows, declared);
-        if (!result.ok) {
-          return sdkError(
-            'SCHEMA_MISMATCH',
-            summarizeMismatch(result.details),
-            {
-              details: {
-                validation: validationMode,
-                ...result.details,
-                inferred: result.inferred,
-                declared,
-              },
-            },
-          );
-        }
-        inferredShape = result.inferred;
-        advanceSchema = result.declaredWasEmpty;
-      } else {
-        // evolve: always emit a new version reflecting inferred shape.
-        // record_dataset_schema_version short-circuits if the shape
-        // equals current head, so this is a no-op for unchanged shapes.
-        advanceSchema = true;
-      }
-    }
-
-    // ── Phase 3.1: strict-full server-side row scan ──────────────
-    // Sample inference + validate-vs-declared passed; now verify
-    // every staged row matches the inferred shape. Catches mid-write
-    // type drift the 200-row sample misses.
-    if (validationMode === 'strict-full' && stagedRows.length > 0) {
-      const canonicalForVerify = inferredShape.map((c) => ({
-        name: c.name,
-        type: c.type,
-        nullable: c.nullable,
-      }));
-      const { data: verifyData, error: verifyErr } = await supabaseAdmin.rpc(
-        'sdk_validate_staged_full',
-        {
-          p_txn_id: txnId,
-          p_workspace_id: auth.claims.ws,
-          p_inferred_columns: canonicalForVerify,
-        },
-      );
-      if (verifyErr) return sdkRpcError(verifyErr);
-
-      const verify = Array.isArray(verifyData) ? verifyData[0] : verifyData;
-      if (verify && verify.ok === false) {
-        const extraColumns = Array.isArray(verify.extra_columns)
-          ? verify.extra_columns.map((c: unknown) => String(c))
-          : [];
-        const typeViolations = Array.isArray(verify.type_violations)
-          ? verify.type_violations
-          : [];
-
-        return sdkError(
-          'SCHEMA_MISMATCH',
-          `strict-full scan rejected ${typeViolations.length} type violation(s) ` +
-            `${extraColumns.length > 0 ? `+ ${extraColumns.length} extra column(s) ` : ''}` +
-            `across ${verify.scanned_rows ?? 0} scanned rows`,
-          {
-            details: {
-              validation: 'strict-full',
-              extraColumns,
-              missingRequired: [],
-              typeMismatches: typeViolations,
-              scannedRows: Number(verify.scanned_rows ?? 0),
-              inferred: inferredShape,
-              declared,
-            },
-          },
-        );
-      }
-    }
-
-    const canonicalSchema = toCanonicalSchema(inferredShape);
+    // D-3 - CERRADO, y el cierre va AQUI: justo despues de validar la identidad de
+    // la transaccion, no al final. Debajo habia ~110 lineas —muestreo de
+    // `dataset_row_staging`, inferencia de forma, esquema canonico— cuyo unico
+    // destino era este mismo 410. Trabajo que no sirve, y encima leia una tabla que
+    // se demuele: soltarla habria convertido este 410 honesto en un 500 opaco.
+    //
+    // Se conservan las validaciones de ARRIBA (dataset inexistente, txn ajena) porque
+    // dan al cliente un error que nombra SU problema; el 410 nombra el nuestro.
 
     // D-3 - CERRADO. Ver la migracion 20261256: `sdk_commit_dataset_transaction_v2` y
     // `sdk_commit_branch_transaction` escribian el plano de datos de Postgres (y su
