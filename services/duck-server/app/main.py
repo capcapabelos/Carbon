@@ -76,6 +76,22 @@ async def health(request: Request):
             },
         )
 
+    # Una query que ignoró su interrupt dejó la conexión ocupada para siempre: el
+    # proceso vive, pero el motor no vuelve a servir a nadie. Antes esto devolvía
+    # `200 ok` —el health-check no tocaba la conexión— mientras `/query` colgaba;
+    # un servicio inservible se reportaba sano. Ahora se dice.
+    if getattr(engine, "wedged", False):
+        return JSONResponse(
+            status_code=503,
+            content={
+                "status": "degraded",
+                "engine": "wedged",
+                "error": "una query no respondió al interrupt; la conexión sigue ocupada",
+                "duckdb_version": engine.duckdb_version,
+                "version": __version__,
+            },
+        )
+
     body = {
         "status": "ok",
         "engine": "duckdb",

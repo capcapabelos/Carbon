@@ -15,16 +15,15 @@ clasifica la sentencia y la resuelve por el plano correcto:
 
 ```
 Sentencia
-  ├─ Comando de metadatos / DDL   → PLANO DE METADATOS (PG + Lakekeeper + ledger)
-  │     DESCRIBE · SHOW · ALTER TABLE … RENAME
-  └─ Query (SELECT / WITH)         → MOTOR DE QUERY
-        · resuelve cada dataset por la facade del tridente
-          (PG `dataset_rows`  ó  Iceberg-hidratado R2/Lakekeeper — canary-gated)
-        · preprocesa: FQN → bare · CTEs de usuario · shim de dialecto Spark→PG
-        · ejecuta read-only sobre una CTE por dataset
+  ├─ Comando de catálogo / DDL   → INDEX (PG + Lakekeeper + ledger)
+  │     DESCRIBE · SHOW · ALTER TABLE … RENAME · CREATE/DROP VIEW
+  └─ Query (SELECT / WITH / DML) → MOTOR, por la puerta (Junction)
+        · resuelve nombre → identidad FÍSICA (catalog.schema.ds_<uuid>)
+        · expande vistas a CTEs; el cuerpo de TU SQL no se reescribe
+        · ejecuta en DuckDB sobre Iceberg/Parquet en R2
 ```
 
-Detalle técnico del motor y su costura con **Karma**: [engine.md](engine.md).
+Detalle técnico del motor: [engine.md](engine.md).
 
 > ⚠️ **Coordenada real.** Los ejemplos estilo Databricks usan `workspace.public`;
 > tu coordenada real es normalmente `main.default`. Corre `SHOW SCHEMAS` para ver
@@ -67,10 +66,16 @@ Al terminar un bloque: marcar ✅ en la tabla de arriba y enlazar su doc.
 
 ---
 
-## Principio de sostenibilidad (Karma)
+## Principio de sostenibilidad — la frontera, no el motor
 
-El motor de query actual es un shim sobre Postgres (traducción a CTE + dialecto).
-Es el **puente** hasta Karma (motor nativo sobre Iceberg). La costura es el
-endpoint + la facade: cuando llegue Karma, se cambia el ejecutor detrás de la
-misma frontera y **los shims de dialecto se borran, no se migran** (un motor real
-habla el dialecto de forma nativa). Ver [engine.md](engine.md) §"Costura con Karma".
+El shim sobre Postgres (traducción a CTE + dialecto Spark→PG sobre `dataset_rows`)
+**ya no existe**: se retiró en el F3-RETIRO (2026-07-10) y la tabla que lo sostenía
+se soltó el 2026-07-31. Hoy el motor es **DuckDB sobre Iceberg**, y habla su
+dialecto de forma nativa — se cumplió lo que este apartado predecía: los shims se
+borraron, no se migraron.
+
+Lo que sobrevive es la tesis, y es la que importa: **la costura es la puerta
+(`Junction`) + Index, no el motor**. Cambiar de ejecutor —DuckDB, DataFusion,
+Karma— no cambia esta superficie. La especificación del contrato de dialecto,
+formato y parser está en
+[warehouse-sql-dialect-spec.md](../architecture/warehouse-sql-dialect-spec.md).

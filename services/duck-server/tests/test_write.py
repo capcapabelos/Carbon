@@ -93,12 +93,11 @@ class _FlakyCon:
 
 
 def _engine_with(con):
-    e = DuckEngine.__new__(DuckEngine)
-    import threading
-    e._con = con
-    e._alias = "lake"
-    e._lock = threading.Lock()
-    return e
+    # Por el CONSTRUCTOR real, no por __new__ + atributos a mano: montarlo a mano
+    # lo dejaba desincronizado en cuanto el motor ganaba un campo (pasó con los
+    # relojes de ejecución). Timeouts holgados — aquí se prueba el retry OCC, no
+    # el reloj (eso vive en test_timeout.py).
+    return DuckEngine(con, "lake", query_timeout_s=30.0, lock_timeout_s=5.0)
 
 
 def test_retry_on_conflict_then_succeeds():

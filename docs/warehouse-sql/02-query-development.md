@@ -1,5 +1,19 @@
 # Bloque 2 — Desarrollo de Consultas
 
+> ## ⚠️ Esta matriz está SIN VERIFICAR contra el motor actual
+>
+> Los estados (✅ hoy / ⚠️ parcial / 🔜) se midieron contra el **shim de Postgres**
+> —traducción a CTE sobre `dataset_rows` + traductor de dialecto Spark→PG— que se
+> **retiró el 2026-07-10** (F3-RETIRO); la tabla que lo sostenía se soltó el
+> 2026-07-31. Hoy ejecuta **DuckDB sobre Iceberg**, que habla otro dialecto y tiene
+> otras capacidades: hay cosas marcadas 🔜 que probablemente ya funcionen, y
+> equivalencias de shim que ya no aplican.
+>
+> **Trátalo como histórico hasta que se re-mida contra DuckDB.** El contrato de
+> dialecto que gobernará esa re-medición está en
+> [warehouse-sql-dialect-spec.md](../architecture/warehouse-sql-dialect-spec.md).
+
+
 > **El lenguaje con el que el usuario le habla al Warehouse.** Este bloque no es
 > "features del motor" (el motor lo reemplaza **Karma**): es el **set de comandos**
 > + el **direccionamiento `catalog.schema.tabla`** con que se desarrolla una
@@ -38,14 +52,15 @@ Consulta del usuario
 - **① Resolver** y **② Validar** son el **lenguaje y el contrato de seguridad** del
   Warehouse. No dependen de con qué motor ejecutes. Son lo que este bloque
   construye y endurece.
-- **③ Ejecutar** es el ejecutor. Hoy es un shim (traducción a CTE Postgres);
-  Karma lo sustituye por un motor nativo sobre Iceberg. Por eso **no invertimos**
-  en hacer el shim más listo de lo necesario — invertimos en Karma.
+- **③ Ejecutar** es el ejecutor. Hoy es **DuckDB sobre Iceberg**, por la puerta
+  (`Junction`). El shim de traducción a CTE Postgres que ocupaba este sitio se
+  retiró en el F3-RETIRO (2026-07-10). El ejecutor es intercambiable por política
+  de la puerta; la frontera ①②|③ es lo que no cambia.
 
-> Mapa a código (hoy): ① `buildCatalog` + `resolveCatalogRef` (resuelve por bare /
-> FQN / display-name). ② `isReadOnly` + scoping `created_by` + "table not found".
-> ③ `translateQuery` → `executeReadOnlyQuery`. La costura ①②|③ es la misma
-> frontera que hereda Karma (ver [engine.md §4](engine.md#4-costura-con-karma)).
+> Mapa a código (hoy): ① `buildWarehouseCatalog` + `resolveCatalogRef` (resuelve
+> por bare / FQN / display-name). ② `classifyForRouting` + tenencia por tabla en la
+> puerta. ③ `buildDuckReadPlan` → `runQuery` → duck-server. La costura ①②|③ es la
+> frontera que hereda cualquier motor futuro (ver [engine.md §4](engine.md)).
 
 ---
 
@@ -131,7 +146,7 @@ cobertura del lenguaje del Warehouse. Leyenda de estado:
 | 13 | Regex y pattern matching | ✅ hoy | `RLIKE`→`~`, `REGEXP_EXTRACT`, `REGEXP_REPLACE` (§4.7) |
 | 14 | Nulos y lógica condicional | ✅ hoy | `COALESCE`/`NULLIF`/`CASE`; null-safe `<=>` ⚠️ |
 | 15 | Funciones de string avanzadas | ✅ hoy | `CONCAT`/`SUBSTRING`/`TRIM`/`UPPER`…; `SPLIT`/`EXPLODE` 🔜 |
-| 16 | Fecha/tiempo complejas | ✅ hoy | shim de dialecto [B1 §5](01-exploration-analysis.md#5-funciones-y-dialecto-spark--postgres); timezones/fiscal ⚠️ |
+| 16 | Fecha/tiempo complejas | ⏳ re-medir | nativas de DuckDB (ya no hay shim); timezones/fiscal sin verificar |
 | 17 | Geoespaciales (`ST_*`) | 🔜 Karma | PostGIS-like; ejecutor nativo |
 | 18 | Pivoting / unpivoting | ⚠️ parcial | `CASE`-based hoy; `PIVOT` nativo 🔜 Karma (B1 documentado) |
 | 19 | Validación de datos | ✅ hoy | [B1 §3](01-exploration-analysis.md#3-validación-de-calidad-de-datos) |
@@ -241,9 +256,8 @@ EXPLAIN ANALYZE
 SELECT especie_nombre_comun, COUNT(*) FROM bronze_flujos GROUP BY especie_nombre_comun;
 ```
 
-> ⚠️ El plan refleja el **shim** (scans sobre `dataset_rows`, extracción JSONB), no
-> una tabla Iceberg física. Es orientativo del puente, no de Karma. El plan nativo
-> llega con el ejecutor de Karma.
+> El plan es el de **DuckDB sobre la tabla Iceberg física** — ya no el del shim
+> sobre `dataset_rows`. Lo que ves es el plan real del motor que ejecuta.
 
 ### 4.6 Datos semi-estructurados — `GET_JSON_OBJECT` (punto 12)
 

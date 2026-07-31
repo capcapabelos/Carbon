@@ -86,6 +86,19 @@ class Settings(BaseSettings):
     # gobernada SIEMPRE mande el destino. (Si va write_target, se enforcea SIEMPRE,
     # con o sin este flag.)
     duck_require_write_target: bool = False
+    # ── Timeouts de ejecución ───────────────────────────────────
+    # El motor es UNA conexión serializada por un lock. Sin timeout, una query
+    # atascada (típicamente esperando a la red del storage) retiene el lock para
+    # siempre y deja el servicio inservible mientras /health sigue diciendo ok —
+    # medido el 2026-07-31: >4 min con el proceso "sano". Estos tres cortan eso:
+    #   · query_timeout_s  — cuánto puede correr una query antes del interrupt
+    #   · lock_timeout_s   — cuánto espera un request SU TURNO antes de 503
+    #                        (fail-fast en vez de encolarse detrás de un atasco)
+    #   · interrupt_grace_s— margen que se le da al interrupt antes de declarar
+    #                        la conexión ATASCADA (y /health degradado)
+    duck_query_timeout_s: float = 120.0
+    duck_lock_timeout_s: float = 20.0
+    duck_interrupt_grace_s: float = 5.0
     # Directorio de extensiones DuckDB pre-instaladas en la imagen (Dockerfile).
     # None → default (~/.duckdb) con auto-descarga (dev local).
     duckdb_extension_dir: str | None = None

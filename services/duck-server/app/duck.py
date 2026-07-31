@@ -561,14 +561,52 @@ def build_engine(settings: Settings) -> "DuckEngine":
     logger.info(
         "catalog attached: %s -> %s (nested namespaces ON)", alias, settings.lakehouse_rest_uri
     )
-    return DuckEngine(con, alias)
+    return DuckEngine(
+        con,
+        alias,
+        query_timeout_s=settings.duck_query_timeout_s,
+        lock_timeout_s=settings.duck_lock_timeout_s,
+        interrupt_grace_s=settings.duck_interrupt_grace_s,
+    )
+
+
+class EngineBusy(Exception):
+    """El motor está ocupado: el request no consiguió su turno a tiempo.
+
+    Es fail-fast DELIBERADO. Sin esto los requests se encolan detrás de una query
+    atascada y el cliente ve un cuelgue indistinguible de un servicio caído.
+    """
+
+
+class QueryTimeout(Exception):
+    """La query excedió su tiempo y se interrumpió (o no respondió al interrupt)."""
+
+    def __init__(self, message: str, *, wedged: bool) -> None:
+        super().__init__(message)
+        # `wedged` = la conexión NO respondió al interrupt → sigue ocupada y el
+        # lock sigue tomado. El servicio queda degradado hasta que se reinicie.
+        self.wedged = wedged
 
 
 class DuckEngine:
-    def __init__(self, con: "duckdb.DuckDBPyConnection", alias: str) -> None:
+    def __init__(
+        self,
+        con: "duckdb.DuckDBPyConnection",
+        alias: str,
+        *,
+        query_timeout_s: float = 120.0,
+        lock_timeout_s: float = 20.0,
+        interrupt_grace_s: float = 5.0,
+    ) -> None:
         self._con = con
         self._alias = alias
         self._lock = threading.Lock()
+        self._query_timeout_s = query_timeout_s
+        self._lock_timeout_s = lock_timeout_s
+        self._interrupt_grace_s = interrupt_grace_s
+        # Se pone a True cuando una query ignora el interrupt: la conexión quedó
+        # ocupada para siempre y el proceso ya no sirve. Lo lee /health.
+        self._wedged = False
 
     @property
     def alias(self) -> str:
@@ -578,18 +616,83 @@ class DuckEngine:
     def duckdb_version(self) -> str:
         return duckdb.__version__
 
+    @property
+    def wedged(self) -> bool:
+        return self._wedged
+
+    # ── El envoltorio de ejecución: turno acotado + query acotada ──────────────
+    #
+    # Todo lo que toca la conexión pasa por aquí. Dos relojes distintos, porque
+    # son dos fallos distintos:
+    #   · esperar el TURNO (lock) — la culpa es de otra query; fail-fast → 503
+    #   · esperar la QUERY        — la culpa es de ésta;      interrupt  → 504
+    #
+    # El trabajo corre en un hilo aparte para poder abandonarlo. El lock lo suelta
+    # ESE hilo (un threading.Lock no tiene dueño, se puede liberar desde otro), y
+    # no antes: así, si la query sobrevive al interrupt, el lock sigue tomado a
+    # propósito y nadie más entra a una conexión que aún está ocupada.
+    def _run_locked(self, fn, *, timeout: "float | None" = None):
+        if self._wedged:
+            raise EngineBusy(
+                "engine_wedged: una query anterior ignoró el interrupt y la conexión "
+                "sigue ocupada — el proceso necesita reiniciarse"
+            )
+        if not self._lock.acquire(timeout=self._lock_timeout_s):
+            raise EngineBusy(
+                f"engine_busy: no se obtuvo turno en {self._lock_timeout_s:g}s "
+                "(hay otra query en curso)"
+            )
+
+        box: dict = {}
+
+        def _work() -> None:
+            try:
+                box["value"] = fn()
+            except BaseException as err:  # noqa: BLE001 — se re-lanza en el caller
+                box["error"] = err
+            finally:
+                self._lock.release()
+
+        limit = self._query_timeout_s if timeout is None else timeout
+        worker = threading.Thread(target=_work, name="duck-query", daemon=True)
+        worker.start()
+        worker.join(limit)
+
+        if worker.is_alive():
+            logger.warning("query excedió %.1fs — interrumpiendo", limit)
+            try:
+                self._con.interrupt()
+            except Exception as err:  # noqa: BLE001
+                logger.warning("interrupt falló: %s", err)
+            worker.join(self._interrupt_grace_s)
+            if worker.is_alive():
+                # No soltamos el lock: el hilo sigue dentro de la conexión.
+                self._wedged = True
+                logger.error(
+                    "la query NO respondió al interrupt en %.1fs — conexión ATASCADA, "
+                    "/health pasa a degradado",
+                    self._interrupt_grace_s,
+                )
+                raise QueryTimeout(
+                    f"query_timeout: excedió {limit:g}s y no respondió al interrupt",
+                    wedged=True,
+                )
+            raise QueryTimeout(f"query_timeout: excedió {limit:g}s", wedged=False)
+
+        if "error" in box:
+            raise box["error"]
+        return box["value"]
+
     def query_arrow(self, sql: str):
         """Ejecuta SQL y devuelve un pyarrow.Table (duckdb→arrow, sin pytz)."""
-        with self._lock:
-            return self._con.execute(sql).fetch_arrow_table()
+        return self._run_locked(lambda: self._con.execute(sql).fetch_arrow_table())
 
     def query_typed(self, sql: str, cap: int) -> "tuple[list[dict], list[dict], int, bool]":
         """Ejecuta SQL → (columns[{name,type,nullable}], rows, total, truncated).
         Tipos lógicos desde el schema Arrow; int64/decimal/binary se serializan
         como string (precisión). El overlay de los 12 tipos complejos lo hace Node.
         """
-        with self._lock:
-            tbl = self._con.execute(sql).fetch_arrow_table()
+        tbl = self._run_locked(lambda: self._con.execute(sql).fetch_arrow_table())
         total = tbl.num_rows
         truncated = total > cap
         if truncated:
@@ -611,21 +714,23 @@ class DuckEngine:
         return columns, rows, total, truncated
 
     def list_schemas(self) -> list[str]:
-        with self._lock:
-            rows = self._con.execute(
+        rows = self._run_locked(
+            lambda: self._con.execute(
                 "SELECT DISTINCT schema_name FROM duckdb_tables() "
                 "WHERE database_name = ? ORDER BY 1",
                 [self._alias],
             ).fetchall()
+        )
         return [r[0] for r in rows]
 
     def list_tables(self) -> list[dict]:
-        with self._lock:
-            rows = self._con.execute(
+        rows = self._run_locked(
+            lambda: self._con.execute(
                 "SELECT schema_name, table_name FROM duckdb_tables() "
                 "WHERE database_name = ? ORDER BY 1, 2",
                 [self._alias],
             ).fetchall()
+        )
         return [
             {"schema": s, "table": t, "fqn": f"{self._alias}.{s}.{t}"}
             for s, t in rows
@@ -633,11 +738,12 @@ class DuckEngine:
 
     def probe(self) -> int:
         """Cuenta tablas del catálogo — sonda barata para /health?deep=1."""
-        with self._lock:
-            (n,) = self._con.execute(
+        (n,) = self._run_locked(
+            lambda: self._con.execute(
                 "SELECT count(*) FROM duckdb_tables() WHERE database_name = ?",
                 [self._alias],
             ).fetchone()
+        )
         return int(n)
 
     def columns_for(self, fqns: "list[str]") -> "list[dict]":
@@ -656,18 +762,21 @@ class DuckEngine:
         # H4 · se valida ANTES de tomar el lock y ANTES de ejecutar nada: un FQN
         # malo del lote no debe dejar medio lote cargado.
         qualified = [safe_table_fqn(self._alias, f) for f in fqns]
-        with self._lock:
+
+        def _load_and_read():
             names: list[str] = []
             for safe_fqn, table in qualified:
                 self._con.execute(f"SELECT * FROM {safe_fqn} LIMIT 0")  # carga (lazy)
                 names.append(table)
             placeholders = ",".join(["?"] * len(names))
-            rows = self._con.execute(
+            return self._con.execute(
                 f"SELECT {', '.join(fields)} FROM information_schema.columns "
                 f"WHERE table_name IN ({placeholders}) "
                 f"ORDER BY table_name, ordinal_position",
                 names,
             ).fetchall()
+
+        rows = self._run_locked(_load_and_read)
         return [dict(zip(fields, r)) for r in rows]
 
     # ── Escritura gobernada (F4.1) — INERTE salvo allow_writes=true por-request ──
@@ -675,8 +784,7 @@ class DuckEngine:
     def ensure_namespace(self, namespace: str) -> None:
         """Crea el namespace destino (parent-first) si no existe. INERTE hasta que
         el write-path lo pida (CTAS)."""
-        with self._lock:
-            self._ensure_namespace_locked(namespace)
+        self._run_locked(lambda: self._ensure_namespace_locked(namespace))
 
     def _ensure_namespace_locked(self, namespace: str) -> None:
         # Parent-first (espeja ml-runner writer._ensure_namespace): crea cada
@@ -715,7 +823,8 @@ class DuckEngine:
         DUPLICARÍA el efecto. El caller gobernado debe emparejar el retry con
         idempotencia (commit-uuid en el snapshot summary + read-back-on-ambiguous,
         F4.5). Por eso `max_retries=0` por defecto (inerte)."""
-        with self._lock:
+
+        def _write() -> dict:
             if ensure_namespace:
                 self._ensure_namespace_locked(ensure_namespace)
             attempt = 0
@@ -736,6 +845,17 @@ class DuckEngine:
                         continue
                     raise
 
+        # El reloj cubre TODO el intento, reintentos OCC incluidos: lo que se acota
+        # es el tiempo que este request retiene la conexión, no una sentencia suelta.
+        return self._run_locked(_write)
+
     def close(self) -> None:
-        with self._lock:
+        # En apagado NO se espera indefinidamente: si la conexión quedó atascada,
+        # bloquear aquí cuelga el shutdown del contenedor. Se pide turno con reloj
+        # y, si no llega, se cierra igual (el proceso muere justo después).
+        got = self._lock.acquire(timeout=self._lock_timeout_s)
+        try:
             self._con.close()
+        finally:
+            if got:
+                self._lock.release()

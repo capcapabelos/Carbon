@@ -125,7 +125,7 @@ export default function NewHero() {
             } as React.CSSProperties
           }
         >
-          Enterprise data demands autonomous intelligence.
+          The Agentic Era demands reliable data infrastructure.
         </h1>
       </div>
     </section>

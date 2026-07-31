@@ -22,6 +22,8 @@ from .. import __version__
 from ..arrow import table_to_ipc
 from ..auth import Principal, require_principal
 from ..duck import (
+    EngineBusy,
+    QueryTimeout,
     classify_statement,
     extract_write_target,
     is_read_only,
@@ -31,6 +33,26 @@ from ..duck import (
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+
+
+def _as_http(err: Exception) -> HTTPException:
+    """Traduce los fallos de EJECUCIÓN a códigos que el cliente pueda distinguir.
+
+    Un error de SQL (400) y un motor que no contesta NO son lo mismo, y colapsarlos
+    hace que el cliente reintente lo que no debe. `parse_duck_error` es para lo
+    primero; esto, para lo segundo:
+      · 503 — no te tocó turno (o la conexión está atascada): reintentable
+      · 504 — tu query corrió demasiado y fue interrumpida: NO la repitas igual
+    """
+    if isinstance(err, EngineBusy):
+        return HTTPException(status_code=503, detail={
+            "error_type": "engine_busy", "message": str(err),
+        })
+    if isinstance(err, QueryTimeout):
+        return HTTPException(status_code=504, detail={
+            "error_type": "query_timeout", "message": str(err), "wedged": err.wedged,
+        })
+    return HTTPException(status_code=400, detail=parse_duck_error(err))
 
 
 def _first_keyword(sql: str) -> str:
@@ -125,7 +147,7 @@ async def post_query(
             )
         except Exception as err:  # noqa: BLE001
             logger.info("write failed: %s", err)
-            raise HTTPException(status_code=400, detail=parse_duck_error(err)) from err
+            raise _as_http(err) from err
         payload = {
             "write": True,
             "rows_affected": result.get("rows_affected"),
@@ -141,7 +163,7 @@ async def post_query(
             table = await asyncio.to_thread(engine.query_arrow, sql)
         except Exception as err:  # noqa: BLE001
             logger.info("query failed (arrow): %s", err)
-            raise HTTPException(status_code=400, detail=parse_duck_error(err)) from err
+            raise _as_http(err) from err
         truncated = table.num_rows > cap
         if truncated:
             table = table.slice(0, cap)
@@ -156,7 +178,7 @@ async def post_query(
         columns, rows, total, truncated = await asyncio.to_thread(engine.query_typed, sql, cap)
     except Exception as err:  # noqa: BLE001
         logger.info("query failed (json): %s", err)
-        raise HTTPException(status_code=400, detail=parse_duck_error(err)) from err
+        raise _as_http(err) from err
 
     # Read-shadow: diffea contra el conteo/columnas PG que mandó Node y LOGuea
     # aquí (Railway). Compara las filas DEVUELTAS (ambos capados por el mismo
