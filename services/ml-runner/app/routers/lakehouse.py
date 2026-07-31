@@ -134,6 +134,31 @@ class LakehouseSyncResponse(BaseModel):
 # eliminado en D-1c. Ver docs/architecture/legacy-plane-removal.md.
 
 
+async def _aiter_ndjson(byte_stream: AsyncIterator[bytes]) -> AsyncIterator[str]:
+    """Yield complete NDJSON lines from a chunked byte stream (lines may straddle
+    chunk boundaries). Trailing bytes without a newline are yielded last.
+
+    NB: este helper es COMPARTIDO — lo usa `/lakehouse/ingest`, no sólo la ruta del
+    espejo que vivia justo debajo. Al borrar `/lakehouse/sync` se fue con ella y
+    dejo a `/lakehouse/ingest` llamando a un nombre inexistente: Python no falla al
+    importar por eso —el nombre se resuelve en ejecucion—, asi que el modulo cargaba,
+    el servicio arrancaba sano, y la escritura nativa devolvia un 500 sin `detail`
+    (el `NameError` sube por encima del try/except del handler y lo sirve Starlette).
+    """
+    buf = b""
+    async for chunk in byte_stream:
+        buf += chunk
+        while True:
+            nl = buf.find(b"\n")
+            if nl < 0:
+                break
+            line = buf[:nl]
+            buf = buf[nl + 1:]
+            yield line.decode("utf-8")
+    if buf.strip():
+        yield buf.decode("utf-8")
+
+
 @router.post("/lakehouse/ingest", dependencies=[Depends(require_token)])
 async def post_lakehouse_ingest(request: Request) -> dict:
     """Write a dataset snapshot straight to the lakehouse (Stage 0c · P2a) — the

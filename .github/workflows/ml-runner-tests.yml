@@ -43,6 +43,41 @@ jobs:
       - name: Install Python deps
         run: pip install -r requirements-dev.txt
 
+      # Trinquete de nombres huerfanos. Python resuelve los nombres EN EJECUCION, asi
+      # que borrar una funcion y dejarse un llamante no rompe el import: el modulo
+      # carga, el servicio arranca sano y el 500 aparece la primera vez que alguien
+      # pisa esa linea. Paso de verdad al demoler el plano de datos de Postgres
+      # (`_aiter_ndjson`, `_row_id`, `offset`/`n` en el writer) y no lo vio nadie:
+      # pytest no cubria esos caminos y `tsc` no mira Python.
+      #
+      # Solo se mira `undefined name`: un lint de estilo aqui seria ruido, esto es un
+      # fallo de correctitud.
+      #
+      # El paso se AUTO-VERIFICA antes de dar por bueno el silencio. La version
+      # ingenua (`pyflakes ... | grep ... && exit 1 || exit 0`) da VERDE cuando
+      # pyflakes no esta instalado: no imprime nada, grep no casa, y el paso pasa.
+      # Es el mismo modo de fallo que este trinquete existe para cazar, un nivel mas
+      # arriba — asi que primero se comprueba que pyflakes detecta un caso plantado.
+      - name: Lint (nombres indefinidos)
+        run: |
+          set -euo pipefail
+          pip install pyflakes
+
+          printf 'def _c():\n    return _nombre_que_no_existe\n' > /tmp/_pyflakes_control.py
+          if ! python -m pyflakes /tmp/_pyflakes_control.py 2>&1 | grep -q "undefined name"; then
+            echo "::error::pyflakes no detecta el caso de control — el lint no esta funcionando"
+            exit 1
+          fi
+          rm -f /tmp/_pyflakes_control.py
+
+          hits="$(python -m pyflakes app tests 2>&1 | grep "undefined name" || true)"
+          if [ -n "$hits" ]; then
+            echo "$hits"
+            echo "::error::nombres indefinidos — algo quedo referenciando codigo borrado"
+            exit 1
+          fi
+          echo "✓ sin nombres indefinidos"
+
       - name: Run tests
         # conftest.py sets a default ML_RUNNER_TOKEN before app.config loads, so no
         # secrets are needed for the unit suite (no live PG / S3 / catalog).

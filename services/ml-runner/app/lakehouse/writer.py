@@ -473,9 +473,12 @@ def write_append(
     operation_id: str | None = None,
 ) -> SyncResult:
     """Stage 0c append write: add a batch to the dataset's iceberg-native table —
-    the CDC change-stream (append-only changelog). row_index is RESTAMPED here to
-    continue from the current table total, matching the PG sink's MAX(row_index)+ord
-    so the changelog stays a monotonic, ordered stream across batches."""
+    the CDC change-stream (append-only changelog).
+
+    D-4 - aqui se RE-ESTAMPABA `row_index` sobre el lote para continuar el total de
+    la tabla, replicando el `MAX(row_index)+ord` del sink de Postgres. Sin columna de
+    identidad no hay contador que continuar: el orden lo da el snapshot, no una
+    columna nuestra. Ver docs/architecture/legacy-plane-removal.md."""
     _ensure_namespace(catalog, namespace)
     identifier = resolve_existing_identifier(catalog, namespace, dataset_id) or native_table_identifier(namespace, dataset_id)
 
@@ -491,16 +494,18 @@ def write_append(
         offset = 0
 
     # D-4 - Aqui se re-estampaba el contador monotono sobre el lote antes de anexarlo.
-    # Sin columna de identidad no hay contador que continuar.
-    del offset
-
+    # Sin columna de identidad no hay contador que continuar. `offset` SI se conserva:
+    # ya no sirve para estampar, pero sigue siendo "las filas que habia" y con eso se
+    # calcula el total si el snapshot no lo resume.
     table.append(arrow_table, snapshot_properties=_op_props(operation_id))
     snapshot = table.current_snapshot()
     total = _snapshot_total_records(snapshot)
     return SyncResult(
         dataset_id=dataset_id,
         identifier=identifier,
-        rows=total if total is not None else (offset + n),  # table total after append
+        # total de la tabla tras el append; si el snapshot no lo resume, las que
+        # habia mas las de este lote.
+        rows=total if total is not None else (offset + arrow_table.num_rows),
         snapshot_id=snapshot.snapshot_id if snapshot else None,
         location=table.location(),
         size_bytes=arrow_table.nbytes,

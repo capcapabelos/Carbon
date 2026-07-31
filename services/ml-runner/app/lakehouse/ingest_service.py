@@ -440,11 +440,10 @@ async def run_lakehouse_ingest(
     all_fields = native_fields(fields)
     arrow_schema = arrow_schema_from_fields(all_fields)
 
-    def _row_id(row: dict[str, Any]) -> str:
-        if keyed:
-            pk_repr = ":".join(str(row.get(c)) for c in (primary_key or []))
-            return str(uuid.uuid5(ROW_ID_NAMESPACE, f"{dataset_id}:{pk_repr}"))
-        return str(uuid.uuid4())
+    # D-4 - aqui vivia `_row_id()`, que derivaba `__row_id` (uuid5 sobre la PK cuando
+    # habia clave, uuid4 si no). Se quedo HUERFANA al retirar la identidad sintetica:
+    # definida y sin un solo llamante, referenciando tres nombres ya borrados. Python
+    # no se queja de eso hasta que alguien la llama, asi que no la delato nadie.
 
     # Resolve the target table + how many rows it already holds (blocking catalog work
     # → thread). Single writer, so that count is both the append continuation for

@@ -66,11 +66,14 @@ const SATELLITES = ['dataset_row_staging', 'sdk_file_staging', 'lakehouse_sync_p
  *  `DROP` va primero, ese backfill deja de ser posible y los objetos con puntero
  *  pierden sus propiedades resueltas para siempre. */
 const REQUIRED_MIGRATIONS: Array<{
-  mig: string; kind: 'table-gone' | 'table-present' | 'column-present'; obj: string; why: string;
+  mig: string; kind: 'table-gone' | 'table-present' | 'column-present' | 'column-gone'; obj: string; why: string;
 }> = [
   { mig: '20261228', kind: 'column-present', obj: 'objects.base_properties',
     why: 'desacopla la ontología del plano (backfill que LEE dataset_rows)' },
-  { mig: '20261255', kind: 'column-present', obj: 'lakehouse_sync_partitions.existing_rows',
+  // El centinela es lo que la migración QUITA. Antes se comprobaba la presencia de
+  // `existing_rows` y daba un falso negativo eterno: ese rename (`start_offset` →
+  // `existing_rows`) es del código Python del ml-runner, no del esquema de PG.
+  { mig: '20261255', kind: 'column-gone',    obj: 'lakehouse_sync_partitions.row_index_base',
     why: 'retira la reserva de rangos de row_index' },
   { mig: '20261256', kind: 'table-gone',     obj: 'sdk_append_dataset_rows',
     why: 'suelta las RPC transaccionales que escriben el plano' },
@@ -80,6 +83,11 @@ const REQUIRED_MIGRATIONS: Array<{
     why: 'muda el manifiesto de ficheros a Index' },
   { mig: '20261259', kind: 'table-gone',     obj: 'dataset_branch_rows',
     why: 'suelta el overlay de filas por branch' },
+  // 20261256 declaró firmas que no existían, y `DROP … IF EXISTS` con una firma que
+  // no casa NO falla: no hace nada. Tres RPC sobrevivieron a una migración que se
+  // reportó aplicada. 20261260 las suelta por `oid` y se auto-verifica.
+  { mig: '20261260', kind: 'table-gone',     obj: 'sdk_commit_dataset_transaction_v2',
+    why: 'suelta las 3 RPC que 20261256 no llegó a soltar (firmas equivocadas)' },
 ];
 
 async function tableExists(c: Client, name: string): Promise<boolean> {
@@ -296,7 +304,9 @@ async function main(): Promise<void> {
         ? !(await tableExists(c, m.obj)) && !(await functionExists(c, m.obj))
         : m.kind === 'table-present'
           ? await tableExists(c, m.obj)
-          : await columnExists(c, m.obj);
+          : m.kind === 'column-gone'
+            ? !(await columnExists(c, m.obj))
+            : await columnExists(c, m.obj);
       if (!present) migMissing += 1;
       console.log(`   ${present ? '✅' : '✋'} ${m.mig}  ${m.obj}`);
       if (!present) console.log(`      └ ${m.why}`);

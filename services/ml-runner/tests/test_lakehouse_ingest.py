@@ -17,12 +17,23 @@ import pytest
 try:
     import pyarrow as pa  # noqa: F401
 
-    from app.lakehouse import ingest_service
-    from app.lakehouse.writer import SyncResult
-
     _HAVE_PYARROW = True
 except Exception:  # noqa: BLE001 — pyarrow not built locally
     _HAVE_PYARROW = False
+
+# Los imports de NUESTRO codigo van FUERA del guard de pyarrow, a proposito.
+#
+# Antes estaban dentro, y un `except Exception` que abarcaba los dos convertia
+# cualquier rotura propia —un nombre borrado, un import muerto— en un SKIP silencioso
+# del fichero entero: pytest reportaba verde con 9 tests que no se habian ejecutado.
+# Ya paso una vez (al borrar `ROW_ID_NAMESPACE`) y solo se detecto porque el numero de
+# `passed` bajo de 734 a 725 con el total intacto.
+#
+# Regla: si pyarrow NO esta, saltamos (es entorno). Si pyarrow SI esta y aun asi
+# nuestro modulo no importa, eso es un BUG y tiene que reventar aqui.
+if _HAVE_PYARROW:
+    from app.lakehouse import ingest_service
+    from app.lakehouse.writer import SyncResult
 
 pytestmark = pytest.mark.skipif(not _HAVE_PYARROW, reason="pyarrow not built locally")
 
