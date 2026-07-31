@@ -229,23 +229,36 @@ async function main(): Promise<void> {
     // espejo Iceberg, así que ② las da por salvadas — **y no lo están**: un
     // manifiesto espejado a Parquet no es un manifiesto en Index.
     if (await tableExists(c, 'dataset_file_manifest')) {
-      const man = await c.query<{ en_plano: string; en_index: string }>(
-        `SELECT (SELECT count(*) FROM dataset_rows r
-                   JOIN datasets d ON d.id = r.dataset_id
-                  WHERE d.content_type = 'file')::text        AS en_plano,
-                (SELECT count(*) FROM dataset_file_manifest)::text AS en_index`,
+      // Lo que decide NO es que el plano siga teniendo punteros —los tendrá hasta el
+      // `DROP`—, sino que cada uno esté CUBIERTO en Index. Se comparan por la
+      // identidad real del fichero, que es como el manifiesto siempre se direccionó.
+      const man = await c.query<{ en_plano: string; en_index: string; sin_cubrir: string }>(
+        `WITH plano AS (
+           SELECT r.dataset_id,
+                  COALESCE(r.data->>'media_item_rid', r.data->>'filename', r.row_index::text) AS item_key
+             FROM dataset_rows r JOIN datasets d ON d.id = r.dataset_id
+            WHERE d.content_type = 'file'
+         )
+         SELECT (SELECT count(*) FROM plano)::text                     AS en_plano,
+                (SELECT count(*) FROM dataset_file_manifest)::text     AS en_index,
+                (SELECT count(*) FROM plano p
+                  WHERE NOT EXISTS (
+                    SELECT 1 FROM dataset_file_manifest m
+                     WHERE m.dataset_id = p.dataset_id AND m.item_key = p.item_key
+                  ))::text                                             AS sin_cubrir`,
       );
       const mm = man.rows[0]!;
       console.log('③bis El manifiesto de ficheros (D·2 · 🏛️ mudar a Index)');
-      console.log(`   punteros aún en el plano       ${mm.en_plano}`);
-      console.log(`   punteros ya en Index           ${mm.en_index}`);
-      if (Number(mm.en_plano) > 0) {
+      console.log(`   punteros en el plano           ${mm.en_plano}`);
+      console.log(`   punteros en Index              ${mm.en_index}`);
+      console.log(`   · de los del plano, SIN cubrir ${mm.sin_cubrir}`);
+      if (Number(mm.sin_cubrir) > 0) {
         verdictBlocked = true;
         console.log('   ⚠ La mudanza está a medias: hay punteros que sólo viven en el');
         console.log('   plano. El DROP los perdería, y ② no lo canta porque ESTÁN');
         console.log('   espejados — pero un manifiesto en Parquet no es Index.\n');
       } else {
-        console.log('');
+        console.log('   ✅ todos cubiertos en Index — el DROP no pierde ningún puntero\n');
       }
     } else {
       console.log('③bis El manifiesto de ficheros — `dataset_file_manifest` no existe (mig. 20261258 sin aplicar)\n');

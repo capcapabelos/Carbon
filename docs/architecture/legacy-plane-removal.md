@@ -380,21 +380,50 @@ Y entonces la segunda mitad:
 
 **4 · Lo que quedaría huérfano**, a resolver explícitamente y nunca con `DROP … CASCADE` —que borraría en silencio una vista que sirve producto—: la FK `objects.objects_dataset_row_id_fkey` (la columna `dataset_row_id` puede quedarse: es procedencia, o sea Index; lo que cae es la FK), la vista `objects_resolved` (que `20261228` reescribe sin el join) y la policy RLS `dataset_rows_workspace`.
 
-#### El orden que sale de ahí
+#### El orden que salió de ahí — **todo hecho salvo el `DROP`**
 
 ```
 ✅ 1. aplicar 20261228 + 20261258      ← el backfill LEE el plano: iba antes o no iba
-   2. COMMITEAR Y DESPLEGAR D·1–D·4    ← el bloqueante real: main aún corre el código viejo
-   3. aplicar 20261255 · 56 · 57 · 59  ← con ellas caen 5 de las 9 funciones de ⑦
-   4. mudar sdk_commit_file_batch → dataset_file_manifest + backfillear los 11 punteros
-   5. cerrar reap_orphan_checkpoint_datasets · fn_sync_objects_after_ingest · sdk_healthz_strict
-   6. soltar la FK objects.objects_dataset_row_id_fkey  (la COLUMNA se queda: es procedencia)
-   7. DROP TABLE dataset_rows + las tres satélite       ← 33 migraciones la mencionan
+✅ 2. COMMITEAR Y DESPLEGAR D·1–D·4    ← el bloqueante real: main aún corría el código viejo
+✅ 3. aplicar 20261255 · 56 · 57 · 59  (+ 20261260, la correctiva)
+✅ 4. mudar sdk_commit_file_batch → dataset_file_manifest + backfillear los 11 punteros
+✅ 5. cerrar reap_orphan_checkpoint_datasets · fn_sync_objects_after_ingest · sdk_healthz_strict
+✅ 6. soltar la FK objects.objects_dataset_row_id_fkey  (la COLUMNA se queda: es procedencia)
+⬅  7. DROP TABLE dataset_rows + las tres satélite       ← 33 migraciones la mencionan
 ```
 
-El censo se re-corre en cada paso, y sólo autoriza el 7 cuando da **VÍA LIBRE**.
+> **El paso 2 es el que gobernó todo lo demás**, y no estaba en el plan original porque el plan sólo miraba el repo. Cuatro de las seis migraciones no se podían aplicar *antes* de desplegar el código que las acompaña: en un sistema donde el esquema y el código se despliegan por separado, **una migración no es un cambio de la base, es un contrato entre las dos mitades**.
 
-> **El paso 2 es el que gobierna todo lo demás**, y no estaba en el plan original porque el plan sólo miraba el repo. Cuatro de las seis migraciones no se pueden aplicar *antes* de desplegar el código que las acompaña: en un sistema donde el esquema y el código se despliegan por separado, **una migración no es un cambio de la base, es un contrato entre las dos mitades**.
+### ✅ EL CENSO DA VÍA LIBRE (2026-07-31)
+
+Migración `20261261` — un veredicto por función, con la regla de [§2](#2--la-regla-que-resuelve-cada-sitio):
+
+| Función | Veredicto | |
+|---|---|---|
+| `sdk_commit_file_batch` | 🏛️ **MUDADA A INDEX** | Escribe el manifiesto en `dataset_file_manifest`. **La mudanza SIMPLIFICA**: el original hacía un baile de `row_index` (reusar el existente, `max+rn` para los nuevos) sólo porque en `dataset_rows` la fila se direccionaba por su índice. El manifiesto nunca lo necesitó — siempre se direccionó por la identidad REAL del fichero, y la tabla nueva lo declara (`UNIQUE (dataset_id, item_key)`) |
+| Los 11 punteros | 🏛️ **BACKFILLEADOS** | La última lectura del plano de esta línea de trabajo. Cubiertos 11/11 |
+| `reap_orphan_checkpoint_datasets` | 🗑️ **rama PG borrada** | El borrado del dataset (Index) se queda; `rows_freed` pasa a ser **0 honesto** |
+| `fn_sync_objects_after_ingest` | 🗑️ **BORRADA** | No se cierra fail-loud porque **no la llamaba nadie** — ni Node, ni Python, ni otra función, ni un trigger. Cerrar es para una capacidad viva; ésta era un resto |
+| `sdk_healthz_strict` | ✂️ **8 asserts retirados** | Comprobaba la EXISTENCIA de siete cosas que esta spec borró a propósito ⇒ reportaba el sistema enfermo por estar sano. Y el octavo era peor: resolvía `'public.dataset_rows'::regclass`, que **lanza** en cuanto la tabla no exista — el healthz se habría caído entero con el `DROP` |
+| `objects_dataset_row_id_fkey` | ⛔ **soltada** | La COLUMNA se queda: es **procedencia**, y la procedencia es Index. Lo que cae es la restricción que ataba Index al plano |
+
+**Verificado en vivo, no sólo aplicado:** `sdk_healthz_strict()` ejecuta y devuelve **30 componentes, 0 no sanos**; el reaper ejecuta y devuelve `rows_freed: 0`; la función muerta ya no está; la columna sigue y su FK no.
+
+```
+⑤ huérfanos      nada
+⑦ funciones      ninguna        ← ninguna función de Postgres toca ya el plano
+③bis manifiesto  11/11 cubiertos
+⑥ migraciones    las 7 ✅
+                                        ✅ VÍA LIBRE
+```
+
+> #### Dos trampas que costaron un intento cada una, y las dos las cazó la auto-verificación
+>
+> **`CREATE OR REPLACE` no puede renombrar una columna del `RETURNS TABLE`.** La firma viva era `reaped_datasets`, no `reaped`; renombrarla cuenta como cambio de tipo de retorno. Falló en voz alta y, al ir todo en una transacción implícita, **no se aplicó nada a medias**.
+>
+> **En una ARE de PostgreSQL, si el PRIMER cuantificador es greedy, TODA la expresión lo es** — el `.*?` deja de ser lazy y no se comporta como PCRE. El bloque que reescribía `sdk_healthz_strict` por regex desde dentro de la base quitó **30 asserts en vez de 8**; lo cantó el propio conteo de la migración, que abortó antes de aplicar. La sustitución se hizo fuera, se contó (37 → 29, cero colaterales) y en la migración va el **resultado literal**: determinista y revisable en el diff.
+>
+> Es la misma lección otra vez, y ya van varias en esta spec: **no basta con que el comando no falle — hay que mirar el resultado.**
 
 ---
 
