@@ -82,6 +82,16 @@ permitidos, **defecto v2**.
 
 ## Las prioridades, ordenadas contra el target
 
+> ### ⚠️ Orden revisado tras mirar a Databricks y Snowflake
+>
+> P1 —la delegación— **resultó no ser un bloqueante**: los dos referentes de esta escala no
+> delegan, tienen el cómputo del lado del servicio, y sobre R2 usan una credencial estática
+> igual que nosotros. El detalle está [dentro de P1](#-cómo-lo-resuelven-databricks-y-snowflake--y-por-qué-la-pregunta-estaba-mal-planteada).
+> Se conserva como P1 en el documento porque **el análisis es el que reordena todo lo
+> demás**, pero el orden de ejecución real pasa a ser:
+>
+> **P3 (soft-delete) → P2 (autorización) → P4 (formato v3) → P5 (metadata) → P1 (diferido)**
+
 ### 🥇 P1 · La delegación de acceso — y por qué el camino obvio es el equivocado a escala
 
 **El estado:** las **dos** vías de delegación están apagadas en la configuración del
@@ -122,21 +132,61 @@ de Parquet de tamaño real. Seguimiento: `lakekeeper#1630`.
 **Re-verificado el 2026-07-31:** la documentación de Cloudflare sigue diciendo *«scope by
 action is currently supported via local signing only»*. Sin cambios.
 
-#### La pregunta estratégica que esto abre
+#### ⭐ Cómo lo resuelven Databricks y Snowflake — y por qué la pregunta estaba mal planteada
 
-Si el target son petabytes con delegación real, **hay que decidir si R2 es el storage del
-hot path**. Su egress gratis es una ventaja enorme y difícil de igualar; su STS incompleto
-es un problema estructural, no un bug que vayamos a arreglar nosotros. Las salidas son:
+Antes de decidir cómo delegar, conviene mirar qué hacen los dos que ya operan a esta
+escala. La respuesta es incómoda y liberadora a la vez:
 
-1. **Puente**: encender `remote-signing-enabled` ahora, aceptando el coste por request
-   mientras el volumen es pequeño, y salir cuando duela.
-2. **Esperar a R2**: seguir `lakekeeper#1630` y la Temp-Credentials API. Sin control.
-3. **Storage híbrido**: R2 para lo frío/servido (egress gratis) y un S3 con STS completo
-   para el hot path transaccional. Complejidad real, pero la cintura estrecha ya está
-   diseñada para tener varios substratos detrás.
+> **Ni Databricks ni Snowflake resuelven esto delegando. Lo resuelven teniendo el CÓMPUTO
+> DEL LADO DEL SERVICIO.**
 
-**No la cierro yo**: depende de economía de egress y de plazos, que son tuyos. Lo que sí
-está medido es que **la opción 1 no es una solución, es un plazo**.
+**Snowflake.** Un *external volume* guarda una entidad IAM y **es Snowflake quien accede al
+storage** con ella; el cliente nunca lo toca. Su propia documentación de ingeniería lo dice
+sin ambigüedad: *«Snowflake does not directly vend credentials to client engines»*. Cuando
+hay un catálogo externo, Snowflake es **consumidor** de credenciales vendidas, no vendedor.
+
+**Databricks.** Su cómputo (los clusters) accede al storage con las credenciales del
+servicio. El *credential vending* de Unity Catalog existe, pero es una feature **secundaria
+y reciente**, pensada para el caso «un motor externo que no controlamos —Daft, DuckDB,
+Ray— quiere leer».
+
+**Y sobre R2 en concreto, el dato que cierra la discusión:** Unity Catalog se conecta a R2
+**con un token de API estático** (account id + access key + secret) guardado en el
+*storage credential*. **No usa STS. No hace downscoping.** El scoping lo consigue eligiendo
+el token (read-only vs read-write) y aplicando permisos en el catálogo.
+
+⇒ **Databricks, con todos sus recursos, hace sobre R2 exactamente lo que hacemos nosotros
+hoy.** No hay una técnica que se nos esté escapando: R2 no ofrece downscoping por acción, y
+nadie ha inventado cómo evitarlo.
+
+#### La pregunta correcta
+
+No es *«¿cómo delegamos?»* sino **«¿queremos motores del lado del CLIENTE o del
+SERVICIO?»**. Y eso ya está medio respondido: `ml-runner` y `duck-server` **son** cómputo
+del lado del servicio. Con esa forma:
+
+- la credencial estática **es la respuesta correcta**, no una deuda;
+- **P1 deja de ser un bloqueante** y pasa a ser una decisión de producto;
+- lo único que exige delegación de verdad es abrir el warehouse a motores **que no
+  controlamos** — que es precisamente el caso **Gaia-X / EDC**, compartir dato con una
+  contraparte. Ése es el que justifica el vending, y no ha llegado aún.
+
+#### ¿Abrir una cuenta de S3, entonces?
+
+**No por esto.** Y a este target, el argumento económico es contundente: el egress de S3
+ronda los **$0.09/GB**; en R2 es **$0**. Un petabyte servido al exterior son **~$92.000 en
+S3 y cero en R2** — recurrente. Cambiar de storage para ganar un downscoping que sólo
+necesitaríamos frente a terceros no confiables sería pagar esa factura por una capacidad
+que hoy no se usa.
+
+Lo que sí queda como salida **si y cuando** llegue el caso de terceros: híbrido — R2 para
+todo (egress gratis) y un bucket S3 con STS completo sólo para lo que se comparte fuera. La
+cintura estrecha ya está diseñada para varios substratos detrás.
+
+**Conclusión de P1: baja de prioridad.** No es un bloqueante técnico, es una decisión
+diferible que depende de si habrá motores de terceros. Lo que sube en su lugar es P2 —
+porque si el cómputo es nuestro, la gobernanza del catálogo es lo único que separa a un
+tenant de otro.
 
 ---
 
