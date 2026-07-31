@@ -37,10 +37,30 @@ check:dataset-births       1 fuera de la puerta       →  1
 >
 > Dos lecciones, y la segunda sólo apareció al aplicar: **un trinquete a cero mide el repo, no el sistema** —el punto ciego que ya obligó a escribir D·3—; y **una migración no es un cambio de la base, es un contrato entre el esquema y el código**, así que su orden lo manda el despliegue, no el plan.
 >
-> **El siguiente paso es DESPLEGAR** — el código ya está en `main` (merge `11bf08d`). Todo lo demás
-> cuelga de ahí, y el orden **no es libre**: `ml-runner` va ANTES que Next, porque al revés Pydantic
-> ignora los campos nuevos sin error ni log y la paginación devuelve la primera página para todas las
-> páginas. Runbook: [legacy-plane-removal-deploy.md](../runbooks/legacy-plane-removal-deploy.md).
+> ### ✅ DESPLEGADO Y VERIFICADO EN VIVO (2026-07-31)
+>
+> `main` = `233f65e`. Next en Vercel, ml-runner en Railway, **las 7 migraciones aplicadas** y
+> `facade-smoke.ts` **verde de punta a punta** contra infra real: write nativo → snapshot Iceberg en
+> R2 → read/aggregate/schemaOnly → gobernanza hidratada y propagada. Dos señales que valen: el read
+> responde `reason: 'substrato-unico'` (D·4 — ya no se elige substrato) y `offset=1` salta la primera
+> fila (P·1 vivo contra el ml-runner nuevo). Runbook:
+> [legacy-plane-removal-deploy.md](../runbooks/legacy-plane-removal-deploy.md).
+>
+> **Y el despliegue costó dos incidentes, los dos del mismo tipo — el no-op silencioso**, que es lo
+> que esta spec persigue:
+>
+> - **`/lakehouse/ingest` cayó entero (500).** Al borrar la ruta del espejo se fue con ella
+>   `_aiter_ndjson`, un helper **compartido**. Había tres nombres huérfanos así. **Python resuelve
+>   los nombres en ejecución**: el módulo importa, el servicio arranca, `/health` da 200, y el 500
+>   sólo aparece cuando alguien pisa esa línea. Cerrado con un lint de `undefined name` en CI
+>   (auto-verificado con un caso de control) y partiendo el guard de import de los tests, que
+>   convertía una rotura propia en un skip silencioso.
+> - **`20261256` se reportó aplicada sin hacer nada.** Declaró `DROP FUNCTION IF EXISTS` con firmas
+>   que no existían, y con firma que no casa **no falla: no hace nada**. Tres RPC que ESCRIBEN el
+>   plano sobrevivieron. Cerrado con `20261260`, que suelta por `oid` y **se auto-verifica**.
+>
+> Lo pilló el censo y el e2e — no los tests unitarios, y no el `/health`. **Un health-check dice que
+> el proceso vive; sólo un e2e que ESCRIBA dice que el camino de escritura existe.**
 
 **Migraciones que ha dejado esta spec:** `20261255` (reserva de rangos) · `20261256` (RPC del plano) · `20261257` (flags/paridad/cursor) · `20261258` (manifiesto → Index) · `20261259` (overlay de branch).
 
