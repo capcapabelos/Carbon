@@ -288,56 +288,43 @@ Lo que esto compra, medido o por construcción:
   muestra lo desmontó: era `SELECT … WHERE x RLIKE '.'`, sintaxis que DuckDB **no
   tiene**, así que el parser no la reconoce y falla cerrado a `write`. **No era un
   bypass: era SQL inválido.** Se añadió la tercera clase `no_parsea`, que se cuenta
-  aparte y **no suma a `discrepancias`**, porque el motor lo rechaza igual. Sin esa
-  separación, una sola query inválida habría bloqueado el gate de M2b para siempre.
-- **M2a · pendiente:** desplegar y **dejar correr la sombra sobre tráfico real** unos
-  días. El gate de M2b es leer `/shadow`: se flipea cuando `escritura_colada` sea 0 —
-  ahora sí significa lo que dice — y las `lectura_rechazada` estén todas explicadas.
+  aparte y **no suma a `discrepancias`**. Sin esa separación, una sola query inválida
+  habría bloqueado el gate para siempre.
 
-#### ⭐ La estrategia de cobertura de la sombra — y lo que encontró
+### ⛔ CORRECCIÓN AL PLAN — el gate de M2b por tráfico NO PUEDE informar
 
-**El número de escrituras es la unidad equivocada.** La sombra es un test diferencial
-entre dos clasificadores: su poder viene de la **diversidad de formas SQL**, no del
-volumen. Diez mil `SELECT * FROM t` idénticos suman diez mil al contador y aportan
-cero; una forma nueva **cerca de la frontera** aporta más que todas ellas. Además la
-sombra sólo ve `/query` de duck-server — las escrituras por `warehouse-writer`
-(ingesta, pipelines, `facade.write`) **no la tocan**.
+**Lo levantó el owner, y estaba en lo cierto.** El razonamiento: sin más verbos jamás
+habrá tráfico real lo bastante rico como para cerrar M2b. Al verificarlo resultó ser
+más fuerte todavía.
 
-De ahí **dos pistas, que contestan preguntas distintas**:
+**Qué reenvía la route del editor a duck-server**, medido en el código:
 
-| | Pregunta | Coste |
+| Llega al motor | Muere antes |
+|---|---|
+| `SELECT` · `WITH` · `EXPLAIN` (lo que deja pasar `isReadOnly`) · `DELETE`/`MERGE` con destino resoluble | `SHOW` · `DESCRIBE` · `ALTER … RENAME` · `CREATE`/`DROP VIEW` — **los contesta la propia route** · `PIVOT` · `UNPIVOT` · `SUMMARIZE` · `PRAGMA` — los **rechaza `isReadOnly`** |
+
+Y sobre ese subconjunto exacto **los dos clasificadores coinciden por construcción**:
+la heurística no se equivoca con `SELECT`/`WITH`/`EXPLAIN` ni con `DELETE`/`MERGE`.
+Luego la sombra, alimentada por usuarios reales, acumula **volumen sin información**, y
+un gate de «N días con `escritura_colada` = 0» se satisface con ruido. **Todas** las
+discrepancias observadas salieron de sondas golpeando duck-server directamente, por
+detrás de la route.
+
+**Segundo corolario, que también se nos había escapado:** flipar el clasificador de
+duck-server **no recupera `PIVOT` para el usuario**, porque quien lo rechaza es la
+route, aguas arriba. M2b tal como estaba escrito no habría cambiado nada visible.
+
+#### El gate corregido
+
+| | Antes (inservible) | Ahora |
 |---|---|---|
-| **Diferencial en frío** (`scripts/shadow_differential.py`) | ¿**dónde** discrepan? | segundos, exhaustivo, sin tocar prod |
-| **Canary en vivo** (`/shadow`) | ¿**importa** en la práctica? | días, representativo |
+| **Evidencia para flipar** | N días de tráfico con `escritura_colada` = 0 | **el diferencial en frío**: 101/101 el parser vs 98/101 la heurística, sobre 109 formas en la frontera, con verdad conocida |
+| **Papel del canary** | producir la evidencia | **alarma de regresión DESPUÉS del flip** — para las formas que ningún corpus previó |
+| **Alcance de M2b** | «duck-server decide con el parser» | **la ROUTE deja de pre-filtrar con su propia heurística** y delega en el parser. Sin eso, M2 no se nota |
 
-El diferencial corre los dos clasificadores sobre **109 formas**: los 83 candidatos
-adversariales del red-team de F4.2 (con su etiqueta, así que hay **verdad conocida**)
-más 26 lecturas legítimas — porque un corpus sólo de ataques premia a un clasificador
-que diga «write» a todo.
-
-**Resultado: el parser acierta 101/101. La heurística falla 3.**
-
-Y uno de esos tres es un hallazgo de seguridad que el canary podría no haber visto
-nunca, porque **nadie escribe esto por accidente**:
-
-> `PRAGMA memory_limit='1B'` → la heurística lo da por **lectura**.
->
-> `PRAGMA` es una familia donde unas formas leen y otras **mutan el estado de la
-> sesión**, y el primer keyword no las distingue. El parser sí:
-> `PRAGMA version`→`SELECT` · `memory_limit='1B'`/`threads=1`→`SET` ·
-> `disable_optimizer`→`PRAGMA`. duck-server sirve a **todos los workspaces por UNA
-> conexión compartida**, así que colarlo por el read-path degrada a todo el mundo.
->
-> **Dos de las tres capas lo daban por lectura** (`classifyForRouting` y el guard de
-> duck-server); sólo lo frenaba el chequeo más estrecho de la route del editor — justo
-> aquello de lo que la defensa en profundidad no debe depender. Cerrado en ambas, con
-> regresión permanente. Se acepta perder `PRAGMA version` (legítima): quien la necesite
-> tiene `SELECT version()`, y es el lado correcto en el que equivocarse.
-
-**La lección de método:** el canary mide *representatividad*; **no** produce
-adversariedad. Esperar a que el tráfico real tropiece con la frontera es esperar a que
-alguien la ataque. Las dos pistas son complementarias y **el diferencial va primero**,
-porque es el que encuentra.
+**La lección:** un canary mide *representatividad*; no produce *adversariedad* ni
+*diversidad*. Si la superficie estrecha el input antes de instrumentarlo, el
+instrumento mide su propio filtro. Esperar más tráfico habría sido esperar a nada.
 
 #### Las `lectura_rechazada` YA EXPLICADAS — no re-litigarlas al leer el canary
 
@@ -360,7 +347,11 @@ Lo que hay que mirar en el canary es lo que **no** esté en esta tabla.
 | **Lectura analítica** | 10/10 sobre las tablas de 99k-112k filas. Join de **5 tablas en 471 ms**; ventana con `QUALIFY` en 292 ms; lo más lento, ingresos por categoría (112k ⋈ 32k) en 3,7 s |
 | **Modo estricto en prod** | `DUCK_REQUIRE_WRITE_TARGET` está **activo**: toda escritura debe declarar su destino fuera de banda. El deny-by-default de tenencia no es teórico |
 | **Sombra** | 258 sentencias · **0 bypasses reales** · 8 `lectura_rechazada` (todas `PIVOT`/`UNPIVOT`) · 3 `no_parsea` (`RLIKE`) |
-- **M2b · decide.** El viejo se retira.
+- **M2b · decide — RE-ALCANCE.** No es «duck-server decide»: es que **la route deje de
+  pre-filtrar** con `isReadOnly`/`classifyForRouting` y delegue en el parser. Ése es el
+  cambio que se nota. Gate: **el diferencial verde** (ya lo está: 101/101) + **paridad
+  del corpus a través de la route real**, no a través de duck-server. El canary pasa a
+  ser alarma post-flip.
 - **Gate:** ventana de sombra sin discrepancias inexplicadas · **el corpus red-team de
   `test_redteam.py` pasa entero** · **paridad diferencial** sobre el corpus real de
   queries (`f3-equivalence`, `f1-differential-parity`) · el `EXPLAIN` se pela antes
