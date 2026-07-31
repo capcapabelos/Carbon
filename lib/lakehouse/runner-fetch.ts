@@ -14,12 +14,44 @@
 //   • buildNdjsonBody() — the streamed NDJSON request body (meta line + one row/line),
 //     so a multi-million-row stream is never fully realized in memory on this side.
 
+/**
+ * Resuelve DÓNDE vive el writer del warehouse — el punto único por el que todos los
+ * clientes del lakehouse deben pasar.
+ *
+ * ⭐ B6 · `WAREHOUSE_WRITER_URL` gana a `ML_RUNNER_URL` si está puesta.
+ *
+ * `ml-runner` no es «el servicio del lakehouse»: son 10 routers —`train`, `predict`,
+ * `llm`, `jobs`, `deploy`, `import_headless`…— y `lakehouse` es UNO. Es decir, la
+ * credencial que reescribe el warehouse entero comparte proceso con el código que
+ * entrena modelos, habla con LLMs externos e importa datos de terceros. **El proceso
+ * que commitea no debe ser el que corre código de usuario** — es la línea que separan
+ * Databricks y Snowflake.
+ *
+ * La variable es OPCIONAL a propósito: sin ella todo sigue yendo a `ml-runner` y no
+ * cambia nada. En cuanto el servicio dedicado exista, apuntarla es todo el cutover —
+ * sin refactor y sin ventana de rotura. Ver docs/architecture/warehouse-writer-extraction.md
+ */
+export function warehouseWriterConfig(): { url: string; token: string; dedicated: boolean } {
+  const dedicated = !!process.env.WAREHOUSE_WRITER_URL;
+  const url = process.env.WAREHOUSE_WRITER_URL ?? process.env.ML_RUNNER_URL;
+  // El token se comparte: el servicio nuevo es el MISMO código con otra configuración,
+  // así que valida con el mismo secreto. Se separa cuando se parta el repo (Fase 3).
+  const token = process.env.WAREHOUSE_WRITER_TOKEN ?? process.env.ML_RUNNER_TOKEN;
+  if (!url) {
+    throw new Error(
+      'Ni WAREHOUSE_WRITER_URL ni ML_RUNNER_URL están puestas — no se puede alcanzar el ' +
+        'writer del warehouse',
+    );
+  }
+  if (!token) throw new Error('Ni WAREHOUSE_WRITER_TOKEN ni ML_RUNNER_TOKEN están puestos');
+  return { url: url.endsWith('/') ? url.slice(0, -1) : url, token, dedicated };
+}
+
+/** @deprecated Usa `warehouseWriterConfig()`. Se conserva el nombre porque lo importan
+ *  varios clientes; delega, así que reapuntar el writer los cubre a todos. */
 export function runnerConfig(): { url: string; token: string } {
-  const url = process.env.ML_RUNNER_URL;
-  const token = process.env.ML_RUNNER_TOKEN;
-  if (!url) throw new Error('ML_RUNNER_URL not set — cannot reach the lakehouse writer');
-  if (!token) throw new Error('ML_RUNNER_TOKEN not set');
-  return { url: url.endsWith('/') ? url.slice(0, -1) : url, token };
+  const { url, token } = warehouseWriterConfig();
+  return { url, token };
 }
 
 function intEnv(name: string, fallback: number): number {

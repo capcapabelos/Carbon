@@ -10,6 +10,7 @@ M4      — AliasResolver + CacheInvalidator wired; /predict/alias route live.
 
 import asyncio
 import logging
+import os
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -421,15 +422,55 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-app.include_router(materialize_router.router)
-app.include_router(train_router.router)
-app.include_router(train_v2_router.router)
-app.include_router(jobs_router.router)
-app.include_router(predict_router.router)
-app.include_router(deploy_router.router)
-app.include_router(llm_router.router)
-app.include_router(import_headless_router.router)
-app.include_router(lakehouse_router.router)
+# ═══════════════════════════════════════════════════════════════════════════
+# ⭐ B6 · EL PERFIL DEL SERVICIO — el mismo código, dos despliegues distintos.
+#
+# `ml-runner` nacio como un solo proceso con todo dentro: entrenar modelos, hablar
+# con LLMs externos, ejecutar jobs, importar datos de terceros… y escribir el
+# warehouse. Eso pone la credencial que puede REESCRIBIR TODO EL WAREHOUSE en el
+# mismo proceso que ejecuta codigo de usuario — que es exactamente la linea que
+# Databricks y Snowflake no cruzan: el proceso que commitea no es el que corre el
+# notebook.
+#
+# `SERVICE_PROFILE` parte el proceso sin partir el repo:
+#
+#   full       (defecto)  todos los routers — el comportamiento de siempre
+#   warehouse             SOLO el lakehouse. Este despliegue lleva las credenciales
+#                         de R2; no lleva ninguna clave de LLM
+#   compute               todo MENOS el lakehouse. Este NO lleva credenciales de R2
+#
+# El cutover es asi de barato a proposito: no hay refactor, no hay riesgo de
+# regresion, y `full` sigue siendo el defecto — un despliegue que no configure nada
+# se comporta como antes. Ver docs/architecture/warehouse-writer-extraction.md
+# ═══════════════════════════════════════════════════════════════════════════
+SERVICE_PROFILE = os.environ.get("SERVICE_PROFILE", "full").strip().lower()
+if SERVICE_PROFILE not in ("full", "warehouse", "compute"):
+    raise RuntimeError(
+        f"SERVICE_PROFILE desconocido: {SERVICE_PROFILE!r} (esperado 'full' | 'warehouse' | 'compute')"
+    )
+
+_WANTS_COMPUTE = SERVICE_PROFILE in ("full", "compute")
+_WANTS_WAREHOUSE = SERVICE_PROFILE in ("full", "warehouse")
+
+if _WANTS_COMPUTE:
+    app.include_router(materialize_router.router)
+    app.include_router(train_router.router)
+    app.include_router(train_v2_router.router)
+    app.include_router(jobs_router.router)
+    app.include_router(predict_router.router)
+    app.include_router(deploy_router.router)
+    app.include_router(llm_router.router)
+    app.include_router(import_headless_router.router)
+
+if _WANTS_WAREHOUSE:
+    app.include_router(lakehouse_router.router)
+
+logger.info(
+    "SERVICE_PROFILE=%s (compute=%s, warehouse=%s)",
+    SERVICE_PROFILE,
+    _WANTS_COMPUTE,
+    _WANTS_WAREHOUSE,
+)
 
 
 @app.get("/metrics")

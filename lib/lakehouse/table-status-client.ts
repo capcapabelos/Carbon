@@ -14,6 +14,7 @@
 // El namespace NO se asume, se resuelve (N·0): la lección que ya mordió tres veces.
 
 import { resolveDatasetNamespace } from './dataset-namespace';
+import { warehouseWriterConfig } from './runner-fetch';
 
 export interface TableStatus {
   tableExists: boolean;
@@ -35,9 +36,8 @@ export interface TableStatus {
 }
 
 function runnerConfig(): { url: string; token: string } {
-  const url = (process.env.ML_RUNNER_URL ?? '').replace(/\/$/, '');
-  const token = process.env.ML_RUNNER_TOKEN ?? '';
-  if (!url) throw new Error('[table-status] falta ML_RUNNER_URL');
+  // B6 · por el punto unico (ver runner-fetch.ts).
+  const { url, token } = warehouseWriterConfig();
   return { url, token };
 }
 

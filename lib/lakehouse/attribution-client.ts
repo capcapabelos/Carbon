@@ -22,6 +22,7 @@
 // Ver docs/architecture/junction-b1b2-control-plane-repair.md §6 (incógnitas 1 y 2).
 
 import { resolveDatasetNamespace } from './dataset-namespace';
+import { warehouseWriterConfig } from './runner-fetch';
 
 export interface OperationStatus {
   /** true sii el catálogo tiene un snapshot que lleva ESTA operación. */
@@ -45,10 +46,9 @@ export interface OperationStatus {
 }
 
 function runnerConfig(): { url: string; token: string } {
-  const url = process.env.ML_RUNNER_URL;
-  const token = process.env.ML_RUNNER_TOKEN;
-  if (!url) throw new Error('ML_RUNNER_URL not set — no se puede consultar el catálogo');
-  if (!token) throw new Error('ML_RUNNER_TOKEN not set');
+  // B6 · por el punto único: WAREHOUSE_WRITER_URL gana si el writer ya es un
+  // servicio dedicado (ver runner-fetch.ts).
+  const { url, token } = warehouseWriterConfig();
   return { url: url.endsWith('/') ? url.slice(0, -1) : url, token };
 }
 

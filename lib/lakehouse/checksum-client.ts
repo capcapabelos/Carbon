@@ -7,6 +7,7 @@
 
 import type { IcebergField } from '@/lib/types/iceberg-types';
 import { resolveDatasetNamespace } from './dataset-namespace';
+import { warehouseWriterConfig } from './runner-fetch';
 
 export interface ChecksumResult {
   dataset_id: string;
@@ -25,10 +26,8 @@ export interface ChecksumOptions {
 }
 
 function runnerConfig(): { url: string; token: string } {
-  const url = process.env.ML_RUNNER_URL;
-  const token = process.env.ML_RUNNER_TOKEN;
-  if (!url) throw new Error('ML_RUNNER_URL not set — cannot reach the lakehouse checksum');
-  if (!token) throw new Error('ML_RUNNER_TOKEN not set');
+  // B6 · por el punto unico (ver runner-fetch.ts).
+  const { url, token } = warehouseWriterConfig();
   return { url: url.endsWith('/') ? url.slice(0, -1) : url, token };
 }
 
