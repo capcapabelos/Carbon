@@ -283,9 +283,25 @@ Lo que esto compra, medido o por construcción:
   de graves** (`escritura_colada` = bypass write-as-read, RIESGO; `lectura_rechazada` =
   capacidad perdida) · hasta 25 SQL distintas de muestra. Volátil a propósito: es la
   cuenta del canary, no una auditoría.
+- **M2a · la sombra se corrigió A SÍ MISMA (iteración sobre `main.test`).** Al ejercitar
+  las tablas grandes salió `escritura_colada = 3` — la clase que señala un bypass. La
+  muestra lo desmontó: era `SELECT … WHERE x RLIKE '.'`, sintaxis que DuckDB **no
+  tiene**, así que el parser no la reconoce y falla cerrado a `write`. **No era un
+  bypass: era SQL inválido.** Se añadió la tercera clase `no_parsea`, que se cuenta
+  aparte y **no suma a `discrepancias`**, porque el motor lo rechaza igual. Sin esa
+  separación, una sola query inválida habría bloqueado el gate de M2b para siempre.
 - **M2a · pendiente:** desplegar y **dejar correr la sombra sobre tráfico real** unos
-  días. El gate de M2b es leer `/shadow`: se flipea cuando `escritura_colada` sea 0 y
-  las `lectura_rechazada` estén todas explicadas.
+  días. El gate de M2b es leer `/shadow`: se flipea cuando `escritura_colada` sea 0 —
+  ahora sí significa lo que dice — y las `lectura_rechazada` estén todas explicadas.
+
+#### Lo medido al iterar sobre `main.test` (2026-07-31)
+
+| | |
+|---|---|
+| **Verbos de escritura** | **7/7** contra Iceberg real: `CTAS` · `INSERT` · `UPDATE` · `DELETE` · `MERGE` · `ALTER … ADD COLUMN` · `ALTER … RENAME TO`. **Es la evidencia que le faltaba a M6**: la restricción a `DELETE`/`MERGE` no la impone el motor |
+| **Lectura analítica** | 10/10 sobre las tablas de 99k-112k filas. Join de **5 tablas en 471 ms**; ventana con `QUALIFY` en 292 ms; lo más lento, ingresos por categoría (112k ⋈ 32k) en 3,7 s |
+| **Modo estricto en prod** | `DUCK_REQUIRE_WRITE_TARGET` está **activo**: toda escritura debe declarar su destino fuera de banda. El deny-by-default de tenencia no es teórico |
+| **Sombra** | 258 sentencias · **0 bypasses reales** · 8 `lectura_rechazada` (todas `PIVOT`/`UNPIVOT`) · 3 `no_parsea` (`RLIKE`) |
 - **M2b · decide.** El viejo se retira.
 - **Gate:** ventana de sombra sin discrepancias inexplicadas · **el corpus red-team de
   `test_redteam.py` pasa entero** · **paridad diferencial** sobre el corpus real de

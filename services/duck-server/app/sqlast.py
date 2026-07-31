@@ -88,6 +88,25 @@ def tipos_de_sentencia(con, sql: str) -> "list[str] | None":
         return None
 
 
+def diagnosticar(con, sql: str) -> str:
+    """`'read'` | `'write'` | `'no_parsea'` — el veredicto CON su matiz.
+
+    Existe porque colapsar «no parsea» dentro de «es una escritura» miente en la
+    medición, aunque para DECIDIR ambas lleven al mismo sitio. Lo vimos en vivo: la
+    sonda de `RLIKE` —sintaxis que DuckDB no tiene— aparecía como *escritura colada*,
+    la clase que señala un bypass write-as-read. No lo era: era SQL inválido, que el
+    motor iba a rechazar de todos modos. Con el gate de M2b escrito como
+    «`escritura_colada` = 0», una sola query inválida lo habría bloqueado para siempre.
+    """
+    _, cuerpo = pelar_explain(sql)
+    tipos = tipos_de_sentencia(con, cuerpo)
+    if tipos is None:
+        return "no_parsea"
+    if not tipos:
+        return "write"
+    return "read" if all(t in TIPOS_DE_LECTURA for t in tipos) else "write"
+
+
 def clasificar(con, sql: str) -> str:
     """`'read'` | `'write'`, según el parser del motor. Falla cerrado.
 
@@ -104,11 +123,7 @@ def clasificar(con, sql: str) -> str:
         motor materializa los valores distintos. La heurística lo rechazaba por el
         primer keyword, es decir, acertaba por el motivo equivocado.
     """
-    _, cuerpo = pelar_explain(sql)
-    tipos = tipos_de_sentencia(con, cuerpo)
-    if not tipos:
-        return "write"
-    return "read" if all(t in TIPOS_DE_LECTURA for t in tipos) else "write"
+    return "read" if diagnosticar(con, sql) == "read" else "write"
 
 
 # ── Descubrimiento de tablas ────────────────────────────────────────────────────

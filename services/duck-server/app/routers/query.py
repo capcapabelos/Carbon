@@ -116,9 +116,10 @@ async def post_query(
     # la única fuente que no puede divergir del ejecutor. Antes de darle el mando se
     # mide cuánto discrepan, sobre tráfico real. Discrepar NO altera la respuesta.
     try:
-        via_parser = engine.clasificar(sql)
+        # Se DIAGNOSTICA (3 valores) para medir; decidir seguiría siendo binario.
+        via_parser = engine.diagnosticar(sql)
         engine.anotar_sombra("read" if is_read else "write", via_parser, sql)
-        if via_parser != ("read" if is_read else "write"):
+        if via_parser not in ("no_parsea", "read" if is_read else "write"):
             logger.info(
                 "[m2-sombra] %s",
                 json.dumps({

@@ -16,7 +16,7 @@
 | **Medido** | 2026-07-31 |
 | **Motor** | DuckDB 1.5.4 · duck-server 0.1.2 |
 | **Extensiones** | avro=f9d5902 · httpfs=c3f215a · iceberg=75726455 · icu=v1.5.4 |
-| **Conformidad** | **65/69** sondas |
+| **Conformidad** | **72/76** sondas |
 
 ---
 
@@ -157,6 +157,18 @@ Index. Las escrituras sólo aparecen si el harness se corre con `--verbos`.
 | `EXPLAIN` | ✅ |  |
 | `EXPLAIN ANALYZE` | ✅ |  |
 | `SUMMARIZE` | ✅ | perfilado de columnas en un gesto |
+
+### Escritura (verbos)
+
+| Sintaxis | Estado | Nota |
+|---|---|---|
+| `CREATE TABLE … AS SELECT` | ✅ |  |
+| `INSERT INTO` | ✅ |  |
+| `UPDATE` | ✅ |  |
+| `DELETE` | ✅ |  |
+| `MERGE INTO` | ✅ |  |
+| `ALTER TABLE … ADD COLUMN` | ✅ |  |
+| `ALTER TABLE … RENAME TO` | ✅ |  |
 
 ---
 

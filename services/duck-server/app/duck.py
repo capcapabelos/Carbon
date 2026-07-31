@@ -757,7 +757,8 @@ class DuckEngine:
         self._parser_lock = threading.Lock()
         self._sombra_lock = threading.Lock()
         self._sombra: dict = {
-            "total": 0, "escritura_colada": 0, "lectura_rechazada": 0, "muestras": [],
+            "total": 0, "escritura_colada": 0, "lectura_rechazada": 0,
+            "no_parsea": 0, "muestras": [],
         }
         # Se pone a True cuando una query ignora el interrupt: la conexión quedó
         # ocupada para siempre y el proceso ya no sirve. Lo lee /health.
@@ -790,9 +791,18 @@ class DuckEngine:
         """
         with self._sombra_lock:
             self._sombra["total"] += 1
+            # `no_parsea` va a su propio cubo AUNQUE la decisión sea la misma que
+            # `write`. Medido en vivo: la sonda de `RLIKE` aparecía como *escritura
+            # colada* —la clase que señala un bypass— cuando en realidad era SQL que
+            # DuckDB no reconoce y habría rechazado igual. Mezclarlas habría bloqueado
+            # el gate de M2b para siempre con una sola query inválida.
+            if parser == "no_parsea":
+                if heuristica != "write":
+                    self._sombra["no_parsea"] += 1
+                return
             if heuristica == parser:
                 return
-            # Las dos clases NO son igual de graves y no deben sumarse juntas:
+            # Las dos clases restantes NO son igual de graves:
             #   escritura-colada  → la heurística dejaba pasar una escritura (RIESGO)
             #   lectura-rechazada → la heurística rechazaba una lectura (CAPACIDAD)
             clase = "escritura_colada" if parser == "write" else "lectura_rechazada"
@@ -807,6 +817,7 @@ class DuckEngine:
         with self._sombra_lock:
             d = dict(self._sombra)
             d["muestras"] = list(d["muestras"])
+            # `no_parsea` NO cuenta como discrepancia: el motor la rechaza igual.
             discrepan = d["escritura_colada"] + d["lectura_rechazada"]
             d["discrepancias"] = discrepan
             d["tasa"] = round(discrepan / d["total"], 5) if d["total"] else 0.0
@@ -822,6 +833,13 @@ class DuckEngine:
 
         with self._parser_lock:
             return sqlast.clasificar(self._parser_con, sql)
+
+    def diagnosticar(self, sql: str) -> str:
+        """`'read'` | `'write'` | `'no_parsea'` — para MEDIR, no para decidir."""
+        from . import sqlast
+
+        with self._parser_lock:
+            return sqlast.diagnosticar(self._parser_con, sql)
 
     # ── El envoltorio de ejecución: turno acotado + query acotada ──────────────
     #

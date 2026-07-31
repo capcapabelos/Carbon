@@ -36,6 +36,9 @@ interface Sonda {
   espera?: 'ok' | 'error';
   nota?: string;
   escribe?: boolean;
+  /** Destino AUTORIZADO fuera de banda. Prod corre `DUCK_REQUIRE_WRITE_TARGET=1`:
+   *  toda escritura lo exige, y el motor rechaza (403) si el DML toca otra tabla. */
+  destino?: string;
 }
 
 interface Resultado extends Sonda {
@@ -45,12 +48,12 @@ interface Resultado extends Sonda {
   detalle: string;
 }
 
-async function ejecutar(sql: string, escribe = false): Promise<{ ok: boolean; detalle: string }> {
+async function ejecutar(sql: string, escribe = false, destino?: string): Promise<{ ok: boolean; detalle: string }> {
   try {
     const r = await fetch(`${URL_}/query`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token()}` },
-      body: JSON.stringify({ sql, format: 'json', max_rows: 3, allow_writes: escribe }),
+      body: JSON.stringify({ sql, format: 'json', max_rows: 3, allow_writes: escribe, ...(destino ? { write_target: destino } : {}) }),
       signal: AbortSignal.timeout(60000),
     });
     const texto = await r.text();
@@ -169,13 +172,15 @@ const CATALOGO: Record<string, Sonda[]> = {
 
 /** Matriz de ESCRITURA — sólo con `--verbos`: crea y borra una tabla scratch. */
 const VERBOS = (scratch: string): Sonda[] => [
-  { sintaxis: '`CREATE TABLE … AS SELECT`', sql: `CREATE TABLE ${scratch} AS SELECT 1 AS id, 'a' AS t`, escribe: true },
-  { sintaxis: '`INSERT INTO`', sql: `INSERT INTO ${scratch} VALUES (2,'b'), (3,'c')`, escribe: true },
-  { sintaxis: '`UPDATE`', sql: `UPDATE ${scratch} SET t='z' WHERE id=2`, escribe: true },
-  { sintaxis: '`DELETE`', sql: `DELETE FROM ${scratch} WHERE id=3`, escribe: true },
-  { sintaxis: '`MERGE INTO`', sql: `MERGE INTO ${scratch} u USING (SELECT 1 AS id) s ON u.id=s.id WHEN MATCHED THEN UPDATE SET t='m'`, escribe: true },
-  { sintaxis: '`ALTER TABLE … ADD COLUMN`', sql: `ALTER TABLE ${scratch} ADD COLUMN extra INTEGER`, escribe: true },
-  { sintaxis: '`ALTER TABLE … RENAME TO`', sql: `ALTER TABLE ${scratch} RENAME TO ${scratch}_r`, escribe: true },
+  { sintaxis: '`CREATE TABLE … AS SELECT`', sql: `CREATE TABLE ${scratch} AS SELECT 1 AS id, 'a' AS t`, escribe: true, destino: scratch },
+  { sintaxis: '`INSERT INTO`', sql: `INSERT INTO ${scratch} VALUES (2,'b'), (3,'c')`, escribe: true, destino: scratch },
+  { sintaxis: '`UPDATE`', sql: `UPDATE ${scratch} SET t='z' WHERE id=2`, escribe: true, destino: scratch },
+  { sintaxis: '`DELETE`', sql: `DELETE FROM ${scratch} WHERE id=3`, escribe: true, destino: scratch },
+  { sintaxis: '`MERGE INTO`', sql: `MERGE INTO ${scratch} u USING (SELECT 1 AS id) s ON u.id=s.id WHEN MATCHED THEN UPDATE SET t='m'`, escribe: true, destino: scratch },
+  { sintaxis: '`ALTER TABLE … ADD COLUMN`', sql: `ALTER TABLE ${scratch} ADD COLUMN extra INTEGER`, escribe: true, destino: scratch },
+  // El destino de un RENAME es un nombre SIMPLE (renombra dentro del mismo schema);
+  // pasarlo cualificado da `syntax error at or near "."`.
+  { sintaxis: '`ALTER TABLE … RENAME TO`', sql: `ALTER TABLE ${scratch} RENAME TO ${scratch.split('.').pop()}_r`, escribe: true, destino: scratch },
 ];
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -193,7 +198,7 @@ async function main() {
   for (const [categoria, sondas] of Object.entries(CATALOGO)) {
     process.stdout.write(`${categoria}… `);
     for (const s of sondas) {
-      const r = await ejecutar(s.sql, s.escribe);
+      const r = await ejecutar(s.sql, s.escribe, s.destino);
       const esperado = s.espera ?? 'ok';
       const conforme = esperado === 'ok' ? r.ok : !r.ok;
       resultados.push({ ...s, categoria, ok: r.ok, conforme, detalle: r.detalle });
@@ -206,10 +211,10 @@ async function main() {
     const scratch = `lake."${NS}".ds_conformance_${Date.now().toString(36)}`;
     process.stdout.write('Escritura (verbos)… ');
     for (const s of VERBOS(scratch)) {
-      const r = await ejecutar(s.sql, true);
+      const r = await ejecutar(s.sql, true, s.destino);
       resultados.push({ ...s, categoria: 'Escritura (verbos)', ok: r.ok, conforme: r.ok, detalle: r.detalle });
     }
-    for (const t of [`${scratch}_r`, scratch]) await ejecutar(`DROP TABLE IF EXISTS ${t}`, true);
+    for (const t of [`${scratch}_r`, scratch]) await ejecutar(`DROP TABLE IF EXISTS ${t}`, true, t);
     const n = resultados.filter(r => r.categoria === 'Escritura (verbos)');
     console.log(`${n.filter(r => r.conforme).length}/${n.length} (scratch limpiada)`);
   }

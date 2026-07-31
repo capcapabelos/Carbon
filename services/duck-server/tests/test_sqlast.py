@@ -284,6 +284,40 @@ def test_las_muestras_no_crecen_sin_limite_ni_se_repiten():
 
 def test_sin_trafico_la_sombra_es_cero_y_no_divide_por_cero():
     assert _eng().sombra() == {
-        "total": 0, "escritura_colada": 0, "lectura_rechazada": 0,
+        "total": 0, "escritura_colada": 0, "lectura_rechazada": 0, "no_parsea": 0,
         "muestras": [], "discrepancias": 0, "tasa": 0.0,
     }
+
+
+def test_lo_que_NO_PARSEA_no_se_cuenta_como_escritura_colada():
+    """⭐ El defecto que la propia sombra destapó, en vivo.
+
+    `SELECT … WHERE x RLIKE '.'` —sintaxis que DuckDB no tiene— salía como *escritura
+    colada*, la clase que señala un bypass write-as-read. No lo era: es SQL inválido
+    que el motor rechaza igual. Con el gate de M2b escrito como «`escritura_colada`
+    = 0», **una sola query inválida lo habría bloqueado para siempre**.
+    """
+    eng = _eng()
+    eng.anotar_sombra("read", "no_parsea", "SELECT id FROM t WHERE x RLIKE '.'")
+    s = eng.sombra()
+    assert s["no_parsea"] == 1
+    assert s["escritura_colada"] == 0     # ← lo que importa: NO contamina el gate
+    assert s["discrepancias"] == 0        # tampoco cuenta como discrepancia
+
+
+def test_una_escritura_colada_DE_VERDAD_si_cuenta():
+    """Y la otra mitad: separar clases no puede haber apagado la alarma real."""
+    eng = _eng()
+    eng.anotar_sombra("read", "write", "WITH x AS (SELECT 1) INSERT INTO t SELECT * FROM x")
+    s = eng.sombra()
+    assert s["escritura_colada"] == 1
+    assert s["discrepancias"] == 1
+
+
+def test_el_diagnostico_separa_tres_estados_pero_la_decision_sigue_binaria():
+    eng = _eng()
+    assert eng.diagnosticar("SELECT 1") == "read"
+    assert eng.diagnosticar("DELETE FROM t") == "write"
+    assert eng.diagnosticar("SELECT id FROM t WHERE x RLIKE '.'") == "no_parsea"
+    # Decidir NO cambia: lo que no se entiende, no se sirve como lectura.
+    assert eng.clasificar("SELECT id FROM t WHERE x RLIKE '.'") == "write"
