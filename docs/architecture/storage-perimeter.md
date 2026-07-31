@@ -1,0 +1,193 @@
+# El perímetro del storage — fijar el paradigma de acceso
+
+> **Qué fija este doc.** Quién puede tocar los bytes del warehouse, con qué credencial, y
+> qué lo mantiene cierto con el tiempo.
+>
+> **De dónde sale.** De mirar cómo lo resuelven Databricks y Snowflake
+> ([warehouse-infrastructure-priorities.md §P1](warehouse-infrastructure-priorities.md)):
+> **ninguno de los dos delega al cliente — tienen el cómputo del lado del servicio y el
+> storage se toca con las credenciales del servicio.** Ese es el paradigma que adoptamos, y
+> resulta que ya estamos casi en él por accidente. Este doc lo convierte en decisión.
+>
+> Medido el 2026-07-31.
+
+---
+
+## 0 · La regla, en una línea
+
+> **El storage tiene un PERÍMETRO: sólo el cómputo entra.**
+> Todo lo demás —Next, la UI, la SDK, los workers de negocio— pide por la puerta.
+> Nadie fuera del perímetro tiene credenciales de R2, ni las necesita.
+
+Es la misma forma que la cintura estrecha, un nivel más abajo: la cintura dice *«un solo
+catálogo, motores plurales»*; el perímetro dice *«un solo sitio con llaves, consumidores
+plurales»*.
+
+---
+
+## 1 · Dónde estamos, medido
+
+**Lo bueno, y no es poco:** la superficie ya es pequeña y tiene la forma correcta.
+
+| Componente | ¿Toca R2? | |
+|---|---|---|
+| `ml-runner` | **sí** | `writer.py` · `parquet_source.py` · `health.py` |
+| `duck-server` | **sí** | `duck.py:505` — `CREATE SECRET … KEY_ID …` |
+| **Next / Node** | **no** | ✅ pide por la puerta |
+| `kuzu-service` · `jupyterhub` | **no** | ✅ |
+| `edc-service` | ⚠️ **sí** | `diag-r2.sh` · `run-cycle-r2.sh` — ver abajo |
+| scripts | 2 | `edc-full-e2e.ts` · `f0_smoke.py` |
+
+**Los dos servicios de cómputo tocan el storage, y en el resto del runtime nadie más.** Esa
+parte *es* el paradigma Snowflake: no hay que construirlo, hay que **fijarlo** antes de que
+se erosione.
+
+> ### ⚠️ El perímetro ya tiene una grieta, y está justo donde este doc predecía
+>
+> `services/edc-service/run-cycle-r2.sh` construye el payload de un transfer EDC
+> (`AmazonS3-PUSH`) y mete dentro **la credencial plena de R2**:
+>
+> ```json
+> "dataDestination": {
+>   "type": "AmazonS3", "bucketName": "$BUCKET",
+>   "accessKeyId": "$R2_KEY", "secretAccessKey": "$R2_SECRET"
+> }
+> ```
+>
+> Es decir: para que una contraparte del data space empuje datos a nuestro warehouse, se le
+> entregan **nuestras llaves completas** — las mismas que escriben todo lo demás.
+>
+> **Matiz que evita la alarma equivocada:** es un ciclo E2E **local** (`provider:19194`,
+> `consumer`, docker-compose), no un camino de producción. El perímetro no está roto hoy.
+> **Lo que está roto es el patrón que se está ensayando** — y §4 daba el caso Gaia-X/EDC
+> como el que rompería el perímetro «en el futuro». No es futuro: ya se está diseñando, y
+> se está diseñando mal.
+>
+> Corregirlo mientras es un script de prueba cuesta una tarde. Después, no.
+>
+> ### 🐛 Y una lección sobre la medición
+>
+> La primera pasada de este censo **no vio esto**: filtré por `--include=*.ts --include=*.py`
+> y los `.sh` quedaron fuera. Lo cazó un grep más ancho lanzado en paralelo.
+>
+> Las credenciales no viven sólo en el código de aplicación: viven en scripts, en YAML de
+> despliegue, en payloads JSON. **Un trinquete que mire sólo `.ts`/`.py` tendría exactamente
+> mi mismo punto ciego** — de ahí la lista de extensiones del paso C.
+
+### Las cinco brechas frente a Databricks / Snowflake
+
+**B1 · La credencial está en TRES sitios.** Lakekeeper la guarda
+(`storage-credential-type: access-key`), y además está en las env vars de `ml-runner` y de
+`duck-server`. En Unity Catalog el *storage credential* es **un objeto del catálogo** —
+existe una vez y se gobierna. Aquí existe tres veces y se gobierna cero.
+
+**B2 · Una sola credencial, con permisos plenos, para todos.** Databricks recomienda
+explícitamente separar read-only de read-write, y su doc de R2 lo dice para este caso
+exacto. Hoy `duck-server` —que sólo lee— lleva la misma llave que escribe.
+
+**B3 · El catálogo no autoriza** (`authz-backend: allow-all`). Cualquier token puede todo.
+Con el perímetro cerrado el daño está contenido, pero **la contención es geográfica, no
+lógica**: depende de que nadie más consiga las llaves, no de que se le nieguen.
+
+**B4 · Nada impide que el perímetro crezca.** Ningún trinquete vigila que mañana un tercer
+servicio lea `LAKEHOUSE_S3_*`, o que Next empiece a hablar con R2 «sólo para esto». Es
+exactamente el modo en que se creó el plano de datos de Postgres: nadie decidió que
+creciera.
+
+**B5 · Rotar la credencial es una operación coordinada a tres bandas** y no está escrita.
+Con las llaves que están hoy en el historial de una conversación, esto no es teórico.
+
+---
+
+## 2 · El approach — cuatro pasos, de menor a mayor coste
+
+### A · Una sola FUENTE de la credencial *(coste: configuración)*
+
+El `README` de `duck-server` ya apunta la solución y no se aplicó: **reference vars** de
+Railway (`${{ml-runner.LAKEHOUSE_S3_SECRET_ACCESS_KEY}}`). Una fuente, N consumidores.
+
+No elimina que la credencial esté en dos procesos —eso sólo lo arregla el vending, que R2
+bloquea— pero **elimina las copias divergentes**, que es de donde salen los incidentes de
+rotación.
+
+- [ ] `duck-server` toma sus `LAKEHOUSE_S3_*` por referencia, no por valor
+- [ ] ningún `.env` de servicio contiene el secreto literal
+
+### B · Separar READ de WRITE *(coste: configuración + un token nuevo)*
+
+Crear en R2 un segundo token **read-only** y dárselo a quien sólo lee.
+
+| Servicio | Token | Por qué |
+|---|---|---|
+| `ml-runner` | read-write | es quien escribe snapshots |
+| `duck-server` | **read-only** | ejecuta consultas; su DML va por la puerta |
+| scripts de censo/diagnóstico | **read-only** | sólo miran |
+
+Es el consejo literal de Databricks para R2, y convierte «un motor comprometido» de
+catástrofe en incidente.
+
+### C · El trinquete del perímetro *(coste: un script, ~1h)*
+
+Lo que ha funcionado tres veces en esta plataforma: **una regla que se mide sola**.
+
+`check:storage-perimeter` falla si un fichero fuera de la lista permitida
+(`services/ml-runner/**`, `services/duck-server/**`) referencia `LAKEHOUSE_S3_ACCESS_KEY_ID`,
+`LAKEHOUSE_S3_SECRET_ACCESS_KEY` o construye un cliente S3 apuntando a R2.
+
+Igual que `check:dataset-rows-seam`, no impide crecer: **impide crecer sin decidirlo**.
+Y como aquel, empieza con una allowlist de lo que ya hay —hoy: los dos scripts de
+`edc-service`— y sólo baja.
+
+⚠️ **Que escanee `.sh`, `.yml`, `.json` y `.env*`, no sólo `.ts`/`.py`.** El punto ciego
+está documentado arriba: es justo el que me hizo dar por limpio a `edc-service`.
+
+- [ ] `scripts/check-storage-perimeter.ts` + entrada en `ci.yml`
+
+### D · La rotación, escrita y probada *(coste: un runbook)*
+
+- [ ] `docs/runbooks/rotate-storage-credentials.md`: orden exacto (Lakekeeper primero o
+      último), cómo verificar cada salto, y qué se rompe si se hace al revés
+- [ ] **Rotar las credenciales actuales** al cerrar este trabajo — están en el historial
+      de una conversación
+
+---
+
+## 3 · Lo que este paradigma NOS PERMITE decir (y a quién)
+
+Con el perímetro fijado, la posición frente a Databricks / Snowflake es **la misma
+arquitectura, no una aproximación**:
+
+- el cómputo vive del lado del servicio y es **plural** (`ml-runner` para Iceberg nativo,
+  `duck-server` para SQL) — Snowflake tiene uno solo;
+- el catálogo es **abierto** (Iceberg REST estándar), así que un motor externo puede
+  entrar el día que se decida — Snowflake no lo permite;
+- el storage es **egress-free**, que ninguno de los dos puede ofrecer.
+
+Y lo que NO podemos decir todavía, por honestidad: **no hay autorización en el catálogo**
+(B3). Mientras `allow-all` esté puesto, «gobernanza» describe a Index, no al warehouse. Ése
+es el contenido real de P2, y es lo siguiente.
+
+---
+
+## 4 · Cuándo cambia esto
+
+El perímetro es la respuesta correcta **mientras el cómputo sea nuestro**. Cambia con el
+caso **Gaia-X / EDC**: una contraparte que escribe en —o lee de— nuestro warehouse sin
+pasar por nuestra infraestructura.
+
+**Y ese día ya empezó**: el ciclo E2E del EDC entrega hoy la credencial plena en el payload
+del transfer (§1). Así que la delegación deja de ser «cuando llegue» y pasa a ser el
+**primer requisito concreto** del connector. Las dos salidas, por orden de coste:
+
+1. **Credencial dedicada y acotada por prefijo** — un token de R2 distinto, con permiso
+   sólo sobre `dataspace-inbox/`. No es downscoping dinámico, pero acota el radio de daño
+   a un prefijo y es lo que R2 permite hoy.
+2. **Bucket aparte con STS completo** para lo que se comparte fuera, dejando R2 para todo
+   lo demás (egress gratis). Es la salida híbrida, y sólo se justifica cuando haya
+   contrapartes reales.
+
+**Lo que NO hay que hacer es lo que hace hoy el script**: entregar la llave que escribe
+todo el warehouse para que alguien deposite un fichero en una carpeta.
+
+---
+*Cruza con: [warehouse-infrastructure-priorities.md](warehouse-infrastructure-priorities.md) (de dónde sale) · [warehouse-as-narrow-waist.md](warehouse-as-narrow-waist.md) (la misma forma, un nivel arriba) · [dataspace-router.md](dataspace-router.md) (el connector EDC, que es quien ya está rompiendo el perímetro).*
