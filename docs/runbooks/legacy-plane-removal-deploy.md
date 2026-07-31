@@ -57,11 +57,34 @@ la ruta `POST /lakehouse/sync`).
 Verificar al terminar:
 
 - [ ] `GET /lakehouse/health` → 200
-- [ ] Una lectura paginada (`POST /lakehouse/read`) devuelve **páginas distintas** para `offset=0` y
-      `offset=N`. Es la comprobación que cierra el modo de fallo del §0 — hazla, aunque parezca
-      trivial: es justo el fallo que no da error.
 - [ ] `POST /lakehouse/sync` → **404**. Es correcto: el espejo se borró en D·1c (la ruta ya no está
       registrada en el router). Si responde 200, **estás contra el ml-runner viejo** — no sigas al §3.
+- [ ] Una lectura paginada (`POST /lakehouse/read`) devuelve **páginas distintas** para `offset=0` y
+      `offset=N`. Cierra el modo de fallo del §0 — hazla, aunque parezca trivial: es justo el fallo
+      que no da error.
+- [ ] ⭐ **El e2e de la facade, obligatorio** — no es opcional y no lo sustituye ninguna de las tres
+      de arriba:
+
+```bash
+npx dotenv -e .env.local -- npx tsx scripts/dataspaces/facade-smoke.ts
+```
+
+> #### ⚠️ Por qué el `/health` verde NO basta: pasó de verdad
+>
+> La primera vez que se desplegó esto, `/lakehouse/health` daba **200**, `/lakehouse/sync` daba
+> **404** (o sea, era el build nuevo), el servicio estaba perfectamente arrancado… y
+> `POST /lakehouse/ingest` devolvía **500**. La escritura nativa estaba caída entera.
+>
+> La causa: al borrar la ruta del espejo se fue con ella `_aiter_ndjson`, un helper **compartido**
+> que `/lakehouse/ingest` seguía llamando. **Python resuelve los nombres en ejecución**, así que el
+> módulo importa, el servicio arranca sano y el fallo sólo aparece cuando alguien pisa esa línea.
+> No hay compilación que lo cace y `tsc` no mira Python. Había tres casos así (`_aiter_ndjson`,
+> `_row_id`, `offset`/`n` en el writer).
+>
+> Un health-check comprueba que el proceso vive. **Sólo un e2e que ESCRIBA comprueba que el camino
+> de escritura existe.** Desde entonces hay un lint de `undefined name` en `ml-runner-tests.yml`
+> (auto-verificado con un caso de control), pero el smoke sigue siendo la red de seguridad: corre
+> contra la infra real, no contra mocks.
 
 > ### ⭐ Lo que este despliegue ENTREGA, y conviene medir aquí
 >
