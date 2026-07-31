@@ -755,6 +755,10 @@ class DuckEngine:
         # conexión que ejecuta. Parsear no toca catálogo ni red: es en memoria.
         self._parser_con = duckdb.connect()
         self._parser_lock = threading.Lock()
+        self._sombra_lock = threading.Lock()
+        self._sombra: dict = {
+            "total": 0, "escritura_colada": 0, "lectura_rechazada": 0, "muestras": [],
+        }
         # Se pone a True cuando una query ignora el interrupt: la conexión quedó
         # ocupada para siempre y el proceso ya no sirve. Lo lee /health.
         self._wedged = False
@@ -772,6 +776,41 @@ class DuckEngine:
         return self._wedged
 
     # ── M2 · El parser del motor como autoridad (hoy en SOMBRA) ────────────────
+
+    def anotar_sombra(self, heuristica: str, parser: str, sql: str) -> None:
+        """Acumula el veredicto de la sombra para poder PREGUNTARLO.
+
+        El gate de M2b —«¿cuántas veces discrepan, y de qué clase?»— son estos datos.
+        Escribirlos sólo en el log de Railway los deja fuera de alcance: no se pueden
+        consultar desde una sonda, ni siquiera para confirmar que la sombra corre. Un
+        contador en memoria expuesto por `/shadow` los vuelve una medición.
+
+        Volátil a propósito: se reinicia con el proceso. Es una cuenta de tendencia
+        durante el canary, no un registro de auditoría.
+        """
+        with self._sombra_lock:
+            self._sombra["total"] += 1
+            if heuristica == parser:
+                return
+            # Las dos clases NO son igual de graves y no deben sumarse juntas:
+            #   escritura-colada  → la heurística dejaba pasar una escritura (RIESGO)
+            #   lectura-rechazada → la heurística rechazaba una lectura (CAPACIDAD)
+            clase = "escritura_colada" if parser == "write" else "lectura_rechazada"
+            self._sombra[clase] += 1
+            muestras = self._sombra["muestras"]
+            recorte = sql.strip()[:180]
+            if recorte not in [m["sql"] for m in muestras]:
+                muestras.append({"clase": clase, "sql": recorte})
+                del muestras[:-25]  # acotado: es una muestra, no un histórico
+
+    def sombra(self) -> dict:
+        with self._sombra_lock:
+            d = dict(self._sombra)
+            d["muestras"] = list(d["muestras"])
+            discrepan = d["escritura_colada"] + d["lectura_rechazada"]
+            d["discrepancias"] = discrepan
+            d["tasa"] = round(discrepan / d["total"], 5) if d["total"] else 0.0
+            return d
 
     def clasificar(self, sql: str) -> str:
         """`'read'` | `'write'` según el parser del propio motor. Ver `app/sqlast.py`.

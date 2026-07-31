@@ -276,8 +276,16 @@ Lo que esto compra, medido o por construcción:
   referencia a CTE es un `BASE_TABLE` idéntico al de una tabla real— y el
   deny-by-default estructural: lo que no está en la rebanada autorizada no se reescribe
   y **se delata**.
-- **M2a · pendiente:** desplegar y **leer la sombra sobre tráfico real** unos días. Ése
-  es el gate de M2b, y son datos que aún no tenemos.
+- **M2a · la sombra es CONSULTABLE — `GET /shadow`.** Escribirla sólo en el log de
+  Railway dejaba el gate fuera de alcance: no se podía preguntar desde una sonda, ni
+  siquiera confirmar que la sombra corre. Ahora acumula en memoria y se pregunta:
+  `total` · `discrepancias` · `tasa` · desglose en las **dos clases, que no son igual
+  de graves** (`escritura_colada` = bypass write-as-read, RIESGO; `lectura_rechazada` =
+  capacidad perdida) · hasta 25 SQL distintas de muestra. Volátil a propósito: es la
+  cuenta del canary, no una auditoría.
+- **M2a · pendiente:** desplegar y **dejar correr la sombra sobre tráfico real** unos
+  días. El gate de M2b es leer `/shadow`: se flipea cuando `escritura_colada` sea 0 y
+  las `lectura_rechazada` estén todas explicadas.
 - **M2b · decide.** El viejo se retira.
 - **Gate:** ventana de sombra sin discrepancias inexplicadas · **el corpus red-team de
   `test_redteam.py` pasa entero** · **paridad diferencial** sobre el corpus real de

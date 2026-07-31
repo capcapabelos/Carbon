@@ -248,3 +248,42 @@ def test_la_sombra_no_puede_tumbar_una_query():
         eng.clasificar("SELECT 1")
     except Exception:
         pass  # lo que importa es que el router lo captura; aquí sólo se documenta
+
+
+# ── 5 · la sombra, CONSULTABLE ────────────────────────────────────────────────
+
+def _eng():
+    from app.duck import DuckEngine
+    return DuckEngine(duckdb.connect(), "lake", query_timeout_s=30.0, lock_timeout_s=5.0)
+
+
+def test_la_sombra_separa_las_dos_clases_de_discrepancia():
+    """No son igual de graves y sumarlas juntas escondería la que importa."""
+    eng = _eng()
+    eng.anotar_sombra("read", "read", "SELECT 1")                    # de acuerdo
+    eng.anotar_sombra("read", "write", "WITH x AS (SELECT 1) INSERT INTO t SELECT 1")
+    eng.anotar_sombra("write", "read", "UNPIVOT (SELECT 1 AS a) ON a INTO NAME k VALUE v")
+    s = eng.sombra()
+    assert s["total"] == 3
+    assert s["escritura_colada"] == 1     # RIESGO
+    assert s["lectura_rechazada"] == 1    # capacidad perdida
+    assert s["discrepancias"] == 2
+    assert 0 < s["tasa"] < 1
+
+
+def test_las_muestras_no_crecen_sin_limite_ni_se_repiten():
+    eng = _eng()
+    for i in range(60):
+        eng.anotar_sombra("write", "read", f"SELECT {i}")
+    for _ in range(5):
+        eng.anotar_sombra("write", "read", "SELECT 0")  # repetida
+    m = eng.sombra()["muestras"]
+    assert len(m) <= 25
+    assert len({x["sql"] for x in m}) == len(m)
+
+
+def test_sin_trafico_la_sombra_es_cero_y_no_divide_por_cero():
+    assert _eng().sombra() == {
+        "total": 0, "escritura_colada": 0, "lectura_rechazada": 0,
+        "muestras": [], "discrepancias": 0, "tasa": 0.0,
+    }

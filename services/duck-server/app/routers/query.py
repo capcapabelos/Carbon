@@ -117,6 +117,7 @@ async def post_query(
     # mide cuánto discrepan, sobre tráfico real. Discrepar NO altera la respuesta.
     try:
         via_parser = engine.clasificar(sql)
+        engine.anotar_sombra("read" if is_read else "write", via_parser, sql)
         if via_parser != ("read" if is_read else "write"):
             logger.info(
                 "[m2-sombra] %s",
@@ -249,6 +250,23 @@ async def post_query(
         media_type="application/json",
         headers={"X-Row-Count": str(len(rows)), "X-Truncated": str(truncated).lower()},
     )
+
+
+@router.get("/shadow")
+async def get_shadow(request: Request, principal: Principal = Depends(require_principal)) -> dict:
+    """M2a · El veredicto acumulado de la sombra — el gate de M2b, consultable.
+
+    `total` sentencias clasificadas por ambos · `discrepancias` y su desglose:
+      · `escritura_colada`  — la heurística la daba por lectura y el parser dice que
+        escribe. Es la clase GRAVE: un bypass write-as-read.
+      · `lectura_rechazada` — la heurística la rechazaba y era una lectura. Capacidad
+        perdida, no riesgo.
+    `muestras` guarda hasta 25 SQL distintas de las que discreparon, truncadas.
+
+    Volátil: se reinicia con el proceso. Es la cuenta del canary, no una auditoría.
+    """
+    engine = _engine(request)
+    return {"m2a_sombra": engine.sombra(), "decide": "heuristica"}
 
 
 @router.get("/tables")
