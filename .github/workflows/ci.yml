@@ -53,6 +53,13 @@ jobs:
       - name: Ratchet · seam de dataset_rows
         run: npm run check:dataset-rows-seam
 
+      # El PERÍMETRO del storage: sólo el cómputo (ml-runner/lakehouse, duck-server)
+      # puede tocar las credenciales de R2. Escanea .sh/.yml/.json además de código —
+      # el censo a mano filtró por *.ts/*.py y dio `edc-service` por limpio cuando no
+      # lo estaba. Ver docs/architecture/storage-perimeter.md
+      - name: Ratchet · perímetro del storage
+        run: npm run check:storage-perimeter
+
       - name: Ratchet · resolución de namespace
         run: npm run check:namespace-resolution
 

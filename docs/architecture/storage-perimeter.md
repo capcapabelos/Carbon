@@ -142,7 +142,28 @@ Crear en R2 un segundo token **read-only** y dárselo a quien sólo lee.
 Es el consejo literal de Databricks para R2, y convierte «un motor comprometido» de
 catástrofe en incidente.
 
-### C · El trinquete del perímetro *(coste: un script, ~1h)*
+### C · El trinquete del perímetro — ✅ **HECHO**
+
+`npm run check:storage-perimeter`, quinto trinquete de la plataforma, en `ci.yml`.
+
+**Marcador de salida:** 2.382 ficheros escaneados · **5 dentro del perímetro** ·
+**6 catalogados fuera**, cada uno con su razón escrita.
+
+Verificado con **tres casos de control plantados**, y los dos últimos son precisamente los
+puntos ciegos que me mordieron al censar a mano:
+
+| Control | Detectado |
+|---|---|
+| un `.ts` nuevo leyendo `LAKEHOUSE_S3_SECRET_ACCESS_KEY` | ✅ |
+| un **`.sh`** exportando `AWS_SECRET_ACCESS_KEY` | ✅ ← el punto ciego de `edc-service` |
+| un `.py` usando el campo **snake_case** de pydantic | ✅ ← el punto ciego de `duck-server` |
+
+Ese tercero merece explicación: `duck-server` **no cita** `LAKEHOUSE_S3_ACCESS_KEY_ID` en
+ninguna línea — usa pydantic-settings, que mapea la env var al campo
+`lakehouse_s3_access_key_id`. Un trinquete que sólo mirase MAYÚSCULAS **no habría visto al
+segundo servicio que toca R2**.
+
+<details><summary>El diseño original (para contexto)</summary>
 
 Lo que ha funcionado tres veces en esta plataforma: **una regla que se mide sola**.
 
@@ -157,7 +178,9 @@ Y como aquel, empieza con una allowlist de lo que ya hay —hoy: los dos scripts
 ⚠️ **Que escanee `.sh`, `.yml`, `.json` y `.env*`, no sólo `.ts`/`.py`.** El punto ciego
 está documentado arriba: es justo el que me hizo dar por limpio a `edc-service`.
 
-- [ ] `scripts/check-storage-perimeter.ts` + entrada en `ci.yml`
+- [x] `scripts/check-storage-perimeter.ts` + entrada en `ci.yml`
+
+</details>
 
 ### D · La rotación, escrita y probada *(coste: un runbook)*
 
