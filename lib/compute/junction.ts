@@ -1079,7 +1079,16 @@ export class QueryRejectedError extends Error {
 
 /** Verbos que ABREN una sentencia de lectura. Cualquier otra cosa se trata como
  *  escritura (deny-by-default), igual que el clasificador del servidor. */
-const READ_VERBS = /^(SELECT|WITH|EXPLAIN|DESCRIBE|SHOW|VALUES|TABLE|PRAGMA)\b/i;
+// ⚠️ `PRAGMA` FUERA (2026-07-31). Lo encontró el diferencial en frío de la sombra de
+// M2a, no el canary: es una FAMILIA donde unas formas leen y otras MUTAN el estado de
+// la sesión, y el primer keyword no las distingue. El parser del motor sí:
+//   PRAGMA version → SELECT (lee) · PRAGMA memory_limit='1B' / threads=1 → SET (muta)
+// duck-server sirve a TODOS los workspaces por UNA conexión compartida, así que un
+// `memory_limit='1B'` colado por el read-path degrada a todo el mundo. Dos de las tres
+// capas lo daban por lectura; sólo lo frenaba un chequeo más estrecho de una route
+// concreta, que es exactamente aquello de lo que la defensa en profundidad NO debe
+// depender. Ver services/duck-server/scripts/shadow_differential.py
+const READ_VERBS = /^(SELECT|WITH|EXPLAIN|DESCRIBE|SHOW|VALUES|TABLE)\b/i;
 const WRITE_VERB =
   /^(INSERT|UPDATE|DELETE|MERGE|DROP|ALTER|CREATE|TRUNCATE|GRANT|REVOKE|COPY|ATTACH|DETACH|INSTALL|LOAD|SET|CALL|EXPORT)\b/i;
 

@@ -149,9 +149,23 @@ def _is_conflict(exc: Exception) -> bool:
 
 # Verbos cuyo statement es LECTURA PURA (no muta ni exfiltra). Todo lo demás
 # (INSERT/UPDATE/DELETE/MERGE/CREATE/DROP/ALTER/TRUNCATE/COPY/ATTACH/…) = WRITE.
+#
+# ⚠️ `PRAGMA` SALIÓ de esta lista (2026-07-31). Encontrado por el diferencial en frío
+# de la sombra (`scripts/shadow_differential.py`), no por el canary: es una FAMILIA
+# donde unas formas leen y otras MUTAN el estado de la sesión, y el primer keyword no
+# las distingue. Medido con el parser del motor:
+#
+#     PRAGMA version              → SELECT   (lectura)
+#     PRAGMA memory_limit='1B'    → SET      (¡muta!)
+#     PRAGMA threads=1            → SET      (¡muta!)
+#     PRAGMA disable_optimizer    → PRAGMA   (¡muta!)
+#
+# duck-server sirve a TODOS los workspaces por UNA conexión compartida, así que un
+# `memory_limit='1B'` colado por el read-path degrada a todo el mundo. Fuera de la
+# lista se cae del lado seguro; quien necesite la versión tiene `SELECT version()`.
 _PURE_READ_VERBS = {
     "SELECT", "VALUES", "FROM", "TABLE", "SHOW", "DESCRIBE", "DESC",
-    "SUMMARIZE", "PRAGMA",
+    "SUMMARIZE",
 }
 
 

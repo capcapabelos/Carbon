@@ -294,6 +294,51 @@ Lo que esto compra, medido o por construcción:
   días. El gate de M2b es leer `/shadow`: se flipea cuando `escritura_colada` sea 0 —
   ahora sí significa lo que dice — y las `lectura_rechazada` estén todas explicadas.
 
+#### ⭐ La estrategia de cobertura de la sombra — y lo que encontró
+
+**El número de escrituras es la unidad equivocada.** La sombra es un test diferencial
+entre dos clasificadores: su poder viene de la **diversidad de formas SQL**, no del
+volumen. Diez mil `SELECT * FROM t` idénticos suman diez mil al contador y aportan
+cero; una forma nueva **cerca de la frontera** aporta más que todas ellas. Además la
+sombra sólo ve `/query` de duck-server — las escrituras por `warehouse-writer`
+(ingesta, pipelines, `facade.write`) **no la tocan**.
+
+De ahí **dos pistas, que contestan preguntas distintas**:
+
+| | Pregunta | Coste |
+|---|---|---|
+| **Diferencial en frío** (`scripts/shadow_differential.py`) | ¿**dónde** discrepan? | segundos, exhaustivo, sin tocar prod |
+| **Canary en vivo** (`/shadow`) | ¿**importa** en la práctica? | días, representativo |
+
+El diferencial corre los dos clasificadores sobre **109 formas**: los 83 candidatos
+adversariales del red-team de F4.2 (con su etiqueta, así que hay **verdad conocida**)
+más 26 lecturas legítimas — porque un corpus sólo de ataques premia a un clasificador
+que diga «write» a todo.
+
+**Resultado: el parser acierta 101/101. La heurística falla 3.**
+
+Y uno de esos tres es un hallazgo de seguridad que el canary podría no haber visto
+nunca, porque **nadie escribe esto por accidente**:
+
+> `PRAGMA memory_limit='1B'` → la heurística lo da por **lectura**.
+>
+> `PRAGMA` es una familia donde unas formas leen y otras **mutan el estado de la
+> sesión**, y el primer keyword no las distingue. El parser sí:
+> `PRAGMA version`→`SELECT` · `memory_limit='1B'`/`threads=1`→`SET` ·
+> `disable_optimizer`→`PRAGMA`. duck-server sirve a **todos los workspaces por UNA
+> conexión compartida**, así que colarlo por el read-path degrada a todo el mundo.
+>
+> **Dos de las tres capas lo daban por lectura** (`classifyForRouting` y el guard de
+> duck-server); sólo lo frenaba el chequeo más estrecho de la route del editor — justo
+> aquello de lo que la defensa en profundidad no debe depender. Cerrado en ambas, con
+> regresión permanente. Se acepta perder `PRAGMA version` (legítima): quien la necesite
+> tiene `SELECT version()`, y es el lado correcto en el que equivocarse.
+
+**La lección de método:** el canary mide *representatividad*; **no** produce
+adversariedad. Esperar a que el tráfico real tropiece con la frontera es esperar a que
+alguien la ataque. Las dos pistas son complementarias y **el diferencial va primero**,
+porque es el que encuentra.
+
 #### Lo medido al iterar sobre `main.test` (2026-07-31)
 
 | | |

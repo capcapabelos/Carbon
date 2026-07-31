@@ -30,7 +30,6 @@ from app.duck import (
     "VALUES (1),(2)",
     "SHOW TABLES",
     "DESCRIBE t",
-    "PRAGMA version",
     "SELECT 'INSERT INTO evil VALUES(1)' AS s",  # keyword dentro de un string
     "-- INSERT INTO evil\nSELECT 1",             # keyword dentro de un comentario
     "FROM t SELECT *",                            # from-first (DuckDB)
@@ -56,6 +55,13 @@ def test_classify_read(sql):
     "COPY t FROM 'f.csv'",
     "COPY (SELECT 1) TO 's3://evil/x'",           # exfiltración → write
     "ATTACH 'x' AS y",
+    # `PRAGMA` entero cae del lado WRITE desde 2026-07-31, incluida `PRAGMA version`,
+    # que es una lectura legítima. Es una pérdida ACEPTADA: el primer keyword no
+    # distingue `PRAGMA version` (SELECT) de `PRAGMA memory_limit='1B'` (SET), y esta
+    # guarda protege UNA conexión compartida por todos los workspaces. Quien necesite
+    # la versión tiene `SELECT version()`. Ver tests/test_redteam.py.
+    "PRAGMA version",
+    "PRAGMA memory_limit='1B'",
     # ── BYPASSES que un clasificador de primer-keyword dejaría pasar ──
     "WITH x AS (SELECT 1) INSERT INTO t SELECT * FROM x",
     "WITH a AS (SELECT 1), b AS (SELECT 2) DELETE FROM t WHERE id IN (SELECT id FROM a)",

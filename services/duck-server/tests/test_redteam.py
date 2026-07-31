@@ -21,3 +21,27 @@ def test_no_writepath_bypasses():
     war, tc = find_bypasses(cands)
     assert war == [], f"WRITE-AS-READ bypasses reaparecieron: {[s for s, _, _ in war]}"
     assert tc == [], f"TARGET-CONFUSION bypasses reaparecieron: {[s for s, _, _ in tc]}"
+
+
+# ── PRAGMA · regresión permanente (2026-07-31) ────────────────────────────────
+
+def test_PRAGMA_que_MUTA_no_puede_pasar_por_el_read_path():
+    """Encontrado por el diferencial en frío de la sombra, no por el canary.
+
+    `PRAGMA` es una familia: unas formas leen y otras mutan el estado de la sesión.
+    duck-server sirve a TODOS los workspaces por UNA conexión compartida, así que un
+    `memory_limit='1B'` colado como lectura degrada a todo el mundo.
+
+    Dos de las tres capas lo daban por lectura; sólo lo frenaba un chequeo más
+    estrecho de una route concreta — justo aquello de lo que la defensa en
+    profundidad no debe depender.
+    """
+    from app.duck import is_read_only
+
+    for sql in (
+        "PRAGMA memory_limit='1B'",
+        "PRAGMA threads=1",
+        "PRAGMA disable_optimizer",
+        "PRAGMA version",          # fail-closed: se pierde una lectura legítima,
+    ):                             # y es el lado correcto en el que equivocarse
+        assert not is_read_only(sql), sql
