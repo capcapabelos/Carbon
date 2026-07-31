@@ -1,0 +1,376 @@
+/* components/workspace/tabs/bi/bi.module.css */
+/* Business Intelligence — the workspace-level BI section (peer of Files,
+   Data Warehouse and SQL Editor, NOT an application).
+
+   The home is a calque of the reference card layout: light neutral card,
+   white icon tile, oversized regular-weight headline, and a panel that
+   fills with the section mauve on hover, lifting its copy as it does.
+   Light-first by design; the `body.dark` overrides keep it readable when
+   the workspace is in dark mode without breaking the composition. */
+
+/* ── Palette ──────────────────────────────────────────────────────────── */
+.appFrame {
+  --bi-accent: #7B6A94;          /* section mauve — mirrors BI_COLOR */
+  --bi-card: #f1f1f0;            /* card surface */
+  --bi-tile: #ffffff;            /* icon tile inside the card */
+  --bi-ink: #0b0b0d;             /* headline / title ink */
+  --bi-body: #3f3f43;            /* body copy */
+  --bi-cta: #4a4a4d;             /* Learn-More pill */
+  --bi-cta-on-accent: #3a3a40;   /* the same pill, sitting on the mauve */
+
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  width: 100%;
+}
+
+:global(body.dark) .appFrame {
+  --bi-card: #222932;
+  --bi-tile: #2b333e;
+  --bi-ink: #f0f3f6;
+  --bi-body: rgba(255, 255, 255, 0.66);
+  --bi-cta: #3c444f;
+  --bi-cta-on-accent: #2f3640;
+}
+
+.shell {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  overflow: auto;
+  background: var(--ws-bg);
+  color: var(--ws-text);
+}
+
+.shell *:focus-visible {
+  outline: 2px solid var(--bi-accent);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+.pageInner {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 44px 40px 72px;
+}
+
+/* ── Type scale ───────────────────────────────────────────────────────── */
+/* Oversized, REGULAR weight, tight tracking — the reference never goes bold. */
+
+.pageHeading {
+  font-size: 34px;
+  font-weight: 400;
+  line-height: 1.24;
+  letter-spacing: -0.022em;
+  color: var(--bi-ink);
+  margin: 0 0 44px;
+  max-width: 20ch;
+}
+
+.sectionHeading {
+  font-size: 22px;
+  font-weight: 400;
+  line-height: 1.35;
+  letter-spacing: -0.014em;
+  color: var(--bi-ink);
+  margin: 0;
+}
+
+.sectionHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 18px;
+  flex-wrap: wrap;
+}
+
+.sectionHint {
+  font-size: 13.5px;
+  font-weight: 400;
+  color: var(--bi-body);
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  font-family: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: rgba(123, 106, 148, 0.45);
+  transition: color 0.15s;
+}
+.sectionHint:hover { color: var(--bi-accent); }
+
+.section { margin-bottom: 56px; }
+.section:last-child { margin-bottom: 0; }
+
+/* ── Cards ────────────────────────────────────────────────────────────── */
+
+.cardGrid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 20px;
+}
+
+@media (max-width: 1080px) { .cardGrid { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 720px)  { .cardGrid { grid-template-columns: 1fr; } }
+
+.card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  text-align: left;
+  min-height: 440px;
+  padding: 0;
+  border: none;
+  border-radius: 12px;
+  background: var(--bi-card);
+  overflow: hidden;
+  cursor: pointer;
+  font-family: inherit;
+  color: var(--bi-ink);
+}
+
+.cardIcon {
+  margin: 40px 40px 0;
+  width: 64px;
+  height: 64px;
+  border-radius: 12px;
+  background: var(--bi-tile);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.cardTitle {
+  margin: 52px 40px 0;
+  font-size: 22px;
+  font-weight: 400;
+  line-height: 1.45;
+  letter-spacing: -0.012em;
+  color: var(--bi-ink);
+}
+
+/* The panel is pinned to the bottom of the card so every card's copy sits on
+   the same baseline regardless of title length. On hover it floods with the
+   section mauve and lifts — the copy rises by the padding it gives up. */
+.cardPanel {
+  margin-top: auto;
+  padding: 56px 40px 40px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 22px;
+  background: transparent;
+  transition: background 0.28s ease, padding-top 0.28s ease;
+}
+
+.card:hover .cardPanel,
+.card:focus-visible .cardPanel {
+  background: var(--bi-accent);
+  padding-top: 32px;
+}
+
+.cardDesc {
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.65;
+  color: var(--bi-body);
+  transition: color 0.28s ease;
+}
+
+.card:hover .cardDesc,
+.card:focus-visible .cardDesc { color: rgba(255, 255, 255, 0.94); }
+
+.cardCta {
+  display: inline-flex;
+  align-items: center;
+  padding: 9px 16px;
+  border-radius: 6px;
+  background: var(--bi-cta);
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: -0.005em;
+  transition: background 0.28s ease;
+}
+
+.card:hover .cardCta,
+.card:focus-visible .cardCta { background: var(--bi-cta-on-accent); }
+
+/* ── Report catalog ───────────────────────────────────────────────────── */
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.searchWrap { position: relative; flex: 1; max-width: 360px; }
+
+.searchIcon {
+  position: absolute;
+  left: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  pointer-events: none;
+}
+
+.searchInput {
+  width: 100%;
+  padding: 9px 14px 9px 34px;
+  font-size: 13.5px;
+  font-family: inherit;
+  color: var(--ws-text);
+  background: var(--ws-input-bg, #fff);
+  border: 1px solid var(--ws-border);
+  border-radius: 8px;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.searchInput:focus {
+  outline: none;
+  border-color: var(--bi-accent);
+  box-shadow: 0 0 0 1px var(--bi-accent);
+}
+
+.countPill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 9px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--bi-body);
+  background: var(--bi-card);
+  border-radius: 6px;
+}
+
+.tableCard {
+  background: var(--bi-card);
+  border-radius: 12px;
+  overflow: hidden;
+}
+
+.tableHeader,
+.tableRow {
+  display: grid;
+  grid-template-columns: 40px 1.6fr 0.9fr 0.9fr 0.9fr;
+  align-items: center;
+  padding: 13px 20px;
+  gap: 12px;
+}
+
+.tableHeader {
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: -0.005em;
+  color: var(--bi-body);
+  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+}
+
+:global(body.dark) .tableHeader { border-bottom-color: rgba(255, 255, 255, 0.08); }
+
+.tableRow {
+  font-size: 13.5px;
+  color: var(--bi-ink);
+  border-bottom: 1px solid rgba(0, 0, 0, 0.045);
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+:global(body.dark) .tableRow { border-bottom-color: rgba(255, 255, 255, 0.06); }
+
+.tableRow:last-child { border-bottom: none; }
+.tableRow:hover { background: rgba(123, 106, 148, 0.1); }
+
+.rowIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: var(--bi-tile);
+}
+
+.rowName { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.rowNameText { font-weight: 400; color: var(--bi-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rowPath { font-size: 12px; color: var(--bi-body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rowMuted { font-size: 13px; color: var(--bi-body); }
+
+.tableEmpty {
+  padding: 30px 20px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--bi-body);
+}
+
+/* ── Empty / loading / error ──────────────────────────────────────────── */
+
+.emptyCard {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 48px 40px;
+  background: var(--bi-card);
+  border-radius: 12px;
+}
+
+.emptyIcon {
+  width: 64px;
+  height: 64px;
+  margin-bottom: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12px;
+  background: var(--bi-tile);
+}
+
+.emptyTitle {
+  font-size: 22px;
+  font-weight: 400;
+  line-height: 1.45;
+  letter-spacing: -0.012em;
+  color: var(--bi-ink);
+  margin-bottom: 14px;
+}
+
+.emptySubtitle {
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.65;
+  color: var(--bi-body);
+  max-width: 62ch;
+}
+
+.loadingText {
+  padding: 48px 20px;
+  font-size: 14px;
+  color: var(--bi-body);
+}
+
+.retryBtn {
+  margin-top: 24px;
+  display: inline-flex;
+  align-items: center;
+  padding: 9px 16px;
+  border: none;
+  border-radius: 6px;
+  background: var(--bi-cta);
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 500;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.2s;
+}
+.retryBtn:hover { background: var(--bi-cta-on-accent); }

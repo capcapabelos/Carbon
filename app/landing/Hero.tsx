@@ -1,16 +1,9 @@
 'use client'
 
-import { Archivo_Black } from 'next/font/google'
-
-// ============================================================================
-// FONT — heavy neo-grotesque (free stand-in for the reference Black weight)
-// ============================================================================
-
-const display = Archivo_Black({
-  weight: '400',
-  subsets: ['latin'],
-  display: 'swap',
-})
+// FONT — the landing now runs on one typeface, set on the landing root
+// (see ./landingFont.ts). The headline used to load Archivo Black, a
+// single-weight display face; it is now the same Plus Jakarta Sans as the rest
+// of the landing at weight 800, which is what carries the display impact.
 
 // ============================================================================
 // TOKENS
@@ -29,7 +22,7 @@ const HERO_STYLES = `
 }
 @media (max-width: 900px) {
   .hero-content-wrap { padding: 0 1.5rem !important; }
-  .hero-title-h1     { font-size: 2.5rem !important; }
+  .hero-title-h1     { font-size: 2.25rem !important; }
 }
 `
 
@@ -112,10 +105,15 @@ export default function NewHero() {
       >
         {/* Title */}
         <h1
-          className={`hero-title-h1 ${display.className}`}
+          className="hero-title-h1"
           style={
             {
-              fontSize: 'clamp(2.5rem, 5.2vw, 5rem)',
+              fontSize: 'clamp(2.25rem, 4.6vw, 4.25rem)',
+              // 400, the same as the cards section heading and every heading in
+              // the BI home: oversized but REGULAR weight, never bold. It has to
+              // be stated because an h1's UA default IS bold — leaving it out is
+              // how it landed at 700.
+              fontWeight: 400,
               lineHeight: 0.98,
               letterSpacing: '-0.02em',
               textTransform: 'uppercase',
@@ -127,7 +125,7 @@ export default function NewHero() {
             } as React.CSSProperties
           }
         >
-          Autonomous Governance for enterprise data
+          Enterprise data demands autonomous intelligence.
         </h1>
       </div>
     </section>

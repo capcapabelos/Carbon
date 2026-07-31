@@ -84,6 +84,7 @@ import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objec
 import LineageIcon from '@/components/workspace/shared/LineageIcon';
 import { prepareIntegrationsDeepLink } from '@/components/workspace/tabs/integrationsNav';
 import { renderDatasetIcon, DATASET_COLOR } from '@/lib/icons/dataset';
+import { BI_COLOR, BI_ICON, BI_LABEL } from '@/lib/icons/bi';
 import dynamic from 'next/dynamic';
 
 const ObjectTab         = dynamic(() => import('./tabs/ObjectTab'),                  { loading: () => <ViewLoader />, ssr: false });
@@ -109,6 +110,7 @@ const CodeFileView      = dynamic(() => import('./tabs/codefile/CodeFileView'), 
 const OrganizationTab   = dynamic(() => import('./tabs/organization/OrganizationTab'), { loading: () => <ViewLoader />, ssr: false });
 const CiroPanel         = dynamic(() => import('./tabs/ciro/CiroPanel'),              { ssr: false });
 const WarehouseTab      = dynamic(() => import('./tabs/warehouse/WarehouseTab'),       { loading: () => <ViewLoader />, ssr: false });
+const BITab             = dynamic(() => import('./tabs/bi/BITab'),                      { loading: () => <ViewLoader />, ssr: false });
 
 import GlobalSearchModal from './GlobalSearchModal';
 import ApplicationsModal, { type AppDefinition } from './tabs/applications/ApplicationsTab';
@@ -203,7 +205,7 @@ export type TabType =
   | 'settings' | 'files' | 'model' | 'twin' | 'studio' | 'dashboards'
   | 'sql-editor' | 'pages' | 'datasets' | 'organization' | 'jupyter'
   | 'pipelines' | 'map' | 'object-explorer' | 'media-set'
-  | 'warehouse' | 'code-file';
+  | 'warehouse' | 'code-file' | 'bi';
 
 export interface WorkspaceTab {
   id: string;
@@ -369,6 +371,7 @@ const C: Record<string, string> = {
   'warehouse': '#a0522d',
   'sql-editor': '#8E8E93',
   'code-file': '#0078D4',
+  'bi': BI_COLOR,
 };
 
 const VIEW_ICONS: Record<TabType, any> = {
@@ -388,6 +391,7 @@ const VIEW_ICONS: Record<TabType, any> = {
   'media-set': Layers,
   'warehouse': Network,
   'code-file': Layers,
+  'bi': Layers,
 };
 
 const VIEW_LABELS: Record<TabType, string> = {
@@ -409,6 +413,7 @@ const VIEW_LABELS: Record<TabType, string> = {
   'media-set': 'Media set',
   'warehouse': 'Data Warehouse',
   'code-file': 'Code file',
+  'bi': BI_LABEL,
 };
 
 // ============================================================================
@@ -736,7 +741,7 @@ function ToolRail({
   onOpenTwin, onOpenStudio, onOpenDashboards,
   onOpenPages, onOpenDatasets, onOpenOrganization, onOpenJupyter,
   onOpenPipelines, onOpenMap, onOpenObjectExplorer, onOpenWarehouse,
-  onOpenSqlEditor, onOpenVSCode,
+  onOpenSqlEditor, onOpenBI, onOpenVSCode,
   onToggleRecents, onOpenGlobalSearch, onOpenAskCiro,
   onOpenAppsModal, onOpenApp,
   onToggleFavorite,
@@ -763,6 +768,7 @@ function ToolRail({
   onOpenObjectExplorer: () => void;
   onOpenWarehouse: () => void;
   onOpenSqlEditor: () => void;
+  onOpenBI: () => void;
   onOpenVSCode: () => void;
   onToggleRecents: () => void;
   onOpenGlobalSearch: () => void;
@@ -897,6 +903,8 @@ function ToolRail({
         <Btn label="Data Warehouse" active={currentView.type === 'warehouse'} color={C['warehouse']} onClick={onOpenWarehouse} noActiveBg customIcon={<BpIcon name="cloud-server" size={18} color={currentView.type === 'warehouse' ? C['warehouse'] : undefined} />} />
         {/* ── Fixed: SQL Editor (workspace-level query surface) — sits right under Warehouse ── */}
         <Btn label="SQL Editor" active={currentView.type === 'sql-editor'} color={C['sql-editor']} onClick={onOpenSqlEditor} noActiveBg customIcon={<BpIcon name="console" size={18} color={currentView.type === 'sql-editor' ? C['sql-editor'] : undefined} />} />
+        {/* ── Fixed: Business Intelligence (the reporting layer over the Warehouse) — sits right under SQL Editor ── */}
+        <Btn label={BI_LABEL} active={currentView.type === 'bi'} color={C['bi']} onClick={onOpenBI} noActiveBg customIcon={<BpIcon name={BI_ICON} size={18} color={currentView.type === 'bi' ? C['bi'] : undefined} />} />
         {/* ── Applications button (3×3 grid icon) ── */}
         <Btn label="Applications" active={false} color="#8E8E93" onClick={onOpenAppsModal} customIcon={<BpIcon name="layout-grid" size={18} />} />
         <Div />
@@ -1293,6 +1301,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   const openMap          = useCallback(() => navigateTo({ id: 'map', type: 'map', label: 'Map' }), [navigateTo]);
   const openObjectExplorer = useCallback(() => navigateTo({ id: 'object-explorer', type: 'object-explorer', label: 'Object Explorer' }), [navigateTo]);
   const openWarehouse      = useCallback(() => navigateTo({ id: 'warehouse', type: 'warehouse', label: 'Data Warehouse' }), [navigateTo]);
+  const openBI             = useCallback(() => navigateTo({ id: 'bi', type: 'bi', label: BI_LABEL }), [navigateTo]);
   const openVSCode         = useCallback(() => navigateTo({ id: 'vscode', type: 'code-file', label: 'VS Code' }), [navigateTo]);
   const openHome = useCallback(() => {
   setCurrentView({ ...HOME_VIEW });
@@ -1362,7 +1371,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
     <WorkspaceContext.Provider value={value}>
       <style>{`@keyframes wsFadeIn{from{opacity:0}to{opacity:1}}@keyframes wsSlideIn{from{transform:translateX(16px);opacity:0}to{transform:translateX(0);opacity:1}}@keyframes wsRecentsIn{from{opacity:0;transform:translateX(-6px) scale(0.97)}to{opacity:1;transform:translateX(0) scale(1)}}`}</style>
       <div style={{ display: 'flex', height: '100vh', overflow: 'hidden', background: 'var(--ws-bg)', color: 'var(--ws-text)', fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, sans-serif' }}>
-        <ToolRail darkMode={darkMode} activePanel={activePanel} expanded={railExpanded} currentView={currentView} showRecents={showRecents} favorites={favorites} appDefinitions={appDefinitions} onToggleExpanded={() => setRailExpanded(p => !p)} onTogglePanel={togglePanel} onToggleDarkMode={toggleDarkMode} onOpenFiles={openFiles} onOpenModel={openModel} onOpenHome={openHome} onOpenGraph={openGraph} onOpenWorkflows={openWorkflows} onOpenIntegrations={openIntegrations} onOpenTwin={openTwin} onOpenStudio={openStudio} onOpenDashboards={openDashboards} onOpenPages={openPages} onOpenDatasets={openDatasets} onOpenOrganization={openOrganization} onOpenJupyter={openJupyter} onOpenPipelines={openPipelines} onOpenMap={openMap} onOpenObjectExplorer={openObjectExplorer} onOpenWarehouse={openWarehouse} onOpenSqlEditor={openSqlEditor} onOpenVSCode={openVSCode} onToggleRecents={toggleRecents} onOpenGlobalSearch={() => setShowGlobalSearch(true)} onOpenAskCiro={openAskCiro} onOpenAppsModal={() => setShowAppsModal(true)} onOpenApp={handleOpenApp} onToggleFavorite={toggleFavorite} />
+        <ToolRail darkMode={darkMode} activePanel={activePanel} expanded={railExpanded} currentView={currentView} showRecents={showRecents} favorites={favorites} appDefinitions={appDefinitions} onToggleExpanded={() => setRailExpanded(p => !p)} onTogglePanel={togglePanel} onToggleDarkMode={toggleDarkMode} onOpenFiles={openFiles} onOpenModel={openModel} onOpenHome={openHome} onOpenGraph={openGraph} onOpenWorkflows={openWorkflows} onOpenIntegrations={openIntegrations} onOpenTwin={openTwin} onOpenStudio={openStudio} onOpenDashboards={openDashboards} onOpenPages={openPages} onOpenDatasets={openDatasets} onOpenOrganization={openOrganization} onOpenJupyter={openJupyter} onOpenPipelines={openPipelines} onOpenMap={openMap} onOpenObjectExplorer={openObjectExplorer} onOpenWarehouse={openWarehouse} onOpenSqlEditor={openSqlEditor} onOpenBI={openBI} onOpenVSCode={openVSCode} onToggleRecents={toggleRecents} onOpenGlobalSearch={() => setShowGlobalSearch(true)} onOpenAskCiro={openAskCiro} onOpenAppsModal={() => setShowAppsModal(true)} onOpenApp={handleOpenApp} onToggleFavorite={toggleFavorite} />
         <div style={{ marginLeft: railW, flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', height: '100vh', transition: `margin-left 0.25s ${EASE}, margin-right 0.25s ${EASE}`, marginRight: hasPanel ? panelW : 0 }}>
           <div style={{ flex: 1, overflow: (currentView.type === 'graph' || currentView.type === 'twin' || currentView.type === 'pages' || currentView.type === 'datasets' || currentView.type === 'map' || currentView.type === 'object-explorer' || currentView.type === 'media-set' || currentView.type === 'code-file' || currentView.type === 'warehouse') ? 'hidden' : 'auto', position: 'relative' }}>
             {currentView.type === 'home'         && <div style={{ height: '100%' }}>{children}</div>}
@@ -1388,6 +1397,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
             {currentView.type === 'media-set'    && <DataAssetView deepState={currentView.deepState} />}
             {currentView.type === 'code-file'    && <CodeFileView deepState={currentView.deepState} />}
             {currentView.type === 'warehouse'   && <WarehouseTab deepState={currentView.deepState} />}
+            {currentView.type === 'bi'          && <BITab deepState={currentView.deepState} />}
             {currentView.type === 'ai-studio' && (
               <div style={{ height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 14, opacity: 0.45 }}>
                 <div style={{ width: 56, height: 56, borderRadius: 18, background: `${C['ai-studio']}12`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Brain size={28} style={{ color: C['ai-studio'] }} /></div>

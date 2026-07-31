@@ -7,8 +7,8 @@ import { authAppearance } from '@/components/auth/authAppearance';
 export default function SignInPage() {
   return (
     <AuthShell
-      taglineLead="Welcome back."
-      taglineSub="Sign in to your governed data warehouse — pipelines, models and decisions, in one place."
+      taglineLead=""
+      taglineSub=""
     >
       <SignIn
         redirectUrl="/dashboard"

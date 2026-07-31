@@ -19,7 +19,9 @@ export default function NodeLogo({ className = "" }: NodeLogoProps) {
         .node-logo-container {
           font-size: 1.5rem;
           font-weight: 600;
-          font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Helvetica Neue', sans-serif;
+          /* inherit so the wordmark speaks the landing typeface set on its root
+             (app/landing/landingFont.ts) instead of pinning the system stack */
+          font-family: inherit;
           letter-spacing: -0.015em;
           display: inline-flex;
           align-items: baseline;
