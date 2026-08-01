@@ -399,6 +399,14 @@ export interface CatalogBinding {
  *  tras resolver el binding + la gobernanza. */
 export interface QueryRequest {
   sql: string;
+  /** M2c · El mismo SQL con los nombres **LÓGICOS**, tal como lo escribió el usuario.
+   *
+   *  `sql` va YA cualificado (la puerta sustituyó los nombres). Para medir si el AST
+   *  del motor puede sustituir a esa sustitución hace falta darle lo de ANTES: si sólo
+   *  ve lo de después, la reescritura es un no-op y la comparación sale idéntica
+   *  siempre — midiendo fidelidad del round-trip, no equivalencia de resolución.
+   *  Opcional: sólo lo consume la sombra de M2c. */
+  logicalSql?: string;
   catalog: CatalogBinding;
   session: GovernanceContext;
   /** read | write, derivado del clasificador (no un `Intent` nuevo). */

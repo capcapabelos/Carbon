@@ -81,6 +81,9 @@ export interface DuckQueryOpts {
   catalogSlice?: Record<string, string>;
   /** 'shadow' (default) mide · 'enforce' hace que mande el AST. */
   resolveMode?: 'shadow' | 'enforce';
+  /** M2c — el SQL con nombres LÓGICOS, para que la sombra compare resolución
+   *  contra resolución y no un no-op contra sí mismo. */
+  logicalSql?: string;
   /** F4.1 — namespace destino a asegurar (parent-first) antes de un CTAS. Solo se
    *  honra con allowWrites=true. */
   ensureNamespace?: string;
@@ -113,7 +116,11 @@ export async function duckQuery(opts: DuckQueryOpts): Promise<DuckQueryResult> {
       ...(opts.ensureNamespace ? { ensure_namespace: opts.ensureNamespace } : {}),
       ...(opts.writeTarget ? { write_target: opts.writeTarget } : {}),
       ...(opts.catalogSlice && Object.keys(opts.catalogSlice).length
-        ? { catalog_slice: opts.catalogSlice, resolve_mode: opts.resolveMode ?? 'shadow' }
+        ? {
+            catalog_slice: opts.catalogSlice,
+            resolve_mode: opts.resolveMode ?? 'shadow',
+            ...(opts.logicalSql ? { logical_sql: opts.logicalSql } : {}),
+          }
         : {}),
       ...(opts.shadow
         ? { shadow: { pg_rows: opts.shadow.pgRows, pg_cols: opts.shadow.pgCols, label: opts.shadow.label } }

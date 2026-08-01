@@ -115,6 +115,16 @@ class QueryRequest(BaseModel):
     # que mandó Node y se LOGuea el diff, sin alterar lo que se ejecuta.
     catalog_slice: dict | None = None
     resolve_mode: Literal["shadow", "enforce"] = "shadow"
+    # ⭐ El SQL con los nombres LÓGICOS, tal cual lo escribió el usuario.
+    #
+    # Sin esto la sombra medía lo que no es: Node manda `sql` YA CUALIFICADO, así que
+    # el AST resolvía algo que ya era físico —un no-op— y salía idéntico siempre. Eso
+    # prueba que el round-trip no corrompe, pero NO que el AST resuelva nombres
+    # lógicos como lo hace el texto, que es justo lo que el flip necesita.
+    #
+    # Con `logical_sql`, la comparación pasa a ser la correcta:
+    #     AST(lógico, rebanada)   vs   el `sql` que Node cualificó por texto
+    logical_sql: str | None = None
 
 
 @router.post("/query")
@@ -230,8 +240,10 @@ async def post_query(
     # En sombra se compara y se LOGuea; con `resolve_mode='enforce'` manda el AST.
     if body.catalog_slice:
         try:
+            # Se resuelve el LÓGICO cuando viene: es la comparación que decide el flip.
+            entrada = body.logical_sql or sql
             resuelto, sin_resolver = await asyncio.to_thread(
-                engine.resolver, sql, body.catalog_slice
+                engine.resolver, entrada, body.catalog_slice
             )
             if sin_resolver and body.resolve_mode == "enforce":
                 raise HTTPException(status_code=403, detail={
@@ -241,10 +253,17 @@ async def post_query(
                 })
             # Contra el TESTIGO (la entrada re-impresa por el motor), no contra el
             # texto crudo: si no, `count(*)` vs `count_star()` contaría como diff.
-            testigo = engine.ultimo_testigo
+            # El patrón de comparación depende de qué se resolvió:
+            #   · con `logical_sql` → contra lo que Node cualificó (el `sql`), pasado
+            #     por la MISMA impresora para que lo cosmético no cuente;
+            #   · sin él → contra el testigo (la propia entrada re-impresa).
+            if body.logical_sql:
+                patron = await asyncio.to_thread(engine.reimprimir, sql)
+            else:
+                patron = engine.ultimo_testigo
             mismo = (
                 resuelto is not None
-                and _normaliza(resuelto) == _normaliza(testigo or sql)
+                and _normaliza(resuelto) == _normaliza(patron or sql)
             )
             engine.anotar_resolucion(
                 iguales=mismo, sin_resolver=sin_resolver,

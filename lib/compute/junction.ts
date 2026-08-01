@@ -1343,6 +1343,10 @@ export const runQuery: RunQuery = async (rawSql, principal, opts) => {
     // dialecto del motor (DuckDB no entiende las opciones de PG) y el binding no
     // aporta overlay de decodificación.
     sql: explain ? `${duckExplainPrefix(explain.prefix)} ${planSql}` : planSql,
+    // M2c · el SQL con los nombres LÓGICOS, para que la sombra de resolución compare
+    // lo que debe. Sin esto medía un no-op: `sql` va ya cualificado, así que el AST
+    // resolvía algo ya físico y salía idéntico siempre.
+    logicalSql: explain ? `${duckExplainPrefix(explain.prefix)} ${explain.rest}` : rawSql,
     catalog: {
       entries: explain ? entries.map((e) => ({ ...e, schema: undefined })) : entries,
       substrate: 'iceberg',

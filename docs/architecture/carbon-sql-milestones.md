@@ -409,6 +409,31 @@ Lo que hay que mirar en el canary es lo que **no** esté en esta tabla.
     hubiéramos dejado correr la sombra unos días, `sin_resolver` habría marcado el 100%
     del tráfico y habríamos concluido lo contrario de lo cierto.
 
+  - **⭐ El diferencial en FRÍO de la resolución (2026-07-31).** Encuadre corregido por
+    el owner, por segunda vez y con razón: la pregunta de M2c —¿el AST reproduce lo
+    que hace el texto?— se contesta con **cobertura de formas**, no con días de
+    tráfico. `services/duck-server/scripts/m2c_differential.py` compara las dos
+    resoluciones sobre el MISMO SQL lógico y la MISMA rebanada, ambas pasadas por la
+    impresora del motor para que lo cosmético no cuente.
+
+    **35 formas · 34 idénticas · `sin_resolver` 0 · `sin_ast` 0.** Y la única
+    diferencia resultó ser **el texto equivocándose, no el AST**:
+
+    ```
+    el usuario escribe →  SELECT 'animal_events' AS s, count(*) FROM animal_events
+    le devuelve        →  s = 'lake."main.test"."ds_38b26211…"'
+    ```
+
+    La sustitución por texto **reescribe dentro de las cadenas literales**. Verificado
+    en vivo: es un **bug de corrección de datos en producción**, y del peor tipo — no
+    falla, miente. El AST no puede cometerlo: un literal es un nodo distinto de una
+    referencia a tabla, así que la reescritura ni lo mira. Fijado como regresión.
+
+    El script **no auto-juzga las diferencias**, y ésa es la lección: una diferencia
+    significa una de dos cosas opuestas —se equivoca el AST (bloquea) o se equivoca el
+    texto (es una razón PARA flipar)—. Bloquea sólo ante `sin_resolver`/`sin_ast`, que
+    sí son inequívocos.
+
   - **Pendiente para CERRAR M2:** desplegar, leer la sombra, y flipar a `enforce`.
     Sólo entonces se borran `sql-parse.ts` y `pre-qualify.ts`, que es lo que M2 promete
     borrar. Mientras el flip no ocurra, **M2 no está cerrado**.

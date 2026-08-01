@@ -521,3 +521,34 @@ def test_cuando_SI_hay_reescritura_la_diferencia_es_REAL():
     assert resuelto != eng.ultimo_testigo          # aquí sí cambió algo
     assert "ds_38b26211ad93416da1eaf66aa519b3c5" in resuelto
     assert "ventas" in (eng.ultimo_testigo or "")
+
+
+# ── 10 · el bug que el diferencial destapó en la resolución POR TEXTO ─────────
+
+def test_el_AST_no_toca_los_literales_de_texto():
+    """⭐ Bug de datos VIVO en producción, hallado por el diferencial de M2c.
+
+    La sustitución por texto de Node reescribe el nombre de tabla **dentro de una
+    cadena literal**. Verificado en vivo el 2026-07-31:
+
+        el usuario escribe →  SELECT 'animal_events' AS s, count(*) FROM animal_events
+        le devuelve        →  s = 'lake."main.test"."ds_38b26211…"'
+
+    No falla: MIENTE, que es peor. El AST no puede cometerlo — un literal es un nodo
+    distinto de una referencia a tabla, así que la reescritura ni lo mira.
+    """
+    eng = _motor()
+    resuelto, sin = eng.resolver(
+        "SELECT 'ventas' AS etiqueta, count(*) FROM ventas", {"ventas": FQN}
+    )
+    assert sin == []
+    assert "'ventas'" in resuelto                     # el literal, intacto
+    assert "ds_38b26211ad93416da1eaf66aa519b3c5" in resuelto   # la tabla, resuelta
+
+
+def test_tampoco_toca_un_nombre_dentro_de_un_COMENTARIO():
+    eng = _motor()
+    resuelto, _ = eng.resolver("/* ventas */ SELECT count(*) FROM ventas", {"ventas": FQN})
+    # El comentario desaparece al reimprimir el AST; lo que importa es que la tabla
+    # se resolvió y que no quedó ninguna otra ocurrencia sustituida por error.
+    assert resuelto.count("ds_38b26211ad93416da1eaf66aa519b3c5") == 1

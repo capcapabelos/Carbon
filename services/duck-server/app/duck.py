@@ -942,6 +942,21 @@ class DuckEngine:
         self._ultimo_testigo = f"{prefijo} {testigo}" if prefijo else testigo
         return (f"{prefijo} {resuelto}" if prefijo else resuelto), sin_resolver
 
+    def reimprimir(self, sql: str) -> "str | None":
+        """El mismo SQL pasado por la impresora del motor, sin tocar nada.
+
+        Comparar dos SQL que han salido de la MISMA impresora hace que las diferencias
+        de formato desaparezcan por construcción, en vez de perseguirlas a mano."""
+        from . import sqlast
+
+        with self._parser_lock:
+            prefijo, cuerpo = sqlast.pelar_explain(sql)
+            ast = sqlast.serializar(self._parser_con, cuerpo)
+            if ast is None:
+                return None
+            fuera = sqlast.deparse(self._parser_con, ast)
+        return f"{prefijo} {fuera}" if prefijo else fuera
+
     @property
     def ultimo_testigo(self) -> "str | None":
         """El SQL de entrada re-impreso por el motor, de la última `resolver()`.

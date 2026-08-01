@@ -144,7 +144,13 @@ export const duckdbEngine: SqlEngineAdapter = {
       // tabla por tabla. Enviándola, el motor resuelve por su AST —descubre TODAS
       // las tablas, no sólo las que casan un patrón tras FROM/JOIN— y lo que no
       // esté en ella se delata. En SOMBRA: compara y LOGuea, no altera nada.
-      ...(isWrite ? {} : { catalogSlice: sliceDeCatalogo(req.catalog.entries), resolveMode: 'shadow' as const }),
+      ...(isWrite
+        ? {}
+        : {
+            catalogSlice: sliceDeCatalogo(req.catalog.entries),
+            resolveMode: 'shadow' as const,
+            ...(req.logicalSql ? { logicalSql: req.logicalSql } : {}),
+          }),
       ...(writeTarget ? { writeTarget, ensureNamespace: namespaceOfFqn(writeTarget) } : {}),
       signal: opts?.signal,
     });
