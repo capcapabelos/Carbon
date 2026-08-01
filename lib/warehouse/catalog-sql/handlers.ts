@@ -31,6 +31,9 @@ import {
   leerWarehouse, catalogoDesde, relacionTables, relacionViews, relacionSchemata, relacionColumns,
   filasDeRelacion,
 } from './relations';
+import {
+  atarReferencias, problemasDe, bindingsDe, construirContrato, type ContratoVista,
+} from './view-contract';
 import { globToRegex } from './grammar';
 import { mencionaInfoSchema } from './information-schema';
 import { quitarComentarios as stripSqlComments } from './tokens';
@@ -128,6 +131,24 @@ export async function handleRenameDataset(
   };
 }
 
+/** Escribe la versión INMUTABLE. Devuelve el motivo si falla, `null` si va bien. */
+async function guardarVersion(
+  datasetId: string, sql: string, c: ContratoVista,
+): Promise<string | null> {
+  const { error } = await supabaseAdmin.from('dataset_view_versions').insert({
+    dataset_id: datasetId,
+    version_id: c.versionId,
+    sql,
+    dialect: c.dialect,
+    default_catalog: c.defaultCatalog,
+    default_namespace: c.defaultNamespace,
+    bindings: c.bindings,
+    summary: c.summary,
+    created_by: String(c.summary.autor ?? ''),
+  });
+  return error ? `no se pudo guardar la versión ${c.versionId}: ${error.message}` : null;
+}
+
 /**
  * Ejecuta `CREATE [OR REPLACE] VIEW` contra el Warehouse. Valida que el cuerpo es
  * un SELECT read-only y que sus tablas resuelven (fases ①②), coloca la vista en la
@@ -153,7 +174,8 @@ export async function handleCreateView(
   // ① Resolver: cada tabla/vista referenciada debe existir; la primera fija el hogar.
   //    Solo se detectan los nombres (colapsando el FQN Databricks sin comillas); el
   //    cuerpo se persiste VERBATIM y lo ejecuta DuckDB al consultar la vista.
-  const catalog = await buildWarehouseCatalog(userId);
+  const objs = await leerWarehouse(userId);
+  const catalog = catalogoDesde(objs);
   const scanned = rewriteDottedFromRefs(body);
   const cteNames = extractCteNames(scanned);
   // H5 · el cuerpo de la vista se persiste VERBATIM, así que lo que no se vea aquí
@@ -169,12 +191,29 @@ export async function handleCreateView(
   if (refs.length === 0) {
     return { success: false, error: 'A view must reference at least one Warehouse table or view.' };
   }
-  for (const r of refs) {
-    if (!resolveCatalogRef(catalog, r)) {
-      return { success: false, error: `View references unknown table or view "${r}".` };
-    }
+  // ⭐ M4 · DEFINER — las referencias se ATAN aquí, no se re-resuelven al leer.
+  //
+  // Medido el 2026-08-01: hay DOS `bronze_customers` (main.test con 99.441 filas y
+  // main.default con 30), y el nombre pelado resuelve al que se actualizó más tarde.
+  // Una vista que se apoya en ese desempate cambia de significado sin que nadie la
+  // toque. Atar es lo que hacen Trino y Databricks (SECURITY DEFINER) y lo que el
+  // spec persigue con `default-namespace`.
+  //
+  // El hogar de la vista —y por tanto su namespace— lo fija su PRIMERA fuente, así
+  // que se resuelve antes de atar.
+  const home = resolveCatalogRef(catalog, refs[0]);
+  if (!home) {
+    return { success: false, error: `View references unknown table or view "${refs[0]}".` };
   }
-  const home = resolveCatalogRef(catalog, refs[0])!;
+  const objHome = objs.find((o) => o.datasetId === home.id)!;
+  const defaultNamespace = [objHome.catalog, objHome.schemaName];
+
+  const ataduras = atarReferencias(refs, objs, defaultNamespace);
+  const problemas = problemasDe(ataduras);
+  if (problemas.length > 0) {
+    // Se falla al CREAR, con el motivo — no se guarda una vista que es una trampa.
+    return { success: false, error: `No se puede crear la vista: ${problemas.join(' · ')}.` };
+  }
   const { data: homeDs, error: homeErr } = await supabaseAdmin
     .from('datasets')
     .select('workspace_id, schema_id, project_id')
@@ -205,13 +244,33 @@ export async function handleCreateView(
     }
     if (ifNotExists) return { success: true, data: [{ action: 'CREATE VIEW', name, status: 'exists (unchanged)' }] };
     if (!orReplace) return { success: false, error: `A view named "${name}" already exists. Use CREATE OR REPLACE VIEW.` };
+
+    // ⭐ M4 · un REPLACE **crea versión**; la anterior sigue siendo consultable.
+    // «View versions are immutable» (Iceberg View Spec), y aquí no es una promesa:
+    // `dataset_view_versions` tiene un trigger que impide el UPDATE.
+    const { data: prev } = await supabaseAdmin
+      .from('datasets').select('view_version_id').eq('id', existing.id).maybeSingle();
+    const contrato = construirContrato({
+      ataduras, defaultNamespace, versionId: ((prev as any)?.view_version_id ?? 0) + 1, autor: userId,
+    });
+    const guardada = await guardarVersion(existing.id, body, contrato);
+    if (guardada) return { success: false, error: guardada };
+
     const { error: updErr } = await supabaseAdmin
       .from('datasets')
-      .update({ view_definition: body, display_name: name, tier })
+      .update({
+        view_definition: body, display_name: name, tier,
+        view_dialect: contrato.dialect,
+        view_default_catalog: contrato.defaultCatalog,
+        view_default_namespace: contrato.defaultNamespace,
+        view_bindings: contrato.bindings,
+        view_version_id: contrato.versionId,
+        view_summary: contrato.summary,
+      })
       .eq('id', existing.id)
       .eq('created_by', userId);
     if (updErr) return { success: false, error: updErr.message };
-    return { success: true, data: [{ action: 'CREATE OR REPLACE VIEW', name, tier: tier ?? 'normal' }] };
+    return { success: true, data: [{ action: 'CREATE OR REPLACE VIEW', name, version: contrato.versionId, tier: tier ?? 'normal' }] };
   }
 
   // ③ Persistir la fila-vista POR LA PUERTA de Index, co-ubicada con su fuente
@@ -225,15 +284,16 @@ export async function handleCreateView(
   //    I·3c — y la procedencia estaba a mano todo el rato: `refs` son las tablas
   //    que la vista referencia, ya resueltas contra el catálogo unas líneas más
   //    arriba para validarlas. Una vista es la derivación más literal que existe.
-  const sourceIds = refs
-    .map((r) => resolveCatalogRef(catalog, r)?.id)
-    .filter((id): id is string => typeof id === 'string');
+  const sourceIds = [...new Set(Object.values(bindingsDe(ataduras)))];
   const provenance = await mergeUpstreamProvenance(sourceIds.map((datasetId) => ({ datasetId })));
+
+  const contrato = construirContrato({ ataduras, defaultNamespace, versionId: 1, autor: userId });
 
   const pool = getRuntimePool();
   const client = await pool.connect();
+  let nuevaId: string | null = null;
   try {
-    await createDatasetArtifact(client, {
+    ({ datasetId: nuevaId } = await createDatasetArtifact(client, {
       workspaceId: homeDs.workspace_id,
       projectId: homeDs.project_id,
       createdBy: userId,
@@ -250,13 +310,16 @@ export async function handleCreateView(
         service: 'view',
         ...(provenance ? { provenance } : {}),
       },
-    });
+      viewContract: contrato,
+    }));
   } catch (err) {
     return { success: false, error: err instanceof Error ? err.message : String(err) };
   } finally {
     client.release();
   }
-  return { success: true, data: [{ action: 'CREATE VIEW', name, tier: tier ?? 'normal' }] };
+  const guardada = await guardarVersion(nuevaId!, body, contrato);
+  if (guardada) return { success: false, error: guardada };
+  return { success: true, data: [{ action: 'CREATE VIEW', name, version: contrato.versionId, tier: tier ?? 'normal' }] };
 }
 
 /** Ejecuta `DROP VIEW [IF EXISTS]`. Solo borra objetos-vista (nunca tablas). */

@@ -226,3 +226,65 @@ describe('buildDuckReadPlan · H5 · funciones de tabla', () => {
     expect(r.ok).toBe(true);
   });
 });
+
+// ── M4 · DEFINER — la vista se resuelve con SUS ataduras ─────────────────────
+//
+// Medido el 2026-08-01: dos `bronze_customers` (main.test 99.441 filas · main.default
+// 30), y el nombre pelado resuelve al que se actualizó más tarde. Una vista atada no se
+// entera de ese desempate. Es lo que hacen Trino y Databricks con SECURITY DEFINER.
+
+describe('M4 · vistas atadas (DEFINER)', () => {
+  const catalogoConDosHomonimos = (): Map<string, DuckCatalogEntry> => {
+    const buena: DuckCatalogEntry = { id: 'ds-buena', iceberg_namespace: 'main.test', workspace_id: 'ws' };
+    const otra: DuckCatalogEntry = { id: 'ds-otra', iceberg_namespace: 'main.default', workspace_id: 'ws' };
+    const vista: DuckCatalogEntry = {
+      id: 'ds-vista', iceberg_namespace: 'main.test', workspace_id: 'ws',
+      viewSql: 'SELECT * FROM clientes',
+      viewBindings: { clientes: 'ds-buena' },
+    };
+    // El catálogo del LECTOR resuelve `clientes` a la OTRA (es la que ganó por fecha).
+    return new Map<string, DuckCatalogEntry>([
+      ['clientes', otra],
+      ['main.default.clientes', otra],
+      ['main.test.clientes', buena],
+      ['mi_vista', vista],
+    ]);
+  };
+
+  it('el cuerpo se resuelve por la ATADURA, no por lo que el lector llama `clientes`', () => {
+    const r = buildDuckReadPlan('SELECT * FROM mi_vista', catalogoConDosHomonimos());
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    // La base que ejecuta el motor es la ATADA, no la que gana por nombre.
+    expect(r.plan.baseTables.map((b) => b.datasetId)).toEqual(['ds-buena']);
+    expect(r.plan.hasViews).toBe(true);
+  });
+
+  it('y una lectura DIRECTA del mismo nombre sigue resolviendo como siempre', () => {
+    // La atadura es de la vista, no del catálogo: no cambia lo que significa un
+    // `FROM clientes` que escriba el usuario.
+    const r = buildDuckReadPlan('SELECT * FROM clientes', catalogoConDosHomonimos());
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.plan.baseTables.map((b) => b.datasetId)).toEqual(['ds-otra']);
+  });
+
+  it('una vista SIN ataduras (anterior a M4) se resuelve como antes', () => {
+    const cat = catalogoConDosHomonimos();
+    const vieja = { ...cat.get('mi_vista')!, viewBindings: null };
+    cat.set('mi_vista', vieja);
+    const r = buildDuckReadPlan('SELECT * FROM mi_vista', cat);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.plan.baseTables.map((b) => b.datasetId)).toEqual(['ds-otra']);
+  });
+
+  it('si la atadura apunta a algo que el lector NO ve, se DICE — no se re-ata', () => {
+    const cat = catalogoConDosHomonimos();
+    cat.set('mi_vista', { ...cat.get('mi_vista')!, viewBindings: { clientes: 'ds-invisible' } });
+    const r = buildDuckReadPlan('SELECT * FROM mi_vista', cat);
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.error).toMatch(/atada a una tabla que no está en tu Warehouse/i);
+  });
+});

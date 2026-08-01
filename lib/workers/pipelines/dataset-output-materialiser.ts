@@ -745,6 +745,17 @@ export interface DatasetArtifactInput {
    *  lo que hace que el átomo sea una View y no una Table (Anillo 1 de
    *  `warehouse-index.md`). Por eso entra en la puerta y no en un UPDATE. */
   viewDefinition?: string | null;
+  /** M4 · El CONTRATO de la vista (forma del Iceberg View Spec). Sólo para vistas: el
+   *  CHECK `datasets_view_contract_ck` exige que toda vista lo lleve, así que una vista
+   *  sin contrato **no entra** — no es un adorno opcional, es la condición de existir. */
+  viewContract?: {
+    dialect: string;
+    defaultCatalog?: string | null;
+    defaultNamespace: string[];
+    bindings?: Record<string, string> | null;
+    versionId: number;
+    summary?: Record<string, unknown> | null;
+  };
   /** La sincronización que produce este dataset. Es procedencia, no estadística:
    *  dice de dónde VIENE el objeto, que es exactamente lo que el catálogo no
    *  puede saber. */
@@ -941,6 +952,12 @@ export async function createDatasetArtifact(
   optional('content_type', input.contentType);
   optional('storage_backend', input.storageBackend);
   optional('view_definition', input.viewDefinition);
+  optional('view_dialect', input.viewContract?.dialect);
+  optional('view_default_catalog', input.viewContract?.defaultCatalog);
+  optional('view_default_namespace', input.viewContract?.defaultNamespace);
+  optional('view_bindings', input.viewContract ? JSON.stringify(input.viewContract.bindings ?? {}) : undefined);
+  optional('view_version_id', input.viewContract?.versionId);
+  optional('view_summary', input.viewContract ? JSON.stringify(input.viewContract.summary ?? {}) : undefined);
   optional('sync_file_id', input.syncFileId);
   optional('foreign_keys', input.foreignKeys === undefined ? undefined : JSON.stringify(input.foreignKeys));
 

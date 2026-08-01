@@ -32,6 +32,7 @@ const obj = (over: Partial<ObjetoWarehouse> & { name: string }): ObjetoWarehouse
   tier: null, rowCount: 10, sizeBytes: 100, service: 'upload', owner: 'u1',
   createdAt: '2026-01-01', namespace: 'main.default', workspaceId: 'ws-1',
   isView: false, viewDefinition: null,
+  viewBindings: null, viewDialect: null, viewDefaultNamespace: null, viewVersionId: null,
   columns: [{ name: 'id', type: 'bigint', nullable: false }, { name: 'nombre', type: 'string' }],
   ...over,
 });

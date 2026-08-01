@@ -37,6 +37,8 @@ export interface DuckCatalogEntry {
   schema?: SchemaColumn[];
   /** Presente sii la entrada es una VISTA — su SELECT almacenada. */
   viewSql?: string;
+  /** M4 · DEFINER — nombre lógico → dataset_id, atado al CREAR la vista. */
+  viewBindings?: Record<string, string> | null;
   iceberg_namespace?: string | null;
   workspace_id?: string | null;
 }
@@ -130,9 +132,23 @@ export function buildDuckReadPlan(
 
   // Cualifica un fragmento (query exterior o cuerpo de vista): bases → FQN in
   // place; vistas → CTE antepuesta (recursivo). Devuelve el SQL o un error.
+  // M4 · índice por id: lo que necesita la resolución DEFINER, que ata a `dataset_id`
+  // y no a un nombre. Se construye una vez sobre las MISMAS entradas del catálogo.
+  const porId = new Map<string, DuckCatalogEntry>();
+  for (const e of catalog.values()) if (!porId.has(e.id)) porId.set(e.id, e);
+
   const qualifyFragment = (
     fragment: string,
     path: string[],
+    /** ⭐ M4 · DEFINER. Cuando se expande el cuerpo de una VISTA, sus referencias se
+     *  resuelven con las ataduras que se fijaron al crearla — NO re-resolviendo el
+     *  nombre contra el catálogo de quien consulta.
+     *
+     *  Medido el 2026-08-01: hay dos `bronze_customers` (99.441 filas y 30), y el
+     *  nombre pelado resuelve al que se actualizó más tarde. Una vista atada no se
+     *  entera de ese desempate; una sin atar cambia de significado sin que nadie la
+     *  toque. `null` = vista anterior a M4: se resuelve como antes. */
+    bindings?: Record<string, string> | null,
   ): { sql?: string; error?: string; missingToken?: string } => {
     const collapsed = rewriteDottedFromRefs(fragment);
     const innerCtes = extractCteNames(collapsed);
@@ -150,7 +166,18 @@ export function buildDuckReadPlan(
     const tokens = scan.names.filter(t => !innerCtes.has(t.toLowerCase()));
     let out = collapsed;
     for (const token of tokens) {
-      const entry = catalog.get(token.toLowerCase());
+      const atado = bindings?.[token.toLowerCase()];
+      const entry = atado ? porId.get(atado) : catalog.get(token.toLowerCase());
+      if (atado && !entry) {
+        // La vista apunta a un objeto que este principal no ve. Con DEFINER debería
+        // poder leerlo *a través* de la vista, pero la elevación de privilegios no
+        // está y no se finge: se dice. Silencio aquí sería re-atar a otra tabla.
+        return {
+          error: `Esta vista está atada a una tabla que no está en tu Warehouse (${atado}). ` +
+            'Su dueño la creó sobre un objeto que tú no ves.',
+          missingToken: token,
+        };
+      }
       if (!entry) {
         return { error: `Table or view "${token}" not found in your Warehouse.`, missingToken: token };
       }
@@ -201,7 +228,7 @@ export function buildDuckReadPlan(
     if (emitted.has(key)) return null;
     if (path.includes(key)) return `View "${token}" has a cyclic definition.`;
     if (path.length >= MAX_VIEW_DEPTH) return `View nesting too deep (> ${MAX_VIEW_DEPTH}) at "${token}".`;
-    const r = qualifyFragment(entry.viewSql ?? '', [...path, key]);
+    const r = qualifyFragment(entry.viewSql ?? '', [...path, key], entry.viewBindings ?? null);
     if (r.error) { nestedMissing = r.missingToken ?? null; return r.error; }
     // La CTE va DESPUÉS de sus dependencias (ya empujadas por la recursión).
     ctes.push(`${qIdent(token)} AS (\n${r.sql}\n)`);

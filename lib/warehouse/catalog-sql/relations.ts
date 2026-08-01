@@ -58,6 +58,12 @@ export interface ObjetoWarehouse {
   workspaceId: string | null;
   isView: boolean;
   viewDefinition: string | null;
+  /** M4 · DEFINER: nombre lógico → dataset_id, atado al CREAR la vista. `null` en las
+   *  vistas anteriores a M4 (se resuelven como antes hasta que G3 las ate). */
+  viewBindings: Record<string, string> | null;
+  viewDialect: string | null;
+  viewDefaultNamespace: string[] | null;
+  viewVersionId: number | null;
   columns: ColumnaObjeto[];
 }
 
@@ -73,6 +79,7 @@ export async function leerWarehouse(userId: string): Promise<ObjetoWarehouse[]> 
     .select(
       'id, name, display_name, schema, schema_id, tier, row_count, size_bytes, service, ' +
       'created_by, created_at, iceberg_namespace, workspace_id, view_definition, ' +
+      'view_bindings, view_dialect, view_default_namespace, view_version_id, ' +
       'schemas(name, catalogs(name))',
     )
     .eq('created_by', userId)
@@ -103,6 +110,10 @@ export async function leerWarehouse(userId: string): Promise<ObjetoWarehouse[]> 
       workspaceId: ds.workspace_id ?? null,
       isView: ds.view_definition != null,
       viewDefinition: ds.view_definition ?? null,
+      viewBindings: (ds.view_bindings as Record<string, string> | null) ?? null,
+      viewDialect: ds.view_dialect ?? null,
+      viewDefaultNamespace: (ds.view_default_namespace as string[] | null) ?? null,
+      viewVersionId: ds.view_version_id ?? null,
       columns: Array.isArray(ds.schema) ? ds.schema : [],
     };
   });
@@ -226,6 +237,9 @@ export interface EntradaCatalogo {
   display_name: string;
   schema: ColumnaObjeto[];
   viewSql?: string;
+  /** M4 · las ataduras de la vista viajan con ella: el plan de lectura resuelve su
+   *  cuerpo con ELLAS, no re-resolviendo nombres contra el catálogo del lector. */
+  viewBindings?: Record<string, string> | null;
   iceberg_namespace?: string | null;
   workspace_id?: string | null;
 }
@@ -251,7 +265,7 @@ export function catalogoDesde(objs: ObjetoWarehouse[]): CatalogoWarehouse {
       schema: o.columns,
       iceberg_namespace: o.namespace,
       workspace_id: o.workspaceId,
-      ...(o.viewDefinition ? { viewSql: o.viewDefinition } : {}),
+      ...(o.viewDefinition ? { viewSql: o.viewDefinition, viewBindings: o.viewBindings } : {}),
     };
     // Nombres DUPLICADOS: gana el MÁS RECIENTE. `leerWarehouse` viene en
     // `updated_at DESC`, así que NO se sobreescribe una clave ya puesta.
