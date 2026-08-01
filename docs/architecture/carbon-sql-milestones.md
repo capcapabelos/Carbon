@@ -10,7 +10,7 @@
 > | **M3** · gramática de catálogo cerrada | ✅ **CERRADO** — [approach](carbon-sql-m3-approach.md) · F0·F1·F2·F3·F4a·F5 · matriz **60/60**, 2 agujeros de metadata cerrados, una sola lectura de Index, superficie publicada. *(F4b → M5)* |
 > | **M4** · vistas con dialecto | ✅ **CERRADO** — contrato del Iceberg View Spec, versiones inmutables por trigger, DEFINER |
 > | **M6** · publicar superficie y re-medir verbos | ✅ **CERRADO** — matriz en DOS planos, `UPDATE` admitido, y **M7 gana su beneficio** |
-> | M5 · metadata desde Index | ⏭️ **SIGUIENTE** |
+> | **M5** · metadata desde Index | ✅ **N1–N5 HECHOS** — [approach](carbon-sql-m5-approach.md). Queda **desplegar** |
 > | M7 · format-version 3 | 🔬 a evaluar, no comprometido |
 >
 > **M0–M4 y M6 están cerrados.** M0–M2 desplegados y verificados contra producción; M3
@@ -655,10 +655,186 @@ donde Carbon SQL *es* propio — y la forma la valida Spark: un comando de catá
 - **Borra:** `view_definition` como cadena desnuda.
 
 ### M5 · `information_schema` y `SHOW`/`DESCRIBE` 100% desde Index
+
+> ⚙️ **APPROACH COMPLETO: [carbon-sql-m5-approach.md](carbon-sql-m5-approach.md)**
+> (2026-08-01) — la doctrina de Unity Catalog leída en su manual, tres censos en vivo y
+> las fases N0–N5 con sus gates.
+>
+> ⚠️ **Y cambia la naturaleza del milestone, otra vez.** M5 estaba escrito como higiene.
+> Medido, **una de sus tres premisas es falsa y otra es una indisponibilidad viva**:
+>
+> | | Lo que el plan suponía | Lo medido |
+> |---|---|---|
+> | cortar `duckColumns` | higiene arquitectónica | ⛔ **`information_schema.columns` retiene 65,7 s el ÚNICO lock del motor** — `columns_for` hace un `LIMIT 0` por tabla (92 tablas × ~713 ms) sobre el mismo `threading.Lock` que serializa TODAS las queries. Cualquier usuario autenticado deja el motor sin servicio más de un minuto, a todos los tenants |
+> | filtrar por privilegios | «cambia lo que la gente ve» — el motivo por el que M3 lo aplazó | ✅ **delta = 0 objetos** (1 workspace · 1 creador · 106 objetos). Hoy es gratis; cada creador nuevo lo encarece |
+> | «Index puede contestar» | quizá una copia rancia | ⚠️ **deriva estructural 0** (los nombres coinciden al 100 %) y **deriva de VOCABULARIO 50/50**: `STRING→VARCHAR`, `LONG→BIGINT`, `TIMESTAMP→TIMESTAMP WITH TIME ZONE`. No es un bug de datos: **no hay vocabulario decidido** |
+>
+> **Y lo que compra ese minuto, Databricks lo publica como NULL:**
+> `character_maximum_length` es *«Always NULL, reserved for future use»* en UC —y el
+> motor lo devuelve `null` en las 830 columnas—, mientras `numeric_precision`/`scale`
+> son **función pura del tipo**. Ni un dato de los 65 s es irreducible.
+>
+> **La lección nueva, y viene del manual de UC: `BROWSE` — ver NO es leer.** Es un
+> privilegio propio (*«discover objects, view their metadata … without needing USE
+> CATALOG or USE SCHEMA»*). Hoy los confundimos, y es exactamente la distinción que hace
+> falta cuando el filtro sube de dueño a workspace: al ver más objetos, hay que poder
+> ver **sin** poder leer. Por eso M5 entrega **dos** predicados, no un `.eq()` cambiado.
+>
+> **Frontera que resuelve la cola de M4 sin romper el gate:** *al motor se le pregunta
+> al **escribir**, una vez, y lo que dice se persiste; nunca al **leer***. Es lo que hace
+> el Iceberg View Spec con el `schema-id`.
+>
+> ### ✅ N1 CERRADO (2026-08-01) — el motor, fuera del camino de lectura
+>
+> ```
+> information_schema.columns   65.656 ms  ⇒  222 ms   (×296)
+> columnas perdidas                                0
+> tipos que NO describen la tabla física       0 / 630
+> ```
+>
+> **Y no publica una copia: reproduce una derivación que ya ocurrió.** La traducción no
+> se inventó — `resolveIcebergType` (`lib/types/iceberg-types.ts`) es la **misma función
+> que el worker aplicó antes de que se creara la tabla física**, así que el token Iceberg
+> que devuelve *es* el del lago. Por eso el contraste da 630/630 y no «casi todas»; y por
+> eso la precisión de los `DECIMAL` sale exacta (el writer manda **todo** decimal a
+> `decimal(38,9)`).
+>
+> Se declaran tres cosas en la superficie generada: el **vocabulario** (nombres
+> Databricks), `character_maximum_length` **NULL por contrato**, y que `numeric_scale` de
+> `FLOAT`/`DOUBLE` es **NULL** (Databricks y ANSI) aunque DuckDB devuelva `0` — 11
+> columnas, publicadas como divergencia.
+>
+> ⚠️ **Dos correcciones al plan, hechas al ejecutar:** (1) el endpoint `/columns` **no se
+> borra** — este mismo plan promete un trinquete de deriva y esa era su única verdad de
+> referencia; se saca de producción (`metadata-client.ts` borrado, el cuerpo va al
+> harness) y su tope baja de **200 a 10** tablas, que ya no puede tumbar el servicio.
+> (2) `DESCRIBE` y `SHOW COLUMNS` publicaban el tipo **crudo** mientras la relación
+> publicaba el canónico: dos piezas que debían coincidir, unificadas.
+>
+> 🔁 **El gate falló antes de acertar, por cuarta vez en este pilar.** Señalaba
+> `bronze_customers.customer_id` como tipo equivocado; el error era suyo — hay **dos**
+> `bronze_customers` (el hallazgo de M4) y el instrumento indexaba sin la coordenada, así
+> que comparaba una tabla contra el esquema de la otra.
+>
+> ### ✅ N2 CERRADO (2026-08-01) — el sujeto, y no era «cambiar un `.eq()`»
+>
+> N2 estaba escrito como *«subir el filtro de `created_by` a workspace»*. Al abrir la
+> route apareció que **el filtro no era una frontera: era un parámetro**.
+>
+> ```
+> route.ts   const { userId } = body;               ← el sujeto, del CUERPO
+> route.ts   grep de auth/clerk/requireWorkspace →  0
+> ```
+>
+> La route **no tenía ni una llamada de autenticación**. Clerk garantiza que haya *una*
+> sesión; la identidad con la que se construía el catálogo la escribía el cliente. Y ese
+> catálogo no gobierna sólo metadata —como H·A/H·B de M3—: gobierna la **resolución de
+> `FROM`**, o sea el dato. `runQuery` valida tenencia **entre las tablas**, no que quien
+> pregunta pertenezca al workspace — porque hasta N2 no había un «quien pregunta» que no
+> viniera del body.
+>
+> Y un segundo desajuste, de corrección: la unicidad de nombre se comprobaba contra
+> `created_by` mientras el índice de la BD es `(workspace_id, schema_id, lower(name))`.
+> **Tres ámbitos para la misma pregunta.**
+>
+> Lo entregado: `PrincipalWarehouse {userId, workspaceId}` derivado de la **sesión**;
+> **autoría y tenencia separadas** (`userId` sólo estampa, nunca filtra); `runQuery`
+> **exige** el workspace y además comprueba que el de las tablas es el del principal —
+> cierto por construcción tras N2, y por eso mismo se comprueba; y el `userId` del cuerpo
+> se **contrasta**, con **403 `principal_mismatch`** si no casa.
+>
+> **Gate:** delta en vivo **re-medido** (0 ganados · 0 perdidos) · la función de
+> producción devuelve **el mismo universo exacto** (630 filas, 92 tablas) · 6 sondas con
+> **dos principales**, incluida la que un test ingenuo no coge —**dos objetos que se
+> llaman igual en workspaces distintos**, donde sin filtro B resolvería el de A y leería
+> otro tenant **sin error**— y verificadas en la dirección de fallo · vitest **369/369**.
+>
+> **Lo que N2 no hace:** el rol no se mira. Un `viewer` y un `owner` ven lo mismo — que
+> es correcto para *ver* y está por decidir para *leer*. Eso es **N3**.
+>
+> ### ✅ N3 CERRADO (2026-08-01) — ver ≠ leer, con un caso REAL
+>
+> El approach se había puesto el riesgo por escrito: *«se queda en dos funciones que
+> devuelven lo mismo»*. Medido antes de escribir nada: **14 de 106 objetos se VEN y no
+> se pueden LEER** — filas de catálogo heredadas del plano PG demolido, sin tabla
+> detrás. Y de los 14, **uno es la única vista del sistema, que SÍ es legible** (una
+> vista no necesita coordenada física): mirar sólo el namespace se la habría llevado por
+> delante.
+>
+> **El «antes», medido en vivo** — el usuario teclea un nombre lógico y recibe una
+> identidad física que nunca escribió, más un «did you mean» de otra tabla:
+> ```
+> → Table with name ds_b60865d3… does not exist! Did you mean "ds_51685d44…"?
+> ```
+> **El «después»:** `reason = not-readable` · *«existe en tu Warehouse pero no tiene
+> datos materializados»*.
+>
+> La forma: el objeto **se registra marcado, no se esconde** —esconderlo daría «no
+> existe», que es falso y peor mensaje—, el plan lo rechaza con `unreadableToken`, y
+> Junction lo tipa como **`not-readable`**, un motivo nuevo que NO se colapsa en
+> `unresolved-table`. El motivo cruza el cuerpo de una vista: una vista sobre una tabla
+> sin materializar no es «una vista rota».
+>
+> ⚠️ **La elevación de DEFINER NO se activa, y ahora con el motivo medido.** Elevar es
+> leer a través de la vista algo que no puedes leer directamente; tras N2 eso sólo pasa
+> si la atadura apunta a otro workspace —que es tenencia, no privilegio, y debe seguir
+> fallando—, y lo único que niega una lectura dentro del workspace es que no haya datos,
+> que ninguna elevación conjura. **No hay a quién elevar** mientras no existan grants por
+> objeto. Queda escrito en el sitio donde se notaría.
+>
+> **Gate:** 10 sondas · vitest **379/379** · el gate de N1 verde otra vez (630 filas, 0
+> perdidas) · matriz 64/64 · tsc 0.
+>
+> ### ✅ N4 CERRADO (2026-08-01) — y destapó que NINGUNA VISTA SE PODÍA LEER
+>
+> El hueco de metadata era **una fila**: 92 tablas legibles con columnas, 13 sin
+> materializar sin ellas (correcto, N3 las marca) y **la vista sin esquema de salida**.
+> O sea, la cola que M4 mandó aquí. La desbloquea una frontera declarada: **al motor se
+> le pregunta al ESCRIBIR, una vez, y se persiste; nunca al LEER** — que es literalmente
+> lo que hace el Iceberg View Spec con el `schema-id`. Migración `20261264` (aditiva,
+> **auto-verificada**), el esquema sellado con la versión, y el `schema-id` **se comparte
+> cuando la salida no cambia**: un `CREATE OR REPLACE` que sólo toca el `WHERE` no
+> invalida a un consumidor pineado. El backfill **crea versión** (el trigger de M4
+> prohíbe el UPDATE): la vista quedó en **v3 · 17 columnas** y `information_schema.columns`
+> pasó de 630 a **647 filas**.
+>
+> ⛔ **Y al pedirle al motor la forma del cuerpo saltó lo importante:**
+> `SELECT * FROM gold_order_risk_episodes` → **403 en producción**. La única vista del
+> sistema no se podía consultar. **Tres hipótesis fueron falsas antes de acertar** (el
+> plan estaba bien; el resolutor del repo resolvía en frío; el desplegado sí maneja CTEs
+> anidadas —y devolvía 200 con el SQL exacto—). Lo que quedaba era mirar qué manda
+> Junction, y ahí estaba: en `enforce` se resolvía **`logical_sql`**, donde la vista
+> aparece por su NOMBRE — y el nombre de una vista nunca está en la rebanada, porque la
+> rebanada son sus tablas base. Peor como gobernanza: resolver el lógico dejaba **las
+> tablas de dentro del cuerpo sin comprobar**, que es justo lo que la rebanada existe
+> para comprobar. Arreglado: en enforce se resuelve **el SQL que se ejecuta**;
+> `logical_sql` conserva su papel en sombra. 5 tests de regresión.
+>
+> ### ✅ N5 CERRADO (2026-08-01) — `information_schema` cruzable, por una vía más barata
+>
+> M3 §12 había medido el mecanismo: inyectar la relación en el `cte_map` del AST y tocar
+> `_split3`. Tras N4 **ya no hace falta ninguna de las dos**: `buildDuckReadPlan` sabe
+> anteponer CTEs (es como expande una vista), `mergeViewCtes` sabe fundirlas con el
+> `WITH` del usuario, y el motor gobierna el SQL que ejecuta, donde una CTE es una CTE.
+> **Una relación de metadata es, para el plan, una vista de cuerpo literal** — cero
+> código nuevo en el motor.
+>
+> **Gate: 4/5 EN VIVO** — joins entre relaciones, agregados libres (lo que el evaluador
+> cerrado no hace), un `WITH` del usuario, y la lectura normal intacta. El 5º
+> (`information_schema` ⋈ tabla real) espera al despliegue de N4 y está **verificado en
+> frío**: 0 sin resolver. Literal medido: **86 KB**; tope declarado 20.000 filas.
+>
+> ⚠️ **Un hueco que N5 abría, cerrado en el mismo commit:** una lectura sólo-metadata
+> llega con la rebanada vacía, y duck-server hacía `if body.catalog_slice:` — falso con
+> `{}` en Python, así que **se saltaba el resolutor entero**. Pasa a `is not None`: una
+> rebanada vacía significa «nada autorizado», no «no compruebes».
+
 El patrón Unity Catalog: lo sirve el catálogo, por catálogo, **filtrado por
 privilegios** — porque el motor no sabe quién pregunta.
-- **Gate:** ninguna llamada al motor por metadata · el filtrado por privilegios tiene test.
-- **Borra:** `duckColumns` desde `buildInfoSchemaRows`.
+- **Gate:** ninguna llamada al motor en el camino de **lectura** de metadata · el
+  filtrado por privilegios tiene test **con dos principales de verdad conocida**.
+- **Borra:** `duckColumns` · `metadata-client.ts` · `/columns` y `columns_for` de
+  duck-server · el filtro por `created_by` como tenencia.
 
 ### M6 · Publicar la superficie y re-medir los verbos — ✅ **HECHO (2026-08-01)**
 

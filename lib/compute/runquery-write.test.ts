@@ -91,7 +91,9 @@ vi.mock('@/lib/db/client', () => {
 });
 
 const { runQuery } = await import('./junction');
-const principal = { userId: 'u-1' } as any;
+// M5·N2 — el principal lleva su WORKSPACE: la tenencia del catálogo dejó de ser el
+// dueño. Sin él, `runQuery` falla ruidosamente (fijado abajo).
+const principal = { userId: 'u-1', workspaceId: 'ws-1' } as any;
 
 beforeEach(() => {
   sinkMode = 'iceberg';
@@ -106,6 +108,27 @@ beforeEach(() => {
 });
 
 describe('cerrojos', () => {
+  // ── M5 · N2 · el sujeto ────────────────────────────────────────────────────
+  it('sin workspace en el principal, la puerta NO adivina: falla ruidosamente', async () => {
+    // Degradar aquí —resolver el workspace a partir del usuario— reconstruiría por
+    // dentro el agujero que N2 cierra: si la superficie no sabe en qué workspace está,
+    // no está autorizada a preguntar.
+    await expect(
+      runQuery('SELECT 1 FROM ventas', { userId: 'u-1' } as any),
+    ).rejects.toThrow(/workspaceId/);
+    expect(engineCalls).toHaveLength(0);
+  });
+
+  it('si las tablas resueltas no son del workspace del principal, se rechaza', async () => {
+    // Tras N2 esto no debería poder pasar (el catálogo ya viene filtrado), y por eso
+    // mismo se comprueba: «no debería poder pasar» es lo que este pilar ha aprendido a
+    // no dar por bueno. Con el catálogo INYECTADO se fuerza el caso.
+    await expect(
+      runQuery('SELECT 1 FROM ventas', { userId: 'u-1', workspaceId: 'ws-AJENO' } as any),
+    ).rejects.toThrow(/workspace/);
+    expect(engineCalls).toHaveLength(0);
+  });
+
   it('sin `writeTarget` declarado, el DML no llega al motor', async () => {
     await expect(runQuery('DELETE FROM ventas', principal)).rejects.toThrow(/writeTarget/);
     expect(engineCalls).toHaveLength(0);

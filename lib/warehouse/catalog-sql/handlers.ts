@@ -14,16 +14,19 @@
 // salieron los reconocedores en F0: una superficie HTTP no es dueña de la semántica del
 // catálogo — si lo fuera, cada superficie nueva contestaría a su manera.
 //
-// TENENCIA: por usuario (`created_by`), heredada del SQL Editor. Es el mismo desajuste
-// que documenta `catalog.ts:12-15` (catálogo per-usuario vs JWT per-workspace), y se
-// cierra en M5, donde vive el filtrado por privilegios.
+// ⭐ TENENCIA (M5 · N2): por **WORKSPACE**, y el sujeto lo trae `PrincipalWarehouse`,
+// derivado de la SESIÓN. Antes era por `created_by` con un `userId` que llegaba en el
+// cuerpo de la petición — o sea, un parámetro, no una frontera. `principal.ts` cuenta
+// la medición entera. El `userId` sobrevive donde toca: **autoría** (`created_by` al
+// crear, `autor` en la versión de una vista), nunca como filtro.
+//
+// El filtrado por PRIVILEGIO (ver ≠ leer, la lección `BROWSE` de Unity Catalog) es N3.
 
 import supabaseAdmin from '@/lib/db/client';
 import { tierFromName, tierOrNull, TIER_META, type DatasetTier } from '@/lib/datasets/tier';
-import { datasetFqn, datasetTableName } from '@/lib/warehouse/query/fqn';
-import { duckColumns } from '@/lib/warehouse/query/metadata-client';
+import { nombreTipoCanonico } from './types';
 import { extractCteNames, rewriteDottedFromRefs, scanTableRefs, ALLOWED_TABLE_FUNCTIONS } from '@/lib/warehouse/query/sql-parse';
-import { mergeUpstreamProvenance } from '@/lib/compute/junction';
+import { mergeUpstreamProvenance, runQuery } from '@/lib/compute/junction';
 import { getRuntimePool } from '@/lib/pipelines/runtime';
 import { createDatasetArtifact } from '@/lib/workers/pipelines/dataset-output-materialiser';
 import { buildWarehouseCatalog, resolveCatalogRef } from '@/lib/warehouse/query/catalog';
@@ -32,11 +35,13 @@ import {
   filasDeRelacion,
 } from './relations';
 import {
-  atarReferencias, problemasDe, bindingsDe, construirContrato, type ContratoVista,
+  atarReferencias, problemasDe, bindingsDe, construirContrato,
+  type ContratoVista, type ColumnaSalida,
 } from './view-contract';
 import { globToRegex } from './grammar';
 import { mencionaInfoSchema } from './information-schema';
 import { quitarComentarios as stripSqlComments } from './tokens';
+import type { PrincipalWarehouse } from './principal';
 
 /** Lo que devuelve un handler: filas, o un motivo. */
 export type Respuesta =
@@ -80,11 +85,11 @@ export function isReadOnly(sql: string): boolean {
  */
 
 export async function handleRenameDataset(
-  userId: string,
+  principal: PrincipalWarehouse,
   oldRef: string,
   newTable: string,
 ): Promise<{ success: true; data: any[] } | { success: false; error: string }> {
-  const catalog = await buildWarehouseCatalog(userId);
+  const catalog = await buildWarehouseCatalog(principal);
   const entry = resolveCatalogRef(catalog, oldRef);
   if (!entry) {
     return { success: false, error: `Table "${oldRef}" not found in your Warehouse.` };
@@ -94,7 +99,7 @@ export async function handleRenameDataset(
     .from('datasets')
     .select('id, name, schema_id')
     .eq('id', entry.id)
-    .eq('created_by', userId)
+    .eq('workspace_id', principal.workspaceId)
     .maybeSingle();
   if (dsErr) return { success: false, error: dsErr.message };
   if (!ds) return { success: false, error: `Table "${oldRef}" not found.` };
@@ -106,7 +111,7 @@ export async function handleRenameDataset(
   let siblingsQ = supabaseAdmin
     .from('datasets')
     .select('id, name')
-    .eq('created_by', userId)
+    .eq('workspace_id', principal.workspaceId)
     .neq('id', ds.id);
   siblingsQ = ds.schema_id ? siblingsQ.eq('schema_id', ds.schema_id) : siblingsQ.is('schema_id', null);
   const { data: siblings, error: sibErr } = await siblingsQ;
@@ -122,13 +127,51 @@ export async function handleRenameDataset(
     .from('datasets')
     .update({ name: newTable, display_name: newTable, tier })
     .eq('id', ds.id)
-    .eq('created_by', userId);
+    .eq('workspace_id', principal.workspaceId);
   if (updErr) return { success: false, error: updErr.message };
 
   return {
     success: true,
     data: [{ action: 'RENAME TABLE', from: ds.name, to: newTable, tier: tier ?? 'normal' }],
   };
+}
+
+/**
+ * M5 · N4 · EL ESQUEMA DE SALIDA de una vista — preguntado al motor **al CREAR**.
+ *
+ * ⭐ Esto no viola el gate de M5 («ninguna llamada al motor por metadata»): el gate es
+ * sobre el camino de LECTURA, que es donde estaba el minuto de bloqueo. La frontera,
+ * declarada:
+ *
+ *   Al motor se le pregunta al ESCRIBIR, una vez, y lo que dice se PERSISTE.
+ *   Nunca al LEER.
+ *
+ * Es lo que hace el Iceberg View Spec: el `schema-id` de una versión lo calcula el
+ * motor que la creó y viaja DENTRO de la versión inmutable. Un hecho derivado y
+ * sellado no es una pregunta recurrente.
+ *
+ * `LIMIT 0`: se quiere la FORMA, no los datos. Y si falla, **no se inventa**: se
+ * devuelve `[]` y la versión lo anota (`schema-sin-calcular`).
+ */
+async function esquemaDeSalida(
+  principal: PrincipalWarehouse,
+  body: string,
+): Promise<ColumnaSalida[]> {
+  try {
+    // `maxRows: 0` lo rechaza duck-server con un 422 (medido): el tope mínimo es 1.
+    // Quien garantiza que no vuelven filas es el `LIMIT 0`, no el tope.
+    const r = await runQuery(`SELECT * FROM (${body}) AS _carbon_view_shape LIMIT 0`, principal, { maxRows: 1 });
+    // El `type` se normaliza a `String` si el motor no lo dijo: `datasets.schema`
+    // exige tipo, y ese default es el MISMO que aplica el writer al escribir
+    // (`resolveIcebergSchema`). Dos defaults distintos serían dos verdades.
+    return (r.columns ?? []).map((c) => ({
+      name: c.name,
+      type: c.type ?? 'String',
+      nullable: c.nullable !== false,
+    }));
+  } catch {
+    return [];
+  }
 }
 
 /** Escribe la versión INMUTABLE. Devuelve el motivo si falla, `null` si va bien. */
@@ -144,6 +187,8 @@ async function guardarVersion(
     default_namespace: c.defaultNamespace,
     bindings: c.bindings,
     summary: c.summary,
+    schema: c.schema,
+    schema_id: c.schemaId,
     created_by: String(c.summary.autor ?? ''),
   });
   return error ? `no se pudo guardar la versión ${c.versionId}: ${error.message}` : null;
@@ -158,7 +203,7 @@ async function guardarVersion(
  * índice único). Tenencia por `created_by`.
  */
 export async function handleCreateView(
-  userId: string,
+  principal: PrincipalWarehouse,
   parsed: { name: string; body: string; orReplace: boolean; ifNotExists: boolean },
 ): Promise<{ success: true; data: any[] } | { success: false; error: string }> {
   const { name, body, orReplace, ifNotExists } = parsed;
@@ -174,7 +219,7 @@ export async function handleCreateView(
   // ① Resolver: cada tabla/vista referenciada debe existir; la primera fija el hogar.
   //    Solo se detectan los nombres (colapsando el FQN Databricks sin comillas); el
   //    cuerpo se persiste VERBATIM y lo ejecuta DuckDB al consultar la vista.
-  const objs = await leerWarehouse(userId);
+  const objs = await leerWarehouse(principal);
   const catalog = catalogoDesde(objs);
   const scanned = rewriteDottedFromRefs(body);
   const cteNames = extractCteNames(scanned);
@@ -227,7 +272,7 @@ export async function handleCreateView(
   let sibQ = supabaseAdmin
     .from('datasets')
     .select('id, name, view_definition')
-    .eq('created_by', userId);
+    .eq('workspace_id', principal.workspaceId);
   sibQ = homeDs.schema_id ? sibQ.eq('schema_id', homeDs.schema_id) : sibQ.is('schema_id', null);
   const { data: sibs, error: sibErr } = await sibQ;
   if (sibErr) return { success: false, error: sibErr.message };
@@ -250,8 +295,19 @@ export async function handleCreateView(
     // `dataset_view_versions` tiene un trigger que impide el UPDATE.
     const { data: prev } = await supabaseAdmin
       .from('datasets').select('view_version_id').eq('id', existing.id).maybeSingle();
+    // N4 · las versiones anteriores, para COMPARTIR `schema_id` si la salida no
+    // cambia: un REPLACE que sólo toca el `WHERE` no debe invalidar a un consumidor
+    // pineado al esquema. Es la semántica del spec, y tiene ese uso concreto.
+    const { data: previas } = await supabaseAdmin
+      .from('dataset_view_versions')
+      .select('schema_id, schema')
+      .eq('dataset_id', existing.id)
+      .order('version_id', { ascending: true });
+    const esquemaNuevo = await esquemaDeSalida(principal, body);
     const contrato = construirContrato({
-      ataduras, defaultNamespace, versionId: ((prev as any)?.view_version_id ?? 0) + 1, autor: userId,
+      ataduras, defaultNamespace, versionId: ((prev as any)?.view_version_id ?? 0) + 1, autor: principal.userId,
+      esquemaSalida: esquemaNuevo,
+      esquemasPrevios: (previas ?? []) as any,
     });
     const guardada = await guardarVersion(existing.id, body, contrato);
     if (guardada) return { success: false, error: guardada };
@@ -260,6 +316,8 @@ export async function handleCreateView(
       .from('datasets')
       .update({
         view_definition: body, display_name: name, tier,
+        schema: contrato.schema,
+        view_schema_id: contrato.schemaId,
         view_dialect: contrato.dialect,
         view_default_catalog: contrato.defaultCatalog,
         view_default_namespace: contrato.defaultNamespace,
@@ -268,7 +326,7 @@ export async function handleCreateView(
         view_summary: contrato.summary,
       })
       .eq('id', existing.id)
-      .eq('created_by', userId);
+      .eq('workspace_id', principal.workspaceId);
     if (updErr) return { success: false, error: updErr.message };
     return { success: true, data: [{ action: 'CREATE OR REPLACE VIEW', name, version: contrato.versionId, tier: tier ?? 'normal' }] };
   }
@@ -287,7 +345,10 @@ export async function handleCreateView(
   const sourceIds = [...new Set(Object.values(bindingsDe(ataduras)))];
   const provenance = await mergeUpstreamProvenance(sourceIds.map((datasetId) => ({ datasetId })));
 
-  const contrato = construirContrato({ ataduras, defaultNamespace, versionId: 1, autor: userId });
+  const esquema = await esquemaDeSalida(principal, body);
+  const contrato = construirContrato({
+    ataduras, defaultNamespace, versionId: 1, autor: principal.userId, esquemaSalida: esquema,
+  });
 
   const pool = getRuntimePool();
   const client = await pool.connect();
@@ -296,14 +357,16 @@ export async function handleCreateView(
     ({ datasetId: nuevaId } = await createDatasetArtifact(client, {
       workspaceId: homeDs.workspace_id,
       projectId: homeDs.project_id,
-      createdBy: userId,
+      createdBy: principal.userId,
       parentId: null,
       satellite: false,
       name,
       service: 'view',
       contentType: 'view',
       viewDefinition: body,
-      schema: [],
+      // N4 · la vista nace CON sus columnas: es lo que la hace salir en
+      // `information_schema.columns` y en `DESCRIBE`, como en Databricks.
+      schema: esquema,
       schemaId: homeDs.schema_id ?? null,
       tier,
       metadata: {
@@ -324,10 +387,10 @@ export async function handleCreateView(
 
 /** Ejecuta `DROP VIEW [IF EXISTS]`. Solo borra objetos-vista (nunca tablas). */
 export async function handleDropView(
-  userId: string,
+  principal: PrincipalWarehouse,
   parsed: { ref: string; ifExists: boolean },
 ): Promise<{ success: true; data: any[] } | { success: false; error: string }> {
-  const catalog = await buildWarehouseCatalog(userId);
+  const catalog = await buildWarehouseCatalog(principal);
   const entry = resolveCatalogRef(catalog, parsed.ref);
   if (!entry || !entry.viewSql) {
     if (parsed.ifExists) return { success: true, data: [{ action: 'DROP VIEW', view: parsed.ref, status: 'not found (skipped)' }] };
@@ -337,7 +400,7 @@ export async function handleDropView(
     .from('datasets')
     .delete()
     .eq('id', entry.id)
-    .eq('created_by', userId)
+    .eq('workspace_id', principal.workspaceId)
     .not('view_definition', 'is', null);
   if (error) return { success: false, error: error.message };
   return { success: true, data: [{ action: 'DROP VIEW', view: entry.name }] };
@@ -349,14 +412,14 @@ export async function handleDropView(
  * schema/tier/row_count (PG), namespace/location (Lakekeeper), history (ledger).
  */
 export async function handleDescribe(
-  userId: string,
+  principal: PrincipalWarehouse,
   parsed: { kind: 'table' | 'extended' | 'history'; ref: string; limit?: number },
 ): Promise<{ success: true; data: any[] } | { success: false; error: string }> {
   // ⭐ M3 · F4 — UNA lectura. Antes eran dos (el catálogo + un `select` por id de la
   // MISMA tabla), y dos lecturas de lo mismo pueden discrepar: `DESCRIBE` podía
   // describir un objeto que `SHOW` no enseñaba. El objeto sale del mismo array del que
   // sale el catálogo que lo resuelve.
-  const objs = await leerWarehouse(userId);
+  const objs = await leerWarehouse(principal);
   const entry = resolveCatalogRef(catalogoDesde(objs), parsed.ref);
   if (!entry) return { success: false, error: `Table "${parsed.ref}" not found in your Warehouse.` };
   const obj = objs.find((o) => o.datasetId === entry.id)!;
@@ -382,9 +445,12 @@ export async function handleDescribe(
   }
 
   // ── DESCRIBE [TABLE] [EXTENDED] → schema (+ detail rows) ──
+  // M5·N1 · el MISMO vocabulario que publica `information_schema.columns`. Si
+  // `DESCRIBE` dijera `character varying` y la relación `STRING`, volveríamos a tener
+  // dos piezas que deben coincidir — el pecado que M2 y F4a erradicaron.
   const cols = obj.columns.map((c) => ({
     col_name: c.name,
-    data_type: c.type ?? 'string',
+    data_type: nombreTipoCanonico(c.type),
     nullable: c.nullable === false ? 'NOT NULL' : '',
   }));
   const row = (col_name: string, data_type: any) => ({ col_name, data_type: data_type == null ? '' : String(data_type), nullable: '' });
@@ -435,7 +501,7 @@ export async function handleDescribe(
 
 
 export async function handleShow(
-  userId: string,
+  principal: PrincipalWarehouse,
   p: { kind: 'schemas' | 'tables' | 'table_extended' | 'views' | 'columns'; ref?: string; catalog?: string; schema?: string; like?: string; extended: boolean },
 ): Promise<{ success: true; data: any[] } | { success: false; error: string }> {
   // ── SHOW COLUMNS {IN|FROM} <tabla> — nuevo en M3 · F3.
@@ -443,19 +509,19 @@ export async function handleShow(
   //    que guarda Index, no de preguntarle al motor. Se resuelve por el catálogo (que
   //    ya es per-usuario), así que una tabla ajena no existe, no «da permiso denegado».
   if (p.kind === 'columns') {
-    const entry = p.ref ? resolveCatalogRef(catalogoDesde(await leerWarehouse(userId)), p.ref) : null;
+    const entry = p.ref ? resolveCatalogRef(catalogoDesde(await leerWarehouse(principal)), p.ref) : null;
     if (!entry) return { success: false, error: `Table "${p.ref}" not found in your Warehouse.` };
     return {
       success: true,
       data: (entry.schema ?? []).map((col: any) => ({
         col_name: col.name,
-        data_type: col.type ?? 'string',
+        data_type: nombreTipoCanonico(col.type),   // M5·N1 · vocabulario único
         nullable: col.nullable === false ? 'NOT NULL' : '',
       })),
     };
   }
 
-  const objs = await leerWarehouse(userId);
+  const objs = await leerWarehouse(principal);
   const like = p.like ? globToRegex(p.like) : null;
   // Filtros de catalog/schema LENIENTES: solo aplican si el nombre casa con uno
   // REAL (así un `IN workspace.public` estilo Databricks no vacía el resultado
@@ -501,50 +567,23 @@ export async function handleShow(
 }
 
 /**
- * `information_schema.columns` — la RELACIÓN (`relacionColumns`) más el enriquecimiento
- * que hoy sólo sabe el motor.
+ * `information_schema.<relacion>` — TODAS las relaciones son proyecciones puras de UNA
+ * lectura de Index. **Cero llamadas al motor** (M5·N1).
  *
- * ⚠️ El enriquecimiento es el hilo suelto que corta M5: `character_maximum_length` /
- * `numeric_precision` / `numeric_scale` se le PREGUNTAN a duck-server porque Index no
- * los guarda — y el invariante de Index dice que lo que el catálogo sabe se le
- * pregunta, pero esto no lo sabe el catálogo: lo sabe el esquema físico. Es
- * best-effort: sin `DUCK_SERVER_URL`, o si la llamada falla, salen a `null`.
+ * ⛔ Lo que había aquí y por qué se fue. `columns` se «enriquecía» pidiéndole a
+ * duck-server `character_maximum_length` / `numeric_precision` / `numeric_scale`. Y
+ * `columns_for` cargaba **cada tabla con un `SELECT … LIMIT 0`** —el catálogo Iceberg
+ * REST es lazy— sobre el `threading.Lock` que serializa TODAS las queries del motor.
+ * Medido contra producción el 2026-08-01: **65,7 s con 92 tablas** (~713 ms cada una),
+ * sin cortarse (lock_timeout 20 s < query_timeout 120 s). Cualquier usuario
+ * autenticado que consultara `information_schema.columns` dejaba al motor sin servicio
+ * más de un minuto, **para todos los tenants**.
+ *
+ * Y no se pierde ni un dato: `character_maximum_length` volvía `null` en las 830
+ * columnas (Databricks lo documenta como *«Always NULL»*), y precisión/escala son
+ * función pura del tipo — ver `types.ts`.
  */
-export async function buildInfoSchemaRows(userId: string, relacion: string = 'columns'): Promise<any[]> {
-  const objs = await leerWarehouse(userId);
-  // Las demás relaciones son proyecciones puras de la MISMA lectura: sin enriquecer,
-  // sin segunda consulta. `columns` es la única que necesita al motor (y eso es M5).
-  if (relacion !== 'columns') return filasDeRelacion(relacion, objs);
-
-  const filas = relacionColumns(objs);
-
-  const real = new Map<string, { len: number | null; prec: number | null; scale: number | null }>();
-  const tablas = objs.filter((o) => !o.isView && o.datasetId);
-  if (process.env.DUCK_SERVER_URL && tablas.length > 0) {
-    try {
-      const fqns = tablas.map((t) => datasetFqn('lake', t.namespace, t.datasetId));
-      const ws = tablas.find((t) => t.workspaceId)?.workspaceId ?? 'infoschema';
-      const cols = await duckColumns(fqns, ws);
-      // La clave es `<tabla lógica>::<columna>`: la relación ya trae el nombre lógico,
-      // así que se traduce el físico (`ds_<uuid>`) una sola vez.
-      const fisicoALogico = new Map(tablas.map((t) => [datasetTableName(t.datasetId), t.name]));
-      for (const c of cols) {
-        const logico = fisicoALogico.get(c.table_name);
-        if (logico) {
-          real.set(`${logico}::${c.column_name}`, {
-            len: c.character_maximum_length ?? null,
-            prec: c.numeric_precision ?? null,
-            scale: c.numeric_scale ?? null,
-          });
-        }
-      }
-    } catch {
-      /* degradar a null: la relación se sirve igual */
-    }
-  }
-
-  return filas.map((f) => {
-    const r = real.get(`${f.table_name}::${f.column_name}`);
-    return { ...f, character_maximum_length: r?.len ?? null, numeric_precision: r?.prec ?? null, numeric_scale: r?.scale ?? null };
-  });
+export async function buildInfoSchemaRows(principal: PrincipalWarehouse, relacion: string = 'columns'): Promise<any[]> {
+  const objs = await leerWarehouse(principal);
+  return relacion === 'columns' ? relacionColumns(objs) : filasDeRelacion(relacion, objs);
 }

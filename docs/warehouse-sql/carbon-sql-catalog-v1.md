@@ -57,7 +57,40 @@ casa con una coordenada real, se ignora en vez de vaciar el resultado.
 | Sentencias por ejecución | 1 (salvo un lote de ALTER TABLE … RENAME TO) | `catalog-sql/grammar.ts · reconocerCatalogo` |
 | Niveles de una coordenada en `IN`/`FROM` de un SHOW | 2 (`cat.sch`) | `catalog-sql/grammar.ts · pieza coord` |
 | Funciones de tabla admitidas | generate_series · range · unnest · repeat | `warehouse/query/sql-parse.ts · ALLOWED_TABLE_FUNCTIONS` |
-| Verbos de escritura del editor | DELETE · MERGE — **pendiente de RE-MEDIR (M6)** | `compute/junction.ts · DML_VERBS_PERMITIDOS` |
+| Verbos de escritura del editor | DELETE · MERGE · UPDATE (medidos en M6) | `compute/junction.ts · DML_VERBS_PERMITIDOS` |
+| Tablas por llamada al plano de metadata del motor | 10 — superficie de DIAGNÓSTICO, no del camino de lectura | `duck-server/app/routers/metadata.py · MAX_TABLES` |
+
+## El vocabulario de tipos
+
+`information_schema.columns`, `DESCRIBE` y `SHOW COLUMNS` publican **el tipo de
+Carbon SQL**, no el que reportó el sistema del que se sincronizó el dato: `character
+varying`, `text` y `String` son la misma columna en el lago y salen las tres como
+`STRING`. La traducción **deriva del mismo mapeo que escribió el tipo físico**, así
+que lo publicado describe la tabla real — verificado columna a columna contra el motor
+(`scripts/duckdb/m5-n1-gate.ts`).
+
+| Tipo | Precisión · escala | Nota |
+|---|---|---|
+| `STRING` | — | texto, UUID y todo lo semántico serializado a JSON (Stage 0a) |
+| `BOOLEAN` | — |  |
+| `INT` | 32 · escala 0 | Iceberg no tiene 8/16 bits: `Byte` y `Short` aterrizan aquí |
+| `BIGINT` | 64 · escala 0 |  |
+| `FLOAT` | 24 · escala NULL |  |
+| `DOUBLE` | 53 · escala NULL |  |
+| `DECIMAL` | 38 · escala 9 | el writer escribe **siempre** `decimal(38,9)` |
+| `DATE` | — |  |
+| `TIME` | — |  |
+| `TIMESTAMP` | — | CON zona (Iceberg `timestamptz`) — es donde aterriza todo timestamp |
+| `TIMESTAMP_NTZ` | — | sin zona |
+| `BINARY` | — |  |
+
+`numeric_precision` y `numeric_scale` se **derivan** del tipo con la regla de
+Databricks (bits para los integrales y flotantes, dígitos para `DECIMAL`); **no se le
+preguntan al motor**. `character_maximum_length` es **NULL por contrato**, igual que
+en Databricks (*«Always NULL, reserved for future use»*).
+
+> Una divergencia declarada con el motor: para `FLOAT`/`DOUBLE` publicamos
+> `numeric_scale = NULL` (regla de Databricks y de ANSI); DuckDB devuelve `0`.
 
 ## Lo que NO está en v1 — y por qué
 

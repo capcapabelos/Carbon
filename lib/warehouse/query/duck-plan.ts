@@ -41,6 +41,12 @@ export interface DuckCatalogEntry {
   viewBindings?: Record<string, string> | null;
   iceberg_namespace?: string | null;
   workspace_id?: string | null;
+  /** M5 · N3 · `false` ⇒ el principal la VE pero no puede LEERLA. */
+  legible?: boolean;
+  motivoNoLegible?: string;
+  /** M5 · N5 · una relación de METADATA: su cuerpo es literal (`VALUES …`), no una
+   *  tabla física. Para el plan es una vista más — se emite como CTE y ya está. */
+  inlineSql?: string;
 }
 
 /** Una tabla BASE física que el plan realmente va a leer. Incluye las que están
@@ -81,7 +87,7 @@ export type DuckPlanResult =
   /** `missingToken` presente sii el fallo fue "ese nombre no existe" — permite al
    *  caller distinguir un nombre mal escrito de una vista cíclica o demasiado
    *  profunda, que son problemas muy distintos para el usuario. */
-  | { ok: false; error: string; missingToken?: string };
+  | { ok: false; error: string; missingToken?: string; unreadableToken?: string };
 
 function qIdent(name: string): string {
   return `"${name.replace(/"/g, '""')}"`;
@@ -123,6 +129,10 @@ export function buildDuckReadPlan(
   const seenBases = new Set<string>();
   /** Token inexistente hallado dentro del cuerpo de una vista (se propaga arriba). */
   let nestedMissing: string | null = null;
+  // M5 · N3 — el motivo específico también se propaga desde DENTRO del cuerpo de una
+  // vista: una vista sobre una tabla sin materializar no es «una vista rota», es una
+  // tabla sin datos, y decir lo primero mandaría al usuario a arreglar lo que no es.
+  let nestedUnreadable: string | null = null;
 
   const addOverlay = (schema?: SchemaColumn[]) => {
     for (const c of schema ?? []) {
@@ -149,7 +159,7 @@ export function buildDuckReadPlan(
      *  entera de ese desempate; una sin atar cambia de significado sin que nadie la
      *  toque. `null` = vista anterior a M4: se resuelve como antes. */
     bindings?: Record<string, string> | null,
-  ): { sql?: string; error?: string; missingToken?: string } => {
+  ): { sql?: string; error?: string; missingToken?: string; unreadableToken?: string } => {
     const collapsed = rewriteDottedFromRefs(fragment);
     const innerCtes = extractCteNames(collapsed);
     const scan = scanTableRefs(collapsed);
@@ -169,9 +179,20 @@ export function buildDuckReadPlan(
       const atado = bindings?.[token.toLowerCase()];
       const entry = atado ? porId.get(atado) : catalog.get(token.toLowerCase());
       if (atado && !entry) {
-        // La vista apunta a un objeto que este principal no ve. Con DEFINER debería
-        // poder leerlo *a través* de la vista, pero la elevación de privilegios no
-        // está y no se finge: se dice. Silencio aquí sería re-atar a otra tabla.
+        // La vista apunta a un objeto que este principal no ve.
+        //
+        // ⭐ M5 · N3 · POR QUÉ LA ELEVACIÓN DE DEFINER SIGUE SIN ACTIVARSE, y ahora
+        // con el motivo medido. Elevar significa «leer a través de la vista algo que
+        // no puedes leer directamente». Tras N2 la visibilidad es el workspace, así
+        // que este caso sólo se da si la atadura apunta a **otro workspace** — y eso
+        // no es un privilegio que elevar, es tenencia: debe seguir fallando. Lo único
+        // que hoy niega una lectura DENTRO del workspace es que el objeto no esté
+        // materializado (N3), y ninguna elevación conjura datos que no existen.
+        //
+        // O sea: la elevación no está inerte por falta de trabajo, sino porque **no
+        // hay ningún caso al que aplicarla** mientras no existan grants por objeto.
+        // El día que los haya, entra como una condición en `puedeLeer` y esta rama es
+        // donde se nota. Fingirla antes sería abrir un agujero para nadie.
         return {
           error: `Esta vista está atada a una tabla que no está en tu Warehouse (${atado}). ` +
             'Su dueño la creó sobre un objeto que tú no ves.',
@@ -181,11 +202,36 @@ export function buildDuckReadPlan(
       if (!entry) {
         return { error: `Table or view "${token}" not found in your Warehouse.`, missingToken: token };
       }
+      // ⭐ M5 · N3 — VER no es LEER. La entrada está en el catálogo porque el
+      // principal la ve (BROWSE); si no es legible, el rechazo se da AQUÍ y con su
+      // motivo. Antes se le construía una FQN con el namespace por defecto y el
+      // motor contestaba con una identidad física que el usuario nunca escribió
+      // —«Table with name ds_b60865d3… does not exist! Did you mean "ds_51685d44…"?»,
+      // medido en vivo—, filtrando de paso los ids físicos de otros objetos.
+      if (entry.legible === false) {
+        return {
+          error: `"${token}" ${entry.motivoNoLegible ?? 'no se puede leer.'}`,
+          unreadableToken: token,
+        };
+      }
+      // M5 · N5 — una relación de metadata entra como CTE con su cuerpo literal. No
+      // recursa (no referencia nada) y no aporta tabla base: es dato ya autorizado
+      // por Index, no una identidad física que gobernar.
+      if (entry.inlineSql) {
+        const key = token.toLowerCase();
+        if (!emitted.has(key)) {
+          ctes.push(`${qIdent(token)} AS (
+${entry.inlineSql}
+)`);
+          emitted.add(key);
+        }
+        continue;
+      }
       if (entry.viewSql) {
         const err = expandView(token, entry, path);
         // Un nombre inexistente DENTRO del cuerpo de una vista sigue siendo un
         // nombre inexistente: se propaga el motivo específico, no se degrada.
-        if (err) return { error: err, ...(nestedMissing ? { missingToken: nestedMissing } : {}) };
+        if (err) return { error: err, ...(nestedMissing ? { missingToken: nestedMissing } : {}), ...(nestedUnreadable ? { unreadableToken: nestedUnreadable } : {}) };
         // token intacto → resuelve a la CTE homónima.
       } else {
         const fqn = datasetFqn(CATALOG_ALIAS, entry.iceberg_namespace ?? null, entry.id);
@@ -229,7 +275,11 @@ export function buildDuckReadPlan(
     if (path.includes(key)) return `View "${token}" has a cyclic definition.`;
     if (path.length >= MAX_VIEW_DEPTH) return `View nesting too deep (> ${MAX_VIEW_DEPTH}) at "${token}".`;
     const r = qualifyFragment(entry.viewSql ?? '', [...path, key], entry.viewBindings ?? null);
-    if (r.error) { nestedMissing = r.missingToken ?? null; return r.error; }
+    if (r.error) {
+      nestedMissing = r.missingToken ?? null;
+      nestedUnreadable = r.unreadableToken ?? null;
+      return r.error;
+    }
     // La CTE va DESPUÉS de sus dependencias (ya empujadas por la recursión).
     ctes.push(`${qIdent(token)} AS (\n${r.sql}\n)`);
     emitted.add(key);
@@ -238,6 +288,12 @@ export function buildDuckReadPlan(
 
   const top = qualifyFragment(selectBody, []);
   if (top.error) {
+    // Los tres motivos NO se colapsan: «no existe», «existe y no se puede leer» y
+    // «el plan falló» piden acciones distintas del usuario. Es la misma regla que
+    // M6 aplicó a los gates de los verbos.
+    if (top.unreadableToken) {
+      return { ok: false, error: top.error, unreadableToken: top.unreadableToken };
+    }
     return top.missingToken
       ? { ok: false, error: top.error, missingToken: top.missingToken }
       : { ok: false, error: top.error };

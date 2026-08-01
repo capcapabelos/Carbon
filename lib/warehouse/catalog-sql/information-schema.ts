@@ -158,11 +158,17 @@ export type Reconocimiento =
   | { estado: 'ok'; relacion: NombreRelacion; consulta: ConsultaInfoSchema }
   /** Sí es una consulta de `information_schema`, pero de una forma que no está en el
    *  contrato. Se RECHAZA declarando el motivo — jamás se ejecuta. */
-  | { estado: 'no-soportado'; error: string };
+  | { estado: 'no-soportado'; error: string;
+      /** M5 · N5 · no es una forma inválida: es una forma que ahora contesta EL MOTOR
+       *  (cruzar `information_schema` con tablas reales). La superficie no la
+       *  rechaza — la deja seguir al camino de lectura normal. */
+      alMotor?: boolean };
 
 // ── ③ EL RECONOCEDOR ─────────────────────────────────────────────────────────
 
 class NoSoportado extends Error {}
+/** No es un error de forma: es una forma que contesta el motor (N5). */
+class AlMotor extends Error {}
 
 export function reconocerInfoSchema(sql: string): Reconocimiento {
   let tokens: Token[];
@@ -205,6 +211,9 @@ export function reconocerInfoSchema(sql: string): Reconocimiento {
   try {
     return { estado: 'ok', relacion: rel, consulta: parsear(tokens, rel) };
   } catch (err) {
+    if (err instanceof AlMotor) {
+      return { estado: 'no-soportado', error: err.message, alMotor: true };
+    }
     if (err instanceof NoSoportado) {
       return { estado: 'no-soportado', error: `${err.message} · Forma soportada: ${FORMA_SOPORTADA}` };
     }
@@ -328,7 +337,11 @@ function parsear(tokens: Token[], rel: NombreRelacion): ConsultaInfoSchema {
     }
     // Sin alias de tabla, sin JOIN, sin coma: el catálogo no se cruza con nada aquí.
     if (esOp(',') || esPalabra('JOIN') || esPalabra('LEFT') || esPalabra('RIGHT') || esPalabra('INNER') || esPalabra('FULL') || esPalabra('CROSS')) {
-      throw new NoSoportado('Cruzar information_schema con otra tabla todavía no está soportado.');
+      // M5 · N5 — ya SÍ está soportado, pero no por esta vía: el evaluador cerrado no
+      // hace joins a propósito (es lo que impide ejecutar SQL de usuario contra Index).
+      // Lo contesta el MOTOR, con la relación viajando como CTE literal. Se marca para
+      // que la superficie NO lo convierta en un 400.
+      throw new AlMotor('Cruzar information_schema con otra tabla lo contesta el motor.');
     }
   }
 

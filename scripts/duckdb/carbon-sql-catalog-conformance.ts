@@ -59,7 +59,34 @@ const LIMITES: Array<{ que: string; valor: string; donde: string }> = [
   { que: 'Sentencias por ejecución', valor: '1 (salvo un lote de ALTER TABLE … RENAME TO)', donde: 'catalog-sql/grammar.ts · reconocerCatalogo' },
   { que: 'Niveles de una coordenada en `IN`/`FROM` de un SHOW', valor: '2 (`cat.sch`)', donde: 'catalog-sql/grammar.ts · pieza coord' },
   { que: 'Funciones de tabla admitidas', valor: 'generate_series · range · unnest · repeat', donde: 'warehouse/query/sql-parse.ts · ALLOWED_TABLE_FUNCTIONS' },
-  { que: 'Verbos de escritura del editor', valor: 'DELETE · MERGE — **pendiente de RE-MEDIR (M6)**', donde: 'compute/junction.ts · DML_VERBS_PERMITIDOS' },
+  // M6 lo re-midió en dos planos y `UPDATE` entró por evidencia: el «pendiente» que
+  // había aquí ya no era pendiente, era un resto que este documento publicaba.
+  { que: 'Verbos de escritura del editor', valor: 'DELETE · MERGE · UPDATE (medidos en M6)', donde: 'compute/junction.ts · DML_VERBS_PERMITIDOS' },
+  { que: 'Tablas por llamada al plano de metadata del motor', valor: '10 — superficie de DIAGNÓSTICO, no del camino de lectura', donde: 'duck-server/app/routers/metadata.py · MAX_TABLES' },
+];
+
+/**
+ * M5 · N1 · EL VOCABULARIO DE TIPOS, publicado.
+ *
+ * Se declara porque **cambió lo que se publica**: hasta N1, `data_type` devolvía el
+ * tipo del sistema ORIGEN tal cual lo dejó el adaptador (`character varying`, `text`,
+ * `numeric`, `long`), que es un eco, no un contrato. Ahora publica el vocabulario de
+ * Carbon SQL — los nombres de Databricks—, derivado del MISMO mapeo que escribió el
+ * tipo físico en el lago (`lib/types/iceberg-types.ts`).
+ */
+const VOCABULARIO: Array<{ tipo: string; precision: string; nota: string }> = [
+  { tipo: 'STRING', precision: '—', nota: 'texto, UUID y todo lo semántico serializado a JSON (Stage 0a)' },
+  { tipo: 'BOOLEAN', precision: '—', nota: '' },
+  { tipo: 'INT', precision: '32 · escala 0', nota: 'Iceberg no tiene 8/16 bits: `Byte` y `Short` aterrizan aquí' },
+  { tipo: 'BIGINT', precision: '64 · escala 0', nota: '' },
+  { tipo: 'FLOAT', precision: '24 · escala NULL', nota: '' },
+  { tipo: 'DOUBLE', precision: '53 · escala NULL', nota: '' },
+  { tipo: 'DECIMAL', precision: '38 · escala 9', nota: 'el writer escribe **siempre** `decimal(38,9)`' },
+  { tipo: 'DATE', precision: '—', nota: '' },
+  { tipo: 'TIME', precision: '—', nota: '' },
+  { tipo: 'TIMESTAMP', precision: '—', nota: 'CON zona (Iceberg `timestamptz`) — es donde aterriza todo timestamp' },
+  { tipo: 'TIMESTAMP_NTZ', precision: '—', nota: 'sin zona' },
+  { tipo: 'BINARY', precision: '—', nota: '' },
 ];
 
 /** Lo que NO está en v1, con el motivo. Se declara: un hueco callado es un resto. */
@@ -258,6 +285,27 @@ casa con una coordenada real, se ignora en vez de vaciar el resultado.
 | Qué | Valor | Dónde vive |
 |---|---|---|
 ${LIMITES.map((l) => `| ${l.que} | ${l.valor} | \`${l.donde}\` |`).join('\n')}
+
+## El vocabulario de tipos
+
+\`information_schema.columns\`, \`DESCRIBE\` y \`SHOW COLUMNS\` publican **el tipo de
+Carbon SQL**, no el que reportó el sistema del que se sincronizó el dato: \`character
+varying\`, \`text\` y \`String\` son la misma columna en el lago y salen las tres como
+\`STRING\`. La traducción **deriva del mismo mapeo que escribió el tipo físico**, así
+que lo publicado describe la tabla real — verificado columna a columna contra el motor
+(\`scripts/duckdb/m5-n1-gate.ts\`).
+
+| Tipo | Precisión · escala | Nota |
+|---|---|---|
+${VOCABULARIO.map((v) => `| \`${v.tipo}\` | ${v.precision} | ${v.nota} |`).join('\n')}
+
+\`numeric_precision\` y \`numeric_scale\` se **derivan** del tipo con la regla de
+Databricks (bits para los integrales y flotantes, dígitos para \`DECIMAL\`); **no se le
+preguntan al motor**. \`character_maximum_length\` es **NULL por contrato**, igual que
+en Databricks (*«Always NULL, reserved for future use»*).
+
+> Una divergencia declarada con el motor: para \`FLOAT\`/\`DOUBLE\` publicamos
+> \`numeric_scale = NULL\` (regla de Databricks y de ANSI); DuckDB devuelve \`0\`.
 
 ## Lo que NO está en v1 — y por qué
 

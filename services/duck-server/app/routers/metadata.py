@@ -23,10 +23,20 @@ from ..duck import IdentifierError, parse_duck_error
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
-# El lote real de Node es una tabla por dataset de la query en curso. Sin tope, un
-# lote arbitrario es un `SELECT … LIMIT 0` por elemento sobre la ÚNICA conexión
-# serializada del motor — es decir, un bloqueo del servicio entero.
-MAX_TABLES = 200
+# ⚠️ M5·N1 — 200 → 10, y el comentario de arriba describía el problema SIN medirlo.
+#
+# Medido contra producción el 2026-08-01: cada tabla cuesta ~713 ms (el catálogo
+# Iceberg REST es lazy, así que hay que cargarla), y las 92 tablas de un usuario real
+# daban **65,7 s reteniendo el lock único del motor** — por encima del `lock_timeout`
+# de 20 s de todos los demás y por debajo del `query_timeout` de 120 s, o sea que ni
+# se cortaba. Con el tope en 200 eso llegaba a ~2,4 minutos.
+#
+# El camino de producción YA NO PASA POR AQUÍ: `information_schema.columns` lo
+# contesta Index entero (`lib/warehouse/catalog-sql/relations.ts`). Lo que queda es
+# una **superficie de DIAGNÓSTICO** — la verdad de referencia del trinquete de deriva
+# Index↔lago (`scripts/duckdb/m5-column-drift.ts`)—, y por eso el tope pasa a ser el
+# que no puede tumbar el servicio: 10 tablas ≈ 7 s. El que llame, que trocee.
+MAX_TABLES = 10
 
 
 def _engine(request: Request):

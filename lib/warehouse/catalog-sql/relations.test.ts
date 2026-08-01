@@ -101,9 +101,40 @@ describe('relaciones derivadas', () => {
     expect(filas[0]).toEqual({
       table_catalog: 'main', table_schema: 'default', table_name: 'ventas',
       column_name: 'id', data_type: 'BIGINT', ordinal_position: 1, is_nullable: 'NO',
-      column_default: null, character_maximum_length: null, numeric_precision: null, numeric_scale: null,
+      column_default: null,
+      // ⭐ M5·N1 — el invariante CAMBIA, y es el entregable. Antes estos tres salían a
+      // `null` aquí porque los rellenaba el llamante preguntándole al MOTOR (65,7 s de
+      // lock). Ahora precisión y escala se DERIVAN del tipo con la regla de Databricks,
+      // y `character_maximum_length` es null POR CONTRATO, no por falta de dato.
+      character_maximum_length: null, numeric_precision: 64, numeric_scale: 0,
     });
     expect(filas[1].is_nullable).toBe('YES');           // sin `nullable` ⇒ YES
+  });
+
+  it('el vocabulario publicado es el CANÓNICO, no el del sistema origen', () => {
+    // Las tres discrepancias que midió el diferencial contra el lago (§2.3 del
+    // approach): tres nombres distintos para la misma columna física.
+    const filas = relacionColumns([obj({
+      name: 't',
+      columns: [
+        { name: 'a', type: 'character varying' },
+        { name: 'b', type: 'text' },
+        { name: 'c', type: 'String' },
+        { name: 'd', type: 'numeric' },
+      ],
+    })]);
+    expect(filas.map((f) => f.data_type)).toEqual(['STRING', 'STRING', 'STRING', 'DECIMAL']);
+    // `decimal(38,9)` es lo que el writer escribe SIEMPRE: la precisión publicada es
+    // la de la tabla real, no una suposición.
+    expect(filas[3]).toMatchObject({ numeric_precision: 38, numeric_scale: 9 });
+  });
+
+  it('ninguna relación llama al motor — `columns` es puramente derivada', () => {
+    // El gate de N1 en forma de test: si alguien vuelve a meter una llamada de red
+    // aquí, `relacionColumns` dejará de ser síncrona y esto no compilará/pasará.
+    const r = relacionColumns([obj({ name: 't' })]);
+    expect(Array.isArray(r)).toBe(true);
+    expect((r as unknown as Promise<unknown>).then).toBeUndefined();
   });
 });
 

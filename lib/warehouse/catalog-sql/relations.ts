@@ -23,6 +23,9 @@
 import supabaseAdmin from '@/lib/db/client';
 import { datasetCoordinate, qualifiedName } from '../qualified-name';
 import { TOPE_OBJETOS } from './grammar';
+import { tipoCanonico } from './types';
+import type { PrincipalWarehouse } from './principal';
+import { legibilidad, filtroDeTenencia } from './visibility';
 
 export { TOPE_OBJETOS };
 
@@ -72,8 +75,20 @@ export interface ObjetoWarehouse {
  * el orden importa y es semántico: ante dos objetos con el mismo nombre gana **el más
  * reciente** (fix de 2026-07-10; antes ganaba el más antiguo y un `COUNT` podía
  * resolver a la copia equivocada y devolver 0).
+ *
+ * ⭐ M5 · N2 · LA TENENCIA ES EL WORKSPACE, no el dueño. Antes filtraba por
+ * `created_by`, con dos consecuencias medidas:
+ *   ① ese `userId` venía del BODY de la petición y nadie lo contrastaba con la sesión
+ *      (`principal.ts` lo cuenta entero) — o sea, no era una frontera;
+ *   ② el catálogo era per-usuario mientras Junction valida per-workspace y el índice
+ *      único de la BD es `(workspace_id, schema_id, lower(name))`. Tres ámbitos para
+ *      la misma pregunta.
+ *
+ * Delta medido antes de cambiarlo (`scripts/dataspaces/m5-metadata-census.ts`):
+ * **0 objetos ganados, 0 perdidos** — 1 workspace, 1 creador. El cambio es correcto
+ * hoy y se encarece con cada creador nuevo.
  */
-export async function leerWarehouse(userId: string): Promise<ObjetoWarehouse[]> {
+export async function leerWarehouse(principal: PrincipalWarehouse): Promise<ObjetoWarehouse[]> {
   const { data, error } = await supabaseAdmin
     .from('datasets')
     .select(
@@ -82,7 +97,7 @@ export async function leerWarehouse(userId: string): Promise<ObjetoWarehouse[]> 
       'view_bindings, view_dialect, view_default_namespace, view_version_id, ' +
       'schemas(name, catalogs(name))',
     )
-    .eq('created_by', userId)
+    .eq(...filtroDeTenencia(principal))
     .order('updated_at', { ascending: false })
     .limit(TOPE_OBJETOS);
 
@@ -158,29 +173,38 @@ export interface FilaColumna {
 }
 
 /**
- * `columns` — una fila por columna de cada objeto. Tipos en MAYÚSCULAS (acerca a los
- * filtros estilo Databricks).
+ * `columns` — una fila por columna de cada objeto, **completa y sin motor** (M5·N1).
  *
- * `character_maximum_length` / `numeric_precision` / `numeric_scale` salen a `null`:
- * hoy los enriquece el llamante preguntándole al MOTOR (`duckColumns`), que es el hilo
- * suelto que M5 corta — el catálogo los conoce y no debería haber que preguntarlos.
+ * `data_type` publica el **vocabulario de Carbon SQL** (nombres Databricks), no el
+ * tipo que reportó el sistema origen: `CHARACTER VARYING`, `TEXT` y `STRING` son la
+ * misma columna en el lago y ahora se publican igual. La traducción la hace
+ * `tipoCanonico`, que deriva del MISMO mapeo que escribió el tipo físico.
+ *
+ * `numeric_precision` / `numeric_scale` se **derivan** con la regla de Databricks
+ * (bits para integrales y flotantes, dígitos para DECIMAL) en vez de preguntárselos
+ * al motor — lo que costaba **65,7 s del único lock del motor** por consulta.
+ *
+ * `character_maximum_length` es **NULL por contrato**: es lo que Databricks
+ * documenta (*«Always NULL, reserved for future use»*) y lo que el motor devolvía
+ * en el 100 % de las 830 columnas medidas.
  */
 export function relacionColumns(objs: ObjetoWarehouse[]): FilaColumna[] {
   const filas: FilaColumna[] = [];
   for (const o of objs) {
     o.columns.forEach((col, i) => {
+      const t = tipoCanonico(col.type);
       filas.push({
         table_catalog: o.catalog,
         table_schema: o.schemaName,
         table_name: o.name,
         column_name: col.name,
-        data_type: (col.type ?? 'string').toUpperCase(),
+        data_type: t.tipo,
         ordinal_position: i + 1,
         is_nullable: col.nullable === false ? 'NO' : 'YES',
         column_default: null,
         character_maximum_length: null,
-        numeric_precision: null,
-        numeric_scale: null,
+        numeric_precision: t.precision,
+        numeric_scale: t.escala,
       });
     });
   }
@@ -242,6 +266,12 @@ export interface EntradaCatalogo {
   viewBindings?: Record<string, string> | null;
   iceberg_namespace?: string | null;
   workspace_id?: string | null;
+  /** M5 · N3 · **ver ≠ leer**. La entrada está en el catálogo porque el principal la
+   *  VE (BROWSE); esto dice si además puede LEERLA (SELECT). `false` ⇒ el plan la
+   *  rechaza con su motivo en vez de construirle una FQN que no existe. */
+  legible?: boolean;
+  /** El motivo, para que el rechazo sea explicable y no un «no existe». */
+  motivoNoLegible?: string;
 }
 
 export type CatalogoWarehouse = Map<string, EntradaCatalogo>;
@@ -258,6 +288,10 @@ export type CatalogoWarehouse = Map<string, EntradaCatalogo>;
 export function catalogoDesde(objs: ObjetoWarehouse[]): CatalogoWarehouse {
   const catalogo: CatalogoWarehouse = new Map();
   for (const o of objs) {
+    // M5 · N3 — la entrada entra SIEMPRE (el principal la ve: BROWSE) y viaja
+    // marcada. Excluirla aquí daría «no existe», que es falso y además peor mensaje:
+    // el objeto existe, lo que no hay es dato detrás.
+    const l = legibilidad(o);
     const entrada: EntradaCatalogo = {
       id: o.datasetId,
       name: o.name,
@@ -265,6 +299,8 @@ export function catalogoDesde(objs: ObjetoWarehouse[]): CatalogoWarehouse {
       schema: o.columns,
       iceberg_namespace: o.namespace,
       workspace_id: o.workspaceId,
+      legible: l.legible,
+      ...(l.legible ? {} : { motivoNoLegible: l.explicacion }),
       ...(o.viewDefinition ? { viewSql: o.viewDefinition, viewBindings: o.viewBindings } : {}),
     };
     // Nombres DUPLICADOS: gana el MÁS RECIENTE. `leerWarehouse` viene en

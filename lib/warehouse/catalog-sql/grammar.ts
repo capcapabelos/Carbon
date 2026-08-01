@@ -108,7 +108,7 @@ export type ComandoCatalogo =
   | { tipo: 'show'; parsed: { kind: 'schemas' | 'tables' | 'table_extended' | 'views' | 'columns'; ref?: string; catalog?: string; schema?: string; like?: string; extended: boolean } }
   | { tipo: 'info_schema'; relacion: NombreRelacion; consulta: ConsultaInfoSchema }
   /** Huele a catálogo y no casa ninguna forma declarada → 400 con su motivo. */
-  | { tipo: 'rechazado'; error: string }
+  | { tipo: 'rechazado'; error: string; alMotor?: boolean }
   /** No es catálogo: sigue su camino hacia el motor. */
   | { tipo: 'ninguno' };
 
@@ -436,7 +436,10 @@ export function reconocerCatalogo(sqlCrudo: string): ComandoCatalogo {
 
   const info = reconocerInfoSchema(sqlCrudo);
   if (info.estado === 'ok') return { tipo: 'info_schema', relacion: info.relacion, consulta: info.consulta };
-  if (info.estado === 'no-soportado') return { tipo: 'rechazado', error: info.error };
+  // M5 · N5 · `alMotor` no es un rechazo: es «esta forma la contesta el motor».
+  if (info.estado === 'no-soportado') {
+    return { tipo: 'rechazado', error: info.error, ...(info.alMotor ? { alMotor: true } : {}) };
+  }
 
   return { tipo: 'ninguno' };
 }

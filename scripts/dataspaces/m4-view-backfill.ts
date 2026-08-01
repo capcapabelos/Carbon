@@ -28,7 +28,7 @@ const APLICAR = process.argv.includes('--aplicar');
 (async () => {
   const { data: vistas, error } = await supabaseAdmin
     .from('datasets')
-    .select('id, name, created_by, view_definition, view_default_namespace, view_version_id, view_bindings')
+    .select('id, name, created_by, workspace_id, view_definition, view_default_namespace, view_version_id, view_bindings')
     .not('view_definition', 'is', null);
   if (error) { console.error(error.message); process.exit(1); }
 
@@ -37,7 +37,8 @@ const APLICAR = process.argv.includes('--aplicar');
 
   for (const v of pendientes as any[]) {
     const ns: string[] = v.view_default_namespace ?? [];
-    const objs = await leerWarehouse(v.created_by);
+    const principal = { userId: v.created_by as string, workspaceId: v.workspace_id as string };
+    const objs = await leerWarehouse(principal);
 
     // Los mismos tres pasos que hace `CREATE VIEW` para ver qué toca el cuerpo.
     const scanned = rewriteDottedFromRefs(v.view_definition);

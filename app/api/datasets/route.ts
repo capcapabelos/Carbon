@@ -43,6 +43,8 @@ import { resolveDatasetRowSource } from '@/lib/lakehouse/read-router';
 import { loadItemForConsumption } from '@/lib/compute/junction';
 import { pageManifest } from '@/lib/datasets/file-manifest';
 import { datasetCoordinate, qualifiedName } from '@/lib/warehouse/qualified-name';
+import { filtroDeTenencia } from '@/lib/warehouse/catalog-sql/visibility';
+import type { PrincipalWarehouse } from '@/lib/warehouse/catalog-sql/principal';
 import { getRuntimePool } from '@/lib/pipelines/runtime';
 import { createDatasetArtifact } from '@/lib/workers/pipelines/dataset-output-materialiser';
 import type { SchemaColumn } from '@/lib/pipelines/sqlCompiler';
@@ -76,6 +78,44 @@ async function handleGET(request: NextRequest) {
   if (!ctx.ok) return ctx.response;
   const { userId, workspaceId } = ctx;
 
+  // ── EL TERCER CAMINO A LA METADATA, acotado ────────────────────────────────
+  // Este listado es el que M5 midió sin filtro de tenencia (approach §2.5): la
+  // lección de Trino #14000 —*cuando hay varios caminos a la misma metadata, uno se
+  // queda sin comprobar*—, aquí en la superficie de al lado del SQL Editor.
+  //
+  // ⚠️ DOS CORRECCIONES a lo que decía el approach, medidas el 2026-08-01 antes de
+  // tocar nada:
+  //
+  //  ① El cliente NO es service-role. La línea de import es `supabaseRLS as
+  //     supabaseAdmin` — un ALIAS con el nombre del cliente equivocado. RLS está
+  //     ACTIVA en `datasets` (`relrowsecurity = true`) con la política
+  //     `datasets_workspace`, así que un caller de Clerk nunca llegó a ver dato
+  //     ajeno. El agujero era menos grave de lo escrito; el alias es lo que lo hizo
+  //     parecer peor, y es deuda por sí solo.
+  //
+  //  ② Y aun así esto NO es un no-op, que es lo que se supondría de un filtro
+  //     redundante con RLS. La política filtra por `workspace_id IN
+  //     (user_workspace_ids())` = **CUALQUIERA de mis workspaces**; la app quiere el
+  //     workspace ACTIVO (el que `requirePermission` resuelve del `orgId` de Clerk).
+  //     Para un usuario con dos workspaces, el listado mezclaba los dos. El
+  //     predicado de abajo es el que fija la frontera que la UI ya presupone.
+  //
+  // Se consume el predicado EXPORTADO de M5 (`filtroDeTenencia`, la forma empujada de
+  // `puedeVer`) y no un `.eq()` local: que la tenencia esté escrita en un solo sitio
+  // es la defensa, no acordarse en cada camino. Las TRES ramas de lectura de este
+  // handler lo aplican — el listado, `?datasetId=` y `?fileId=`—, porque acotar sólo
+  // el listado deja el camino que de verdad se enumera (un id lo elige el cliente).
+  //
+  // ⚠️ LO QUE ESTO **NO** ARREGLA, y hay que decirlo aquí: un caller con API key
+  // (`authType: 'api_key'`) no tiene JWT de Clerk, así que `supabaseRLS` cae a la
+  // clave anónima y la política —que es `TO authenticated`— no le concede NADA: hoy
+  // recibe una lista VACÍA. Falla cerrado, o sea que no es un agujero, pero es un
+  // camino roto. El arreglo diseñado ya existe (`dbForAuth(ctx)` en
+  // `lib/db/supabase-rls.ts`) y consiste en darle el cliente service-role — que sólo
+  // es seguro PORQUE el filtro de abajo ya está puesto. Es un cambio de
+  // comportamiento propio y no se cuela dentro de éste.
+  const principal: PrincipalWarehouse = { userId, workspaceId };
+
   const sp = request.nextUrl.searchParams;
 
   const datasetId = sp.get('datasetId');
@@ -83,7 +123,6 @@ async function handleGET(request: NextRequest) {
   const credentialId = sp.get('credentialId');
   const service = sp.get('service');
   const fileId = sp.get('fileId');
-  const scope = sp.get('scope');
   // Lineage source-reuse pickers pass ?includeIntermediates=true to see the
   // utilitarian pipeline-operation outputs the Datasets-tab browse hides.
   const includeIntermediates = sp.get('includeIntermediates') === 'true';
@@ -113,11 +152,13 @@ async function handleGET(request: NextRequest) {
     // Join the Warehouse coordinate (`schemas(name, catalogs(name))`) so the
     // response carries the fully-qualified `catalog.schema.table` — the
     // addressing/display layer every building block resolves the datasetId to.
+    // El id lo elige el cliente: sin la tenencia acotada, esta rama es la que se
+    // enumera. Fuera del workspace activo → 404, no «existe pero no puedes».
     const { data: dataset, error } = await supabaseAdmin
       .from('datasets')
       .select('*, schemas(name, catalogs(name))')
       .eq('id', datasetId)
-
+      .eq(...filtroDeTenencia(principal))
       .single();
 
     if (error || !dataset) {
@@ -238,7 +279,7 @@ async function handleGET(request: NextRequest) {
       .from('datasets')
       .select('*')
       .eq('file_id', fileId)
-      
+      .eq(...filtroDeTenencia(principal))
       .single();
 
     if (error || !dataset) {
@@ -255,6 +296,9 @@ async function handleGET(request: NextRequest) {
   );
   const listOffset = parseInt(sp.get('offset') || '0', 10);
 
+  // El filtro de tenencia va DENTRO de la consulta, no sobre el resultado: la página
+  // y el `count: 'exact'` se calculan en la BD, así que filtrar después daría un
+  // `totalCount` del conjunto SIN filtrar y páginas con huecos.
   let query = supabaseAdmin
     .from('datasets')
     .select(
@@ -272,7 +316,7 @@ async function handleGET(request: NextRequest) {
       'id, name, display_name, service, status, row_count, column_count, size_bytes, last_sync_at, schema, foreign_keys, created_at, updated_at, file_id, project_id, credential_id, sync_schedule, schemas(name, catalogs(name))',
       { count: 'exact' },
     )
-    
+    .eq(...filtroDeTenencia(principal))
     .order('updated_at', { ascending: false });
 
   if (projectId) query = query.eq('project_id', projectId);

@@ -62,6 +62,7 @@ import {
 } from '../lakehouse/iceberg-native-write';
 // ── Lo que `runQuery` (F4a) compone — todo YA existía; cero pieza nueva ──────────
 import { buildWarehouseCatalog, resolveCatalogRef } from '@/lib/warehouse/query/catalog';
+import { relacionesInline } from '@/lib/warehouse/catalog-sql/inline-relation';
 import { buildDuckReadPlan, duckExplainPrefix } from '@/lib/warehouse/query/duck-plan';
 import {
   extractCteNames,
@@ -1215,6 +1216,19 @@ export const runQuery: RunQuery = async (rawSql, principal, opts) => {
   if (!userId) {
     throw new QueryRejectedError('no-workspace', 'runQuery requiere principal.userId para resolver el catálogo');
   }
+  // ⭐ M5 · N2 · el catálogo se resuelve por WORKSPACE, así que el workspace es
+  // obligatorio y se falla RUIDOSAMENTE si falta. Antes bastaba el `userId` porque el
+  // catálogo filtraba por `created_by` — y ese `userId` venía del cuerpo de la
+  // petición. Degradar aquí (p.ej. resolver el workspace a partir del usuario) sería
+  // reconstruir el agujero por dentro: si la superficie no sabe en qué workspace
+  // está, no está autorizada a preguntar.
+  const principalWorkspaceId = principal.workspaceId;
+  if (!principalWorkspaceId) {
+    throw new QueryRejectedError(
+      'no-workspace',
+      'runQuery requiere principal.workspaceId: la tenencia del catálogo es el workspace, no el usuario.',
+    );
+  }
 
   // EXPLAIN es una MODALIDAD de la query, y normalizar su prefijo al que entiende
   // cada motor es asunto del motor — no de la superficie. Se separa aquí para
@@ -1224,7 +1238,23 @@ export const runQuery: RunQuery = async (rawSql, principal, opts) => {
 
   // 1 · CATÁLOGO — identidad lógica. La puerta resuelve los nombres; la superficie
   //     ya no es dueña del resolutor (si no, gobernaríamos coordenadas ajenas).
-  const catalog = await buildWarehouseCatalog(userId);
+  const catalog = await buildWarehouseCatalog({ userId, workspaceId: principalWorkspaceId });
+
+  // M5 · N5 — `information_schema` CRUZABLE. Las relaciones de metadata que el SQL
+  // mencione entran en el catálogo como entradas con cuerpo LITERAL: para el plan son
+  // una vista más. Las filas salen de Index ya filtradas por el principal, así que el
+  // motor recibe dato autorizado y sigue ciego. Cuesta cero si no se mencionan.
+  const inlines = await relacionesInline(sql, { userId, workspaceId: principalWorkspaceId });
+  const relacionesInlineUsadas = inlines.length;
+  for (const rel of inlines) {
+    catalog.set(rel.token.toLowerCase(), {
+      id: `inline:${rel.token}`,
+      name: rel.token,
+      display_name: rel.token,
+      schema: [],
+      inlineSql: rel.inlineSql,
+    } as any);
+  }
   if (catalog.size === 0) {
     throw new QueryRejectedError('no-tables', 'No hay datasets accesibles para este principal.');
   }
@@ -1233,6 +1263,17 @@ export const runQuery: RunQuery = async (rawSql, principal, opts) => {
   //     vistas a CTEs (orden topológico, guard de ciclos). Ya existía: se REUSA.
   const planResult = buildDuckReadPlan(sql, catalog);
   if (!planResult.ok) {
+    // ⭐ M5 · N3 — «lo ves y no puedes leerlo» es un tercer motivo, y colapsarlo en
+    // `unresolved-table` mentiría: el objeto SÍ existe en tu Warehouse. La acción del
+    // usuario tampoco es la misma (no es «te equivocaste de nombre», es «ese objeto
+    // no tiene datos detrás»).
+    if (planResult.unreadableToken) {
+      throw new QueryRejectedError(
+        'not-readable',
+        planResult.error,
+        { token: planResult.unreadableToken },
+      );
+    }
     // "Ese nombre no existe" es un fallo distinto de "esa vista es cíclica": la
     // acción del usuario no es la misma, así que no se colapsan en un motivo.
     throw planResult.missingToken
@@ -1300,7 +1341,13 @@ export const runQuery: RunQuery = async (rawSql, principal, opts) => {
     if (entry.workspace_id) workspaces.add(entry.workspace_id);
   }
 
-  if (entries.length === 0) {
+  // M5 · N5 — una consulta que sólo toca `information_schema` NO tiene tablas base, y
+  // eso es correcto: sus filas viajan como CTE literal. Rechazarla con `no-tables`
+  // era el punto que el approach de M3 anotó como pendiente («hay que admitir una
+  // lectura sin tablas base pero con relación inline»). El workspace sigue siendo el
+  // del principal, así que el token del motor no queda indeterminado.
+  const soloMetadata = entries.length === 0 && relacionesInlineUsadas > 0;
+  if (entries.length === 0 && !soloMetadata) {
     throw new QueryRejectedError(
       'no-tables',
       'No se identificó ninguna tabla del Warehouse en la query.',
@@ -1321,9 +1368,27 @@ export const runQuery: RunQuery = async (rawSql, principal, opts) => {
     );
   }
 
-  const workspaceId = opts?.workspaceId ?? plan.workspaceId ?? Array.from(workspaces)[0] ?? null;
+  // Sin tablas base (sólo metadata) el workspace es el del PRINCIPAL: no hay ninguna
+  // tabla de la que derivarlo, y adivinarlo sería justo lo que N2 cerró.
+  const workspaceId =
+    opts?.workspaceId ?? plan.workspaceId ?? Array.from(workspaces)[0] ?? principalWorkspaceId ?? null;
   if (!workspaceId) {
     throw new QueryRejectedError('no-workspace', 'No se pudo resolver el workspace de las tablas referenciadas.');
+  }
+
+  // ⭐ M5 · N2 — y AQUÍ se comprueba que los dos caminos coinciden. Tras N2 el catálogo
+  // sólo contiene objetos del workspace del principal, así que el workspace derivado de
+  // las TABLAS tiene que ser el suyo... por construcción. Pero «por construcción» es
+  // precisamente lo que este pilar ha aprendido a no dar por bueno: si un día alguien
+  // mete una entrada en el catálogo por otra vía (una relación inline, un binding
+  // heredado), el motor recibiría un JWT del workspace equivocado y nadie lo sabría.
+  // Comprobarlo cuesta una comparación y convierte un invariante implícito en un fallo.
+  if (workspaceId !== principalWorkspaceId) {
+    throw new QueryRejectedError(
+      'cross-workspace',
+      `Las tablas resueltas pertenecen al workspace ${workspaceId}, y el principal está en ${principalWorkspaceId}.`,
+      { workspaces: [workspaceId, principalWorkspaceId] },
+    );
   }
 
   // 3·ter · EL INTERRUPTOR de la escritura de motor: el sink del puerto

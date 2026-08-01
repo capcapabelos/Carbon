@@ -90,8 +90,58 @@ describe('el contrato que se persiste', () => {
       defaultNamespace: ['main', 'test'],
       bindings: { bronze_customers: 'ds-test-customers', bronze_order_items: 'ds-items' },
       versionId: 3,
-      summary: { 'engine-name': 'duckdb', autor: 'u1' },
+      // ⭐ M5 · N4 — el spec pide también el ESQUEMA de salida y su `schema-id`. Sin
+      // `esquemaSalida` el contrato lo dice en vez de callarlo: `schema: []` y
+      // `schema-sin-calcular` en el summary. Una vista sin forma conocida no es un
+      // fallo silencioso, es un hecho anotado.
+      schema: [],
+      schemaId: 3,
+      summary: { 'engine-name': 'duckdb', autor: 'u1', 'schema-sin-calcular': true },
     });
+  });
+
+  // ── M5 · N4 · el esquema de salida ──────────────────────────────────────────
+  it('sella el esquema de salida que le dio el motor', () => {
+    const cols = [{ name: 'a', type: 'BIGINT', nullable: false }];
+    const c = construirContrato({
+      ataduras: [], defaultNamespace: ['main', 'test'], versionId: 1, autor: 'u',
+      esquemaSalida: cols,
+    });
+    expect(c.schema).toEqual(cols);
+    expect(c.schemaId).toBe(1);
+    expect(c.summary['schema-sin-calcular']).toBeUndefined();
+  });
+
+  it('⭐ dos versiones con la MISMA salida COMPARTEN schema-id', () => {
+    // Es la semántica del spec, y tiene un uso concreto: un `CREATE OR REPLACE` que
+    // sólo toca el `WHERE` no debe invalidar a un consumidor pineado al esquema.
+    const cols = [{ name: 'a', type: 'BIGINT', nullable: true }];
+    const v2 = construirContrato({
+      ataduras: [], defaultNamespace: ['main', 'test'], versionId: 2, autor: 'u',
+      esquemaSalida: cols,
+      esquemasPrevios: [{ schemaId: 1, schema: cols }],
+    });
+    expect(v2.versionId).toBe(2);
+    expect(v2.schemaId).toBe(1);
+  });
+
+  it('…y si la salida CAMBIA, el schema-id es nuevo', () => {
+    const v2 = construirContrato({
+      ataduras: [], defaultNamespace: ['main', 'test'], versionId: 2, autor: 'u',
+      esquemaSalida: [{ name: 'a', type: 'VARCHAR', nullable: true }],
+      esquemasPrevios: [{ schemaId: 1, schema: [{ name: 'a', type: 'BIGINT', nullable: true }] }],
+    });
+    expect(v2.schemaId).toBe(2);
+  });
+
+  it('el ORDEN de las columnas cuenta: `SELECT a, b` no es `SELECT b, a`', () => {
+    const a = [{ name: 'a', type: 'BIGINT', nullable: true }, { name: 'b', type: 'BIGINT', nullable: true }];
+    const b = [a[1], a[0]];
+    const v2 = construirContrato({
+      ataduras: [], defaultNamespace: ['main', 'test'], versionId: 2, autor: 'u',
+      esquemaSalida: b, esquemasPrevios: [{ schemaId: 1, schema: a }],
+    });
+    expect(v2.schemaId).toBe(2);
   });
 
   it('`default_namespace` es una LISTA de niveles, no una cadena con un punto', () => {

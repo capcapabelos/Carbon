@@ -2,7 +2,13 @@
 /**
  * SQL Editor Execute API — la superficie HTTP del SQL Editor.
  *
- * POST /api/sql-editor/execute · Body: { userId, query, mode, connectionId? }
+ * POST /api/sql-editor/execute · Body: { query, mode, connectionId? }
+ *
+ * ⭐ M5 · N2 — EL SUJETO SALE DE LA SESIÓN. Hasta aquí, `userId` llegaba en el CUERPO
+ * y esta route no tenía ni una llamada de autenticación: Clerk garantizaba que hubiera
+ * sesión, pero la identidad con la que se resolvía el catálogo era la que el cliente
+ * escribiera. El `userId` del body se sigue aceptando por compatibilidad y **se
+ * verifica**: si no casa con la sesión, 403 — fallar ruidoso, no ignorarlo en silencio.
  *
  * Es una SUPERFICIE, no un cerebro: reconoce qué le han pedido y se lo pasa a quien
  * corresponde. Toda la semántica vive fuera, y cada pieza en su dueño:
@@ -38,6 +44,7 @@ import { runQuery, QueryRejectedError, classifyForRouting } from '@/lib/compute/
 //      no es dueña de la semántica del catálogo. Lo que huele a catálogo y no casa se
 //      RECHAZA declarando el motivo; no cae al motor, que contestaría con identidades
 //      físicas de todos los tenants.
+import { principalDeSesion } from '@/lib/warehouse/catalog-sql/principal';
 import { reconocerCatalogo } from '@/lib/warehouse/catalog-sql/grammar';
 import { evaluarInfoSchema } from '@/lib/warehouse/catalog-sql/information-schema';
 import { quitarComentarios as stripSqlComments } from '@/lib/warehouse/catalog-sql/tokens';
@@ -129,10 +136,26 @@ export async function POST(request: NextRequest) {
 
   try {
     const body = await request.json();
-    const { userId, query, mode, connectionId, limit: userLimit } = body;
+    const { userId: userIdDelBody, query, mode, connectionId, limit: userLimit } = body;
 
-    if (!userId || !query) {
-      return NextResponse.json({ success: false, error: 'userId and query are required' }, { status: 400 });
+    // ── EL SUJETO, de la sesión ────────────────────────────────────────────────
+    const sujeto = await principalDeSesion();
+    if (!sujeto.ok) return sujeto.response;
+    const { principal } = sujeto;
+    const userId = principal.userId;
+
+    // Compatibilidad con los clientes que aún mandan `userId`: se ACEPTA y se
+    // CONTRASTA. Un desajuste no se ignora — sería exactamente la suplantación que
+    // esto cierra —, se rechaza con su motivo.
+    if (userIdDelBody && userIdDelBody !== userId) {
+      return NextResponse.json(
+        { success: false, error: 'principal_mismatch: el `userId` del cuerpo no es el de la sesión.' },
+        { status: 403 },
+      );
+    }
+
+    if (!query) {
+      return NextResponse.json({ success: false, error: 'query is required' }, { status: 400 });
     }
 
     const trimmedQuery = query.trim();
@@ -202,7 +225,7 @@ export async function POST(request: NextRequest) {
       // Sequential — each ALTER is independent (like a real DB running a script).
       // On the first failure we stop and report it, noting what already applied.
       for (let i = 0; i < renames.length; i++) {
-        const r = await handleRenameDataset(userId, renames[i].oldRef, renames[i].newTable);
+        const r = await handleRenameDataset(principal, renames[i].oldRef, renames[i].newTable);
         if (!r.success) {
           const execTime = Date.now() - start;
           const note = rows.length ? ` (${rows.length} statement(s) applied before this one)` : '';
@@ -224,7 +247,7 @@ export async function POST(request: NextRequest) {
     // interceptarse ANTES del gate read-only (CREATE es un write). El `ddl` en la
     // respuesta dispara `warehouse:changed` en el cliente para refrescar el árbol.
     if (cmd.tipo === 'create_view') {
-      const r = await handleCreateView(userId, cmd.parsed);
+      const r = await handleCreateView(principal, cmd.parsed);
       const execTime = Date.now() - start;
       if (!r.success) {
         return NextResponse.json({ success: false, error: r.error, executionTimeMs: execTime }, { status: 400 });
@@ -237,7 +260,7 @@ export async function POST(request: NextRequest) {
 
     // Curated Warehouse DDL: DROP VIEW [IF EXISTS] — borra la fila-vista.
     if (cmd.tipo === 'drop_view') {
-      const r = await handleDropView(userId, cmd.parsed);
+      const r = await handleDropView(principal, cmd.parsed);
       const execTime = Date.now() - start;
       if (!r.success) {
         return NextResponse.json({ success: false, error: r.error, executionTimeMs: execTime }, { status: 400 });
@@ -252,7 +275,7 @@ export async function POST(request: NextRequest) {
     // answered from the metadata plane (schema/tier/row_count + ledger), not run
     // as SQL. Anything else falls through to the query engine below.
     if (cmd.tipo === 'describe') {
-      const r = await handleDescribe(userId, cmd.parsed);
+      const r = await handleDescribe(principal, cmd.parsed);
       const execTime = Date.now() - start;
       if (!r.success) {
         return NextResponse.json({ success: false, error: r.error, executionTimeMs: execTime }, { status: 400 });
@@ -267,7 +290,7 @@ export async function POST(request: NextRequest) {
     // — answered from the metadata plane. (information_schema.columns is handled
     // in the SELECT path below, since it's a queryable virtual table.)
     if (cmd.tipo === 'show') {
-      const r = await handleShow(userId, cmd.parsed);
+      const r = await handleShow(principal, cmd.parsed);
       const execTime = Date.now() - start;
       if (!r.success) {
         return NextResponse.json({ success: false, error: r.error, executionTimeMs: execTime }, { status: 400 });
@@ -287,14 +310,17 @@ export async function POST(request: NextRequest) {
     // ⚠️ Lo que se ha ido es la EJECUCIÓN: antes esta rama le mandaba el SQL del
     // usuario a `executeReadOnlyQuery` (el Postgres de Index, rol `postgres`) con un
     // guard que sólo miraba posiciones de tabla. Ver H·A en carbon-sql-m3-approach.md.
-    if (cmd.tipo === 'rechazado') {
+    // M5 · N5 · un `alMotor` NO es un rechazo: es una forma que contesta el motor
+    // (cruzar `information_schema` con tablas reales). Sigue al camino de lectura, y
+    // allí la relación de metadata viaja como CTE literal — ver `inline-relation.ts`.
+    if (cmd.tipo === 'rechazado' && !cmd.alMotor) {
       return NextResponse.json(
         { success: false, error: cmd.error, executionTimeMs: Date.now() - start },
         { status: 400 },
       );
     }
     if (cmd.tipo === 'info_schema') {
-      const filas = await buildInfoSchemaRows(userId, cmd.relacion);
+      const filas = await buildInfoSchemaRows(principal, cmd.relacion);
       const data = evaluarInfoSchema(cmd.consulta, filas, limit);
       return NextResponse.json({
         success: true, data, totalRows: data.length,
@@ -319,7 +345,7 @@ export async function POST(request: NextRequest) {
 
     if (esEscritura && dmlTarget) {
       try {
-        const result = await runQuery(internalQuery, { userId }, { writeTarget: dmlTarget, maxRows: limit });
+        const result = await runQuery(internalQuery, { userId, workspaceId: principal.workspaceId }, { writeTarget: dmlTarget, maxRows: limit });
         const execTime = Date.now() - start;
         return NextResponse.json({
           success: true,
@@ -390,7 +416,7 @@ export async function POST(request: NextRequest) {
     // de frontera de junction.md §0 es explícita: el catálogo NO es la puerta.
     // Meterlas por `runQuery` sería violar la arquitectura, no completarla.
     try {
-      const result = await runQuery(internalQuery, { userId }, { maxRows: limit });
+      const result = await runQuery(internalQuery, { userId, workspaceId: principal.workspaceId }, { maxRows: limit });
       const execTime = Date.now() - start;
       return NextResponse.json({
         success: true,

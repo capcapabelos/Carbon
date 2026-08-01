@@ -44,6 +44,44 @@ export interface ContratoVista {
   versionId: number;
   /** El slot que el spec reserva para «quién escribió esto». */
   summary: Record<string, unknown>;
+  /** M5 · N4 · el esquema de SALIDA del cuerpo, calculado por el motor AL CREAR y
+   *  sellado con la versión. `[]` si no se pudo calcular (se marca, no se adivina). */
+  schema: ColumnaSalida[];
+  /** M5 · N4 · identifica ese esquema. Dos versiones cuyo cuerpo cambia **sin**
+   *  cambiar la salida COMPARTEN `schemaId` — que es lo que pide el spec y lo que
+   *  distingue «cambió lo que devuelve» de «cambió cómo lo calcula». */
+  schemaId: number;
+}
+
+/** Una columna del esquema de salida. Misma forma que `datasets.schema`, y con el
+ *  `type` OBLIGATORIO: esa columna lo exige, y un tipo ausente que se rellena luego
+ *  es un default escondido — el patrón que este pilar acaba de erradicar en N1. */
+export interface ColumnaSalida { name: string; type: string; nullable: boolean }
+
+/** Firma de contenido de un esquema — para decidir si DOS versiones devuelven lo
+ *  mismo. Nombre y tipo; el orden CUENTA (`SELECT a, b` ≠ `SELECT b, a`). */
+export function firmaEsquema(cols: ColumnaSalida[]): string {
+  return cols.map((c) => `${c.name}:${(c.type ?? '').toLowerCase()}`).join('|');
+}
+
+/**
+ * El `schema-id` que le toca a esta versión: **el de la primera versión que
+ * introdujo ese mismo esquema**, o el `versionId` actual si es nuevo.
+ *
+ * Es la semántica del spec —las versiones referencian esquemas, no los poseen— y
+ * tiene un uso real: `CREATE OR REPLACE` que sólo cambia el `WHERE` mantiene el
+ * `schema-id`, así que un consumidor pineado al esquema **no tiene que revalidarse**.
+ */
+export function resolverSchemaId(
+  esquema: ColumnaSalida[],
+  previas: Array<{ schemaId: number | null; schema: ColumnaSalida[] | null }>,
+  versionId: number,
+): number {
+  const firma = firmaEsquema(esquema);
+  for (const p of previas) {
+    if (p.schemaId != null && p.schema && firmaEsquema(p.schema) === firma) return p.schemaId;
+  }
+  return versionId;
 }
 
 export type Atadura =
@@ -133,15 +171,29 @@ export function construirContrato(input: {
   versionId: number;
   autor: string;
   motor?: string;
+  /** M5 · N4 · lo que el motor dijo que devuelve el cuerpo, preguntado UNA vez al
+   *  crear. `[]` = no se pudo calcular; se marca en el `summary`, no se inventa. */
+  esquemaSalida?: ColumnaSalida[];
+  /** Las versiones anteriores, para compartir `schemaId` cuando la salida no cambia. */
+  esquemasPrevios?: Array<{ schemaId: number | null; schema: ColumnaSalida[] | null }>;
 }): ContratoVista {
+  const esquema = input.esquemaSalida ?? [];
   return {
     dialect: 'duckdb',
     defaultCatalog: input.defaultNamespace[0] ?? 'main',
     defaultNamespace: input.defaultNamespace,
     bindings: bindingsDe(input.ataduras),
     versionId: input.versionId,
+    schema: esquema,
+    schemaId: resolverSchemaId(esquema, input.esquemasPrevios ?? [], input.versionId),
     // El spec reserva `summary` para `engine-name`/`engine-version`; se usa para lo
     // que es: quién escribió esta versión y con qué.
-    summary: { 'engine-name': input.motor ?? 'duckdb', autor: input.autor },
+    summary: {
+      'engine-name': input.motor ?? 'duckdb',
+      autor: input.autor,
+      // Si el motor no pudo decir qué devuelve el cuerpo, la versión lo DICE. Una
+      // vista sin esquema de salida no es un fallo silencioso: es un hecho anotado.
+      ...(esquema.length === 0 ? { 'schema-sin-calcular': true } : {}),
+    },
   };
 }

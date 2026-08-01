@@ -17,12 +17,14 @@
 // que deben coincidir son la misma deuda que dos parsers; ver
 // `lib/warehouse/catalog-sql/relations.ts`.
 //
-// TENENCIA: el scope es POR USUARIO (`created_by`), heredado del SQL Editor. NO es
-// por workspace — ese desajuste (catálogo per-usuario vs JWT per-workspace en
-// duck-server) es justo lo que `runQuery` cierra rechazando queries que cruzan
-// workspaces. Ver docs/architecture/junction-f4-sql-editor.md §2.2.
+// ⭐ M5 · N2 (2026-08-01): TENENCIA = **WORKSPACE**. El scope era por usuario
+// (`created_by`) y el desajuste con el JWT per-workspace de duck-server estaba
+// documentado aquí como algo que `runQuery` compensaba rechazando queries que cruzan
+// workspaces. Ya no hay nada que compensar: el catálogo y la puerta miran el mismo
+// eje. Ver `catalog-sql/principal.ts`.
 
 import { leerWarehouse, catalogoDesde, type EntradaCatalogo, type CatalogoWarehouse } from '../catalog-sql/relations';
+import type { PrincipalWarehouse } from '../catalog-sql/principal';
 
 /** @deprecated Usa `EntradaCatalogo` de `catalog-sql/relations`. Alias por
  *  compatibilidad con los consumidores existentes. */
@@ -38,8 +40,8 @@ export type WarehouseCatalog = CatalogoWarehouse;
  * que resuelve por la misma maquinaria que un nombre pelado pero desambiguando por
  * schema.
  */
-export async function buildWarehouseCatalog(userId: string): Promise<WarehouseCatalog> {
-  return catalogoDesde(await leerWarehouse(userId));
+export async function buildWarehouseCatalog(principal: PrincipalWarehouse): Promise<WarehouseCatalog> {
+  return catalogoDesde(await leerWarehouse(principal));
 }
 
 /** Quita las comillas dobles de un identificador SQL (`"a"` → `a`). */

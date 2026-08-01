@@ -238,10 +238,34 @@ async def post_query(
     # motor las descubre TODAS, y lo que no está en la rebanada autorizada se delata.
     #
     # En sombra se compara y se LOGuea; con `resolve_mode='enforce'` manda el AST.
-    if body.catalog_slice:
+    # ⚠️ M5 · N5 — `is not None`, NO truthiness. Una rebanada VACÍA significa «nada
+    # autorizado», no «no compruebes». La diferencia se volvió alcanzable con N5: una
+    # lectura que sólo toca `information_schema` no tiene tablas base, así que llegaba
+    # con `{}` y **se saltaba el resolutor entero**. Con `{}` explícito, una tabla real
+    # colada en esa query se delata en vez de pasar.
+    if body.catalog_slice is not None:
         try:
-            # Se resuelve el LÓGICO cuando viene: es la comparación que decide el flip.
-            entrada = body.logical_sql or sql
+            # ⭐ M5 · N4 — QUÉ SE RESUELVE, y por qué NO es lo mismo en sombra que en
+            # enforce. Aquí ponía `entrada = body.logical_sql or sql` para los dos
+            # modos, y en enforce eso resultó ser un DEFECTO VIVO:
+            #
+            #   · en SOMBRA se compara, así que hay que resolver el LÓGICO — si no, se
+            #     mediría un no-op (la lección de M2c).
+            #   · en ENFORCE se EJECUTA lo resuelto, así que hay que resolver **el SQL
+            #     que va a ejecutarse**. Y no son el mismo texto cuando el plan expandió
+            #     una VISTA: `sql` lleva la vista como CTE con sus tablas base dentro,
+            #     mientras el lógico sólo dice el nombre de la vista.
+            #
+            # Consecuencias medidas del error (2026-08-01, contra producción):
+            #   ① toda lectura de una vista daba 403 `tabla_no_autorizada` — el nombre
+            #      de la vista NUNCA está en la rebanada, que son sus tablas base;
+            #   ② y de haber estado, se habría ejecutado el lógico resuelto, o sea
+            #      **sin la expansión**: la vista no existe físicamente;
+            #   ③ peor como gobernanza: resolver el lógico deja las tablas de DENTRO
+            #      del cuerpo de la vista **sin comprobar**, que es justo lo que la
+            #      rebanada existe para comprobar (F4a).
+            en_enforce = body.resolve_mode == "enforce"
+            entrada = sql if en_enforce else (body.logical_sql or sql)
 
             # ── M3 · F1 · EL CATÁLOGO DEL MOTOR NO CONTESTA PREGUNTAS ───────────
             #
@@ -287,9 +311,11 @@ async def post_query(
             #   · con `logical_sql` → contra lo que Node cualificó (el `sql`), pasado
             #     por la MISMA impresora para que lo cosmético no cuente;
             #   · sin él → contra el testigo (la propia entrada re-impresa).
-            if body.logical_sql:
+            if body.logical_sql and not en_enforce:
                 patron = await asyncio.to_thread(engine.reimprimir, sql)
             else:
+                # En enforce la entrada YA es `sql`, así que el testigo (esa misma
+                # entrada re-impresa) es el patrón correcto.
                 patron = engine.ultimo_testigo
             mismo = (
                 resuelto is not None

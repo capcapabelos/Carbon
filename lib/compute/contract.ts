@@ -465,6 +465,7 @@ export interface RunQueryOpts {
  *  fallos de GOBERNANZA/RESOLUCIÓN, no de ejecución — el motor nunca los ve. */
 export type QueryRejection =
   | 'unresolved-table'      // un nombre no existe en el catálogo del principal
+  | 'not-readable'          // M5·N3 · el principal lo VE (BROWSE) pero no puede LEERLO (SELECT)
   | 'no-tables'             // no se identificó ninguna tabla del Warehouse
   | 'cross-workspace'       // la query toca >1 workspace (tenencia indeterminable)
   | 'no-workspace'          // no se pudo resolver workspace para las tablas

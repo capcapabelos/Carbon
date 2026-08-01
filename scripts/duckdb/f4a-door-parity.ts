@@ -20,6 +20,7 @@
  *   npx dotenv -e .env.local -- npx tsx scripts/duckdb/f4a-door-parity.ts <dataset…>
  */
 import { runQuery, QueryRejectedError } from '../../lib/compute/junction';
+import type { PrincipalWarehouse } from '../../lib/warehouse/catalog-sql/principal';
 import { buildWarehouseCatalog } from '../../lib/warehouse/query/catalog';
 import { buildDuckReadPlan, duckExplainPrefix } from '../../lib/warehouse/query/duck-plan';
 import { extractExplainPrefix } from '../../lib/warehouse/query/sql-parse';
@@ -44,8 +45,8 @@ function check(ok: boolean, label: string, detail = ''): void {
  * VISTAS — el plan antepone sus CTEs y sale `WITH v AS (…) EXPLAIN SELECT …`, que es
  * un error de sintaxis. Con tablas planas no hay CTE y el fallo no aparece.
  */
-async function viaBypass(userId: string, rawSql: string, limit: number): Promise<TabularResult> {
-  const catalog = await buildWarehouseCatalog(userId);
+async function viaBypass(principal: PrincipalWarehouse, rawSql: string, limit: number): Promise<TabularResult> {
+  const catalog = await buildWarehouseCatalog(principal);
   const explain = extractExplainPrefix(rawSql);
   const body = explain ? explain.rest : rawSql;
   const planResult = buildDuckReadPlan(body, catalog);
@@ -68,16 +69,16 @@ async function viaBypass(userId: string, rawSql: string, limit: number): Promise
   return { columns: cols, rows };
 }
 
-async function parity(userId: string, label: string, sql: string, limit = 100): Promise<void> {
+async function parity(principal: PrincipalWarehouse, label: string, sql: string, limit = 100): Promise<void> {
   let bypass: TabularResult;
   let door: TabularResult;
   try {
-    bypass = await viaBypass(userId, sql, limit);
+    bypass = await viaBypass(principal, sql, limit);
   } catch (err) {
     return check(false, label, `la ruta VIEJA falló: ${String(err).slice(0, 120)}`);
   }
   try {
-    const r = await runQuery(sql, { userId }, { maxRows: limit });
+    const r = await runQuery(sql, principal, { maxRows: limit });
     door = { columns: r.columns, rows: r.rows };
   } catch (err) {
     return check(false, label, `la PUERTA falló: ${String(err).slice(0, 160)}`);
@@ -125,11 +126,13 @@ async function main(): Promise<void> {
     process.exit(2);
   }
 
-  // El usuario dueño del primer dataset — el catálogo es per-usuario (created_by).
+  // M5·N2 — el catálogo es per-WORKSPACE; el usuario sólo aporta la autoría.
   const { data: first } = await supabaseAdmin
     .from('datasets').select('created_by, name, workspace_id').eq('name', names[0]).limit(1).maybeSingle();
   const userId = (first as any)?.created_by;
-  if (!userId) { console.error(`no se resolvió created_by de "${names[0]}"`); process.exit(2); }
+  const workspaceId = (first as any)?.workspace_id;
+  if (!userId || !workspaceId) { console.error(`no se resolvió el principal de "${names[0]}"`); process.exit(2); }
+  const principal: PrincipalWarehouse = { userId, workspaceId };
 
   console.log('═══ F4a · paridad PUERTA ↔ BYPASS ═══');
   console.log(`principal: ${userId}\n`);
@@ -138,14 +141,14 @@ async function main(): Promise<void> {
   for (const n of names) {
     // Un ORDER BY TOTAL (todas las columnas) hace la sonda determinista: con cap,
     // las filas devueltas son siempre las mismas → la comparación SÍ es evidencia.
-    await parity(userId, `SELECT * FROM ${n} (ordenado)`, `SELECT * FROM ${n} ORDER BY ALL`);
-    await parity(userId, `COUNT(*) de ${n}`, `SELECT count(*) AS n FROM ${n}`);
-    await parity(userId, `ORDER BY + LIMIT de ${n}`, `SELECT * FROM ${n} ORDER BY 1 LIMIT 25`);
+    await parity(principal, `SELECT * FROM ${n} (ordenado)`, `SELECT * FROM ${n} ORDER BY ALL`);
+    await parity(principal, `COUNT(*) de ${n}`, `SELECT count(*) AS n FROM ${n}`);
+    await parity(principal, `ORDER BY + LIMIT de ${n}`, `SELECT * FROM ${n} ORDER BY 1 LIMIT 25`);
     // Sin orden: se ESPERA UNCOMPARABLE si trunca — documenta el hallazgo en vivo.
-    await parity(userId, `SELECT * FROM ${n} (sin orden)`, `SELECT * FROM ${n}`);
+    await parity(principal, `SELECT * FROM ${n} (sin orden)`, `SELECT * FROM ${n}`);
   }
-  await parity(userId, 'CTE + agregación', `WITH t AS (SELECT * FROM ${names[0]}) SELECT count(*) AS n FROM t`);
-  await parity(userId, 'EXPLAIN', `EXPLAIN SELECT * FROM ${names[0]}`);
+  await parity(principal, 'CTE + agregación', `WITH t AS (SELECT * FROM ${names[0]}) SELECT count(*) AS n FROM t`);
+  await parity(principal, 'EXPLAIN', `EXPLAIN SELECT * FROM ${names[0]}`);
 
   console.log('\n▶ Gobernanza que la puerta AÑADE (el bypass no la tenía)');
   await rejects(userId, 'tabla inexistente → unresolved-table', 'SELECT * FROM __no_existe_jamas__', 'unresolved-table');

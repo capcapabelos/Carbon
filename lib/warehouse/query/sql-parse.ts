@@ -52,6 +52,13 @@ export function extractTableNames(sql: string): string[] {
  *  is touched, never columns. */
 export function rewriteDottedFromRefs(sql: string): string {
   return sql.replace(/(\b(?:FROM|JOIN)\s+)([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+)/gi, (_m, kw, ref) => {
+    // ⭐ M5 · N5 · `information_schema.<rel>` NO se colapsa al último segmento: se
+    // colapsa al nombre ENTERO, citado. Aquí el prefijo no es una coordenada de
+    // catálogo que se pueda ignorar —`tables` a secas no es nada—, es parte del
+    // nombre de la relación. Citado, casa con la CTE que el plan emite con ese mismo
+    // nombre (`catalog-sql/inline-relation.ts`), igual que una FQN entrecomillada
+    // casa con su clave del catálogo.
+    if (/^information_schema\./i.test(ref)) return `${kw}"${ref.toLowerCase()}"`;
     const last = ref.split('.').pop();
     return `${kw}${last}`;
   });

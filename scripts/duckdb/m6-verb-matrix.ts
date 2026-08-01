@@ -25,6 +25,8 @@
 import { writeFileSync } from 'node:fs';
 import jwt from 'jsonwebtoken';
 import { runQuery, QueryRejectedError } from '../../lib/compute/junction';
+import supabaseAdmin from '../../lib/db/client';
+import { principalDeUsuario } from '../../lib/warehouse/catalog-sql/principal';
 import { leerWarehouse } from '../../lib/warehouse/catalog-sql/relations';
 
 const URL_ = (process.env.DUCK_SERVER_URL ?? '').replace(/\/$/, '');
@@ -91,7 +93,9 @@ async function porLaPuerta(sql: string, destino: string): Promise<{ gate: string
 }
 
 (async () => {
-  const objs = await leerWarehouse(USER);
+  const principal = await principalDeUsuario(USER, supabaseAdmin);
+  if (!principal) { console.error('no se pudo resolver el workspace del usuario'); process.exit(1); }
+  const objs = await leerWarehouse(principal);
   const tabla = objs.find((o) => o.name === TABLA_PUERTA);
   if (!tabla) { console.error(`no encuentro "${TABLA_PUERTA}"`); process.exit(1); }
   const col = tabla.columns[0]?.name ?? 'id';

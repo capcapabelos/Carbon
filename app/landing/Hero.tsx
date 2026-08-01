@@ -125,7 +125,7 @@ export default function NewHero() {
             } as React.CSSProperties
           }
         >
-          The Agentic Era demands reliable data infrastructure.
+          The Agentic Era runs on reliable data infraestructure.
         </h1>
       </div>
     </section>
