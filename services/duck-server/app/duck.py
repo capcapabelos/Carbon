@@ -930,9 +930,25 @@ class DuckEngine:
             ast = sqlast.serializar(self._parser_con, cuerpo)
             if ast is None:
                 return None, []
+            # El TESTIGO: el mismo SQL de entrada pasado por la impresora del motor,
+            # SIN reescribir. Comparar contra esto —y no contra el texto original—
+            # hace que lo cosmético desaparezca por construcción: `count(*)` y
+            # `count_star()`, o un identificador citado y otro sin citar, imprimen
+            # igual. Normalizar a mano habría sido perseguir canonicalizaciones una a
+            # una, y cada una olvidada es un falso positivo.
+            testigo = sqlast.deparse(self._parser_con, sqlast.serializar(self._parser_con, cuerpo))
             sin_resolver = sqlast.reescribir_refs(ast, mapa)
             resuelto = sqlast.deparse(self._parser_con, ast)
+        self._ultimo_testigo = f"{prefijo} {testigo}" if prefijo else testigo
         return (f"{prefijo} {resuelto}" if prefijo else resuelto), sin_resolver
+
+    @property
+    def ultimo_testigo(self) -> "str | None":
+        """El SQL de entrada re-impreso por el motor, de la última `resolver()`.
+
+        Es contra ESTO contra lo que hay que comparar el resuelto: la diferencia que
+        queda es entonces real (una tabla reescrita), no de formato."""
+        return getattr(self, "_ultimo_testigo", None)
 
     # ── El envoltorio de ejecución: turno acotado + query acotada ──────────────
     #

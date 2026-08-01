@@ -472,3 +472,52 @@ def test_las_muestras_de_resolucion_estan_acotadas_y_sin_repetir():
     m = eng.sombra_resolucion()["muestras"]
     assert len(m) <= 15
     assert len({x["node"] for x in m}) == len(m)
+
+
+# ── 9 · lo que encontró UNA sola lectura por la puerta ────────────────────────
+
+def test_una_tabla_YA_FISICA_y_autorizada_no_es_sin_resolver():
+    """El bug que se habría desplegado: en `enforce`, un 403 sobre una query válida.
+
+    Node pre-cualifica ANTES de enviar, así que el AST ve identidades físicas. La
+    rebanada mapea lógico→físico, y un nombre físico nunca casaba una clave.
+    """
+    eng = _motor()
+    ya_fisica = f'SELECT count(*) FROM {FQN}'
+    _, sin = eng.resolver(ya_fisica, {"ventas": FQN})
+    assert sin == []
+
+
+def test_pero_el_FQN_fisico_de_OTRO_tenant_SI_se_delata():
+    """La otra cara, y es una mejora de seguridad que el escáner de texto no daba.
+
+    Escribir a mano la identidad física de una tabla ajena no la autoriza: si no está
+    entre los VALORES de la rebanada, sale en la lista.
+    """
+    eng = _motor()
+    ajena = 'SELECT * FROM lake."main.default".ds_de_otro_tenant'
+    _, sin = eng.resolver(ajena, {"ventas": FQN})
+    assert sin == ['lake.main.default.ds_de_otro_tenant']
+
+
+def test_el_TESTIGO_hace_desaparecer_las_diferencias_COSMETICAS():
+    """`count(*)`→`count_star()` y las comillas del identificador son del printer.
+
+    Normalizar a mano habría sido perseguir canonicalizaciones una a una, y cada una
+    olvidada es un falso positivo que ensucia el gate.
+    """
+    eng = _motor()
+    sql = f'SELECT count(*) AS n FROM "{FQN.split(".", 1)[0]}"."main.test"."ds_38b26211ad93416da1eaf66aa519b3c5"'
+    resuelto, sin = eng.resolver(sql, {"ventas": FQN})
+    assert sin == []
+    # Sin reescritura real, resuelto y testigo tienen que ser el MISMO texto.
+    assert resuelto == eng.ultimo_testigo
+
+
+def test_cuando_SI_hay_reescritura_la_diferencia_es_REAL():
+    eng = _motor()
+    resuelto, sin = eng.resolver("SELECT count(*) FROM ventas", {"ventas": FQN})
+    assert sin == []
+    assert resuelto != eng.ultimo_testigo          # aquí sí cambió algo
+    assert "ds_38b26211ad93416da1eaf66aa519b3c5" in resuelto
+    assert "ventas" in (eng.ultimo_testigo or "")

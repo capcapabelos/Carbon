@@ -239,7 +239,13 @@ async def post_query(
                     "message": "la query referencia tablas que no están en la rebanada autorizada",
                     "tablas": sin_resolver,
                 })
-            mismo = resuelto is not None and _normaliza(resuelto) == _normaliza(sql)
+            # Contra el TESTIGO (la entrada re-impresa por el motor), no contra el
+            # texto crudo: si no, `count(*)` vs `count_star()` contaría como diff.
+            testigo = engine.ultimo_testigo
+            mismo = (
+                resuelto is not None
+                and _normaliza(resuelto) == _normaliza(testigo or sql)
+            )
             engine.anotar_resolucion(
                 iguales=mismo, sin_resolver=sin_resolver,
                 sin_ast=resuelto is None, node_sql=sql, ast_sql=resuelto,

@@ -396,6 +396,19 @@ Lo que hay que mirar en el canary es lo que **no** esté en esta tabla.
     su propio filtro porque la route sólo dejaba pasar `SELECT`/`WITH`/`EXPLAIN`, donde
     ambos coinciden por construcción. Ésta compara **dos resoluciones de la misma query
     real**, así que **cada `SELECT` que alguien ejecute produce evidencia**.
+  - **⚠️ Lo que encontró UNA sola lectura por la puerta (2026-07-31).** Antes de que
+    hubiera tráfico, una única query de verificación destapó dos fallos — el segundo se
+    habría desplegado y habría dado **403 sobre lecturas válidas** en `enforce`:
+
+    | | |
+    |---|---|
+    | **Falso positivo de `sin_resolver`** | Node **pre-cualifica antes de enviar**, así que el AST ve identidades **físicas**; la rebanada mapea lógico→físico y un nombre físico nunca casaba una clave. Arreglado: una tabla ya física cuenta como resuelta **si está entre los valores autorizados** — y si es la de otro tenant, **se delata**, que es una comprobación que el escáner de texto no hacía |
+    | **Diff cosmético** | `count(*)`→`count_star()`, comillas del identificador… el motor reimprime con su forma canónica. Arreglado comparando contra un **testigo** (la entrada pasada por la MISMA impresora) en vez de normalizar texto a mano: perseguir canonicalizaciones una a una deja falsos positivos que ensucian el gate |
+
+    La lección de método: **verificar el instrumento antes de fiarse de sus datos.** Si
+    hubiéramos dejado correr la sombra unos días, `sin_resolver` habría marcado el 100%
+    del tráfico y habríamos concluido lo contrario de lo cierto.
+
   - **Pendiente para CERRAR M2:** desplegar, leer la sombra, y flipar a `enforce`.
     Sólo entonces se borran `sql-parse.ts` y `pre-qualify.ts`, que es lo que M2 promete
     borrar. Mientras el flip no ocurra, **M2 no está cerrado**.

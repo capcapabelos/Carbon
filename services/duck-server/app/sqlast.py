@@ -232,6 +232,21 @@ def reescribir_refs(ast: dict, mapa: "dict[str, tuple[str, str, str]]") -> "list
             return  # CTE
         # La clave admite el nombre a secas y la coordenada cualificada, que es como
         # el usuario puede haberla escrito (`ventas` o `main.default.ventas`).
+        # ⭐ Una tabla que YA viene en forma física es legítima **si y sólo si** su
+        #   identidad está entre las AUTORIZADAS. Dos motivos, y el segundo importa
+        #   más que el primero:
+        #
+        #   1. Node pre-cualifica antes de enviar, así que en la fase de sombra el AST
+        #      ve identidades físicas. Sin esta comprobación toda query saldría como
+        #      «sin resolver» — un 403 sobre lecturas válidas el día del `enforce`.
+        #   2. Y al revés: si alguien escribe a mano el FQN físico de OTRO tenant, no
+        #      está en los valores de la rebanada y **se delata**. El escáner de texto
+        #      no distinguía eso; aquí sale gratis.
+        if cat and esq:
+            fisica = (cat, esq, tab)
+            if any(v == fisica for v in mapa.values()):
+                return
+
         candidatas = [tab.lower()]
         if esq:
             candidatas.insert(0, f"{esq}.{tab}".lower())
