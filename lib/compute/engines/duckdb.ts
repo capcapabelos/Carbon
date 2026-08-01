@@ -25,6 +25,25 @@ import {
  *  `writeTarget` autorizado (`lake."<ns>"."ds_x"`) en vez de pedirlo aparte: el
  *  destino ya está autorizado fuera-de-banda, así que su namespace no es un dato
  *  nuevo que el caller pueda contradecir. */
+/**
+ * M2c · La rebanada autorizada, en la forma que espera el motor:
+ * `{ nombre lógico en minúsculas → identidad física }`.
+ *
+ * No construye nada nuevo: `entries` es lo que la puerta ACABA de autorizar tabla por
+ * tabla. Lo que cambia es a quién se le da. Hasta ahora Node sustituía los nombres con
+ * expresiones regulares y mandaba el SQL ya cualificado; con la rebanada, el motor
+ * resuelve sobre su propio AST y **lo que no esté aquí se delata** en vez de colarse.
+ */
+export function sliceDeCatalogo(
+  entries: ReadonlyArray<{ token: string; fqn: string }>,
+): Record<string, string> {
+  const slice: Record<string, string> = {};
+  for (const e of entries) {
+    if (e.token && e.fqn) slice[e.token.toLowerCase()] = e.fqn;
+  }
+  return slice;
+}
+
 export function namespaceOfFqn(fqn: string): string | undefined {
   // `lake."main.default"."ds_x"` → main.default   |   `lake.datasets.ds_x` → datasets
   const quoted = fqn.match(/^[^.]+\."([^"]+)"\./);
@@ -120,6 +139,12 @@ export const duckdbEngine: SqlEngineAdapter = {
       maxRows: req.maxRows,
       overlaySchema: bindingOverlaySchema(req.catalog.entries) as SchemaColumn[],
       allowWrites: isWrite,
+      // M2c · la REBANADA AUTORIZADA. Ya la tenemos montada: `entries` es
+      // token lógico → identidad física, y es lo que la puerta acaba de autorizar
+      // tabla por tabla. Enviándola, el motor resuelve por su AST —descubre TODAS
+      // las tablas, no sólo las que casan un patrón tras FROM/JOIN— y lo que no
+      // esté en ella se delata. En SOMBRA: compara y LOGuea, no altera nada.
+      ...(isWrite ? {} : { catalogSlice: sliceDeCatalogo(req.catalog.entries), resolveMode: 'shadow' as const }),
       ...(writeTarget ? { writeTarget, ensureNamespace: namespaceOfFqn(writeTarget) } : {}),
       signal: opts?.signal,
     });

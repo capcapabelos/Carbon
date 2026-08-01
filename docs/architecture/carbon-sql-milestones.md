@@ -376,10 +376,29 @@ Lo que hay que mirar en el canary es lo que **no** esté en esta tabla.
     enrutado · ✅ tsc 0 · ✅ `runquery-write` 26/26 · los 12 fallos de la suite Node
     amplia son **pre-existentes** (verificado apartando los cambios).
   - **Borra:** `isReadOnly` como gate de seguridad · `is_read_only` como decisor.
-  - **Pendiente:** desplegar. Y una acotación honesta — recuperar `PIVOT tabla ON …`
-    (con tabla **nombrada**) necesita además la **resolución por AST**: el constructor
-    de plan busca tablas con regex tras `FROM`/`JOIN` y no ve la de un `PIVOT`. Las
-    formas sobre subconsulta (`PIVOT (SELECT …) …`, `UNPIVOT (…)`) sí funcionan ya.
+  - **Pendiente:** desplegar.
+
+- **M2c · resolución ESTRUCTURAL — ✅ HECHA, en sombra (2026-07-31).** La otra mitad:
+  dejar de sustituir nombres con expresiones regulares y resolverlos sobre el AST.
+  - **duck-server** acepta `catalog_slice` —`{nombre lógico: identidad física}`, el
+    mapa que la puerta **ya construye** y acaba de autorizar tabla por tabla— y
+    resuelve con `DuckEngine.resolver`: descubre **todas** las tablas en el AST y las
+    reescribe; **lo que no está en la rebanada no se reescribe y se DELATA**. En
+    `enforce` eso es un 403; en `shadow` se compara con lo que mandó Node y se LOGuea.
+  - **Node** manda la rebanada desde el adaptador del motor (`sliceDeCatalogo` sobre
+    `req.catalog.entries`), sólo en lecturas y **en sombra**.
+  - `_split3` respeta el esquema **multi-nivel** citado (`main.default` es UN nombre
+    con un punto dentro): partir por puntos a ciegas es el fallo silencioso de la
+    divergencia de cintura de F3 — no da error, apunta a otro sitio.
+  - **Gate:** ✅ pytest 188/188 · ✅ vitest 251/251 en `lib/compute` + `lib/warehouse` ·
+    ✅ tsc 0.
+  - **⭐ Esta sombra SÍ informa** — a diferencia de la del clasificador. Aquella medía
+    su propio filtro porque la route sólo dejaba pasar `SELECT`/`WITH`/`EXPLAIN`, donde
+    ambos coinciden por construcción. Ésta compara **dos resoluciones de la misma query
+    real**, así que **cada `SELECT` que alguien ejecute produce evidencia**.
+  - **Pendiente para CERRAR M2:** desplegar, leer la sombra, y flipar a `enforce`.
+    Sólo entonces se borran `sql-parse.ts` y `pre-qualify.ts`, que es lo que M2 promete
+    borrar. Mientras el flip no ocurra, **M2 no está cerrado**.
 - **Gate:** ventana de sombra sin discrepancias inexplicadas · **el corpus red-team de
   `test_redteam.py` pasa entero** · **paridad diferencial** sobre el corpus real de
   queries (`f3-equivalence`, `f1-differential-parity`) · el `EXPLAIN` se pela antes

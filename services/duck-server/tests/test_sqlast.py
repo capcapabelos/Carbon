@@ -376,3 +376,58 @@ def test_si_DISCREPAN_gana_el_NO():
 def test_lo_que_no_parsea_tampoco_pasa():
     assert _decision("SELECT id FROM t WHERE x RLIKE '.'") is False
     assert _decision("esto no es sql ((") is False
+
+
+# ── 7 · M2c · resolución estructural contra la rebanada autorizada ────────────
+
+FQN = 'lake."main.test".ds_38b26211ad93416da1eaf66aa519b3c5'
+
+
+def _motor():
+    from app.duck import DuckEngine
+    return DuckEngine(duckdb.connect(), "lake", query_timeout_s=30.0, lock_timeout_s=5.0)
+
+
+def test_split3_no_rompe_un_esquema_MULTINIVEL():
+    """`main.default` es UN nombre con un punto dentro, no dos niveles.
+
+    Partir por puntos a ciegas lo haría pedazos — el mismo fallo silencioso que la
+    divergencia de cintura de F3: no da error, apunta a otro sitio.
+    """
+    from app.sqlast import _split3
+
+    assert _split3('lake."main.default".ds_abc') == ("lake", "main.default", "ds_abc")
+    assert _split3("lake.datasets.ds_abc") == ("lake", "datasets", "ds_abc")
+
+
+def test_resuelve_lo_que_el_ESCANER_de_texto_no_ve():
+    """⭐ El punto ciego concreto: la tabla de un `PIVOT` no va tras FROM/JOIN.
+
+    El escáner de Node busca tras `FROM`/`JOIN`, así que no la ve y la deja sin
+    resolver. El AST la descubre porque es un `BASE_TABLE` como cualquier otro.
+    """
+    eng = _motor()
+    sql, sin = eng.resolver("PIVOT ventas ON tipo IN ('a') USING count(*)", {"ventas": FQN})
+    assert sin == []
+    assert "ds_38b26211ad93416da1eaf66aa519b3c5" in sql
+    assert "ventas" not in sql
+
+
+def test_una_tabla_fuera_de_la_rebanada_se_DELATA():
+    eng = _motor()
+    _, sin = eng.resolver("SELECT * FROM ventas JOIN ajena ON true", {"ventas": FQN})
+    assert sin == ["ajena"]
+
+
+def test_conserva_el_prefijo_EXPLAIN():
+    eng = _motor()
+    sql, _ = eng.resolver("EXPLAIN SELECT * FROM ventas", {"ventas": FQN})
+    assert sql.upper().startswith("EXPLAIN")
+    assert "ds_38b26211ad93416da1eaf66aa519b3c5" in sql
+
+
+def test_lo_que_no_da_AST_devuelve_None_sin_romper():
+    """Un DML no se serializa: no es un error, es que el caller decide qué hacer."""
+    eng = _motor()
+    sql, sin = eng.resolver("DELETE FROM ventas WHERE id = 1", {"ventas": FQN})
+    assert sql is None and sin == []

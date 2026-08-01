@@ -855,6 +855,32 @@ class DuckEngine:
         with self._parser_lock:
             return sqlast.diagnosticar(self._parser_con, sql)
 
+    def resolver(self, sql: str, rebanada: "dict[str, str]") -> "tuple[str | None, list[str]]":
+        """M2c · Resuelve los nombres del SQL a identidad FÍSICA, por el AST.
+
+        `rebanada`: `{nombre lógico: "catalogo.esquema.tabla"}`, ya autorizada por la
+        puerta. Devuelve `(sql resuelto | None, tablas sin resolver)`.
+
+        `None` significa «el motor no puede darme un AST de esto» (p. ej. no es un
+        SELECT serializable), no «está mal»: el caller decide. Una tabla que no esté en
+        la rebanada **no se reescribe y sale en la lista** — deny-by-default, y la
+        diferencia con un escáner de texto es que aquí es imposible no verla.
+        """
+        from . import sqlast
+
+        mapa = {
+            k.lower(): tuple(sqlast._split3(v))  # type: ignore[attr-defined]
+            for k, v in (rebanada or {}).items()
+        }
+        with self._parser_lock:
+            prefijo, cuerpo = sqlast.pelar_explain(sql)
+            ast = sqlast.serializar(self._parser_con, cuerpo)
+            if ast is None:
+                return None, []
+            sin_resolver = sqlast.reescribir_refs(ast, mapa)
+            resuelto = sqlast.deparse(self._parser_con, ast)
+        return (f"{prefijo} {resuelto}" if prefijo else resuelto), sin_resolver
+
     # ── El envoltorio de ejecución: turno acotado + query acotada ──────────────
     #
     # Todo lo que toca la conexión pasa por aquí. Dos relojes distintos, porque

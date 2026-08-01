@@ -55,6 +55,16 @@ def _as_http(err: Exception) -> HTTPException:
     return HTTPException(status_code=400, detail=parse_duck_error(err))
 
 
+def _normaliza(sql: str) -> str:
+    """Colapsa espacios y caja para comparar dos SQL semánticamente iguales.
+
+    El motor re-imprime el AST con SU formato (`sum(b)`, paréntesis explícitos en los
+    predicados…), así que una comparación literal daría diff en todo. Lo que interesa
+    saber es si difieren en algo que NO sea presentación.
+    """
+    return " ".join(sql.split()).lower()
+
+
 def _first_keyword(sql: str) -> str:
     """Solo para el MENSAJE de error write_blocked (la DECISIÓN read/write la toma
     el clasificador robusto `classify_statement`, que pela EXPLAIN/ANALYZE + CTEs)."""
@@ -91,6 +101,20 @@ class QueryRequest(BaseModel):
     # Read-shadow (F1.1): {pg_rows:int, pg_cols:[str], label?:str}. Si va,
     # logueamos el diff PG↔DuckDB aquí (Railway) tras ejecutar. No altera nada.
     shadow: dict | None = None
+    # ── M2c · LA REBANADA AUTORIZADA ────────────────────────────────────────────
+    # `{nombre lógico en minúsculas: "catalogo.esquema.tabla_fisica"}` — el mapa que
+    # la puerta YA construye (`buildWarehouseCatalog`) y que hasta ahora sólo usaba
+    # para sustituir nombres con expresiones regulares antes de enviar.
+    #
+    # Mandándolo, la resolución pasa a ser ESTRUCTURAL: el motor descubre las tablas
+    # en su propio AST —no las adivina un escáner tras `FROM`/`JOIN`— y **lo que no
+    # está en la rebanada no se reescribe y se DELATA**. Deny-by-default por
+    # construcción: hoy un escáner puede no ver una tabla y dejarla pasar entera.
+    #
+    # Opcional y en SOMBRA por defecto: sin `resolve_mode='enforce'` se compara con lo
+    # que mandó Node y se LOGuea el diff, sin alterar lo que se ejecuta.
+    catalog_slice: dict | None = None
+    resolve_mode: Literal["shadow", "enforce"] = "shadow"
 
 
 @router.post("/query")
@@ -195,6 +219,44 @@ async def post_query(
             "workspace_id": principal.workspace_id,
         }
         return Response(content=json.dumps(payload, default=str), media_type="application/json")
+
+    # ── M2c · RESOLUCIÓN ESTRUCTURAL (sombra por defecto) ───────────────────────
+    #
+    # Node lleva enviando el SQL ya pre-cualificado con expresiones regulares que
+    # buscan tablas tras `FROM`/`JOIN`. Eso tiene un punto ciego demostrable: no ve la
+    # tabla de un `PIVOT`, y en general no ve lo que no case el patrón. El AST del
+    # motor las descubre TODAS, y lo que no está en la rebanada autorizada se delata.
+    #
+    # En sombra se compara y se LOGuea; con `resolve_mode='enforce'` manda el AST.
+    if body.catalog_slice:
+        try:
+            resuelto, sin_resolver = await asyncio.to_thread(
+                engine.resolver, sql, body.catalog_slice
+            )
+            if sin_resolver and body.resolve_mode == "enforce":
+                raise HTTPException(status_code=403, detail={
+                    "error_type": "tabla_no_autorizada",
+                    "message": "la query referencia tablas que no están en la rebanada autorizada",
+                    "tablas": sin_resolver,
+                })
+            if resuelto is not None:
+                mismo = _normaliza(resuelto) == _normaliza(sql)
+                if not mismo:
+                    logger.info("[m2c-resolucion] %s", json.dumps({
+                        "modo": body.resolve_mode,
+                        "sin_resolver": sin_resolver,
+                        "node": sql[:180],
+                        "ast": resuelto[:180],
+                        "ws": principal.workspace_id,
+                    }))
+                if body.resolve_mode == "enforce":
+                    sql = resuelto
+        except HTTPException:
+            raise
+        except Exception as err:  # noqa: BLE001 — en sombra JAMÁS tumba una query
+            if body.resolve_mode == "enforce":
+                raise _as_http(err) from err
+            logger.warning("[m2c-resolucion] fallo (ignorado en sombra): %s", err)
 
     cap = min(body.max_rows or settings.max_query_rows, settings.max_query_rows)
 

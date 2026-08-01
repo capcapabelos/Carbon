@@ -74,6 +74,13 @@ export interface DuckQueryOpts {
   overlaySchema?: SchemaColumn[];
   /** Abre DML (F4). Default false → duck-server rechaza no-lectura. */
   allowWrites?: boolean;
+  /** M2c — la REBANADA AUTORIZADA: `{nombre lógico: 'catalogo.esquema.ds_<uuid>'}`.
+   *  Si va, el motor resuelve los nombres por su AST en vez de fiarse de la
+   *  pre-cualificación por texto, y lo que no esté aquí **se delata**. En sombra por
+   *  defecto: compara y LOGuea sin alterar lo que se ejecuta. */
+  catalogSlice?: Record<string, string>;
+  /** 'shadow' (default) mide · 'enforce' hace que mande el AST. */
+  resolveMode?: 'shadow' | 'enforce';
   /** F4.1 — namespace destino a asegurar (parent-first) antes de un CTAS. Solo se
    *  honra con allowWrites=true. */
   ensureNamespace?: string;
@@ -105,6 +112,9 @@ export async function duckQuery(opts: DuckQueryOpts): Promise<DuckQueryResult> {
       allow_writes: opts.allowWrites ?? false,
       ...(opts.ensureNamespace ? { ensure_namespace: opts.ensureNamespace } : {}),
       ...(opts.writeTarget ? { write_target: opts.writeTarget } : {}),
+      ...(opts.catalogSlice && Object.keys(opts.catalogSlice).length
+        ? { catalog_slice: opts.catalogSlice, resolve_mode: opts.resolveMode ?? 'shadow' }
+        : {}),
       ...(opts.shadow
         ? { shadow: { pg_rows: opts.shadow.pgRows, pg_cols: opts.shadow.pgCols, label: opts.shadow.label } }
         : {}),

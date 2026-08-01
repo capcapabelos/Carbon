@@ -182,6 +182,36 @@ def refs_de_tabla(ast: dict) -> "list[dict]":
     return fuera
 
 
+def _split3(fqn: str) -> "tuple[str, str, str]":
+    """`catalogo."esquema.con.puntos".tabla` → las tres partes, sin comillas.
+
+    El esquema Iceberg es MULTI-NIVEL (`main.default`) y viaja citado, así que partir
+    por puntos a ciegas lo rompería en pedazos — el mismo fallo silencioso que la
+    divergencia de cintura de F3: no da error, apunta a otro sitio.
+    """
+    partes: list[str] = []
+    buf: list[str] = []
+    entre_comillas = False
+    i = 0
+    while i < len(fqn):
+        c = fqn[i]
+        if entre_comillas:
+            if c == '"':
+                if fqn[i + 1:i + 2] == '"':
+                    buf.append('"'); i += 2; continue
+                entre_comillas = False; i += 1; continue
+            buf.append(c); i += 1; continue
+        if c == '"':
+            entre_comillas = True; i += 1; continue
+        if c == ".":
+            partes.append("".join(buf)); buf = []; i += 1; continue
+        buf.append(c); i += 1
+    partes.append("".join(buf))
+    if len(partes) != 3:
+        raise ValueError(f"se esperaban 3 partes en el FQN, llegaron {len(partes)}: {fqn!r}")
+    return partes[0], partes[1], partes[2]
+
+
 def reescribir_refs(ast: dict, mapa: "dict[str, tuple[str, str, str]]") -> "list[str]":
     """Reescribe cada tabla a su identidad FÍSICA, in-place.
 
