@@ -431,3 +431,44 @@ def test_lo_que_no_da_AST_devuelve_None_sin_romper():
     eng = _motor()
     sql, sin = eng.resolver("DELETE FROM ventas WHERE id = 1", {"ventas": FQN})
     assert sql is None and sin == []
+
+
+# ── 8 · la sombra de la RESOLUCIÓN, consultable ───────────────────────────────
+
+def test_la_sombra_de_resolucion_separa_los_CUATRO_casos():
+    """Cada uno lleva a una decisión distinta, y sumarlos los volvería inservibles."""
+    eng = _motor()
+    eng.anotar_resolucion(iguales=True, sin_resolver=[], sin_ast=False,
+                          node_sql="SELECT 1", ast_sql="SELECT 1")
+    eng.anotar_resolucion(iguales=False, sin_resolver=[], sin_ast=False,
+                          node_sql="SELECT * FROM v", ast_sql='SELECT * FROM lake."x".ds_a')
+    eng.anotar_resolucion(iguales=False, sin_resolver=["ajena"], sin_ast=False,
+                          node_sql="SELECT * FROM ajena", ast_sql="SELECT * FROM ajena")
+    eng.anotar_resolucion(iguales=False, sin_resolver=[], sin_ast=True,
+                          node_sql="DELETE FROM t", ast_sql=None)
+    s = eng.sombra_resolucion()
+    assert s["total"] == 4
+    assert s["identicas"] == 1
+    assert s["difieren"] == 2
+    assert s["sin_resolver"] == 1
+    assert s["sin_ast"] == 1          # el LÍMITE DE COBERTURA del flip
+    assert s["cobertura_ast"] == 0.75  # 3 de 4 comparables
+    assert s["acuerdo"] == round(1 / 3, 5)
+
+
+def test_sin_trafico_no_divide_por_cero():
+    s = _motor().sombra_resolucion()
+    assert s["cobertura_ast"] == 0.0 and s["acuerdo"] == 0.0 and s["total"] == 0
+
+
+def test_las_muestras_de_resolucion_estan_acotadas_y_sin_repetir():
+    eng = _motor()
+    for i in range(40):
+        eng.anotar_resolucion(iguales=False, sin_resolver=[], sin_ast=False,
+                              node_sql=f"SELECT {i}", ast_sql="x")
+    for _ in range(4):
+        eng.anotar_resolucion(iguales=False, sin_resolver=[], sin_ast=False,
+                              node_sql="SELECT 0", ast_sql="x")
+    m = eng.sombra_resolucion()["muestras"]
+    assert len(m) <= 15
+    assert len({x["node"] for x in m}) == len(m)

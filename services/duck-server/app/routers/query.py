@@ -239,8 +239,12 @@ async def post_query(
                     "message": "la query referencia tablas que no están en la rebanada autorizada",
                     "tablas": sin_resolver,
                 })
+            mismo = resuelto is not None and _normaliza(resuelto) == _normaliza(sql)
+            engine.anotar_resolucion(
+                iguales=mismo, sin_resolver=sin_resolver,
+                sin_ast=resuelto is None, node_sql=sql, ast_sql=resuelto,
+            )
             if resuelto is not None:
-                mismo = _normaliza(resuelto) == _normaliza(sql)
                 if not mismo:
                     logger.info("[m2c-resolucion] %s", json.dumps({
                         "modo": body.resolve_mode,
@@ -342,7 +346,16 @@ async def get_shadow(request: Request, principal: Principal = Depends(require_pr
     Volátil: se reinicia con el proceso. Es la cuenta del canary, no una auditoría.
     """
     engine = _engine(request)
-    return {"m2a_sombra": engine.sombra(), "decide": "heuristica"}
+    return {
+        # Quién decide read/write. Tras M2b: el PARSER, con la heurística de
+        # verificador que falla cerrado.
+        "m2a_sombra": engine.sombra(),
+        "decide": "parser (M2b) · heuristica como verificador fail-closed",
+        # Si el AST puede sustituir a la pre-cualificación por texto. Gobierna el
+        # flip de M2c a `enforce`, y con él el borrado de sql-parse.ts.
+        "m2c_resolucion": engine.sombra_resolucion(),
+        "resuelve": "node (pre-cualificacion por texto) · el AST mide en sombra",
+    }
 
 
 @router.get("/tables")

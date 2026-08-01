@@ -774,6 +774,13 @@ class DuckEngine:
             "total": 0, "escritura_colada": 0, "lectura_rechazada": 0,
             "no_parsea": 0, "muestras": [],
         }
+        # M2c · la sombra de la RESOLUCIÓN. Va aparte de la del clasificador porque
+        # decide otra cosa: aquélla, quién manda sobre read/write; ésta, si el AST
+        # puede sustituir a la pre-cualificación por texto.
+        self._sombra_res: dict = {
+            "total": 0, "identicas": 0, "difieren": 0,
+            "sin_resolver": 0, "sin_ast": 0, "muestras": [],
+        }
         # Se pone a True cuando una query ignora el interrupt: la conexión quedó
         # ocupada para siempre y el proceso ya no sirve. Lo lee /health.
         self._wedged = False
@@ -835,6 +842,52 @@ class DuckEngine:
             discrepan = d["escritura_colada"] + d["lectura_rechazada"]
             d["discrepancias"] = discrepan
             d["tasa"] = round(discrepan / d["total"], 5) if d["total"] else 0.0
+            return d
+
+    def anotar_resolucion(
+        self, *, iguales: bool, sin_resolver: "list[str]", sin_ast: bool,
+        node_sql: str, ast_sql: "str | None",
+    ) -> None:
+        """M2c · Acumula el diff de resolución para poder PREGUNTARLO.
+
+        Se separan cuatro casos porque llevan a decisiones distintas:
+          · `identicas`    — el AST reproduce lo que Node pre-cualificó. Es el caso
+                             bueno, y su masa es lo que autoriza el flip.
+          · `difieren`     — hay que MIRARLAS una a una: puede ser que el AST resuelva
+                             algo que el escáner no veía (mejora) o al revés (bloqueo).
+          · `sin_resolver` — tablas fuera de la rebanada. En `enforce` serían un 403,
+                             así que cualquier cifra > 0 hay que explicarla ANTES.
+          · `sin_ast`      — el motor no da AST de esa sentencia. Es el LÍMITE DE
+                             COBERTURA del flip: esas queries seguirían por el camino
+                             viejo, y hay que saber cuántas son.
+        """
+        with self._sombra_lock:
+            r = self._sombra_res
+            r["total"] += 1
+            if sin_ast:
+                r["sin_ast"] += 1
+                return
+            if sin_resolver:
+                r["sin_resolver"] += 1
+            if iguales:
+                r["identicas"] += 1
+                return
+            r["difieren"] += 1
+            recorte = {"node": node_sql[:150], "ast": (ast_sql or "")[:150],
+                       "sin_resolver": sin_resolver}
+            if recorte["node"] not in [m["node"] for m in r["muestras"]]:
+                r["muestras"].append(recorte)
+                del r["muestras"][:-15]
+
+    def sombra_resolucion(self) -> dict:
+        with self._sombra_lock:
+            d = dict(self._sombra_res)
+            d["muestras"] = list(d["muestras"])
+            comparables = d["total"] - d["sin_ast"]
+            # La cifra que gobierna el flip: de lo que el AST SÍ puede resolver,
+            # ¿qué fracción reproduce exactamente lo que hace Node hoy?
+            d["cobertura_ast"] = round(comparables / d["total"], 5) if d["total"] else 0.0
+            d["acuerdo"] = round(d["identicas"] / comparables, 5) if comparables else 0.0
             return d
 
     def clasificar(self, sql: str) -> str:
