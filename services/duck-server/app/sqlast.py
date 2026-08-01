@@ -182,6 +182,68 @@ def refs_de_tabla(ast: dict) -> "list[dict]":
     return fuera
 
 
+# ── M3 · F1 · Los constructos de CATÁLOGO del motor ─────────────────────────────
+#
+# El agujero que cierra esto (H·B), medido en vivo el 2026-08-01 con `enforce` puesto:
+#
+#     SELECT (SELECT count(*) FROM (SHOW ALL TABLES)) AS x, count(*) FROM animal_events
+#     rebanada = {animal_events: …}   →   200 · **144 tablas del lago**
+#
+# `reescribir_refs` recorre nodos `BASE_TABLE`. Un `SHOW` **no es un `BASE_TABLE`**, así
+# que atravesaba la resolución sin que nadie lo mirara — y el motor no sabe filtrar por
+# tenencia: ve identidades físicas de TODOS los workspaces (§1-bis del plan). El dato
+# ajeno seguía protegido por la rebanada; la metadata, no.
+#
+# La regla NO enumera palabras: sale de la forma que el propio motor da al AST (medido).
+#
+#     SHOW ALL TABLES   → SHOW_REF · show_type=SHOW_UNQUALIFIED · query=None
+#     SUMMARIZE ventas  → SHOW_REF · show_type=SUMMARY  · query={… from_table: BASE_TABLE}
+#     DESCRIBE ventas   → SHOW_REF · show_type=DESCRIBE · query={… from_table: BASE_TABLE}
+#
+# Luego: **un `SHOW_REF` sin `query` le pregunta al catálogo del motor** y se prohíbe;
+# con `query`, lo que lee es una tabla, y esa tabla ya la gobierna el recorrido de
+# `BASE_TABLE`. `SUMMARIZE` y `DESCRIBE <tabla autorizada>` siguen funcionando.
+
+#: Espeja `ALLOWED_TABLE_FUNCTIONS` de Node (`lib/warehouse/query/sql-parse.ts`).
+#: Generadores puros: sin sistema de ficheros, sin catálogo. Defensa en profundidad —
+#: Node ya las rechaza, pero este servicio es alcanzable directamente.
+FUNCIONES_DE_TABLA_PERMITIDAS = frozenset({"generate_series", "range", "unnest", "repeat"})
+
+
+def _recorrer_todo(nodo, visita) -> None:
+    if isinstance(nodo, dict):
+        visita(nodo)
+        for v in nodo.values():
+            _recorrer_todo(v, visita)
+    elif isinstance(nodo, list):
+        for v in nodo:
+            _recorrer_todo(v, visita)
+
+
+def refs_de_catalogo(ast: dict) -> "list[str]":
+    """Constructos que le preguntan al CATÁLOGO DEL MOTOR (o al sistema de ficheros).
+
+    Devuelve etiquetas legibles, vacío si no hay ninguno. No decide: la puerta decide.
+    """
+    fuera: list[str] = []
+
+    def visita(nodo: dict) -> None:
+        tipo = nodo.get("type")
+        if tipo == "SHOW_REF" and nodo.get("query") is None:
+            etiqueta = nodo.get("table_name") or nodo.get("show_type") or "SHOW"
+            fuera.append(f"SHOW:{etiqueta}")
+        elif tipo == "TABLE_FUNCTION":
+            fn = nodo.get("function") or {}
+            nombre = fn.get("function_name") or ""
+            if nombre and nombre.lower() not in FUNCIONES_DE_TABLA_PERMITIDAS:
+                fuera.append(f"{nombre}()")
+
+    _recorrer_todo(ast, visita)
+    # Sin duplicar, conservando el orden de aparición.
+    vistas: set[str] = set()
+    return [x for x in fuera if not (x in vistas or vistas.add(x))]
+
+
 def _split3(fqn: str) -> "tuple[str, str, str]":
     """`catalogo."esquema.con.puntos".tabla` → las tres partes, sin comillas.
 

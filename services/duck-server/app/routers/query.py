@@ -242,6 +242,36 @@ async def post_query(
         try:
             # Se resuelve el LÓGICO cuando viene: es la comparación que decide el flip.
             entrada = body.logical_sql or sql
+
+            # ── M3 · F1 · EL CATÁLOGO DEL MOTOR NO CONTESTA PREGUNTAS ───────────
+            #
+            # La rebanada gobierna las TABLAS. No gobernaba los constructos de
+            # catálogo, porque no son nodos `BASE_TABLE` — y el motor no sabe filtrar
+            # por tenencia. Medido en vivo con `enforce` puesto: una lectura legítima
+            # con `(SHOW ALL TABLES)` dentro devolvía las 144 tablas del lago, de
+            # todos los workspaces. Ver `sqlast.refs_de_catalogo`.
+            #
+            # Va ANTES de resolver: si la sentencia pregunta por el catálogo, no hay
+            # nada que resolver.
+            prohibidas = await asyncio.to_thread(engine.inspeccionar_catalogo, entrada)
+            if prohibidas:
+                if body.resolve_mode == "enforce":
+                    raise HTTPException(status_code=403, detail={
+                        "error_type": "catalogo_no_autorizado",
+                        "message": (
+                            "la query le pregunta al catálogo del motor, que no sabe de quién "
+                            "es cada tabla. Las preguntas de catálogo las contesta el Warehouse "
+                            "(SHOW / DESCRIBE / information_schema)"
+                        ),
+                        "constructos": prohibidas,
+                    })
+                logger.info("[m3-catalogo] %s", json.dumps({
+                    "modo": body.resolve_mode,
+                    "constructos": prohibidas,
+                    "ws": principal.workspace_id,
+                    "sql": entrada[:180],
+                }))
+
             resuelto, sin_resolver = await asyncio.to_thread(
                 engine.resolver, entrada, body.catalog_slice
             )

@@ -942,6 +942,27 @@ class DuckEngine:
         self._ultimo_testigo = f"{prefijo} {testigo}" if prefijo else testigo
         return (f"{prefijo} {resuelto}" if prefijo else resuelto), sin_resolver
 
+    def inspeccionar_catalogo(self, sql: str) -> "list[str]":
+        """M3 · F1 · Los constructos de CATÁLOGO DEL MOTOR que hay en el SQL.
+
+        `[]` si no hay ninguno (o si el motor no puede darnos un AST — entonces no es
+        una lectura y no llegará a ejecutarse por este camino).
+
+        **Parsea aparte a propósito**, en vez de devolverlo desde `resolver()`: el
+        resultado de una comprobación de SEGURIDAD no puede viajar en estado del
+        objeto (`_ultimo_testigo` y compañía), porque dos peticiones concurrentes se lo
+        pisarían. Un `json_serialize_sql` más sobre la conexión de parseo es barato;
+        una carrera en un control de acceso, no.
+        """
+        from . import sqlast
+
+        with self._parser_lock:
+            _, cuerpo = sqlast.pelar_explain(sql)
+            ast = sqlast.serializar(self._parser_con, cuerpo)
+            if ast is None:
+                return []
+            return sqlast.refs_de_catalogo(ast)
+
     def reimprimir(self, sql: str) -> "str | None":
         """El mismo SQL pasado por la impresora del motor, sin tocar nada.
 

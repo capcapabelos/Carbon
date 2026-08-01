@@ -38,7 +38,6 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
-import { executeReadOnlyQuery } from '@/lib/db/sql-query-pool';
 import { datasetCoordinate } from '@/lib/warehouse/qualified-name';
 import { tierFromName, tierOrNull, TIER_META, type DatasetTier } from '@/lib/datasets/tier';
 import { datasetFqn, datasetTableName } from '@/lib/warehouse/query/fqn';
@@ -55,6 +54,9 @@ import {
   resolveCatalogRef,
   type DatasetCatalogEntry,
 } from '@/lib/warehouse/query/catalog';
+// M3 · F1 — la gramática de catálogo DECLARADA. `information_schema.columns` deja de
+// ejecutarse como SQL contra el Postgres de Index: se reconoce y se evalúa en proceso.
+import { reconocerInfoSchema, evaluarInfoSchema, mencionaInfoSchema } from '@/lib/warehouse/catalog-sql/information-schema';
 
 // ============================================================================
 // CONFIG
@@ -73,22 +75,13 @@ const MAX_LIMIT = 5000;
 //
 // El shim de dialecto Spark→Postgres (`dialect.ts`) y el traductor JSONB
 // (`translateQuery`/`baseCteString`/`jsonbCast`) fueron RETIRADOS en el
-// F3-RETIRO (2026-07-10): DuckDB habla SQL real sobre Iceberg. `mergeWithCtes`
-// y el path `information_schema` (sintético, self-contained) siguen en PG.
-
-/** Assemble engine CTEs with the user's SQL, MERGING into the user's own WITH
- *  when present (so `WITH userCte AS (...)` doesn't collide with a second WITH).
- *  Engine CTEs go FIRST so user CTEs can reference the warehouse tables. */
-function mergeWithCtes(cteStrings: string[], userSql: string): string {
-  const u = userSql.trimStart();
-  const m = u.match(/^WITH\s+(RECURSIVE\s+)?/i);
-  if (m) {
-    const recursive = m[1] ? 'RECURSIVE ' : '';
-    const rest = u.slice(m[0].length);
-    return `WITH ${recursive}${cteStrings.join(',\n')},\n${rest}`;
-  }
-  return `WITH ${cteStrings.join(',\n')}\n${userSql}`;
-}
+// F3-RETIRO (2026-07-10): DuckDB habla SQL real sobre Iceberg.
+//
+// ⭐ Y desde M3 · F1 (2026-08-01) **esta route ya no ejecuta SQL contra Postgres**:
+// el último hilo era `information_schema`, que le pasaba la consulta del usuario al
+// Postgres de Index. Ahora la contesta la gramática de catálogo
+// (`lib/warehouse/catalog-sql/`), evaluando en proceso. No queda ni un camino por el
+// que el SQL de alguien alcance el plano de control.
 
 /**
  * ¿El SQL es un SELECT? — **requisito de FORMA, no gate de seguridad.**
@@ -117,21 +110,9 @@ function isReadOnly(sql: string): boolean {
   return false;
 }
 
-/** Separa un prefijo `EXPLAIN [ANALYZE] [VERBOSE] [(opciones…)]` del cuerpo
- *  SELECT/WITH. Postgres exige que EXPLAIN preceda a la sentencia COMPLETA
- *  (incluido el `WITH` que antepone el motor), así que lo arrancamos ANTES de
- *  traducir el cuerpo y lo re-anteponemos al SQL final. Devuelve null si no es un
- *  EXPLAIN de un SELECT/WITH (cualquier otra cosa cae al gate read-only). En
- *  modo interno la transacción es READ ONLY, así que un `EXPLAIN ANALYZE` sobre
- *  un SELECT es seguro (no escribe). */
-function extractExplainPrefix(sql: string): { prefix: string; rest: string } | null {
-  const m = sql.match(/^\s*EXPLAIN\b(?:\s+ANALYZE\b)?(?:\s+VERBOSE\b)?\s*(?:\([^)]*\))?\s*/i);
-  if (!m) return null;
-  const rest = sql.slice(m[0].length).trim();
-  // Solo se explica un SELECT/WITH; si no, no es nuestro caso.
-  if (!/^(?:SELECT|WITH)\b/i.test(rest)) return null;
-  return { prefix: m[0].trim(), rest };
-}
+// ⚠️ M3 · F1 — aquí vivía una SEGUNDA copia de `extractExplainPrefix`, gemela de la
+// de `sql-parse.ts:257`. Sólo la usaba el camino de PG. Muere con él: separar y
+// normalizar el prefijo EXPLAIN es asunto del motor, no de la superficie.
 
 /** Strip surrounding double-quotes + whitespace from an identifier token. */
 function unquoteIdent(s: string): string {
@@ -341,7 +322,7 @@ async function handleCreateView(
   if (!isReadOnly(stripSqlComments(body))) {
     return { success: false, error: 'A view body must be a read-only SELECT.' };
   }
-  if (referencesInfoSchema(body)) {
+  if (mencionaInfoSchema(body)) {
     return { success: false, error: 'A view cannot reference information_schema yet.' };
   }
 
@@ -695,20 +676,18 @@ async function handleShow(
   })) };
 }
 
-// ── information_schema.columns (tabla virtual consultable) ───────────────────
-
-/** ¿La query referencia `information_schema.columns`? */
-function referencesInfoSchema(sql: string): boolean {
-  return /\binformation_schema\s*\.\s*columns\b/i.test(sql);
-}
-
-/** Reescribe `[catalog.]information_schema.columns` (en FROM/JOIN) al identificador
- *  canónico `"information_schema.columns"` — un solo token citado, que la
- *  rewrite de FQN salta y que nombra la CTE virtual. Debe correr ANTES del
- *  rewrite de FQN. */
-function rewriteInfoSchemaRefs(sql: string): string {
-  return sql.replace(/(\b(?:FROM|JOIN)\s+)(?:[A-Za-z_]\w*\s*\.\s*)?information_schema\s*\.\s*columns\b/gi, '$1"information_schema.columns"');
-}
+// ── information_schema.columns ───────────────────────────────────────────────
+//
+// ⚠️ M3 · F1 (2026-08-01) — AQUÍ VIVÍAN `referencesInfoSchema` y
+// `rewriteInfoSchemaRefs`, y con ellas el agujero H·A: la consulta no la contestaba
+// el catálogo, se le pedía al Postgres de Index que EJECUTARA el SQL del usuario
+// sobre una CTE. El guard sólo miraba posiciones de tabla, así que una función en la
+// proyección (`query_to_xml`) leía cualquier tabla del plano de control — medido en
+// vivo. Ahora el reconocedor y el evaluador viven en
+// `lib/warehouse/catalog-sql/information-schema.ts`, y el SQL del usuario **no se
+// ejecuta**: se reconoce contra una gramática declarada.
+//
+// Lo que queda aquí es lo único que era de la route: producir las FILAS.
 
 /** Filas de information_schema.columns: una por columna de cada dataset del
  *  usuario. Tipos en MAYÚSCULAS (acerca a los filtros estilo Databricks). */
@@ -977,6 +956,32 @@ export async function POST(request: NextRequest) {
       });
     }
 
+    // Comando de catálogo: `information_schema.columns` (M3 · F1). Es una PREGUNTA
+    // AL CATÁLOGO, así que la contesta Index — igual que SHOW y DESCRIBE, y por el
+    // mismo motivo (el motor no sabe quién pregunta). Se reconoce sobre TOKENS, no
+    // sobre texto: un `SELECT 'information_schema.columns' … FROM ventas` es una
+    // lectura normal y ya no cae aquí.
+    //
+    // ⚠️ Lo que se ha ido es la EJECUCIÓN: antes esta rama le mandaba el SQL del
+    // usuario a `executeReadOnlyQuery` (el Postgres de Index, rol `postgres`) con un
+    // guard que sólo miraba posiciones de tabla. Ver H·A en carbon-sql-m3-approach.md.
+    const infoCmd = reconocerInfoSchema(trimmedQuery);
+    if (infoCmd.estado !== 'no-aplica') {
+      const execTime = () => Date.now() - start;
+      if (infoCmd.estado === 'no-soportado') {
+        return NextResponse.json(
+          { success: false, error: infoCmd.error, executionTimeMs: execTime() },
+          { status: 400 },
+        );
+      }
+      const filas = await buildInfoSchemaRows(userId);
+      const data = evaluarInfoSchema(infoCmd.consulta, filas, limit);
+      return NextResponse.json({
+        success: true, data, totalRows: data.length,
+        executionTimeMs: execTime(), mode: 'internal', infoSchema: true,
+      });
+    }
+
     // ══════════════════════════════════════════════════════════════
     // DML GOBERNADO (Junction · F4b, 2026-07-29)
     // ══════════════════════════════════════════════════════════════
@@ -1048,44 +1053,9 @@ export async function POST(request: NextRequest) {
       }, { status: 403 });
     }
 
-    // EXPLAIN (Bloque 2): Postgres exige que preceda a la sentencia COMPLETA
-    // —incluido el `WITH` que antepone el motor—, así que separamos aquí el
-    // prefijo y trabajamos con el cuerpo SELECT/WITH; `withExplain` lo re-antepone
-    // al SQL YA traducido, tanto en el camino information_schema como en el normal.
-    const explain = extractExplainPrefix(internalQuery);
-    const selectBody = explain ? explain.rest : internalQuery;
-    const withExplain = (finalSql: string) => (explain ? `${explain.prefix} ${finalSql}` : finalSql);
-
-    // information_schema.columns — tabla VIRTUAL consultable (buscar columnas en
-    // N tablas). Se detecta ANTES del rewrite de FQN (que si no reduciría
-    // `workspace.information_schema.columns` → `columns`). Se sirve como una CTE
-    // desde jsonb_to_recordset (parametrizada, read-only). Self-contained: no se
-    // mezcla con tablas reales del warehouse (todavía).
-    if (referencesInfoSchema(selectBody)) {
-      const q = rewriteInfoSchemaRefs(selectBody);
-      const isCtes = extractCteNames(q);
-      // Se usa el escáner (no el extractor ciego): un `information_schema.columns,
-      // otra_tabla` tiene que caer en este rechazo explícito y no en un error crudo
-      // de Postgres aguas abajo.
-      const others = scanTableRefs(q).names.filter(t => {
-        const low = t.toLowerCase();
-        return !isCtes.has(low) && low !== 'information_schema.columns';
-      });
-      if (others.length > 0) {
-        return NextResponse.json({ success: false, error: `Joining information_schema with warehouse tables isn't supported yet — query information_schema.columns on its own. (Detected: ${others.join(', ')})` }, { status: 400 });
-      }
-      const infoRows = await buildInfoSchemaRows(userId);
-      const infoCte = `"information_schema.columns" AS (SELECT * FROM jsonb_to_recordset($1::jsonb) AS __is(table_catalog text, table_schema text, table_name text, column_name text, data_type text, ordinal_position int, is_nullable text, column_default text, character_maximum_length int, numeric_precision int, numeric_scale int))`;
-      const finalSql = withExplain(mergeWithCtes([infoCte], ensureLimit(q, limit)));
-      try {
-        const { rows } = await executeReadOnlyQuery(finalSql, [JSON.stringify(infoRows)]);
-        const execTime = Date.now() - start;
-        return NextResponse.json({ success: true, data: rows, totalRows: rows.length, executionTimeMs: execTime, mode: 'internal', infoSchema: true, explain: !!explain });
-      } catch (e: any) {
-        const execTime = Date.now() - start;
-        return NextResponse.json({ success: false, error: e?.message ?? 'information_schema query failed', executionTimeMs: execTime }, { status: 400 });
-      }
-    }
+    // ⚠️ Aquí se pelaba el prefijo EXPLAIN (`selectBody`/`withExplain`). Sólo lo
+    // necesitaba el camino de PG, que ya no existe: `runQuery` separa el EXPLAIN y lo
+    // normaliza al dialecto del motor, que es donde toca (sql-parse.ts:257).
 
     // ══════════════════════════════════════════════════════════════
     // EL PATH DE MOTOR — POR LA PUERTA (Junction · F4a, 2026-07-28)

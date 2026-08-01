@@ -7,7 +7,7 @@
 > | **M0** · pinear el motor | ✅ **hecho y verificado en vivo** |
 > | **M1** · Carbon SQL v0 (contrato medido) | ✅ **hecho** — la matriz se GENERA (`carbon-sql-conformance.ts`) |
 > | **M2** · una autoridad sintáctica + resolución estructural | ✅ **CERRADO y verificado en `enforce`** |
-> | **M3** · gramática de catálogo cerrada | ⏭️ **SIGUIENTE** |
+> | **M3** · gramática de catálogo cerrada | ⏭️ **SIGUIENTE** — [approach listo](carbon-sql-m3-approach.md); **2 agujeros vivos medidos** (§M3) |
 > | M4 · vistas con dialecto · M5 · metadata desde Index · M6 · publicar superficie | ⏳ |
 > | M7 · format-version 3 | 🔬 a evaluar, no comprometido |
 >
@@ -517,9 +517,36 @@ Lo que hay que mirar en el canary es lo que **no** esté en esta tabla.
   F4.2) ni `safe_namespace` / `safe_table_fqn` (anti-inyección, H4).
 
 ### M3 · La gramática de catálogo — cerrada, declarada, nuestra
-Hoy son **15 funciones de regex dispersas en una route de 1126 líneas**. Pasa a ser
-una gramática **declarada como datos** (comandos, formas, parámetros), con un
-reconocedor único y versionado. Aquí es donde Carbon SQL *es* propio.
+
+> ⚙️ **APPROACH COMPLETO: [carbon-sql-m3-approach.md](carbon-sql-m3-approach.md)**
+> (2026-08-01) — cotejo con Spark/Unity Catalog/Snowflake/Trino/Cloudflare, el
+> diferencial **en frío** de los 15 reconocedores (**14 formas · 11 defectos**, siete de
+> ellos la misma causa: no saben qué es un literal) y las fases con sus gates.
+>
+> ⚠️ **Y cambia la naturaleza del milestone.** M3 estaba escrito como limpieza; medido,
+> es la milestone que **cierra el plano de metadata**. Dos agujeros **vivos**, los dos
+> medidos contra producción:
+> - **H·A** — el path `information_schema` **ejecuta el SQL del usuario contra el
+>   Postgres de Index** (rol `postgres`); el guard sólo mira posiciones de tabla, así
+>   que una función en la proyección (`query_to_xml`) lee cualquier tabla.
+> - **H·B** — los constructos de catálogo del motor **no son `BASE_TABLE`**, así que
+>   atraviesan `resolve_mode=enforce`: una lectura legítima con `(SHOW ALL TABLES)`
+>   dentro enumera **las 144 tablas del lago**, de todos los workspaces.
+>
+> Requieren sesión autenticada (`proxy.ts`/Clerk), luego es **escalada entre tenants**,
+> no acceso anónimo. El dato ajeno sigue protegido; la **metadata** no.
+>
+> ✅ **F1 CERRADO (2026-08-01) — los dos, con test de regresión cada uno.** La route ya
+> no ejecuta SQL contra Postgres (nace `lib/warehouse/catalog-sql/`: tokenizador +
+> gramática declarada + evaluador puro) y el motor delata los constructos de catálogo
+> (`sqlast.refs_de_catalogo`; en `enforce` es un 403). pytest 206/206 · vitest 275/275 ·
+> tsc 0. ⏳ **H·B exige desplegar duck-server para surtir efecto.**
+
+Hoy son **15 funciones de regex dispersas en una route de 1148 líneas, con cero
+tests**. Pasa a ser una gramática **declarada como datos** (comandos, formas,
+parámetros, **y esquema de salida**), con un reconocedor único y versionado. Aquí es
+donde Carbon SQL *es* propio — y la forma la valida Spark: un comando de catálogo es un
+`RunnableCommand` con `output` declarado que contesta el catálogo, **no el motor**.
 
 - **Entregable:** la gramática (≈6 comandos: `SHOW`, `DESCRIBE`, `ALTER TABLE …
   RENAME`, `CREATE VIEW`, `DROP VIEW`, `information_schema`) + su reconocedor + un

@@ -552,3 +552,64 @@ def test_tampoco_toca_un_nombre_dentro_de_un_COMENTARIO():
     # El comentario desaparece al reimprimir el AST; lo que importa es que la tabla
     # se resolvió y que no quedó ninguna otra ocurrencia sustituida por error.
     assert resuelto.count("ds_38b26211ad93416da1eaf66aa519b3c5") == 1
+
+
+# ── 9 · M3 · F1 — el CATÁLOGO DEL MOTOR no contesta preguntas ─────────────────
+#
+# Regresión de H·B, medida en vivo el 2026-08-01 CON `enforce` puesto: una lectura
+# legítima con `(SHOW ALL TABLES)` dentro devolvía las 144 tablas del lago, de todos
+# los workspaces. La rebanada gobierna nodos `BASE_TABLE`; un `SHOW` no lo es.
+
+def test_SHOW_dentro_de_una_lectura_legitima_se_DELATA():
+    """⭐ El caso exacto que se midió: la tabla autorizada resuelve, y aun así hay
+    que rechazar — porque lo que se cuela no es una tabla."""
+    eng = _motor()
+    sql = "SELECT (SELECT count(*) FROM (SHOW ALL TABLES)) AS x, count(*) FROM ventas"
+    _, sin = eng.resolver(sql, {"ventas": FQN})
+    assert sin == []                                   # la resolución NO lo ve…
+    assert eng.inspeccionar_catalogo(sql)              # …y por eso hace falta esto
+
+
+def test_los_constructos_de_catalogo_prohibidos():
+    eng = _motor()
+    for sql in (
+        "SHOW ALL TABLES",
+        "SELECT * FROM (SHOW ALL TABLES)",
+        "SELECT * FROM duckdb_tables()",
+        "SELECT * FROM duckdb_databases()",
+        "SELECT * FROM read_parquet('s3://bucket/x.parquet')",
+        "SELECT * FROM read_csv('/etc/passwd')",
+        "SELECT * FROM glob('*')",
+    ):
+        assert eng.inspeccionar_catalogo(sql), f"debería delatarse: {sql}"
+
+
+def test_lo_que_LEE_UNA_TABLA_sigue_pasando():
+    """`SUMMARIZE` y `DESCRIBE <tabla>` son SHOW_REF **con query**: lo que leen es una
+    tabla, y esa tabla ya la gobierna el recorrido de BASE_TABLE. Prohibirlas sería
+    perder capacidad sin ganar seguridad — justo el error que M1 encontró con PIVOT."""
+    eng = _motor()
+    for sql in (
+        "SUMMARIZE ventas",
+        "DESCRIBE ventas",
+        "SELECT * FROM ventas",
+        "SELECT * FROM generate_series(1, 10)",
+        "SELECT * FROM range(10)",
+        "WITH x AS (SELECT 1) SELECT * FROM x",
+    ):
+        assert eng.inspeccionar_catalogo(sql) == [], f"NO debería delatarse: {sql}"
+
+
+def test_SUMMARIZE_sobre_tabla_ajena_sigue_gobernado_por_la_rebanada():
+    """La otra mitad: lo que SÍ es una tabla se gobierna donde siempre."""
+    eng = _motor()
+    assert eng.inspeccionar_catalogo("SUMMARIZE ajena") == []
+    _, sin = eng.resolver("SUMMARIZE ajena", {"ventas": FQN})
+    assert sin == ["ajena"]
+
+
+def test_lo_que_no_parsea_no_delata_nada():
+    """Fail-closed en su sitio: si no hay AST no es una lectura, y no llega por aquí."""
+    eng = _motor()
+    assert eng.inspeccionar_catalogo("DELETE FROM ventas WHERE id = 1") == []
+    assert eng.inspeccionar_catalogo("esto no es SQL") == []
