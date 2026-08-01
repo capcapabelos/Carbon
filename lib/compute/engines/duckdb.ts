@@ -148,7 +148,11 @@ export const duckdbEngine: SqlEngineAdapter = {
         ? {}
         : {
             catalogSlice: sliceDeCatalogo(req.catalog.entries),
-            resolveMode: 'shadow' as const,
+            // M2c · ENFORCE (2026-07-31). El motor resuelve sobre su AST y lo que no
+            // esté en la rebanada es un 403. Gate: el diferencial en frío —35 formas,
+            // 34 idénticas, `sin_resolver` 0, `sin_ast` 0— y la 35ª a FAVOR del AST
+            // (la sustitución por texto corrompía literales; ver duck-plan.ts §M2c).
+            resolveMode: 'enforce' as const,
             ...(req.logicalSql ? { logicalSql: req.logicalSql } : {}),
           }),
       ...(writeTarget ? { writeTarget, ensureNamespace: namespaceOfFqn(writeTarget) } : {}),

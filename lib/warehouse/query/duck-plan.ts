@@ -1,10 +1,17 @@
 // lib/warehouse/query/duck-plan.ts
 //
-// Builder del plan de LECTURA DuckDB para el SQL Editor. Toma el SELECT lógico
-// del usuario (nombres de dataset) + el catálogo, y produce un SELECT listo para
-// duck-server:
-//   · tabla base  → su token se pre-cualifica IN PLACE a la FQN física
-//                   (`lake."<ns>"."ds_<id>"`).
+// Builder del plan de LECTURA DuckDB para el SQL Editor. Toma el SELECT lógico del
+// usuario (nombres de dataset) + el catálogo, y produce:
+//   · las TABLAS BASE que la query toca — para que la puerta las autorice ANTES de
+//     enviar. Éste es hoy su trabajo principal, y la razón de que `sql-parse.ts`
+//     sobreviva a M2: la gobernanza necesita saber qué se toca antes de tocarlo.
+//   · VISTA → se EXPANDE a una CTE; el token exterior resuelve a la CTE homónima.
+//
+// ⭐ M2c (2026-07-31): YA NO PRE-CUALIFICA. La sustitución de tokens por FQN física
+// reescribía también dentro de las cadenas literales —`SELECT 'ventas' FROM ventas`
+// devolvía la FQN en el literal, verificado en producción—. Resuelve el AST del
+// motor, que no puede cometerlo: un literal es otro nodo. El SQL que sale de aquí
+// conserva los nombres LÓGICOS.
 //   · VISTA       → se EXPANDE a una CTE DuckDB (`"<vista>" AS (<cuerpo>)`), cuyo
 //                   cuerpo se resuelve recursivamente (base→FQN, vista→otra CTE),
 //                   en orden topológico (dependencias primero). Guard de ciclos +
@@ -17,7 +24,6 @@
 // (pre-cualifica; duck-server no resuelve nombres lógicos).
 
 import { datasetFqn } from './fqn';
-import { replaceTableToken } from './pre-qualify';
 import { extractCteNames, rewriteDottedFromRefs, scanTableRefs, ALLOWED_TABLE_FUNCTIONS } from './sql-parse';
 import type { SchemaColumn } from '../../types/iceberg-decode';
 
@@ -47,12 +53,13 @@ export interface DuckBaseTable {
   workspaceId: string | null;
   namespace: string | null;
   schema?: SchemaColumn[];
-  /** FQN física ya construida (la misma que se sustituyó en el SQL). */
+  /** FQN física — la identidad AUTORIZADA que viaja en la rebanada. */
   fqn: string;
 }
 
 export interface DuckReadPlan {
-  /** SELECT listo para duck-server (CTEs de vista antepuestas, bases FQN'd). */
+  /** SELECT para duck-server: CTEs de vista antepuestas y nombres LÓGICOS
+   *  intactos — desde M2c los resuelve el AST del motor, no una sustitución. */
   sql: string;
   /** Unión de schemas de las bases referenciadas (para el overlay de los 12
    *  tipos JSON_ENCODED en la decodificación). */
@@ -155,7 +162,18 @@ export function buildDuckReadPlan(
         // token intacto → resuelve a la CTE homónima.
       } else {
         const fqn = datasetFqn(CATALOG_ALIAS, entry.iceberg_namespace ?? null, entry.id);
-        out = replaceTableToken(out, token, fqn);
+        // ⭐ M2c · AQUÍ YA NO SE SUSTITUYE TEXTO.
+        //
+        // Esta línea era `out = replaceTableToken(out, token, fqn)`, y reescribía el
+        // nombre de tabla **también dentro de las cadenas literales**: una query como
+        // `SELECT 'ventas' AS s FROM ventas` devolvía la FQN física en el literal.
+        // No fallaba: mentía. Verificado en producción el 2026-07-31.
+        //
+        // La resolución la hace ahora el AST del motor, que no puede cometerlo — un
+        // literal es un nodo distinto de una referencia a tabla. Lo que SÍ sigue
+        // pasando aquí es el DESCUBRIMIENTO: qué tablas toca la query, que Node
+        // necesita saber ANTES de enviar para autorizarlas. Esa es la razón de que
+        // `sql-parse.ts` sobreviva; ver el plan de milestones §M2c.
         addOverlay(entry.schema);
         workspaceId = workspaceId ?? entry.workspace_id ?? null;
         // Se registra la base AQUÍ —dentro de la traversal que produce el SQL— para

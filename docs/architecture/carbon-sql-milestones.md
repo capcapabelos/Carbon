@@ -40,8 +40,8 @@ que resuelve contra Index y la puerta que gobierna.
 
 | Fichero | Piezas | Destino |
 |---|---|---|
-| `lib/warehouse/query/sql-parse.ts` (308 L) | `extractTableNames` · `rewriteDottedFromRefs` · `extractCteNames` · `scanTableRefs` · `extractExplainPrefix` · `extractDmlTarget` · `ALLOWED_TABLE_FUNCTIONS` | **BORRAR** (M2) — lo sustituye el pase sobre el AST |
-| `lib/warehouse/query/pre-qualify.ts` (61 L) | `preQualifyForDuck` · `replaceTableToken` | **BORRAR** (M2) — la reescritura pasa a ser estructural |
+| `lib/warehouse/query/sql-parse.ts` (308 L) | `extractTableNames` · `rewriteDottedFromRefs` · `extractCteNames` · `scanTableRefs` · `extractExplainPrefix` · `extractDmlTarget` · `ALLOWED_TABLE_FUNCTIONS` | ⚠️ **SE QUEDA** — corregido en M2c. Node debe DESCUBRIR las tablas antes de enviar para autorizarlas; eso no puede vivir en el motor. Lo que se fue es la sustitución |
+| `lib/warehouse/query/pre-qualify.ts` (61 L) | `preQualifyForDuck` · `replaceTableToken` | ✅ **BORRADO** (M2c) — era la sustitución, o sea el bug de los literales |
 | `lib/warehouse/query/duck-plan.ts` (222 L) | `buildDuckReadPlan` · `duckExplainPrefix` | **REESCRIBIR** (M2) sobre AST; conserva la expansión de vistas |
 | `lib/compute/junction.ts` | `classifyForRouting` · `dmlVerb` · `ledgerTypeForSql` · `qualifyWriteTarget` · `DML_VERBS_PERMITIDOS` | `classifyForRouting`/`qualifyWriteTarget` **BORRAR** (M2); `DML_VERBS_PERMITIDOS` **RE-MEDIR** (M6) |
 | `app/api/sql-editor/execute/route.ts` (1126 L) | `mergeWithCtes` · `isReadOnly` · `unquoteIdent` · `stripSqlComments` · `parseAlterRename(+Batch)` · `parseDescribe` · `ensureLimit` · `parseCreateView` · `parseDropView` · `globToRegex` · `parseInLike` · `parseShow` · `referencesInfoSchema` · `rewriteInfoSchemaRefs` | **BORRAR** (M3) — reemplazadas por la gramática de catálogo declarada |
@@ -434,9 +434,26 @@ Lo que hay que mirar en el canary es lo que **no** esté en esta tabla.
     texto (es una razón PARA flipar)—. Bloquea sólo ante `sin_resolver`/`sin_ast`, que
     sí son inequívocos.
 
-  - **Pendiente para CERRAR M2:** desplegar, leer la sombra, y flipar a `enforce`.
-    Sólo entonces se borran `sql-parse.ts` y `pre-qualify.ts`, que es lo que M2 promete
-    borrar. Mientras el flip no ocurra, **M2 no está cerrado**.
+  - **✅ FLIP a `enforce` HECHO (2026-07-31).** El motor resuelve; lo que no está en la
+    rebanada es un 403. `duck-plan` **deja de sustituir texto** y el SQL sale con los
+    nombres lógicos intactos.
+    - **`pre-qualify.ts` BORRADO** (y su test). Era la sustitución, o sea el bug.
+    - Los 8 tests que fijaban la sustitución **no se debilitaron: se mudaron**. El
+      invariante ya no es «el nombre quedó reemplazado» sino «la tabla quedó
+      **descubierta y autorizada**» (`plan.baseTables`), que es lo que consume la
+      gobernanza. Y los títulos que mentían, corregidos.
+    - **Gate:** ✅ pytest 197/197 · ✅ vitest 244/244 · ✅ tsc 0.
+
+  - **⚠️ `sql-parse.ts` NO se puede borrar — el plan prometía de más.** Node necesita
+    saber **qué tablas toca la query ANTES de enviarla**, para autorizarlas; el
+    descubrimiento no puede vivir en el motor porque la autorización ocurre aguas
+    arriba. Lo que se ha ido es la **sustitución**; lo que se queda es el
+    **descubrimiento**, y es un papel legítimo, no deuda. Queda documentado en la
+    cabecera de `duck-plan.ts` para que nadie lo lea como un olvido.
+
+  - **⇒ M2 CERRADO** con el alcance real: una sola autoridad sintáctica (el parser del
+    motor), resolución estructural, y borrado lo que sí sobraba. La promesa de borrar
+    `sql-parse.ts` era incorrecta y queda corregida aquí en vez de arrastrada.
 - **Gate:** ventana de sombra sin discrepancias inexplicadas · **el corpus red-team de
   `test_redteam.py` pasa entero** · **paridad diferencial** sobre el corpus real de
   queries (`f3-equivalence`, `f1-differential-parity`) · el `EXPLAIN` se pela antes

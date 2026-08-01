@@ -1,8 +1,9 @@
 // lib/warehouse/query/duck-plan.test.ts
 // ═══════════════════════════════════════════════════════════════════
-// Builder del plan de lectura DuckDB (vistas → CTE, bases → FQN). Unit
-// puro sobre el SQL emitido (sin DB / sin duck-server) — es la red de
-// seguridad de la lógica de expansión que reemplaza al shim PG. La
+// Builder del plan de lectura DuckDB (vistas → CTE, bases → DESCUBIERTAS). Unit
+// puro (sin DB / sin duck-server). Desde M2c el plan ya NO sustituye texto: lo
+// que se fija aquí es el DESCUBRIMIENTO —qué tablas toca la query, que la puerta
+// autoriza antes de enviar— y la expansión de vistas. La
 // paridad e2e sobre el motor real la da scripts/duckdb/f3-views-explain-harness.ts.
 // ═══════════════════════════════════════════════════════════════════
 
@@ -34,13 +35,18 @@ const fqnVentas = 'lake."main.default"."ds_11111111222233334444555555555555"';
 const fqnClientes = 'lake."datasets"."ds_aaaaaaaabbbbccccddddeeeeeeeeeeee"';
 
 describe('buildDuckReadPlan · tablas base', () => {
-  it('pre-cualifica el token base a su FQN física', () => {
+  it('DESCUBRE la tabla base y conserva su nombre lógico en el SQL', () => {
     const cat = makeCatalog({ ventas });
     const r = buildDuckReadPlan('SELECT ciudad, importe FROM ventas WHERE importe > 10', cat);
     expect(r.ok).toBe(true);
     if (!r.ok) return;
-    expect(r.plan.sql).toContain(`FROM ${fqnVentas}`);
-    expect(r.plan.sql).not.toMatch(/\bFROM ventas\b/);
+    // M2c · ya NO se sustituye texto. El invariante se mudó de sitio: lo que importa
+    // no es «el nombre quedó reemplazado» sino «la tabla quedó DESCUBIERTA y
+    // autorizada», que es lo que consume la gobernanza y lo que viaja en la rebanada.
+    // El SQL conserva el nombre lógico; lo resuelve el AST del motor, que —a
+    // diferencia de la sustitución— no reescribe dentro de las cadenas literales.
+    expect(r.plan.sql).toMatch(/\bFROM ventas\b/);
+    expect(r.plan.baseTables.map((b) => b.fqn)).toContain(fqnVentas);
     expect(r.plan.workspaceId).toBe('ws-1');
     expect(r.plan.hasViews).toBe(false);
     expect(r.plan.overlaySchema.map(c => c.name)).toEqual(['importe', 'ciudad']);
@@ -51,7 +57,7 @@ describe('buildDuckReadPlan · tablas base', () => {
     const r = buildDuckReadPlan('SELECT * FROM "main.default.ventas"', cat);
     expect(r.ok).toBe(true);
     if (!r.ok) return;
-    expect(r.plan.sql).toContain(fqnVentas);
+    expect(r.plan.baseTables.map((b) => b.fqn)).toContain(fqnVentas);
   });
 
   it('colapsa un FQN Databricks SIN comillas (main.default.ventas) al bare resoluble', () => {
@@ -59,7 +65,7 @@ describe('buildDuckReadPlan · tablas base', () => {
     const r = buildDuckReadPlan('SELECT * FROM main.default.ventas', cat);
     expect(r.ok).toBe(true);
     if (!r.ok) return;
-    expect(r.plan.sql).toContain(fqnVentas);
+    expect(r.plan.baseTables.map((b) => b.fqn)).toContain(fqnVentas);
   });
 
   it('error si la tabla no existe', () => {
@@ -75,13 +81,13 @@ describe('buildDuckReadPlan · tablas base', () => {
     const r = buildDuckReadPlan('WITH t AS (SELECT * FROM ventas) SELECT * FROM t', cat);
     expect(r.ok).toBe(true);
     if (!r.ok) return;
-    expect(r.plan.sql).toContain(fqnVentas);
+    expect(r.plan.baseTables.map((b) => b.fqn)).toContain(fqnVentas);
     // `t` NO se intenta resolver como tabla → no lanza "not found".
   });
 });
 
 describe('buildDuckReadPlan · vistas', () => {
-  it('expande una vista simple a una CTE con la base FQN dentro', () => {
+  it('expande una vista simple a una CTE y descubre su base', () => {
     const vTop: DuckCatalogEntry = { id: 'v', viewSql: 'SELECT ciudad, importe FROM ventas WHERE importe > 100' };
     const cat = makeCatalog({ ventas, v_top: vTop });
     const r = buildDuckReadPlan('SELECT ciudad FROM v_top', cat);
@@ -89,7 +95,7 @@ describe('buildDuckReadPlan · vistas', () => {
     if (!r.ok) return;
     // CTE homónima antepuesta + base FQN dentro del cuerpo.
     expect(r.plan.sql).toMatch(/^WITH "v_top" AS \(/);
-    expect(r.plan.sql).toContain(fqnVentas);
+    expect(r.plan.baseTables.map((b) => b.fqn)).toContain(fqnVentas);
     // El token de la vista se deja intacto en el SELECT exterior → resuelve a la CTE.
     expect(r.plan.sql).toMatch(/FROM v_top\s*$/);
     expect(r.plan.hasViews).toBe(true);
@@ -110,7 +116,7 @@ describe('buildDuckReadPlan · vistas', () => {
     expect(iInner).toBeGreaterThanOrEqual(0);
     expect(iOuter).toBeGreaterThanOrEqual(0);
     expect(iInner).toBeLessThan(iOuter); // la dependencia se define ANTES
-    expect(r.plan.sql).toContain(fqnVentas);
+    expect(r.plan.baseTables.map((b) => b.fqn)).toContain(fqnVentas);
   });
 
   it('detecta una definición cíclica de vistas', () => {
@@ -150,8 +156,8 @@ describe('buildDuckReadPlan · vistas', () => {
     const r = buildDuckReadPlan('SELECT * FROM ventas JOIN v_clientes ON ventas.ciudad = v_clientes.ciudad', cat);
     expect(r.ok).toBe(true);
     if (!r.ok) return;
-    expect(r.plan.sql).toContain(fqnVentas);
-    expect(r.plan.sql).toContain(fqnClientes);
+    expect(r.plan.baseTables.map((b) => b.fqn)).toContain(fqnVentas);
+    expect(r.plan.baseTables.map((b) => b.fqn)).toContain(fqnClientes);
     // `ciudad` aparece en ambas pero el overlay la lista una vez.
     const names = r.plan.overlaySchema.map(c => c.name);
     expect(names.filter(n => n === 'ciudad').length).toBe(1);
@@ -203,8 +209,8 @@ describe('buildDuckReadPlan · H5 · funciones de tabla', () => {
     const r = buildDuckReadPlan('SELECT * FROM ventas, clientes WHERE ventas.ciudad = clientes.ciudad', cat());
     expect(r.ok).toBe(true);
     if (!r.ok) return;
-    expect(r.plan.sql).toContain(fqnVentas);
-    expect(r.plan.sql).toContain(fqnClientes);
+    expect(r.plan.baseTables.map((b) => b.fqn)).toContain(fqnVentas);
+    expect(r.plan.baseTables.map((b) => b.fqn)).toContain(fqnClientes);
     expect(r.plan.baseTables.map((b) => b.token).sort()).toEqual(['clientes', 'ventas']);
   });
 
