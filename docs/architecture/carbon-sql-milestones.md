@@ -1,5 +1,43 @@
 # Carbon SQL · Approach por milestones
 
+> ## ⚡ ESTADO AL CIERRE DE LA SESIÓN DEL 2026-07-31 — LEER PRIMERO
+>
+> | Milestone | Estado |
+> |---|---|
+> | **M0** · pinear el motor | ✅ **hecho y verificado en vivo** |
+> | **M1** · Carbon SQL v0 (contrato medido) | ✅ **hecho** — la matriz se GENERA (`carbon-sql-conformance.ts`) |
+> | **M2** · una autoridad sintáctica + resolución estructural | ✅ **CERRADO y verificado en `enforce`** |
+> | **M3** · gramática de catálogo cerrada | ⏭️ **SIGUIENTE** |
+> | M4 · vistas con dialecto · M5 · metadata desde Index · M6 · publicar superficie | ⏳ |
+> | M7 · format-version 3 | 🔬 a evaluar, no comprometido |
+>
+> **Todo lo de M0–M2 está DESPLEGADO y comprobado contra producción**, salvo dos
+> cambios menores que viajan con el próximo despliegue (la etiqueta de `/shadow` y el
+> comentario de `difieren`).
+>
+> ### Lo que hay que saber antes de tocar nada
+>
+> 1. **El parser del motor DECIDE** si algo lee o escribe (`app/sqlast.py`). La
+>    heurística de duck-server sobrevive como **verificador que falla cerrado**: hacen
+>    falta AMBOS para que algo sea lectura.
+> 2. **El AST del motor RESUELVE** los nombres contra la rebanada autorizada que manda
+>    la puerta (`resolve_mode='enforce'`). Lo que no está en ella es un **403**.
+> 3. **Node ya NO sustituye texto.** Sigue haciendo el **descubrimiento** de tablas —
+>    porque la autorización ocurre aguas arriba y necesita saber qué se toca antes de
+>    tocarlo. Por eso `sql-parse.ts` sobrevive; **no es deuda, es su papel**.
+> 4. **Dos herramientas de medición, y la primera es la que encuentra:**
+>    `services/duck-server/scripts/shadow_differential.py` (clasificador, 109 formas) y
+>    `scripts/m2c_differential.py` (resolución, 35 formas). **Corren en frío, sin
+>    producción.** `GET /shadow` es la alarma post-flip, no la evidencia.
+>
+> ### ⚠️ La lección más cara de la sesión
+>
+> **Los tres instrumentos de medida fallaron antes de acertar** — la sombra que sólo
+> escribía en logs (dos veces), el gate que medía su propio filtro, el diferencial que
+> comparaba un no-op consigo mismo. Ninguno se detectó razonando: los tres salieron al
+> mandar **una sola query de verificación**. Antes de fiarse de cualquier medición
+> nueva, verificar el instrumento con un caso cuyo resultado se conozca.
+
 > **Entregable de planificación (2026-07-31).** Convierte la
 > [spec del pilar dialecto–formato–parser](warehouse-sql-dialect-spec.md) en un plan
 > ejecutable. Regla que gobierna el documento entero: **cada milestone BORRA lo que
@@ -450,6 +488,19 @@ Lo que hay que mirar en el canary es lo que **no** esté en esta tabla.
     arriba. Lo que se ha ido es la **sustitución**; lo que se queda es el
     **descubrimiento**, y es un papel legítimo, no deuda. Queda documentado en la
     cabecera de `duck-plan.ts` para que nadie lo lea como un olvido.
+
+  - **✅ VERIFICADO EN `enforce` CONTRA PRODUCCIÓN (2026-07-31).**
+    ```
+    SELECT 'animal_events' AS etiqueta, count(*) FROM animal_events
+       →  {"etiqueta":"animal_events","n":"4"}      ← antes devolvía la FQN física
+    ```
+    Y las formas variadas siguen verdes: join de dos tablas (99.441), CTE + tabla,
+    ventana, coordenada cualificada. `sin_resolver 0 · sin_ast 0 · cobertura_ast 1`.
+
+    > ⚠️ **En `enforce`, `difieren` cambia de significado.** Ya no es «discrepan dos
+    > resoluciones» sino «el AST hizo trabajo» — Node manda el SQL lógico, así que el
+    > resuelto difiere por definición. Lo que sigue significando lo mismo, y es lo que
+    > hay que vigilar, es **`sin_resolver`** (sería un 403) y **`sin_ast`** (cobertura).
 
   - **⇒ M2 CERRADO** con el alcance real: una sola autoridad sintáctica (el parser del
     motor), resolución estructural, y borrado lo que sí sobraba. La promesa de borrar

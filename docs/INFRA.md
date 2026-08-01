@@ -39,10 +39,21 @@ curl -sS https://heroic-victory-production-41dd.up.railway.app/health
 | **Postgres (lakekeeper)** | metastore propio de Lakekeeper | vivo (read_pool/write_pool ok) |
 | **Keycloak** | OIDC delante de Lakekeeper | vivo `charming-consideration-pro…` |
 | **karma-server** | motor SQL Rust (Karma) | vivo `karma-production-fbed…`; **INERTE** (falta `KARMA_SQL_URL`); NO consume vended-creds aún |
-| **duck-server** | motor SQL/DML embebido (DuckDB + extensión `iceberg`) | vivo `duck-production-ef4a…`; **es quien sirve hoy el tráfico del SQL Editor** por la puerta (F4a) y ejecuta el DML gobernado (F4b, canary por dataset). ⚠️ Ni DuckDB ni su extensión están **pineados** |
+| **duck-server** | motor SQL/DML embebido (DuckDB 1.5.4 + extensión `iceberg`) — y desde M2, **el PARSER y el RESOLUTOR** del Warehouse | vivo `duck-production-ef4a…`; sirve el tráfico del SQL Editor por la puerta (F4a) y ejecuta el DML gobernado (F4b). ⭐ **M0/M2 (2026-07-31):** extensiones **pineadas** con manifiesto verificado en el arranque · **timeout de ejecución** (query 120s → 504, turno 20s → 503) y `/health` reporta `wedged` · el **parser del motor decide** read/write y **su AST resuelve** los nombres contra la rebanada autorizada (`resolve_mode=enforce`) · contrato de dialecto declarado (`errors_as_json`, estrictez) · `GET /shadow` expone las dos mediciones |
 | **workers** | el cluster de workers de Node — polling de fuentes, schedulers del lakehouse (`ratify`, retención, reconciliador), colas | ⚠️ **el repo declara el servicio pero INFRA no lo nombraba.** Se construye con **`Dockerfile.workers`** y arranca `npm run workers` → `scripts/start-workers.ts`. **Es el servicio donde viven TODAS las env-vars `ENABLE_LAKEHOUSE_*` y `INDEX_BIRTH_DOOR_POLLING`** — no el frontend de Vercel ni ml-runner. El nombre exacto del servicio en Railway hay que leerlo del dashboard: identifícalo por su *build source* (`Dockerfile.workers`) o su *start command* (`npm run workers`) |
 | **Postgres-wk_K**, **Redis** | soporte | vivos |
 | **Supabase** | **INDEX** — el pilar 3: gobernanza, linaje, metadata (ver abajo) | prod; sello D2+D6b aplicado aquí directo. **Sin tracker de migraciones → el schema vivo DERIVA de `supabase/migrations` y puede driftar**: léelo con `scripts/dataspaces/audit-migration-drift.ts`, no con los ficheros ([runbook](runbooks/controlplane-db-drift.md)) |
+
+> ### ⭐ El layer SQL, tras Carbon SQL M0-M2 (2026-07-31)
+>
+> **Una sola autoridad sintáctica: el parser del motor.** Se acabaron los dos
+> clasificadores heurísticos que debían coincidir. Node **descubre y autoriza** las
+> tablas (la gobernanza va aguas arriba); el motor **parsea, resuelve y ejecuta**.
+>
+> El contrato de superficie se **genera midiendo** (`docs/warehouse-sql/carbon-sql-v0.md`,
+> salida de `scripts/duckdb/carbon-sql-conformance.ts`), nunca se escribe a mano. Plan y
+> estado: [architecture/carbon-sql-milestones.md](architecture/carbon-sql-milestones.md);
+> contrato: [architecture/warehouse-sql-dialect-spec.md](architecture/warehouse-sql-dialect-spec.md).
 
 **La puerta:** ningún servicio de arriba se alcanza directamente desde una superficie. **Junction** (`lib/compute/junction.ts`) es la puerta única y agnóstica de motor: resuelve identidad → puntero → modo → frescura → gobernanza, y **selecciona** qué motor ejecuta. Ver [architecture/junction.md](architecture/junction.md).
 

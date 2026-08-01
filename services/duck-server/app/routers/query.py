@@ -379,7 +379,12 @@ async def get_shadow(request: Request, principal: Principal = Depends(require_pr
         # Si el AST puede sustituir a la pre-cualificación por texto. Gobierna el
         # flip de M2c a `enforce`, y con él el borrado de sql-parse.ts.
         "m2c_resolucion": engine.sombra_resolucion(),
-        "resuelve": "node (pre-cualificacion por texto) · el AST mide en sombra",
+        "resuelve": "el AST del motor (M2c enforce) · Node DESCUBRE y autoriza",
+        # ⚠️ En `enforce`, `difieren` cambia de significado: ya no es «discrepan dos
+        # resoluciones» sino «el AST hizo trabajo» — Node manda el SQL LÓGICO y el
+        # resuelto lógicamente difiere. Lo que sigue significando lo mismo, y es lo
+        # que hay que vigilar, es `sin_resolver` (403) y `sin_ast` (cobertura).
+        "nota_difieren": "en enforce, `difieren` = el AST resolvio; vigila sin_resolver y sin_ast",
     }
 
 
