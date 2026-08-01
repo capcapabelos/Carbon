@@ -8,7 +8,8 @@
 > | **M1** · Carbon SQL v0 (contrato medido) | ✅ **hecho** — la matriz se GENERA (`carbon-sql-conformance.ts`) |
 > | **M2** · una autoridad sintáctica + resolución estructural | ✅ **CERRADO y verificado en `enforce`** |
 > | **M3** · gramática de catálogo cerrada | ✅ **CERRADO** — [approach](carbon-sql-m3-approach.md) · F0·F1·F2·F3·F4a·F5 · matriz **60/60**, 2 agujeros de metadata cerrados, una sola lectura de Index, superficie publicada. *(F4b → M5)* |
-> | M4 · vistas con dialecto · M5 · metadata desde Index · M6 · publicar superficie | ⏳ |
+> | **M4** · vistas con dialecto | ⏭️ **SIGUIENTE** — [approach listo](carbon-sql-m4-approach.md); backfill de **1 fila** |
+> | M5 · metadata desde Index · M6 · publicar superficie | ⏳ |
 > | M7 · format-version 3 | 🔬 a evaluar, no comprometido |
 >
 > **Todo lo de M0–M2 está DESPLEGADO y comprobado contra producción**, salvo dos
@@ -616,6 +617,22 @@ donde Carbon SQL *es* propio — y la forma la valida Spark: un comando de catá
 - **Borra:** las 15 funciones listadas en §1.
 
 ### M4 · Vistas con dialecto — adoptar la forma del Iceberg View Spec
+
+> ⚙️ **APPROACH: [carbon-sql-m4-approach.md](carbon-sql-m4-approach.md)** (2026-08-01),
+> con el censo medido y el estado del arte. **Tres correcciones al plan:**
+> 1. **El backfill es UNA fila** — hay **1 vista en todo el sistema**. M4 pasa de «el
+>    caro por el backfill» a **el más barato que queda**, y la ventana se cierra sola.
+> 2. **Falta una decisión que el plan no contemplaba: ¿DEFINER o INVOKER?** Trino,
+>    Databricks y Postgres resuelven la vista con los permisos de **su dueño**; nosotros
+>    somos **INVOKER por accidente** (la vista se expande a CTE y la resuelve la rebanada
+>    del LECTOR). Una vista DEFINER es gobernanza; una INVOKER es azúcar. Hay que
+>    elegirlo **antes de M5**.
+> 3. **El destino ya existe**: Lakekeeper implementa la spec REST completa **incluidas
+>    las vistas** (con undrop). «Cuando migren algún día» era futuro; es una decisión.
+>
+> Estado medido: **0 de 5 campos del spec**, cuerpo **sin cualificar**
+> (`from bronze_order_items`), `iceberg_namespace` NULL, y `CREATE OR REPLACE`
+> **machaca sin dejar rastro**.
 - **Entregable:** en Index, `dialect` (req.) · `default_catalog` (opt.) ·
   `default_namespace` (req., **lista de niveles**) · `schema_id` · `version_id`
   inmutable. El cuerpo se persiste **cualificado**.
