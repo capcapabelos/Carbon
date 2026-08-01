@@ -1,6 +1,6 @@
 # Carbon SQL · Approach por milestones
 
-> ## ⚡ ESTADO AL CIERRE DE LA SESIÓN DEL 2026-07-31 — LEER PRIMERO
+> ## ⚡ ESTADO AL 2026-08-01 — LEER PRIMERO
 >
 > | Milestone | Estado |
 > |---|---|
@@ -13,9 +13,21 @@
 > | M5 · metadata desde Index | ⏭️ **SIGUIENTE** |
 > | M7 · format-version 3 | 🔬 a evaluar, no comprometido |
 >
-> **Todo lo de M0–M2 está DESPLEGADO y comprobado contra producción**, salvo dos
-> cambios menores que viajan con el próximo despliegue (la etiqueta de `/shadow` y el
-> comentario de `difieren`).
+> **M0–M4 y M6 están cerrados.** M0–M2 desplegados y verificados contra producción; M3
+> con sus dos agujeros de metadata cerrados (H·B **verificado en prod** tras desplegar
+> duck-server); M4 con su migración aplicada y auto-verificada contra la BD real; M6
+> medido en vivo en los dos planos. **Queda M5** —y ha acumulado casi todo lo diferido:
+> el filtrado por privilegios (la brecha nº1 del cotejo), la elevación de DEFINER, el
+> `schema-id` de las vistas, `information_schema` joinable (F4b) y cortar `duckColumns`.
+>
+> ### Las tres cosas que este tramo enseñó, y que valen para lo que venga
+>
+> 1. **Un instrumento que mide una copia no mide el sistema** (F0: los reconocedores
+>    eran privados de la route, así que medirlos exigía copiarlos).
+> 2. **Cuando algo sale verde a la primera, la pregunta correcta no es «¿ya está?» sino
+>    «¿no estaré preguntando sólo lo fácil?»** (las 18 sondas adversariales de F3).
+> 3. **El eje que crees que mides casi nunca es el eje real** (M6: el verbo no decidía
+>    nada — decidían la tabla y la forma de la sentencia).
 >
 > ### Lo que hay que saber antes de tocar nada
 >
