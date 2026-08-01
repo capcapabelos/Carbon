@@ -9,28 +9,25 @@
 // de poder ser la dueña del resolutor — si no, cada superficie resolvería nombres a
 // su manera y la puerta gobernaría sobre coordenadas que no controla.
 //
+// ⭐ M3 · F4 (2026-08-01): ya NO consulta `datasets` por su cuenta. Deriva de
+// `leerWarehouse` — LA lectura— igual que las relaciones que contestan `SHOW` y
+// `information_schema`. Antes eran dos consultas distintas con distinto tope
+// (`.limit(500)` aquí, sin tope allí) y distinto orden, así que **un usuario con más
+// de 500 datasets veía en `SHOW TABLES` tablas que `FROM` no resolvía**. Dos lecturas
+// que deben coincidir son la misma deuda que dos parsers; ver
+// `lib/warehouse/catalog-sql/relations.ts`.
+//
 // TENENCIA: el scope es POR USUARIO (`created_by`), heredado del SQL Editor. NO es
 // por workspace — ese desajuste (catálogo per-usuario vs JWT per-workspace en
 // duck-server) es justo lo que `runQuery` cierra rechazando queries que cruzan
 // workspaces. Ver docs/architecture/junction-f4-sql-editor.md §2.2.
 
-import supabaseAdmin from '@/lib/db/client';
-import { qualifiedName } from '../qualified-name';
+import { leerWarehouse, catalogoDesde, type EntradaCatalogo, type CatalogoWarehouse } from '../catalog-sql/relations';
 
-export interface DatasetCatalogEntry {
-  id: string;
-  name: string;
-  display_name: string;
-  schema: Array<{ name: string; type: string; nullable?: boolean }>;
-  /** Presente sii la entrada es una VISTA (objeto del catálogo) — su SELECT
-   *  almacenada. El motor la expande a una CTE en vez de hidratar filas. */
-  viewSql?: string;
-  /** Coordenada física para pre-cualificar hacia el motor. */
-  iceberg_namespace?: string | null;
-  workspace_id?: string | null;
-}
-
-export type WarehouseCatalog = Map<string, DatasetCatalogEntry>;
+/** @deprecated Usa `EntradaCatalogo` de `catalog-sql/relations`. Alias por
+ *  compatibilidad con los consumidores existentes. */
+export type DatasetCatalogEntry = EntradaCatalogo;
+export type WarehouseCatalog = CatalogoWarehouse;
 
 /**
  * Construye el catálogo virtual de un usuario: `nombre → entrada`.
@@ -42,49 +39,7 @@ export type WarehouseCatalog = Map<string, DatasetCatalogEntry>;
  * schema.
  */
 export async function buildWarehouseCatalog(userId: string): Promise<WarehouseCatalog> {
-  const { data, error } = await supabaseAdmin
-    .from('datasets')
-    .select('id, name, display_name, schema, schema_id, iceberg_namespace, workspace_id, view_definition, schemas(name, catalogs(name))')
-    .eq('created_by', userId)
-    .order('updated_at', { ascending: false })
-    .limit(500);
-
-  if (error || !data) return new Map();
-
-  const catalog: WarehouseCatalog = new Map();
-  for (const ds of data) {
-    const entry: DatasetCatalogEntry = {
-      id: ds.id,
-      name: ds.name,
-      display_name: ds.display_name || ds.name,
-      schema: (ds.schema || []) as any[],
-      iceberg_namespace: (ds as any).iceberg_namespace ?? null,
-      workspace_id: (ds as any).workspace_id ?? null,
-      ...(ds.view_definition ? { viewSql: ds.view_definition as string } : {}),
-    };
-    // Nombres DUPLICADOS (dos datasets con el mismo nombre — p.ej. la copia real
-    // + una de test/canary): gana el MÁS RECIENTE. Iteramos por updated_at DESC y
-    // NO sobreescribimos una clave ya puesta. (Antes el ÚLTIMO `set` — el más
-    // ANTIGUO — ganaba, resolviendo a la copia equivocada → COUNT=0 sobre una
-    // tabla con datos. Fix 2026-07-10.)
-    const put = (k: string) => {
-      const key = k.toLowerCase();
-      if (!catalog.has(key)) catalog.set(key, entry);
-    };
-    put(ds.name);
-    if (ds.display_name && ds.display_name.toLowerCase() !== ds.name.toLowerCase()) {
-      put(ds.display_name);
-    }
-    const qn = qualifiedName(ds as any);
-    if (qn) {
-      put(qn);
-      const qnDisplay = ds.display_name && ds.display_name !== ds.name
-        ? qualifiedName(ds as any, ds.display_name)
-        : null;
-      if (qnDisplay) put(qnDisplay);
-    }
-  }
-  return catalog;
+  return catalogoDesde(await leerWarehouse(userId));
 }
 
 /** Quita las comillas dobles de un identificador SQL (`"a"` → `a`). */

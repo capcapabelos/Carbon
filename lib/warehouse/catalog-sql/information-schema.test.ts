@@ -16,6 +16,7 @@ import {
   evaluarInfoSchema,
   mencionaInfoSchema,
   INFO_SCHEMA_OUTPUT,
+  RELACIONES,
   type ConsultaInfoSchema,
 } from './information-schema';
 
@@ -179,7 +180,7 @@ describe('lo rechazado se declara con su motivo', () => {
   it.each([
     [`SELECT no_existe FROM information_schema.columns`, /no es una columna/i],
     [`EXPLAIN SELECT * FROM information_schema.columns`, /Se esperaba SELECT/i],
-    [`SELECT * FROM information_schema.tables`, /information_schema\.columns/i],
+    [`SELECT * FROM information_schema.routines`, /no existe en Carbon SQL/i],
     [`SELECT * FROM information_schema.columns GROUP BY table_name`, /No se entiende/i],
     [`SELECT * FROM information_schema.columns UNION SELECT * FROM information_schema.columns`, /No se entiende/i],
     [`SELECT * FROM information_schema.columns c`, /No se entiende|Cruzar/i],
@@ -187,6 +188,64 @@ describe('lo rechazado se declara con su motivo', () => {
     const r = reconocerInfoSchema(sql);
     expect(r.estado).toBe('no-soportado');
     expect((r as any).error).toMatch(motivo);
+  });
+});
+
+// ── v1.1 · las otras tres relaciones ─────────────────────────────────────────
+
+describe('v1.1 — la relación es la sustancia, el comando es azúcar', () => {
+  const rel = (sql: string) => {
+    const r = reconocerInfoSchema(sql);
+    if (r.estado !== 'ok') throw new Error(`${r.estado}: ${(r as any).error ?? ''}`);
+    return r.relacion;
+  };
+
+  it('reconoce las cuatro', () => {
+    expect(rel('SELECT * FROM information_schema.columns')).toBe('columns');
+    expect(rel('SELECT * FROM information_schema.tables')).toBe('tables');
+    expect(rel('SELECT * FROM information_schema.views')).toBe('views');
+    expect(rel('SELECT * FROM information_schema.schemata')).toBe('schemata');
+  });
+
+  it('cada relación valida contra SUS columnas, no contra las de columns', () => {
+    // `table_type` existe en `tables` y no en `columns`; `column_name` al revés.
+    expect(reconocerInfoSchema(`SELECT table_type FROM information_schema.tables`).estado).toBe('ok');
+    expect(reconocerInfoSchema(`SELECT table_type FROM information_schema.columns`).estado).toBe('no-soportado');
+    expect(reconocerInfoSchema(`SELECT column_name FROM information_schema.tables`).estado).toBe('no-soportado');
+    expect(reconocerInfoSchema(`SELECT schema_name FROM information_schema.schemata`).estado).toBe('ok');
+  });
+
+  it('una relación que no existe se rechaza NOMBRANDO las que sí', () => {
+    const r = reconocerInfoSchema('SELECT * FROM information_schema.table_privileges');
+    expect(r.estado).toBe('no-soportado');
+    expect((r as any).error).toMatch(/columns · tables · views · schemata/);
+  });
+
+  it('el evaluador es el MISMO para todas', () => {
+    const filas = [
+      { catalog_name: 'main', schema_name: 'default', num_tables: 91 },
+      { catalog_name: 'main', schema_name: 'test', num_tables: 15 },
+    ];
+    const r = reconocerInfoSchema(`SELECT schema_name FROM information_schema.schemata WHERE num_tables > 20`);
+    if (r.estado !== 'ok') throw new Error('debería reconocer');
+    expect(evaluarInfoSchema(r.consulta, filas, 100)).toEqual([{ schema_name: 'default' }]);
+  });
+
+  it('las columnas declaradas de cada relación son el contrato', () => {
+    expect(RELACIONES.tables.output.map((c) => c.name)).toEqual([
+      'table_catalog', 'table_schema', 'table_name', 'table_type', 'table_owner',
+      'created', 'location', 'row_count', 'size_bytes', 'tier',
+    ]);
+    expect(RELACIONES.views.output.map((c) => c.name)).toEqual([
+      'table_catalog', 'table_schema', 'table_name', 'view_definition',
+    ]);
+    expect(RELACIONES.schemata.output.map((c) => c.name)).toEqual([
+      'catalog_name', 'schema_name', 'num_tables',
+    ]);
+    // `columns` nació en v1; las otras tres son v1.1 y lo declaran.
+    expect(RELACIONES.columns.desde).toBe('v1');
+    expect([RELACIONES.tables.desde, RELACIONES.views.desde, RELACIONES.schemata.desde])
+      .toEqual(['v1.1', 'v1.1', 'v1.1']);
   });
 });
 

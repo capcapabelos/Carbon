@@ -131,6 +131,107 @@ export function tokenize(sql: string): Token[] {
   return out;
 }
 
+/**
+ * Quita los comentarios **sin tocar nada más** — literales e identificadores citados
+ * salen byte a byte como entraron.
+ *
+ * Sustituye a `stripSqlComments`, que era dos `replace` sobre el texto crudo y por eso
+ * mutilaba cualquier query cuyo literal llevara `--` o `/*` (defectos nº1 y nº2, y no
+ * son de catálogo: corrían sobre TODA query interna):
+ *
+ *     "… WHERE code = 'A--B'"                  →  "… WHERE code = 'A"
+ *     "SELECT '/*' AS a, x FROM t WHERE y='*​/'"  →  "SELECT ' '"
+ *
+ * Cada comentario se reemplaza por UN espacio, no por nada: `a/​*x*​/b` son dos tokens,
+ * no uno. Y una cadena o un comentario sin cerrar **no lanza**: se copia el resto tal
+ * cual y que el motor dé su error, que será mejor que el nuestro. Esto corre en el
+ * camino de TODA query, así que fallar aquí sería peor que no entender.
+ */
+export function quitarComentarios(sql: string): string {
+  let out = '';
+  const n = sql.length;
+  let i = 0;
+
+  while (i < n) {
+    const c = sql[i];
+
+    if (c === '-' && sql[i + 1] === '-') {
+      while (i < n && sql[i] !== '\n') i++;
+      out += ' ';
+      continue;
+    }
+    if (c === '/' && sql[i + 1] === '*') {
+      const abre = i;
+      i += 2;
+      let prof = 1;
+      while (i < n && prof > 0) {
+        if (sql[i] === '/' && sql[i + 1] === '*') { prof++; i += 2; continue; }
+        if (sql[i] === '*' && sql[i + 1] === '/') { prof--; i += 2; continue; }
+        i++;
+      }
+      if (prof > 0) { out += sql.slice(abre); return out; }   // sin cerrar: tal cual
+      out += ' ';
+      continue;
+    }
+    if (c === "'" || c === '"') {
+      const cita = c;
+      const abre = i;
+      i++;
+      while (i < n) {
+        if (sql[i] === cita && sql[i + 1] === cita) { i += 2; continue; }
+        if (sql[i] === cita) { i++; break; }
+        i++;
+      }
+      out += sql.slice(abre, i);
+      continue;
+    }
+    out += c; i++;
+  }
+
+  return out;
+}
+
+/**
+ * Parte un script en sentencias por el `;` que **de verdad separa** — no por los que
+ * viven dentro de un literal o de un identificador citado.
+ *
+ * `ALTER TABLE "a;b" RENAME TO c` es UNA sentencia sobre la tabla `a;b` (defecto nº10:
+ * el `split(';')` la partía en dos y el lote entero se caía al suelo).
+ *
+ * Devuelve los TROZOS DE ORIGEN, sin comentarios y sin vacíos, para que quien los
+ * reciba siga viendo el SQL que escribió el usuario.
+ */
+export function partirSentencias(sql: string): string[] {
+  const limpio = quitarComentarios(sql);
+  const fuera: string[] = [];
+  let ini = 0;
+  const n = limpio.length;
+  let i = 0;
+
+  while (i < n) {
+    const c = limpio[i];
+    if (c === "'" || c === '"') {
+      const cita = c;
+      i++;
+      while (i < n) {
+        if (limpio[i] === cita && limpio[i + 1] === cita) { i += 2; continue; }
+        if (limpio[i] === cita) { i++; break; }
+        i++;
+      }
+      continue;
+    }
+    if (c === ';') {
+      const t = limpio.slice(ini, i).trim();
+      if (t) fuera.push(t);
+      ini = i + 1;
+    }
+    i++;
+  }
+  const cola = limpio.slice(ini).trim();
+  if (cola) fuera.push(cola);
+  return fuera;
+}
+
 /** ¿Hay, EN POSICIÓN DE CÓDIGO, la secuencia de palabras dada? (`['information_schema',
  *  '.', 'columns']`). Un literal que contenga lo mismo NO cuenta — que es el defecto
  *  medido nº12. */

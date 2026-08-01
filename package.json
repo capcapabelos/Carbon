@@ -55,6 +55,7 @@
     "check:namespace-resolution": "tsx scripts/check-namespace-resolution.ts",
     "check:dataset-births": "tsx scripts/check-dataset-births.ts",
     "check:row-index-seam": "tsx scripts/check-row-index-seam.ts",
+    "check:catalog-sql": "tsx scripts/duckdb/carbon-sql-catalog-conformance.ts --trinquete",
     "bench:iceberg-read": "dotenv -e .env.local -- tsx scripts/iceberg-read-bench.ts",
     "bench:lakehouse-ingest": "dotenv -e .env.local -- tsx scripts/lakehouse-ingest-bench.ts run",
     "test": "vitest run",

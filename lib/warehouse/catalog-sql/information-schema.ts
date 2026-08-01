@@ -29,10 +29,27 @@
 
 import { tokenize, contieneSecuencia, TokenizeError, type Token } from './tokens';
 
-// ── ① EL CONTRATO — el `output` declarado ────────────────────────────────────
+// ── ① EL CONTRATO — las RELACIONES declaradas, con su `output` ───────────────
+//
+// ⭐ v1.1 (2026-08-01) · la lección de Snowflake y Unity Catalog, aplicada: **la
+// relación es la sustancia; el comando es azúcar**. `SHOW TABLES` y
+// `information_schema.tables` contestan lo mismo — uno con una forma cómoda de teclear,
+// el otro consultable con `WHERE`, `ORDER BY` y `count(*)`.
+//
+// El cotejo de cierre (§14 del approach) medía aquí una brecha real: teníamos **cuatro
+// relaciones construidas y sólo una direccionable**. Estas tres son la misma lectura de
+// Index vista de otra manera, así que no cuestan una consulta más.
 
-/** Las columnas de `information_schema.columns`, en orden. ESTO es el contrato con
- *  el usuario: lo que puede proyectar, filtrar y ordenar. */
+export interface ColumnaRelacion { name: string; type: 'string' | 'number' }
+
+export interface RelacionDeclarada {
+  nombre: string;
+  /** Versión del contrato en que entró. `columns` nació con v1; el resto, con v1.1. */
+  desde: 'v1' | 'v1.1';
+  output: readonly ColumnaRelacion[];
+}
+
+/** `information_schema.columns` — una fila por columna. */
 export const INFO_SCHEMA_OUTPUT = [
   { name: 'table_catalog', type: 'string' },
   { name: 'table_schema', type: 'string' },
@@ -47,7 +64,52 @@ export const INFO_SCHEMA_OUTPUT = [
   { name: 'numeric_scale', type: 'number' },
 ] as const;
 
-const COLUMNAS = new Set<string>(INFO_SCHEMA_OUTPUT.map((c) => c.name));
+/**
+ * LAS RELACIONES. Añadir una es una fila aquí más su proyección en `relations.ts`; el
+ * reconocedor y el evaluador no cambian.
+ *
+ * Los nombres de columna siguen el estándar (ANSI/Databricks) donde existe —
+ * `table_type` con `'BASE TABLE'`/`'VIEW'`, `catalog_name`/`schema_name` en `schemata`—
+ * y las EXTENSIONES nuestras van al final y se declaran: `tier` es el medallón, que
+ * ningún catálogo de formato conoce.
+ */
+export const RELACIONES: Record<string, RelacionDeclarada> = {
+  columns: { nombre: 'information_schema.columns', desde: 'v1', output: INFO_SCHEMA_OUTPUT },
+  tables: {
+    nombre: 'information_schema.tables', desde: 'v1.1',
+    output: [
+      { name: 'table_catalog', type: 'string' },
+      { name: 'table_schema', type: 'string' },
+      { name: 'table_name', type: 'string' },
+      { name: 'table_type', type: 'string' },
+      { name: 'table_owner', type: 'string' },
+      { name: 'created', type: 'string' },
+      { name: 'location', type: 'string' },
+      { name: 'row_count', type: 'number' },
+      { name: 'size_bytes', type: 'number' },
+      { name: 'tier', type: 'string' },
+    ],
+  },
+  views: {
+    nombre: 'information_schema.views', desde: 'v1.1',
+    output: [
+      { name: 'table_catalog', type: 'string' },
+      { name: 'table_schema', type: 'string' },
+      { name: 'table_name', type: 'string' },
+      { name: 'view_definition', type: 'string' },
+    ],
+  },
+  schemata: {
+    nombre: 'information_schema.schemata', desde: 'v1.1',
+    output: [
+      { name: 'catalog_name', type: 'string' },
+      { name: 'schema_name', type: 'string' },
+      { name: 'num_tables', type: 'number' },
+    ],
+  },
+};
+
+export type NombreRelacion = keyof typeof RELACIONES;
 
 /** ¿El SQL menciona `information_schema.columns` EN POSICIÓN DE CÓDIGO? (No dentro de
  *  un literal — ése era el defecto medido nº12.) Lo usa el DDL de vistas, que aún no
@@ -63,7 +125,7 @@ export function mencionaInfoSchema(sql: string): boolean {
 /** La gramática soportada, en una cadena — se usa EN EL MENSAJE DE ERROR, para que
  *  un rechazo diga qué sí se puede en vez de sólo qué no. */
 export const FORMA_SOPORTADA =
-  'SELECT { * | count(*) | col [AS alias], … } FROM information_schema.columns ' +
+  'SELECT { * | count(*) | col [AS alias], … } FROM information_schema.{columns|tables|views|schemata} ' +
   '[WHERE cond {AND|OR cond}] [ORDER BY col [ASC|DESC], …] [LIMIT n] — ' +
   'cond: col {= <> != < <= > >=} valor | col [NOT] LIKE|ILIKE \'patrón\' | ' +
   "col [NOT] IN ('a','b') | col IS [NOT] NULL";
@@ -93,7 +155,7 @@ export interface ConsultaInfoSchema {
 export type Reconocimiento =
   /** No menciona `information_schema.columns` en posición de código → no es nuestro. */
   | { estado: 'no-aplica' }
-  | { estado: 'ok'; consulta: ConsultaInfoSchema }
+  | { estado: 'ok'; relacion: NombreRelacion; consulta: ConsultaInfoSchema }
   /** Sí es una consulta de `information_schema`, pero de una forma que no está en el
    *  contrato. Se RECHAZA declarando el motivo — jamás se ejecuta. */
   | { estado: 'no-soportado'; error: string };
@@ -127,8 +189,21 @@ export function reconocerInfoSchema(sql: string): Reconocimiento {
     return { estado: 'no-soportado', error: 'Una sola sentencia por ejecución.' };
   }
 
+  // Qué RELACIÓN se consulta se decide ANTES de parsear: cada una tiene sus columnas,
+  // y la lista del SELECT se valida contra ellas. Es un pre-escaneo de dos tokens, no
+  // un segundo parser.
+  const rel = relacionDe(tokens);
+  if (!rel) {
+    const nombrada = nombreTrasInfoSchema(tokens);
+    return {
+      estado: 'no-soportado',
+      error: `\`information_schema.${nombrada ?? '?'}\` no existe en Carbon SQL. ` +
+        `Relaciones: ${Object.keys(RELACIONES).join(' · ')}.`,
+    };
+  }
+
   try {
-    return { estado: 'ok', consulta: parsear(tokens) };
+    return { estado: 'ok', relacion: rel, consulta: parsear(tokens, rel) };
   } catch (err) {
     if (err instanceof NoSoportado) {
       return { estado: 'no-soportado', error: `${err.message} · Forma soportada: ${FORMA_SOPORTADA}` };
@@ -137,7 +212,26 @@ export function reconocerInfoSchema(sql: string): Reconocimiento {
   }
 }
 
-function parsear(tokens: Token[]): ConsultaInfoSchema {
+/** El identificador que sigue a `information_schema.`, en posición de código. */
+function nombreTrasInfoSchema(tokens: Token[]): string | null {
+  for (let i = 0; i + 2 < tokens.length; i++) {
+    const t = tokens[i];
+    if ((t.kind === 'word' || t.kind === 'ident') && t.upper === 'INFORMATION_SCHEMA'
+      && tokens[i + 1].kind === 'op' && tokens[i + 1].value === '.'
+      && (tokens[i + 2].kind === 'word' || tokens[i + 2].kind === 'ident')) {
+      return tokens[i + 2].value.toLowerCase();
+    }
+  }
+  return null;
+}
+
+function relacionDe(tokens: Token[]): NombreRelacion | null {
+  const n = nombreTrasInfoSchema(tokens);
+  return n && n in RELACIONES ? n : null;
+}
+
+function parsear(tokens: Token[], rel: NombreRelacion): ConsultaInfoSchema {
+  const COLUMNAS = new Set<string>(RELACIONES[rel].output.map((c) => c.name));
   let i = 0;
   const fin = () => i >= tokens.length;
   const mira = (k = 0): Token | undefined => tokens[i + k];
@@ -166,7 +260,7 @@ function parsear(tokens: Token[]): ConsultaInfoSchema {
     const bajo = nombre.toLowerCase();
     if (!COLUMNAS.has(bajo)) {
       throw new NoSoportado(
-        `"${nombre}" no es una columna de information_schema.columns (${[...COLUMNAS].join(', ')}).`,
+        `"${nombre}" no es una columna de ${RELACIONES[rel].nombre} (${[...COLUMNAS].join(', ')}).`,
       );
     }
     return bajo;
@@ -226,9 +320,10 @@ function parsear(tokens: Token[]): ConsultaInfoSchema {
       break;
     }
     const cola = partes.slice(-2).join('.');
-    if (cola !== 'information_schema.columns') {
+    if (cola !== RELACIONES[rel].nombre) {
       throw new NoSoportado(
-        `Sólo se puede consultar information_schema.columns por esta vía (llegó "${partes.join('.')}").`,
+        `Sólo se puede consultar ${Object.values(RELACIONES).map((r) => r.nombre).join(' · ')} por esta vía ` +
+        `(llegó "${partes.join('.')}").`,
       );
     }
     // Sin alias de tabla, sin JOIN, sin coma: el catálogo no se cruza con nada aquí.

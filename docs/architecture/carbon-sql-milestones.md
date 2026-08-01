@@ -7,7 +7,7 @@
 > | **M0** · pinear el motor | ✅ **hecho y verificado en vivo** |
 > | **M1** · Carbon SQL v0 (contrato medido) | ✅ **hecho** — la matriz se GENERA (`carbon-sql-conformance.ts`) |
 > | **M2** · una autoridad sintáctica + resolución estructural | ✅ **CERRADO y verificado en `enforce`** |
-> | **M3** · gramática de catálogo cerrada | ⏭️ **SIGUIENTE** — [approach listo](carbon-sql-m3-approach.md); **2 agujeros vivos medidos** (§M3) |
+> | **M3** · gramática de catálogo cerrada | ✅ **CERRADO** — [approach](carbon-sql-m3-approach.md) · F0·F1·F2·F3·F4a·F5 · matriz **60/60**, 2 agujeros de metadata cerrados, una sola lectura de Index, superficie publicada. *(F4b → M5)* |
 > | M4 · vistas con dialecto · M5 · metadata desde Index · M6 · publicar superficie | ⏳ |
 > | M7 · format-version 3 | 🔬 a evaluar, no comprometido |
 >
@@ -540,7 +540,65 @@ Lo que hay que mirar en el canary es lo que **no** esté en esta tabla.
 > no ejecuta SQL contra Postgres (nace `lib/warehouse/catalog-sql/`: tokenizador +
 > gramática declarada + evaluador puro) y el motor delata los constructos de catálogo
 > (`sqlast.refs_de_catalogo`; en `enforce` es un 403). pytest 206/206 · vitest 275/275 ·
-> tsc 0. ⏳ **H·B exige desplegar duck-server para surtir efecto.**
+> tsc 0. **H·B verificado en producción** tras desplegar duck-server: la petición que
+> devolvía las 144 tablas da 403, y `SUMMARIZE`/`DESCRIBE` siguen en 200.
+>
+> ✅ **F0 CERRADO (2026-08-01) — la matriz de catálogo SE GENERA.** 42 formas en frío
+> (`scripts/duckdb/carbon-sql-catalog-conformance.ts` → `docs/warehouse-sql/carbon-sql-catalog-v1.md`)
+> con trinquete `npm run check:catalog-sql`: **31 conformes · 11 defectos**, los
+> conocidos y ninguno nuevo. Para que existiera, los 10 reconocedores salieron de la
+> route —**verbatim, sin arreglar ninguno**— a `catalog-sql/legacy-recognizers.ts`:
+> privados de un módulo de Next **no eran medibles sin copiarlos**, y un instrumento que
+> mide una copia no mide el sistema. La route: **1113 → 986 líneas**.
+>
+> ✅ **v1.1 · `information_schema` pasa de 1 relación a 4** (`columns` · `tables` ·
+> `views` · `schemata`) — cierra la brecha nº2 del cotejo de cierre (§14/§15 del
+> approach): **lo que enseña un `SHOW` ahora se puede consultar** con `WHERE`,
+> `ORDER BY` y `count(*)`, que es la lección de Snowflake (`RESULT_SCAN`) y Unity
+> Catalog. No costó una consulta más —son proyecciones de la lectura única de F4a— y
+> cada relación **valida contra SUS columnas**. Verificado contra datos reales.
+> Matriz **64/64** · vitest 317/317.
+>
+> ✅ **F5 CERRADO (2026-08-01) — la superficie se PUBLICA, y se genera.** El doc de
+> catálogo pasa a publicar el contrato derivado de `GRAMATICA`: los 11 comandos con su
+> **esquema de salida** y su `desde:`, **los límites con el sitio del código donde
+> viven**, y **lo que NO está en v1 con su motivo**. Dos correcciones al publicar: el
+> tope que se publica es el del código (**5.000**, no los 10.000 que proponía el
+> approach), y `TOPE_OBJETOS` se muda a `grammar.ts` porque el harness que publica la
+> superficie **tiene que leerlo sin abrir una conexión** — se vio al ejecutarlo. Y el
+> gate se corrige: **no se sella versión de motor**, porque esta gramática no lo toca.
+>
+> ✅ **F4a CERRADO (2026-08-01) — una lectura de Index, y `SHOW` y `FROM` ya no pueden
+> divergir.** Quedaba el mismo pecado que M2 erradicó de los parsers, un piso más
+> arriba: **dos lecturas de `datasets`** para la misma pregunta, con distinto tope
+> (`.limit(500)` vs ninguno) y distinto orden — con más de 500 objetos, `SHOW TABLES`
+> enseñaba tablas que `FROM` no resolvía. `relations.ts` deja UNA y deriva de ella el
+> catálogo y las relaciones; el tope pasa a ser **uno y declarado**. Medido con 600
+> objetos sintéticos y contra la BD real (106 = 106, **0 divergencias**). **F4b**
+> (`information_schema` joinable) **diferido a M5 con el mecanismo medido**: M5
+> reconstruye `information_schema` entero, así que montar hoy el transporte al motor es
+> construir para un contrato que cambia.
+>
+> ✅ **F3 CERRADO (2026-08-01) — la gramática se DECLARA como datos.** `grammar.ts`:
+> **10 comandos** con su forma, sus parámetros, su **`output`** y su `desde:` (crecer
+> exige versión nueva), reconocidos por UN matcher genérico. Los seis defectos que
+> quedaban no eran de sintaxis: eran **decisiones de contrato** sin tomar, y tomarlas es
+> el entregable — `DESCRIBE <query>`, multi-sentencia, `SHOW ALL TABLES`, `IN a.b.c` y
+> la lista de columnas de `CREATE VIEW` pasan a **rechazo declarado con su motivo**, y
+> **`SHOW COLUMNS` entra en v1** (paridad Databricks; antes caía al motor). La frontera
+> es **estrecha a propósito**: `ALTER TABLE … ADD COLUMN`, `CREATE TABLE … AS SELECT` y
+> `DROP TABLE` NO son nuestros. **Matriz 60/60, cero defectos**, con **18 sondas
+> adversariales** añadidas al cerrarla porque 42/42 sin preguntas difíciles no prueba
+> nada. La route: **1148 → 439 líneas** (los handlers se van con la gramática). ⚠️ El
+> gate «<300 líneas» del plan era irreal y queda corregido: la route también es el modo
+> external y la orquestación HTTP.
+>
+> ✅ **F2 CERRADO (2026-08-01) — el tokenizador entra, y caen CINCO defectos de golpe**
+> (nº1, nº2, nº9, nº10 y el `?` del glob): eran la misma causa, así que no se
+> arreglaron uno a uno — se les cambió el suelo. **La matriz va por 36/42.** Lo que más
+> importa no es de catálogo: `stripSqlComments` corría sobre **toda query interna**, así
+> que una lectura con `--` o `/*` dentro de un literal llegaba **mutilada** al motor
+> (`… code = 'A--B'` → `… code = 'A`). Vitest 302/302 · pytest 206/206 · tsc 0.
 
 Hoy son **15 funciones de regex dispersas en una route de 1148 líneas, con cero
 tests**. Pasa a ser una gramática **declarada como datos** (comandos, formas,

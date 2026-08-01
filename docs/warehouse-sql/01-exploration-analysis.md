@@ -20,16 +20,16 @@ nombre resuelve solo; en filtros de datos usa tu coordenada real (`SHOW SCHEMAS`
 
 ### 1.1 `SHOW` — catálogos, esquemas, tablas
 
-| Comando | Devuelve |
-|---|---|
-| `SHOW SCHEMAS [IN <cat>] [LIKE '<glob>']` | esquemas (catalog · schema) |
-| `SHOW SCHEMAS EXTENDED …` | + `num_tables` |
-| `SHOW TABLES [IN <cat>.<schema>] [LIKE '<glob>']` | tablas (database · tableName · tier) |
-| `SHOW TABLE EXTENDED IN … LIKE '<glob>'` | + tier · rows · size · location · owner · service |
+> 📐 **La tabla de comandos y su salida se GENERAN:
+> [carbon-sql-catalog-v1.md](carbon-sql-catalog-v1.md)** (M3 · F5). Allí están las
+> formas exactas, el **esquema de salida de cada comando**, los límites y lo que NO
+> está en v1. Lo de aquí son los **ejemplos**, que es lo que este documento sabe hacer
+> bien; la tabla que había se escribió a mano y ya se había quedado corta (le faltaba
+> `SHOW VIEWS` y `SHOW COLUMNS`).
 
-El patrón `LIKE` es **glob** estilo Databricks (`*` comodín; `%` también vale).
-El `IN <cat>[.<schema>]` es **lenient**: si el nombre no casa con uno real, se
-ignora (así un `IN workspace.public` estilo Databricks no vacía el resultado).
+El patrón `LIKE` es un **glob**: `*` y `%` son «cualquier cosa» y `?` es **un
+carácter**. El `IN <cat>[.<schema>]` es **lenient**: si el nombre no casa con uno real,
+se ignora (así un `IN workspace.public` estilo Databricks no vacía el resultado).
 
 ```sql
 SHOW SCHEMAS IN workspace;

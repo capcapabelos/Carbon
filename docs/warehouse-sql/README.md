@@ -25,6 +25,15 @@ Sentencia
 
 Detalle técnico del motor: [engine.md](engine.md).
 
+> ## 📐 Los dos contratos MEDIDOS — y los dos se GENERAN
+> | | Qué fija | Cómo se produce |
+> |---|---|---|
+> | [carbon-sql-v0.md](carbon-sql-v0.md) | la **gramática de QUERY** (la de DuckDB): qué SQL acepta el motor, con su versión sellada | ejecutando cada sintaxis **contra el motor real** |
+> | [carbon-sql-catalog-v1.md](carbon-sql-catalog-v1.md) | la **gramática de CATÁLOGO** (la nuestra): los comandos, **su esquema de salida**, los límites y lo que NO está en v1 | **en frío**, sobre el código de producción — no toca el motor porque estos comandos no lo tocan |
+>
+> Los bloques numerados (`01-`…) son **narrativa y ejemplos**; sus tablas de estado se
+> escribieron a mano y envejecen. **Para saber qué funciona, mira los medidos.**
+
 > ⚠️ **Coordenada real.** Los ejemplos estilo Databricks usan `workspace.public`;
 > tu coordenada real es normalmente `main.default`. Corre `SHOW SCHEMAS` para ver
 > la tuya. En `FROM` da igual (el motor resuelve por nombre); en filtros de datos

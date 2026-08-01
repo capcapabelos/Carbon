@@ -13,15 +13,29 @@
 
 ---
 
-> ## ✅ F1 · CERRADO (2026-08-01) — leer §8
+> ## ✅ M3 CERRADO — F0 · F1 · F2 · F3 · F4a · F5 (2026-08-01) — leer §8 a §13
+>
+> **La matriz de catálogo está en 60/60, CERO defectos** (11 tras F1 · 6 tras F2 · 0
+> tras F3), con **18 sondas adversariales** añadidas al cerrarla para que 60/60 no fuera
+> el resultado de preguntar sólo lo fácil. **F4a**: una sola lectura de Index, y `SHOW`
+> y `FROM` ya no pueden divergir. **F5**: la superficie
+> **se publica y se GENERA** (comandos · `output` · límites · lo que no está en v1).
+> Lo único que queda fuera es **F4b** (`information_schema` joinable), **diferido a M5
+> con el mecanismo medido y escrito** — §12.
 >
 > Los dos agujeros de §0 están cerrados **en código, con test de regresión cada uno**.
 > · **H·A** — el SQL del usuario **ya no se ejecuta**: la route no importa
 > `executeReadOnlyQuery` (grep = 0). · **H·B** — el motor delata los constructos de
 > catálogo y `enforce` responde **403**.
-> **Gates:** pytest **206/206** · vitest `lib/warehouse`+`lib/compute` **275/275** ·
-> tsc **0** · 31 tests nuevos en Node, 9 en Python.
-> ⏳ **H·B necesita DESPLIEGUE de duck-server para surtir efecto en producción.**
+> **Gates:** pytest **206/206** · vitest `lib/warehouse`+`lib/compute` **301/301** ·
+> tsc **0** · matriz de catálogo **60/60** · la route: **1148 → 439** líneas.
+> ✅ **H·B verificado EN PRODUCCIÓN** tras el despliegue de duck-server: la petición
+> exacta que devolvía las 144 tablas responde **403 `catalogo_no_autorizado`**, y
+> `SUMMARIZE`/`DESCRIBE`/lecturas normales siguen en 200. La misma query en `shadow`
+> sigue devolviendo `144` — o sea, lo que cambió es **este** arreglo y no otra cosa.
+>
+> **F0 · el instrumento (§9):** la matriz de catálogo **se genera** (60 formas, en frío,
+> <1 s) y tiene trinquete con línea base **0** — `npm run check:catalog-sql`.
 
 ## ⚠️ 0 · Lo primero, porque cambia la naturaleza del milestone
 
@@ -95,6 +109,18 @@ Medido en documentación oficial y en el código de Spark, el 2026-08-01.
 ## 2 · Lo medido antes de diseñar
 
 ### 2.1 · El diferencial EN FRÍO de la gramática actual — 14 formas, **11 defectos**
+
+> ## 📐 Y desde F0, LA MATRIZ SE GENERA: [carbon-sql-catalog-v1.md](../warehouse-sql/carbon-sql-catalog-v1.md)
+>
+> Esta tabla es la sonda del **2026-08-01**, escrita a mano. Vive como **narrativa** —
+> el mismo papel que `01-`/`02-` tras M1. La verdad vigente la produce
+> `scripts/duckdb/carbon-sql-catalog-conformance.ts` (**42 formas**, en frío, sobre el
+> código de producción), con trinquete: `npm run check:catalog-sql`.
+>
+> La cuenta cambia, y es correcto que cambie: el **nº12** lo arregló F1 (sale ✅), el
+> **nº3** dejó de pertenecer a esta gramática (el evaluador de F1 aplica el tope
+> siempre; sobrevive en el modo *external*), y el `?` del glob —anotado aquí como
+> «menor» y sin numerar— allí sí se cuenta. **Línea base: 11.**
 
 Mismo método que encontró lo de M1 y M2c: sondas con **verdad conocida**, en frío, sin
 producción. Los reconocedores se ejercitaron **verbatim**.
@@ -308,12 +334,13 @@ remite a `information_schema` — que es exactamente su respuesta.
 
 | | Entregable | Gate (medido) | Borra |
 |---|---|---|---|
-| **F0** · el instrumento | El harness de conformidad de **catálogo**, hermano del de M1: N formas × verdad conocida → `docs/warehouse-sql/carbon-sql-catalog-v1.md` **generado** | el harness reproduce **los 11 defectos de §2.1 antes de arreglar nada** — un instrumento que no ve el fallo conocido no sirve (lección M2a/M2c) | — |
+| **F0** ✅ | El harness de conformidad de **catálogo** (42 formas, en frío) → `carbon-sql-catalog-v1.md` **generado** + trinquete `npm run check:catalog-sql`. Y el movimiento que lo hace posible: los 10 reconocedores salen de la route a `catalog-sql/legacy-recognizers.ts` — **verbatim, sin arreglar ninguno** | **verde**: reproduce los 11 defectos conocidos sin arreglar nada, y el trinquete se verificó **en las dos direcciones** (base 10 → falla por regresión; base 12 → falla por no bajarla) | — *(F0 no borra: hace medible lo que hay)* |
 | **F1** ✅ | ① `information_schema` fuera de PG (§3.3) · ② el recorrido del AST delata los nodos de catálogo (§3.4-②) | **verde** — ver §8 | `referencesInfoSchema` · `rewriteInfoSchemaRefs` · `mergeWithCtes` · la 2ª copia de `extractExplainPrefix` · la llamada a `executeReadOnlyQuery` |
-| **F2** · el tokenizador | `maskNoise` promovido; los reconocedores dejan de mirar texto crudo | los 7 defectos de literal/comilla, verdes en el harness | `stripSqlComments` · el `split(';')` ingenuo |
-| **F3** · gramática + reconocedor | ②③ vivos; los 6+ comandos declarados con su `output` | **un test por forma y por `output`** (hoy: 0) · la route **< 300 líneas** · `grep` de reconocedores de catálogo fuera del módulo = **0** | las 15 funciones de §1 del plan |
-| **F4** · relaciones + capacidad | ④ como única fuente; `information_schema` **joinable** en el motor | `SHOW TABLES` y `FROM` **no pueden divergir** (una sola lectura) — test con >500 datasets · el join contra tabla real, verde | `fetchUserWarehouse` · `buildInfoSchemaRows` · el rechazo «Joining information_schema…» |
-| **F5** · publicar | La superficie de catálogo en `docs/warehouse-sql/`, **generada**, con topes y huecos | el doc es salida del harness y lleva su fecha y versión de motor | los estados escritos a mano de `01-`/`02-` |
+| **F2** ✅ | El tokenizador entra en producción: `quitarComentarios` + `partirSentencias`; `parseInLike` y `globToRegex` dejan de mirar texto crudo | **verde** — la matriz baja de **11 a 6 defectos** (nº1, nº2, nº9, nº10 y el `?` del glob), 302 tests Node | `stripSqlComments` (los dos `replace`) · el `split(';')` ingenuo · las dos regex de `parseInLike` |
+| **F3** ✅ | `grammar.ts`: **10 comandos declarados como datos** (forma · parámetros · `output` · `desde:`) + un matcher genérico + deny-by-default en la frontera. `SHOW COLUMNS` entra. Los handlers se van con la gramática (`handlers.ts`) | **verde**: matriz **60/60**, 0 defectos · `grep` de reconocedores fuera del módulo = **0** · route **1148 → 439 líneas** (⚠️ el «<300» del plan era irreal: ver §11) | `legacy-recognizers.ts` **entero** — los 10 reconocedores de §1 |
+| **F4a** ✅ | `relations.ts`: **una lectura de Index**, y el catálogo de resolución + las relaciones (`tables`/`views`/`schemata`/`columns`) **derivan de ella** | **verde**: test con **600 objetos** — 0 tablas de `SHOW` que `FROM` no resuelva · verificado contra la BD real (106 = 106, 0 divergencias) | `fetchUserWarehouse` · el `.limit(500)` de `buildWarehouseCatalog` · el `select` por id de `handleDescribe` |
+| **F4b** ⏸️ | `information_schema` **joinable** con tablas reales, por el motor | — | *(diferido a M5 con el mecanismo medido: §12)* |
+| **F5** ✅ | La superficie **generada** desde `GRAMATICA`: comandos · sintaxis · **`output`** · `desde` + los límites con su sitio en el código + lo que NO está en v1 con su motivo | **verde**: el doc es salida del harness, con fecha y versión de contrato · el harness sigue corriendo **en frío** | la tabla de `SHOW` escrita a mano de `01-` |
 
 **M5 queda MÁS barato, no más caro.** Su enunciado —*«`information_schema` y
 `SHOW`/`DESCRIBE` 100% desde Index, filtrado por privilegios»*— pasa a ser **una
@@ -418,9 +445,391 @@ Los tests que importan son los dos de regresión: `information-schema.test.ts` f
 - **`stripSqlComments` sigue corrompiendo literales** en toda query interna (defectos 1 y
   2). Es F2 y el tokenizador ya está puesto; no se ha tocado aquí para no mezclar un
   cambio de comportamiento con el cierre de un agujero.
-- Quedan **dos `executeReadOnlyQuery` fuera del SQL Editor** (`dashboards/query`,
-  `model/twin`). Construyen el SQL a partir de una petición estructurada —perfil de
-  riesgo distinto— pero **no se han auditado**.
+- ~~Quedan **dos `executeReadOnlyQuery` fuera del SQL Editor** (`dashboards/query`,
+  `model/twin`) sin auditar.~~ → **AUDITADOS Y MEDIDOS (2026-08-01). Los DOS son
+  explotables, misma clase que H·A.** Ver §8-bis.
+
+### §8-bis · Los otros dos `executeReadOnlyQuery` — medidos, los dos VIVOS
+
+Se auditaron los dos call-sites siguiendo el dato desde el body hasta la cadena SQL, y
+se **midió** con el método de H·A: copiar los guards de producción verbatim, alimentarles
+un payload, comprobar que PASAN, y ejecutar la cadena exacta contra el Postgres de Index
+real (`.env.local`, `current_user=postgres`, `BEGIN READ ONLY`) con sonda benigna
+(`count(*)` sobre `datasets` vía función de proyección).
+
+| | Dato del body → SQL | Guard | Resultado medido |
+|---|---|---|---|
+| **`dashboards/query:535`** (Path A, `body.datasetQuery`) | El SQL del usuario se **concatena verbatim**: `finalSql = WITH "<t>" AS (…) <datasetQuery>`. No se reescribe. Sin allowlist de verbo | `executeQueryDataset` extrae `FROM/JOIN <ident>` y exige que cada tabla resuelva en el catálogo. **Pero la regex escanea también dentro de literales**, y la **proyección no se mira** | `SELECT query_to_xml('SELECT count(*) FROM/**/datasets',…) AS leak FROM "my_data"` → guard **PASA** (`[my_data]`) → **200, count `106`** |
+| **`model/twin:945`** (action `sql-query`, `body.query`) | El SQL del usuario se concatena verbatim; los `$name` **sí se parametrizan** (`$1…`, valores por `paramValues`). El cuerpo, no | Verbo read-only + **allowlist de 7 tablas** por `FROM/JOIN`. La regex escanea literales (bloquea el H·A ingenuo por accidente) pero **se evade**, y la **proyección no se mira** | `SELECT query_to_xml('SELECT count(*) FROM/**/datasets',…) AS leak` → guard **PASA** → **200, count `106`** |
+
+**El vector es idéntico a H·A y no es un `FROM` ajeno: es una FUNCIÓN en la proyección**
+(`query_to_xml`) que ejecuta SQL arbitrario con rol `postgres`. Las dos evasiones que
+eluden ambos guards (por escanear tablas con regex, sin parsear):
+
+- **`TABLE datasets`** — atajo de `SELECT * FROM datasets` sin la palabra `FROM`.
+- **`FROM/**/datasets`** — comentario donde la regex espera `\s+`; PG lo tokeniza igual.
+
+`106` = el MISMO número que midió H·A para `datasets`. La parametrización de `$name` en
+twin **no protege**: cubre los *valores*, no el cuerpo de la consulta ni el argumento de
+la función. **Ni la lista blanca de identificadores protege**, porque el filtrado por
+regex sobre posiciones de tabla no ve la proyección — que es exactamente la lección de
+§0 (H·A) y de Trino #14000: *un guard que enumera posiciones de tabla no gobierna una
+función que lee*.
+
+**Diferencia con H·A:** aquí el body es una petición estructurada, pero **Path A de
+dashboards acepta SQL libre** (`datasetQuery`) igual que el SQL Editor lo aceptaba —
+mismo perfil, no menor. Twin exige rol `write` (POST); dashboards, `view`. Los dos:
+cualquier usuario autenticado del workspace. El cierre es el mismo principio rector del
+§0 — **lo que se ejecuta contra el Postgres de Index no puede llevar SQL de usuario en la
+proyección**; el fix estructural (contestar la metadata desde Index, no ejecutarla) hay
+que extenderlo a estos dos, o al menos gobernar la proyección/verbo, no sólo las tablas.
+
+---
+
+## 9 · F0 · el instrumento (2026-08-01)
+
+**El harness:** `scripts/duckdb/carbon-sql-catalog-conformance.ts` — **42 formas**, en
+frío (sin red, sin BD, sin motor, <1 s), que emite
+[`docs/warehouse-sql/carbon-sql-catalog-v1.md`](../warehouse-sql/carbon-sql-catalog-v1.md)
+con la marca **«ESTE DOCUMENTO SE GENERA»**, igual que la matriz de M1. Trinquete:
+`npm run check:catalog-sql`.
+
+**Lo que hubo que mover para que existiera, y por qué no es cosmético.** Los 10
+reconocedores eran **privados de la route**. Privado quiere decir **no medible**: la
+sonda del 2026-08-01 tuvo que copiarlos, y un instrumento que mide una copia no mide el
+sistema — es la lección que costó una tarde en M2a y M2c. Ahora viven en
+`lib/warehouse/catalog-sql/legacy-recognizers.ts`, **movidos verbatim, sin arreglar
+ninguno**, con cada defecto anotado en su propio docstring; la route los CONSUME a
+través de un despachador único (`reconocerCatalogo`, donde **el orden es la gramática**)
+y el harness mide **ese mismo código**. La route baja de **1.113 → 986 líneas**.
+
+**Y no se ha arreglado nada a la vez**, a propósito: F0 sin línea base no es un
+trinquete, es una foto.
+
+**El instrumento, verificado en las dos direcciones** — porque un gate que no se prueba
+es una creencia:
+
+| Línea base | Resultado |
+|---|---|
+| 10 (simula una regresión) | ❌ *«11 defectos > línea base 10»* → exit 1 |
+| 12 (simula arreglar sin bajar la base) | ⚠️ *«quedan 11 y la base dice 12. BÁJALA»* → exit 1 |
+| 11 (la real) | ✅ exit 0 |
+
+**El resultado: 31 conformes · 11 defectos.** Los 11 son los conocidos, ninguno nuevo —
+que es exactamente lo que tenía que salir. Reparto: `SHOW` 7/11 · `DESCRIBE` 4/6 ·
+`RENAME` 3/4 · `VIEW` 3/4 · **`information_schema` 7/7** (F1) · no-catálogo 5/5 ·
+tokenización 1/3 · glob 1/2.
+
+---
+
+## 10 · F2 · el tokenizador entra (2026-08-01)
+
+**La matriz baja de 11 defectos a 6**, y los cinco que caen —nº1, nº2, nº9, nº10 y el
+`?` del glob— caen **juntos**, porque eran la misma causa: reconocedores mirando texto
+crudo. No se arreglaron uno a uno; se les cambió el suelo.
+
+| Pieza | Antes | Ahora |
+|---|---|---|
+| `stripSqlComments` | dos `replace` sobre el texto | **`quitarComentarios`** — literales e identificadores citados salen byte a byte |
+| `parseAlterRenameBatch` | `split(';')` | **`partirSentencias`** — sólo separa el `;` que de verdad separa |
+| `parseInLike` | dos regex sobre la cola | recorre **tokens** |
+| `globToRegex` | `?` sin escapar (¡cuantificador!) | `?` = **un carácter**, que es lo que significa en un glob |
+
+**Lo que más importa no es de catálogo.** `stripSqlComments` corría sobre **toda query
+interna** (`route:internalQuery`), así que hasta hoy una lectura normal con `--` o `/*`
+dentro de un literal llegaba **mutilada** al motor:
+
+```
+SELECT * FROM t WHERE code = 'A--B'   →   SELECT * FROM t WHERE code = 'A
+SELECT '/*' AS a, x FROM t WHERE y = '*/'   →   SELECT ' '
+```
+
+Es el mismo bug que M2c encontró en la reescritura por texto («no falla, miente»), en la
+otra mitad del sistema, y llevaba ahí desde siempre. Ahora el literal sale intacto.
+
+**Una decisión declarada:** `quitarComentarios` **no lanza** ante una cadena o un
+comentario sin cerrar — copia el resto y deja que el motor dé su error. Corre en el
+camino de todas las queries; reventar ahí sería peor que no entender. El `tokenize`
+completo sí lanza (`TokenizeError`), y cada reconocedor decide: los de catálogo tratan
+«no tokeniza» como «no es mío».
+
+**El `?` del glob merece una línea** porque no era «un comodín que falta»: era la tercera
+cosa que nadie espera. `venta?` casaba `vent` y **no** `ventas` — se colaba como
+cuantificador de la regex. Ni comodín ni literal.
+
+**Gates:** matriz **36/42** (6 defectos, línea base bajada 11 → 6) · vitest
+`lib/warehouse`+`lib/compute` **302/302** (27 nuevos en `tokens.test.ts`) · pytest
+**206/206** · tsc **0**.
+
+**Lo que queda para F3, y no es tokenización:** nº4 (`DESCRIBE <query>`), nº5
+(multi-sentencia), nº6 (`SHOW ALL TABLES` cae al motor), nº7 (`SHOW COLUMNS` no existe),
+nº8 (`IN a.b.c` descarta el 3er nivel), nº11 (lista de columnas de `CREATE VIEW`
+descartada en silencio). Los seis son **decisiones de contrato** —qué se acepta, qué se
+rechaza y con qué mensaje—, que es justo lo que F3 declara.
+
+---
+
+## 11 · F3 · la gramática, declarada (2026-08-01)
+
+**La matriz pasa de 6 defectos a CERO**, y los seis que caen no eran de sintaxis: eran
+**decisiones de contrato** que nadie había tomado. Tomarlas *es* el entregable.
+
+### La gramática es una tabla
+
+`lib/warehouse/catalog-sql/grammar.ts` — **10 comandos**, cada uno con su forma (piezas:
+`kw`, `alt`, `opt`, `ref` con **tope de niveles**, `coord`, `like`, `limit`, `resto`), su
+**`output` declarado** y su `desde: 'v1'`. Un comando nuevo es una fila y una versión
+nueva del contrato; el reconocedor no se toca. Es la forma de Spark con nuestros
+nombres, y es lo que convierte «SHOW devuelve unas columnas» en algo testeable.
+
+### Las seis decisiones
+
+| # | Antes | Ahora |
+|---|---|---|
+| nº4 | `DESCRIBE SELECT 1` → *«Table "SELECT 1" not found»* | **rechazo declarado**: una palabra que abre una consulta no es una tabla |
+| nº5 | `DESCRIBE t; DESCRIBE u` → tabla «t; DESCRIBE u» | **rechazo declarado**: una sentencia por ejecución (salvo el lote de renames, que es un caso de uso real) |
+| nº6 | `SHOW ALL TABLES` → **caía al motor** | **rechazo declarado** con las formas admitidas |
+| nº7 | `SHOW COLUMNS IN t` → caía al motor | **entra en v1** — paridad Databricks, contestado desde Index |
+| nº8 | `IN a.b.c` → 3er nivel descartado en silencio | **rechazo declarado**: «tiene 3 niveles y aquí caben 2» |
+| nº11 | `CREATE VIEW v (a,b)` → columnas descartadas en silencio | **rechazo declarado** |
+
+### La frontera, y por qué es ESTRECHA a propósito
+
+Reclamamos `SHOW`, `DESCRIBE`/`DESC`, `USE`, `DROP VIEW`, `CREATE … VIEW` y
+`ALTER TABLE … RENAME`. **Nada más.** `ALTER TABLE … ADD COLUMN`, `CREATE TABLE … AS
+SELECT` y `DROP TABLE` **no son nuestros** y siguen su camino al path de escritura —
+robarle formas al vecino sería cambiar M6 por la puerta de atrás. Hay tres sondas
+adversariales fijando exactamente eso.
+
+### El instrumento, otra vez
+
+Cuando la matriz se puso en 42/42 la pregunta correcta no era «¿ya está?» sino **«¿no
+estará el harness preguntando sólo lo fácil?»**. Se le añadieron **18 sondas
+adversariales** —`SHOW` a secas, `LIKE` sin comillas, `LIMIT muchas`, un destino de
+rename con 4 niveles, `CREATE VIEW` sin cuerpo, un `SHOW` dentro de un comentario y otro
+dentro de un literal, una coordenada citada con puntos dentro…— y **las 18 pasan**.
+Total: **60 formas, 60 conformes**. La línea base del trinquete baja a **0**: a partir
+de aquí, cualquier defecto es una regresión.
+
+### ⚠️ Corrección al plan: el «<300 líneas» de la route era irreal
+
+El gate se escribió cuando se creía que la route eran regex de catálogo y poco más. La
+route también es el **modo external** y la **orquestación HTTP**, que no son catálogo y
+no se van a ningún módulo de catálogo. El número real:
+
+| | |
+|---|---|
+| Al empezar M3 | **1.148** líneas |
+| Hoy | **439** |
+| Qué queda | docblock (25) · imports (30) · `ensureLimit` (12) · `executeExternal` (55) · el `POST` (~300, con sus comentarios) |
+
+**−62%**, y lo que se ha ido es todo lo que no era suyo. Se corrige el gate aquí en vez
+de arrastrarlo: lo que importaba no era el número, era que **ningún reconocedor ni
+handler de catálogo viva fuera de su módulo** — y eso sí se cumple, medido con `grep`.
+
+---
+
+## 12 · F4 · una lectura, N relaciones (2026-08-01)
+
+### F4a · el pecado que quedaba: DOS catálogos
+
+M2 erradicó «dos parsers que deben coincidir». Quedaba el mismo pecado un piso más
+arriba: **dos lecturas de `datasets`** contestando a la misma pregunta.
+
+| | `buildWarehouseCatalog` (resolver `FROM`) | `fetchUserWarehouse` (contestar `SHOW`) |
+|---|---|---|
+| tope | **`.limit(500)`** | sin tope explícito |
+| orden | `updated_at DESC` (desempata duplicados) | `name ASC` |
+| proyección | 9 columnas | 15 columnas |
+
+Con más de 500 objetos, **`SHOW TABLES` enseñaba tablas que `FROM` no resolvía**. No es
+un bug de una de las dos: es que había dos.
+
+`lib/warehouse/catalog-sql/relations.ts` deja **una** (`leerWarehouse`) y deriva todo de
+ella: `relacionTables` · `relacionViews` · `relacionSchemata` · `relacionColumns` · y el
+**catálogo de resolución** (`catalogoDesde`). `buildWarehouseCatalog` pasa a ser una
+línea sobre eso. El tope, que antes eran dos y ninguno declarado, ahora es **uno y está
+escrito** (`TOPE_OBJETOS = 5000`) — como Snowflake declara sus 10.000 filas de `SHOW`.
+
+De propina, `handleDescribe` hacía **dos** lecturas (el catálogo entero y luego un
+`select` por id de la misma tabla): ahora el objeto sale del mismo array que lo resolvió.
+
+**El gate, medido dos veces:**
+
+| | |
+|---|---|
+| Unitario, **600 objetos** | 0 tablas de `SHOW` sin resolver en `FROM` · 0 al revés · la regla «gana el más reciente» intacta |
+| Contra la BD real | `count` directo **106** = `leerWarehouse` **106** · 105 tablas + 1 vista · 2 coordenadas · 630 columnas · catálogo 216 claves · **0 divergencias** |
+
+Lo segundo no es redundante: `leerWarehouse` devuelve `[]` si el `select` falla, así que
+un error de sintaxis en la consulta **no rompe nada, sólo vacía el Warehouse**. Es el
+tipo de fallo que este pilar ya se ha comido dos veces; se mide, no se supone.
+
+### F4b · `information_schema` joinable — DIFERIDO a M5, y por qué
+
+Hoy cruzar `information_schema` con una tabla real es un **rechazo declarado** (F1).
+Lo que haría falta para levantarlo está medido y escrito, que es lo que impide que
+«diferido» signifique «olvidado»:
+
+1. Node manda las filas como **relación inline** (`SELECT * FROM (VALUES …) t(…)`) —
+   verificado: el motor la serializa.
+2. duck-server la **inyecta en el AST** como una entrada de `cte_map` — verificada su
+   forma exacta: `{key, value: {aliases, query, materialized, key_targets}}`.
+3. La rebanada mapea `information_schema.columns` → esa CTE. Requiere admitir un destino
+   **de un solo nivel** en `_split3` (hoy exige tres).
+
+**Nada de esto puede hacerse por sustitución de texto** —anteponer un `WITH` a una query
+que ya puede tener el suyo es exactamente el bug que M2c mató—, así que el mecanismo es
+el AST o no es.
+
+**Por qué no ahora, y es una decisión, no una omisión:** M5 **reconstruye
+`information_schema` entero** (servido por Index, *filtrado por privilegios*). Montar
+hoy el transporte al motor es construir para un contrato que cambia en la siguiente
+milestone — «complejidad sin consumidor», el mismo motivo por el que Substrait está
+diferido. La limitación **está declarada** al usuario, con su mensaje, que es la
+diferencia entre una decisión y un resto.
+
+---
+
+## 13 · F5 · la superficie, publicada (2026-08-01)
+
+**Se genera**, como todo lo demás. `carbon-sql-catalog-v1.md` deja de ser sólo una
+matriz de conformidad y pasa a publicar **el contrato**, derivado de `GRAMATICA`:
+
+- **los 11 comandos** con su sintaxis, **su esquema de salida** y su `desde:`;
+- **los límites**, cada uno **con el sitio del código donde vive** — para que quien
+  cambie el número encuentre este documento, y no al revés;
+- **lo que NO está en v1, con su motivo** (principio Cloudflare);
+- y la divergencia del motor que ya publicábamos (división por cero → `NULL`/`inf`).
+
+**Dos correcciones que salieron al publicar**, y ésa es justo la utilidad de publicar:
+
+1. **El número que se publica es el del código, no el que nos gustaría.** El approach
+   proponía un tope de 10.000 objetos «como Snowflake». El real es `TOPE_OBJETOS`
+   = **5.000**, y es el que sale — leído del propio símbolo, no copiado.
+2. **`TOPE_OBJETOS` se ha mudado a `grammar.ts`.** Vivía con la lectura que lo aplica,
+   pero es **contrato**, y el harness que publica la superficie tiene que poder leerlo
+   **sin abrir una conexión**. Importarlo desde `relations.ts` arrastraba Supabase y el
+   harness dejó de correr en frío al primer intento — se vio al ejecutarlo, no al
+   pensarlo.
+
+**Y una corrección al gate.** Decía *«lleva su fecha y versión de motor»*. La fecha sí;
+la versión de motor **no**, y no por olvido: la gramática de catálogo la contesta Index
+y **no toca el motor jamás**. Sellar una versión de DuckDB aquí sería declarar una
+dependencia que no existe. El doc lo dice en su cabecera, junto al enlace a la matriz de
+query, que sí la sella porque sí depende.
+
+El `README` de `docs/warehouse-sql/` gana la tabla de los **dos contratos medidos** —
+query (contra el motor, con versión) y catálogo (en frío, sin ella)— y la tabla de
+`SHOW` escrita a mano de `01-` pasa a apuntar a la generada. Estaba **desactualizada**:
+le faltaban `SHOW VIEWS` y `SHOW COLUMNS`.
+
+---
+
+## 14 · Cotejo de cierre — ¿hay paridad? (2026-08-01)
+
+Contado en la documentación oficial y en nuestro propio código, no de memoria.
+**El veredicto no es uniforme, y mezclarlo sería el tipo de autocomplacencia que este
+plan existe para evitar.**
+
+| Eje | Databricks / Unity Catalog | Carbon v1 | Veredicto |
+|---|---|---|---|
+| **Comandos de metadata** | **25 `SHOW` + 15 `DESCRIBE`** | **5 `SHOW` + 2 `DESCRIBE`** | ❌ **por debajo** |
+| **Vistas de `information_schema`** | **48** | **4** (`columns` · `tables` · `views` · `schemata`) — ✅ **v1.1, brecha nº2 cerrada** | ⚠️ por debajo, pero ya no por desidia |
+| **DDL de catálogo/esquema** | `CREATE/ALTER/DROP CATALOG` · `… SCHEMA` · `COMMENT ON` | **ninguno** | ❌ **hueco entero** |
+| **DDL de tabla/vista** | completo | `ALTER … RENAME` · `CREATE/DROP VIEW` | ⚠️ mínimo, y declarado |
+| **Esquema de salida declarado por comando** | sí (`RunnableCommand.output`) | **10/10** | ✅ **paridad** |
+| **Lo contesta el catálogo, no el motor** | sí | sí, **y con frontera deny-by-default medida** | ✅ **paridad (y +)** |
+| **Filtrado por privilegios** | **automático por privilegios de UC** | **por `created_by`** (dueño), no por privilegios | ❌ **la brecha grande** |
+| **La salida es consultable** | `system.information_schema` · Snowflake: `RESULT_SCAN` | ✅ **sí para tablas, vistas y esquemas** (v1.1): lo que enseña `SHOW` se puede consultar con `WHERE`/`ORDER BY`/`count(*)` | ✅ **paridad en lo que existe** |
+| **Superficie publicada** | sí (docs) | **sí, y GENERADA** desde el código, con límites y huecos | ✅ **por encima** |
+| **Versión por comando** | no lo declaran | **`desde:` en cada uno** | ✅ **por encima** |
+| **Un solo punto de reconocimiento** | sí | sí, **con trinquete de 60 formas** | ✅ **paridad (y +)** |
+
+### El número honesto
+
+10 contra 40 sería tramposo: más de la mitad de la superficie de Databricks es de objetos
+que Carbon no tiene (shares, recipients, providers, credentials, external locations,
+policies, procedures, UDFs). **Contando sólo lo que aplica a nuestro modelo de objetos**
+—catálogos, esquemas, tablas, vistas, volúmenes— salen **~26 comandos aplicables, y
+tenemos 10: ≈ 38 %.**
+
+### Las tres brechas, por orden de importancia
+
+1. **⭐ El filtrado es por DUEÑO, no por privilegios.** Es la que decide si «nuestro
+   Unity Catalog» es una afirmación o una aspiración, y no es nueva:
+   `warehouse-index.md` §5.2 ya lo dice — *«Index sabe quién debería poder ver qué, y no
+   lo impide»*. Además es **incoherente dentro de casa**: el catálogo filtra por
+   `created_by` y `runQuery` valida por **workspace**. **Es M5**, y F4a ha dejado el
+   sitio exacto donde se aplica: una función, `leerWarehouse`.
+2. ~~**La salida de un comando no se puede consultar.**~~ ✅ **CERRADA — v1.1, §15.**
+3. **Cero DDL de catálogo/esquema.** No se puede crear un esquema desde SQL; se crea por
+   la UI. Es un hueco de **producto**, no sólo de gramática, y hay que decidirlo como
+   tal (¿el SQL Editor debe poder crear coordenadas?).
+
+Y las de segundo orden, todas con el objeto ya existente detrás: `SHOW CREATE TABLE`,
+`SHOW TBLPROPERTIES` (Lakekeeper guarda propiedades por tabla), `SHOW PARTITIONS`
+(Iceberg tiene partition spec), **`SHOW TABLES DROPPED`** (¡tenemos soft-delete de 7
+días y no hay forma de verlo!), `SHOW VOLUMES` / `DESCRIBE VOLUME` (la tabla existe e
+inerte), `DESCRIBE SCHEMA` / `DESCRIBE CATALOG`.
+
+### La conclusión, en una frase
+
+> **En prácticas y en profundidad, paridad — y por encima en tres puntos (superficie
+> generada, versión por comando, frontera con trinquete). En riqueza seguimos por
+> debajo (~45 % de la superficie aplicable tras v1.1), y la brecha que de verdad
+> importa no es un comando que falte, sino que el filtrado sea por dueño y no por
+> privilegios.**
+
+Lo bueno de cómo ha quedado M3 es que las tres brechas son **filas en una tabla y una
+función**, no un rediseño: la gramática es datos, y todo sale de una sola lectura.
+
+---
+
+## 15 · v1.1 · la relación es la sustancia (2026-08-01)
+
+**Cierra la brecha nº2 del cotejo**, y costó lo que decía el cotejo que costaría: una
+fila por relación.
+
+`information_schema` pasa de **una** relación a **cuatro**:
+
+| Relación | Devuelve | Desde |
+|---|---|---|
+| `columns` | las 11 columnas del estándar | v1 |
+| `tables` | `table_catalog` · `table_schema` · `table_name` · `table_type` · `table_owner` · `created` · `location` · `row_count` · `size_bytes` · `tier` | **v1.1** |
+| `views` | `table_catalog` · `table_schema` · `table_name` · `view_definition` | **v1.1** |
+| `schemata` | `catalog_name` · `schema_name` · `num_tables` | **v1.1** |
+
+Nombres **estándar donde existe** (`table_type` con `'BASE TABLE'`/`'VIEW'`, las vistas
+también en `tables` como manda ANSI, `catalog_name`/`schema_name` en `schemata`) y las
+**extensiones nuestras al final y declaradas** — `tier` es el medallón, que ningún
+catálogo de formato conoce.
+
+**Lo que esto cambia de verdad** no es tener tres relaciones más: es que **lo que enseña
+un `SHOW` ahora se puede consultar**. Es la lección de Snowflake (`RESULT_SCAN`) y de
+Unity Catalog (`system.information_schema`), y ahora la cumplimos donde nos aplica:
+
+```sql
+SELECT table_name, row_count FROM information_schema.tables
+WHERE row_count > 50000 ORDER BY row_count DESC LIMIT 3
+```
+
+**No costó una consulta más**: las tres relaciones son proyecciones de la MISMA lectura
+que F4a dejó única (`leerWarehouse`). Y el reconocedor tampoco creció: **cada relación
+valida contra SUS columnas** —`table_type` no existe en `columns`, `column_name` no
+existe en `tables`— porque la relación se decide en un pre-escaneo de dos tokens antes
+de parsear.
+
+**Verificado contra datos reales**, no sólo en unitarios: `count(*)` = 106 · la vista
+sale con `table_type='VIEW'` · `schemata` cuadra (91 + 15 = 106) · el filtro por
+`row_count` devuelve las tres tablas grandes en orden.
+
+**Gates:** matriz **64/64** · vitest **317/317** · tsc **0**.
+
+Lo que queda de la brecha: `SHOW` sigue devolviendo filas a la UI y no hay `RESULT_SCAN`
+para post-procesar *cualquier* comando. Pero para lo que la gente hace de verdad
+—filtrar y contar el catálogo— la vía relacional ya está, que es exactamente el reparto
+que hacen Snowflake y Databricks.
 
 ---
 
