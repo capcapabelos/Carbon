@@ -545,7 +545,37 @@ export type SnapshotAttribution = 'exclusive' | 'ambiguous' | 'unknown';
  * chokepoint de creación. A partir de ahí el browse paginado de ese dataset deja de
  * funcionar aunque el dato esté.
  */
-const DML_VERBS_PERMITIDOS = new Set(['DELETE', 'MERGE']);
+/**
+ * M6 · Los verbos que el SQL Editor admite sobre una tabla del Warehouse — **por
+ * evidencia medida, y con el motivo real de cada exclusión**.
+ *
+ * ⭐ LO QUE ENSEÑÓ LA MEDICIÓN EN DOS PLANOS (`scripts/duckdb/m6-verb-matrix.ts` →
+ * `docs/warehouse-sql/carbon-sql-verbos.md`, 2026-08-01): **el verbo no es el eje**.
+ * Lo que decide es la TABLA y la FORMA de la sentencia, y por eso la lista vieja no
+ * estaba mal por capricho — estaba mal explicada.
+ *
+ *   · `UPDATE` — el motor lo ejecuta en una tabla creada limpia, y en las NUESTRAS
+ *     responde: *«Update on a sorted iceberg table is not supported yet»*. O sea que el
+ *     guard del SortOrder sobre `__row_index` **sigue vivo en el corpus existente**. Se
+ *     admite igualmente: bloquearlo en la puerta castigaría a las tablas nuevas por el
+ *     pasado de las viejas, y el error del motor es CIERTO y accionable. ⇒ es el
+ *     beneficio, hasta hoy no demostrado, que le faltaba a **M7**.
+ *   · `INSERT` — **queda FUERA, y no por el verbo**: la sentencia lleva una fuente
+ *     (`SELECT … FROM …`) y el write-path **no resuelve nombres**, sólo cualifica el
+ *     destino. Medido: el motor recibe el nombre lógico y contesta *«Table with name
+ *     animal_events does not exist!»*. Admitirlo hoy sería cambiar un rechazo limpio
+ *     por un error incomprensible. Entra cuando la escritura tenga resolución.
+ *   · `CREATE` / CTAS — el destino **debe existir y resolver** (medido:
+ *     `unresolved-table`): nacer es un acto de Index —coordenada, tier, gobernanza—, y
+ *     sobre algo que ya existe sería un **replace destructivo**, decisión abierta con
+ *     su propio documento (`junction-replace-lineage.md`).
+ *   · `ALTER … ADD COLUMN` — el motor lo hace, pero cambiaría el esquema físico sin
+ *     pasar por el contrato de esquema de Index: deriva silenciosa entre catálogo y
+ *     tabla. Es evolución de esquema, no DML.
+ *   · `ALTER … RENAME` — no es del motor: renombra el OBJETO, y eso lo contesta la
+ *     gramática de catálogo (M3).
+ */
+const DML_VERBS_PERMITIDOS = new Set(['DELETE', 'MERGE', 'UPDATE']);
 
 /** El verbo efectivo de un DML ya clasificado como escritura. */
 function dmlVerb(sql: string): string {
@@ -1307,11 +1337,17 @@ export const runQuery: RunQuery = async (rawSql, principal, opts) => {
       throw new QueryRejectedError(
         'verb-not-allowed',
         `El SQL Editor no admite "${verbo}" sobre una tabla del Warehouse. ` +
-          `Sólo ${Array.from(DML_VERBS_PERMITIDOS).join(' y ')}. ` +
-          'NB (D·4): el MOTIVO de esta restricción ha desaparecido — se rechazaban por ' +
-          'preservar una identidad de fila sintética que ya no existe, y la declaración ' +
-          'de orden que hacía a DuckDB rehusar la escritura se ha retirado. La matriz de ' +
-          'verbos está PENDIENTE DE RE-MEDIR sobre una tabla creada sin ella.',
+          `Admitidos: ${Array.from(DML_VERBS_PERMITIDOS).join(' · ')}. ` +
+          (verbo === 'CREATE'
+            ? 'Crear una tabla es un acto del catálogo (coordenada, tier, gobernanza), no un DML; ' +
+              'y sobre una que ya existe sería un replace destructivo, que es una decisión aparte.'
+            : verbo === 'INSERT'
+              ? 'Su fuente (`SELECT … FROM …`) no se resuelve: el camino de escritura cualifica el ' +
+                'destino pero no los nombres que lee, así que el motor recibiría un nombre lógico.'
+              : verbo.startsWith('ALTER')
+                ? 'Cambiar el esquema exige pasar por el contrato de esquema de Index, o el catálogo ' +
+                  'y la tabla derivan en silencio.'
+                : 'La matriz está MEDIDA en docs/warehouse-sql/carbon-sql-verbos.md.'),
         { verb: verbo, allowed: Array.from(DML_VERBS_PERMITIDOS) },
       );
     }

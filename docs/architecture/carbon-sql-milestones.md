@@ -8,8 +8,9 @@
 > | **M1** · Carbon SQL v0 (contrato medido) | ✅ **hecho** — la matriz se GENERA (`carbon-sql-conformance.ts`) |
 > | **M2** · una autoridad sintáctica + resolución estructural | ✅ **CERRADO y verificado en `enforce`** |
 > | **M3** · gramática de catálogo cerrada | ✅ **CERRADO** — [approach](carbon-sql-m3-approach.md) · F0·F1·F2·F3·F4a·F5 · matriz **60/60**, 2 agujeros de metadata cerrados, una sola lectura de Index, superficie publicada. *(F4b → M5)* |
-> | **M4** · vistas con dialecto | ⏭️ **SIGUIENTE** — [approach listo](carbon-sql-m4-approach.md); backfill de **1 fila** |
-> | M5 · metadata desde Index · M6 · publicar superficie | ⏳ |
+> | **M4** · vistas con dialecto | ✅ **CERRADO** — contrato del Iceberg View Spec, versiones inmutables por trigger, DEFINER |
+> | **M6** · publicar superficie y re-medir verbos | ✅ **CERRADO** — matriz en DOS planos, `UPDATE` admitido, y **M7 gana su beneficio** |
+> | M5 · metadata desde Index | ⏭️ **SIGUIENTE** |
 > | M7 · format-version 3 | 🔬 a evaluar, no comprometido |
 >
 > **Todo lo de M0–M2 está DESPLEGADO y comprobado contra producción**, salvo dos
@@ -647,7 +648,49 @@ privilegios** — porque el motor no sabe quién pregunta.
 - **Gate:** ninguna llamada al motor por metadata · el filtrado por privilegios tiene test.
 - **Borra:** `duckColumns` desde `buildInfoSchemaRows`.
 
-### M6 · Publicar la superficie y re-medir los verbos
+### M6 · Publicar la superficie y re-medir los verbos — ✅ **HECHO (2026-08-01)**
+
+> **La matriz se GENERA, en DOS planos: [carbon-sql-verbos.md](../warehouse-sql/carbon-sql-verbos.md)**
+> (`scripts/duckdb/m6-verb-matrix.ts`). Medir sólo el motor —como hizo M1— no contesta
+> la pregunta de M6: **un verbo que el motor ejecuta pero que la puerta rechaza no
+> existe para el usuario**. Así que se mide el motor Y la puerta, y **se anota qué gate
+> responde primero**, sin colapsar los motivos (`verb-not-allowed` ≠ `write-not-enabled`
+> ≠ `unresolved-table`): colapsarlos mediría el filtro y no el verbo.
+>
+> ### ⭐ Lo que enseñó, y no era lo que esperábamos: **el verbo no es el eje**
+>
+> | Verbo | Motor | Puerta | Qué decide de verdad |
+> |---|---|---|---|
+> | `DELETE` · `MERGE` | ✅ | **PASA** | — |
+> | **`UPDATE`** | ✅ | *«Update on a sorted iceberg table is not supported yet»* | **la TABLA**: el guard del SortOrder sobre `__row_index` **sigue vivo en el corpus existente**. Funciona en una tabla creada limpia |
+> | **`INSERT`** | ✅ | fuera | **la FORMA**: su `SELECT … FROM …` no se resuelve — el write-path cualifica el DESTINO pero no lo que LEE |
+> | `CTAS` | ✅ | `unresolved-table` | nacer es un acto del catálogo, no un DML |
+> | `ALTER …` | ✅ | no se enruta | evolución de ESQUEMA (o del OBJETO, que es M3) |
+>
+> **`DML_VERBS_PERMITIDOS` = `DELETE` · `MERGE` · `UPDATE`.** Se admite `UPDATE` porque
+> bloquearlo castigaría a las tablas nuevas por el pasado de las viejas, y el error del
+> motor es cierto y accionable. `INSERT` **no entra, y no por el verbo** — entra cuando
+> la escritura tenga resolución de nombres. **Ninguna exclusión dice ya «pendiente de
+> re-medir»: cada una tiene su motivo, y el motivo está medido.**
+>
+> ### ⭐⭐ Y M6 le da a M7 el beneficio que le faltaba
+>
+> M7 era *«el único cuyo beneficio aún no está probado»*. Ya lo está: **sin jubilar la
+> identidad sintética no hay `UPDATE`** sobre las tablas que ya tenemos. Deja de ser una
+> mejora teórica y pasa a ser una capacidad bloqueada, medida y con el mensaje del motor
+> como prueba.
+>
+> ### Dos notas de método
+>
+> 1. **Las sondas de la puerta eran no-op por construcción (`WHERE 1 = 0`) — y menos
+>    mal:** `DELETE` y `MERGE` **se ejecutaron de verdad** (ese dataset tiene el canary
+>    flipeado). `row_count` intacto en 4; sí quedaron dos filas de ledger. Si las sondas
+>    hubieran sido «normales», la medición habría modificado datos.
+> 2. **El instrumento falló antes de acertar, otra vez.** La primera pasada dio `ALTER
+>    RENAME` ❌ en el motor. Era la sonda: mandaba el destino CUALIFICADO y DuckDB lo
+>    quiere PELADO. Con la forma correcta, 200. Verificado con las dos antes de creérselo.
+
+#### El enunciado original
 - **Entregable:** los límites de Carbon SQL publicados (como hace Cloudflare con R2
   SQL) + la matriz de verbos **re-medida** contra el motor actual.
 - **Gate:** si la medición lo permite, `DML_VERBS_PERMITIDOS` se amplía **por

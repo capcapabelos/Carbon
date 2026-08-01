@@ -30,6 +30,7 @@ Detalle técnico del motor: [engine.md](engine.md).
 > |---|---|---|
 > | [carbon-sql-v0.md](carbon-sql-v0.md) | la **gramática de QUERY** (la de DuckDB): qué SQL acepta el motor, con su versión sellada | ejecutando cada sintaxis **contra el motor real** |
 > | [carbon-sql-catalog-v1.md](carbon-sql-catalog-v1.md) | la **gramática de CATÁLOGO** (la nuestra): los comandos, **su esquema de salida**, los límites y lo que NO está en v1 | **en frío**, sobre el código de producción — no toca el motor porque estos comandos no lo tocan |
+> | [carbon-sql-verbos.md](carbon-sql-verbos.md) | los **verbos de ESCRITURA**, en **dos planos**: qué ejecuta el motor y qué deja pasar la puerta | midiendo los dos, con sondas **no-op por construcción** |
 >
 > Los bloques numerados (`01-`…) son **narrativa y ejemplos**; sus tablas de estado se
 > escribieron a mano y envejecen. **Para saber qué funciona, mira los medidos.**

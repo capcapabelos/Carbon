@@ -219,16 +219,31 @@ describe('el destino se cualifica a FQN física', () => {
 });
 
 // ═══════════════════════════════════════════════════════════════════
-// D·2 · La restricción de verbos vive en la PUERTA, no en el motor.
+// D·2 → M6 · La restricción de verbos vive en la PUERTA, no en el motor.
 //
-// Medido: sobre una tabla nativa DuckDB sólo puede DELETE y MERGE — INSERT y
-// UPDATE los rehúsa la extensión por el SortOrder sobre __row_index. Esa
-// protección NO la puso Carbon y desaparecerá («not supported YET»). Rechazarlos
-// aquí sobrevive al día que DuckDB los implemente; ese es el punto entero.
+// ⚠️ LA PREMISA DE ESTE BLOQUE CAMBIÓ, y por eso los tests se MUDARON en vez de
+// debilitarse. Decía: «sobre una tabla nativa DuckDB sólo puede DELETE y MERGE — INSERT
+// y UPDATE los rehúsa la extensión por el SortOrder sobre __row_index». Esa identidad de
+// fila sintética ya no existe, y la matriz RE-MEDIDA el 2026-08-01 en los DOS PLANOS
+// (motor y puerta) lo dice: el motor ejecuta los cuatro.
+//
+// Lo que se fija ahora no es «qué rehúsa DuckDB» —eso lo mide el harness, no un unit—
+// sino **qué admite el contrato del Warehouse y con qué motivo**:
+//   · DELETE/MERGE/UPDATE  → pasan: tienen destino, no lo destruyen y no leen otro
+//   · INSERT               → NO, y no por el verbo: su `SELECT … FROM …` no se resuelve
+//                            (el write-path cualifica el destino, no lo que lee)
+//   · CREATE (CTAS)        → no: nacer es un acto de Index, y sobre algo que ya existe
+//                            sería un replace destructivo
+//   · ALTER                → no: es evolución de ESQUEMA, y debe pasar por el contrato
+//                            de esquema o el catálogo deriva
 // ═══════════════════════════════════════════════════════════════════
 
 describe('runQuery · D·2 · verbos admitidos', () => {
-  it.each(['INSERT INTO ventas VALUES (1)', 'UPDATE ventas SET a=1', 'CREATE OR REPLACE TABLE ventas AS SELECT 1'])(
+  it.each([
+    'CREATE OR REPLACE TABLE ventas AS SELECT 1',
+    'ALTER TABLE ventas ADD COLUMN x INT',
+    'INSERT INTO ventas SELECT * FROM ventas WHERE 1 = 0',
+  ])(
     'rechaza %s con motivo tipado, antes del canary',
     async (sql) => {
       await expect(
@@ -237,8 +252,12 @@ describe('runQuery · D·2 · verbos admitidos', () => {
     },
   );
 
-  it.each(['DELETE FROM ventas WHERE id = 1', 'MERGE INTO ventas USING otra ON 1=1 WHEN MATCHED THEN DELETE'])(
-    'deja pasar el verbo que preserva identidad: %s',
+  it.each([
+    'DELETE FROM ventas WHERE id = 1',
+    'MERGE INTO ventas USING otra ON 1=1 WHEN MATCHED THEN DELETE',
+    'UPDATE ventas SET a = 1 WHERE id = 2',
+  ])(
+    'deja pasar el verbo admitido: %s',
     async (sql) => {
       await expect(
         runQuery(sql, principal, { writeTarget: 'ventas', workspaceId: 'ws-1' }),
@@ -249,7 +268,7 @@ describe('runQuery · D·2 · verbos admitidos', () => {
   it('el rechazo ocurre ANTES del canary — es contrato, no estado del dataset', async () => {
     inserts.length = 0;
     await expect(
-      runQuery('INSERT INTO ventas VALUES (1)', principal, { writeTarget: 'ventas' }),
+      runQuery('CREATE OR REPLACE TABLE ventas AS SELECT 1', principal, { writeTarget: 'ventas' }),
     ).rejects.toMatchObject({ reason: 'verb-not-allowed' });
     // Ni siquiera se abrió una txn de ledger.
     expect(inserts.find((i) => i.table === 'dataset_transactions')).toBeUndefined();
