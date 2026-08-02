@@ -232,6 +232,36 @@ al lado, y **se activa solo** el día que un segundo workspace cree su primera t
 > encerrado, el tercer camino nunca lo usará — que es literalmente cómo se llega a
 > Trino #14000.
 
+#### ✅ CERRADO el 2026-08-01 — y con dos correcciones a lo de arriba
+
+El requisito se cumplió: `visibility.ts` exporta `filtroDeTenencia(principal)` (la forma
+EMPUJADA de `puedeVer`) y lo consumen **los dos caminos** — `leerWarehouse` y las **tres**
+ramas de lectura de `app/api/datasets/route.ts` (el listado, `?datasetId=` y `?fileId=`:
+acotar sólo el listado deja sin cubrir el camino que de verdad se enumera, porque el id lo
+elige el cliente). El `?scope=` muerto, borrado. Regresión en `app/api/datasets/route.test.ts`
+(un segundo workspace construido a mano; verificada en la dirección de fallo: 4 de 8 sondas
+caen si se quita el predicado).
+
+Dos cosas que este párrafo daba por ciertas y **no lo eran**, medidas antes de tocar nada:
+
+1. **El cliente no es service-role.** La línea de import es `supabaseRLS as supabaseAdmin`
+   — un alias con el nombre del cliente equivocado. Y RLS está **activa** en `datasets`
+   (`relrowsecurity = true`, política `datasets_workspace`). Ningún caller de Clerk llegó a
+   ver dato ajeno: el agujero era **menos grave** de lo escrito. *Lección: un nombre
+   importado bajo alias miente igual que un comentario rancio, y no lo caza el compilador.*
+
+2. **Y aun así el arreglo NO era redundante**, que es lo que se supondría de un filtro que
+   duplica a RLS. La política concede `workspace_id IN (user_workspace_ids())` =
+   **cualquiera de mis workspaces**; la app quiere el **activo**. Un usuario con dos
+   workspaces veía los dos mezclados en el listado. O sea: el fallo real no era el que
+   estaba escrito, y sólo apareció al medirlo.
+
+Sigue abierto, y es **otro** cambio: un caller con **API key** no tiene JWT de Clerk →
+`supabaseRLS` cae a la clave anónima → la política (`TO authenticated`) no le concede nada
+→ **lista vacía**. Falla cerrado, así que no es un agujero, pero es un camino roto; el
+arreglo diseñado ya existe (`dbForAuth(ctx)`) y sólo es seguro **porque** el filtro de
+tenencia ya está puesto.
+
 ---
 
 ## 3 · El diseño

@@ -1,0 +1,70 @@
+# docker-compose.override.yml — Carbon / OpenMetadata 1.13.3
+# Se superpone a docker-compose-postgres.yml (oficial). NO lo sustituye.
+#   docker compose -f docker-compose-postgres.yml -f docker-compose.override.yml up -d
+#
+# Hace dos cosas: dimensionar (16 GiB) y ENDURECER — el compose de fabrica
+# esta pensado para un quickstart en localhost, no para un endpoint publico.
+#
+# OJO con la sintaxis de `environment`: el fichero base usa LISTA en
+# elasticsearch y MAPA en el resto. Hay que respetar la de cada servicio o
+# Compose no fusiona las claves.
+
+x-logging: &default-logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
+# Claves RSA propias para firmar JWT. La imagen trae unas por defecto que son
+# publicas: con ellas cualquiera puede forjar un token de admin.
+x-om-hardening: &om-hardening
+  RSA_PUBLIC_KEY_FILE_PATH: /etc/openmetadata/certs/public_key.der
+  RSA_PRIVATE_KEY_FILE_PATH: /etc/openmetadata/certs/private_key.der
+  JWT_KEY_ID: ${JWT_KEY_ID}
+  AUTHENTICATION_ENABLE_SELF_SIGNUP: "false"
+  AUTHORIZER_PRINCIPAL_DOMAIN: nodeworkspace.com
+  AUTHORIZER_ALLOWED_REGISTRATION_DOMAIN: '["nodeworkspace.com"]'
+  AUTHENTICATION_PUBLIC_KEYS: '[https://om.nodeworkspace.com/api/v1/system/config/jwks]'
+  OPENMETADATA_HEAP_OPTS: -Xms2g -Xmx2g
+
+x-om-certs: &om-certs
+  - ./certs:/etc/openmetadata/certs:ro
+
+services:
+
+  # Buscador. Sin puerto publicado -> su xpack.security desactivado deja de
+  # ser una puerta: solo se le habla por la red interna de Docker.
+  elasticsearch:
+    environment:
+      - ES_JAVA_OPTS=-Xms2g -Xmx2g
+    mem_limit: 4g
+    ports: !override []
+    logging: *default-logging
+
+  # Metastore. La contrasena de fabrica es literalmente "password".
+  postgresql:
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    mem_limit: 2g
+    ports: !override []
+    logging: *default-logging
+
+  # Job one-shot de migraciones. Siembra los bots y sus tokens -> necesita
+  # las MISMAS claves RSA que el servidor, o firmaria con las de fabrica.
+  execute-migrate-all:
+    environment: *om-hardening
+    volumes: *om-certs
+
+  # API + UI. Solo en 127.0.0.1: quien lo expone es Caddy, con TLS.
+  openmetadata-server:
+    environment: *om-hardening
+    volumes: *om-certs
+    mem_limit: 4g
+    ports: !override
+      - "127.0.0.1:8585:8585"
+      - "127.0.0.1:8586:8586"
+    logging: *default-logging
+
+  # Airflow: ejecutor de conectores, NUNCA superficie de usuario.
+  ingestion:
+    mem_limit: 3g
+    ports: !override []
+    logging: *default-logging

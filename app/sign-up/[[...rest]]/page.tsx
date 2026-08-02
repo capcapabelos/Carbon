@@ -105,11 +105,7 @@ export default function SignUpPage() {
   }, [ticket]);
 
   return (
-    <AuthShell
-      ticketEmail={ticketEmail}
-      taglineLead="Start building."
-      taglineSub=""
-    >
+    <AuthShell ticketEmail={ticketEmail}>
       <SignUp
         redirectUrl="/dashboard"
         signInUrl="/sign-in"

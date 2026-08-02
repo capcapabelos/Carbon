@@ -1,0 +1,103 @@
+# docker-compose.trino.yml — Carbon / Trino para OpenMetadata
+# ═══════════════════════════════════════════════════════════════════
+# TERCER fichero del stack, superpuesto a los otros dos:
+#
+#   docker compose -f docker-compose-postgres.yml \
+#                  -f docker-compose.override.yml \
+#                  -f docker-compose.trino.yml up -d
+#
+# Va aparte de `docker-compose.override.yml` a propósito: aquél corrige el
+# compose oficial de OM, esto AÑADE un servicio que no es de OM. Mezclarlos
+# haría que subir de versión de OM y tocar Trino fueran el mismo diff.
+#
+# ── Qué pinta Trino aquí ───────────────────────────────────────────
+# OpenMetadata 1.13.3 NO trae conector Iceberg (comprobado: no existe
+# `iceberg` en `ingestion/.../source/database/` ni `icebergConnection.json`).
+# Y el conector `customDatabase` —el que permitiría escribir uno propio en
+# pyiceberg— declara SÓLO `supportsMetadataExtraction`: nada de perfilado ni
+# de tests de calidad. Trino sí declara `supportsProfiler`.
+#
+# O sea: Trino no es un capricho de rendimiento, es lo que hace que las
+# pantallas de «Tests de calidad» tengan números en vez de ceros.
+#
+# Doc: docs/architecture/trino-openmetadata-warehouse.md
+# ═══════════════════════════════════════════════════════════════════
+
+services:
+
+  trino:
+    # [confirmar] la estable vigente en https://trino.io/docs/current/release.html
+    # antes de desplegar. Pinneada, nunca `latest`: el FQN de las tablas y la
+    # forma del catálogo no deben cambiar por un `docker pull`.
+    # Mínimo 463 — es donde entra `nested-namespace-enabled`, y sin eso el
+    # catálogo se ve VACÍO (los namespaces del warehouse son de dos niveles).
+    image: trinodb/trino:483
+    container_name: openmetadata_trino
+    restart: unless-stopped
+
+    # Los dos secretos, desde el .env de la VM. Trino los resuelve con
+    # `${ENV:...}` dentro de los .properties, que sí viajan en git.
+    environment:
+      TRINO_LAKEKEEPER_CREDENTIAL: ${TRINO_LAKEKEEPER_CREDENTIAL}
+      TRINO_R2_ACCESS_KEY_ID: ${TRINO_R2_ACCESS_KEY_ID}
+      TRINO_R2_SECRET_ACCESS_KEY: ${TRINO_R2_SECRET_ACCESS_KEY}
+
+    volumes:
+      - ./trino/config.properties:/etc/trino/config.properties:ro
+      - ./trino/access-control.properties:/etc/trino/access-control.properties:ro
+      - ./trino/catalog:/etc/trino/catalog:ro
+
+    # ⚠️ OBLIGATORIO, y se descubrió arrancándolo. El compose oficial de OM
+    # declara su propia red (`app_net`, con subred fija) y mete ahí a los
+    # cuatro servicios. Un servicio nuevo que no la declare cae en la red
+    # `default` del proyecto —que Compose CREA en ese momento— y queda
+    # incomunicado: la ingesta no resuelve `trino` y el error que da parece de
+    # red o de credenciales, no de topología.
+    networks:
+      - app_net
+
+    # ⚠️ NINGÚN puerto publicado. Quien habla con Trino es el contenedor de
+    # ingesta de OM, por la red interna de Docker (`trino:8080`). Publicarlo
+    # en el host pondría en internet un motor SQL **sin autenticación** con
+    # lectura sobre todo el Warehouse. No hay ninguna razón para abrirlo: para
+    # depurar se entra con `docker compose exec trino trino`.
+    expose:
+      - "8080"
+
+    # ~3,2 GB de heap (la imagen usa MaxRAMPercentage=80). Medido en el §7 del
+    # runbook: la VM tenía 8,9 GiB libres en reposo, así que esto deja ~5 GiB
+    # de holgura para los picos de ingesta. **Volver a medir** con el conector
+    # corriendo: el perfilado es lo que más memoria mueve de todo el stack.
+    mem_limit: 4g
+
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+    healthcheck:
+      # `/v1/info` responde `starting:false` cuando el coordinador ya ACEPTA
+      # consultas. El contenedor arranca en segundos pero tarda bastante más en
+      # estar listo: sin esperar a esto, la primera ingesta falla con un error
+      # de conexión que parece de credenciales y no lo es.
+      #
+      # `curl` existe en la imagen (viene de `ubi/curl`, en /usr/bin/curl) —
+      # comprobado en su Dockerfile, porque un healthcheck cuyo binario no
+      # existe se queda en `unhealthy` para siempre y, con el `depends_on` de
+      # abajo, la ingesta NO ARRANCA NUNCA. Falla en silencio y hacia el sitio
+      # equivocado.
+      #
+      # [confirmar] las versiones recientes traen su propio script
+      # `/usr/lib/trino/bin/health-check`. Si existe en la imagen pinneada, es
+      # mejor que éste (lo mantienen ellos): cambiar `test` por
+      # ["CMD", "/usr/lib/trino/bin/health-check"].
+      test: ["CMD", "sh", "-c", "curl -fsS http://localhost:8080/v1/info | grep -q '\"starting\":false'"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 60s
+
+  # La ingesta espera a que Trino esté SANO, no sólo arrancado.
+  ingestion:
+    depends_on:
+      trino:
+        condition: service_healthy

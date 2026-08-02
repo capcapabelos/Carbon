@@ -66,9 +66,12 @@ curl -sS https://heroic-victory-production-41dd.up.railway.app/health
 | **warehouse-writer** | **read-write** | acotada al bucket `lakehouse` |
 | **duck-server** | **read-only** | acotada al bucket `lakehouse` |
 | **Lakekeeper** | read-write *(la suya propia)* | ⚠️ **el 4º sitio, y el que se olvida** |
+| **trino** *(vivo desde 2026-08-02)* | **read-only** | acotada al bucket `lakehouse`; **el 5º** — motor de perfilado de OpenMetadata, corre en la VM `om-carbon-01`. Sólo-lectura **verificada en vivo** (`CREATE`/`INSERT` → `Access Denied`). Ver [architecture/trino-openmetadata-warehouse.md](architecture/trino-openmetadata-warehouse.md) |
 | ml-runner · Next · workers · SDK | **ninguna** | piden por la puerta |
 
-⚠️ **Son CUATRO sitios, no tres.** El propio catálogo guarda una `storage-credential` y
+⚠️ **Son CINCO sitios, no tres** (Trino entró el 2026-08-02: la rotación que se olvide de
+él deja el perfilado de OpenMetadata muerto en silencio).
+El propio catálogo guarda una `storage-credential` y
 la usa para validar y operar sobre R2 al crear/commitear tablas. **Rotar sin actualizarla
 rompe TODA escritura** aunque los servicios tengan llaves buenas — pasó el 2026-07-31, y el
 síntoma es engañoso: `LIST tables` responde 200 (sólo catálogo) mientras cualquier commit

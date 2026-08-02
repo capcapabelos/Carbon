@@ -6,10 +6,7 @@ import { authAppearance } from '@/components/auth/authAppearance';
 
 export default function SignInPage() {
   return (
-    <AuthShell
-      taglineLead=""
-      taglineSub=""
-    >
+    <AuthShell>
       <SignIn
         redirectUrl="/dashboard"
         signUpUrl="/sign-up"

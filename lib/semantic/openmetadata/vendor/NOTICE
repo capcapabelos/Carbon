@@ -1,0 +1,12 @@
+Este directorio contiene código de OpenMetadata, licenciado Apache-2.0.
+
+  Proyecto : https://github.com/open-metadata/OpenMetadata
+  Versión  : 1.13.3-release
+  Ruta     : openmetadata-ui/src/main/resources/ui/src
+  Capas    : rest
+  Licencia : https://github.com/open-metadata/OpenMetadata/blob/1.13.3-release/LICENSE
+
+Regenerar:  ./scripts/semantic/vendor-openmetadata.sh tier2 1.13.3
+
+NO editar estos ficheros a mano — el script los sobreescribe. Cualquier
+adaptación va en lib/semantic/openmetadata/ (fuera de vendor/), envolviéndolos.

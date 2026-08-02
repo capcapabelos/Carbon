@@ -1,0 +1,58 @@
+# infra/openmetadata/Caddyfile
+# ═══════════════════════════════════════════════════════════════════
+# Proxy inverso con TLS automático delante de OpenMetadata.
+# Runbook: docs/runbooks/openmetadata-standup.md (§4)
+#
+# Por qué es obligatorio y no opcional: Carbon corre en Vercel — funciones sin
+# IP de salida fija — así que OM no se puede cerrar por lista de IPs. Su
+# endpoint tiene que ser público, y entonces el control de acceso REAL es su
+# autenticación. Sobre HTTP plano viajarían en claro el token de bot y las
+# credenciales de cada conector que se configure desde la UI.
+#
+# Instalación: Caddy en el HOST (no en Docker). Así el 8585 sigue atado a
+# 127.0.0.1 y no hay que abrirlo a la red de contenedores.
+#   sudo mkdir -p /etc/caddy && sudo tee /etc/caddy/Caddyfile < este fichero
+#   sudo caddy validate --config /etc/caddy/Caddyfile
+#   sudo systemctl restart caddy
+#
+# Requisitos previos:
+#   · registro A `om` en la zona nodeworkspace.com (GoDaddy) → IP de la VM
+#   · puertos 80 y 443 abiertos — el 80 lo necesita Let's Encrypt para emitir
+#
+# LOGS → journald: `journalctl -u caddy`.
+# Un bloque `log { output file /var/log/caddy/... }` FALLA con el paquete
+# oficial: la unidad systemd trae `ProtectSystem=full` y el arranque muere con
+# «permission denied» aunque el usuario `caddy` sí pueda escribir el fichero
+# (comprobado). journald ya rota solo, así que no merece la pelea.
+# ═══════════════════════════════════════════════════════════════════
+
+om.nodeworkspace.com {
+	reverse_proxy 127.0.0.1:8585
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+
+		# El ENCLAVE: Carbon embebe esta UI en un iframe
+		# (components/workspace/tabs/semantic/OpenMetadataEnclave.tsx).
+		#
+		# ⚠️ Dos cosas que se aprenden por las malas:
+		# 1. OM no manda NINGUNA cabecera de framing por su cuenta — ni
+		#    X-Frame-Options ni frame-ancestors. Sin esta línea, cualquier sitio
+		#    de internet puede embeber tu UI de administración (clickjacking).
+		# 2. Pero en cuanto la pones, pasas de "todos los orígenes" a "sólo
+		#    éstos" — y hay que listarlos TODOS, incluidos los puertos de
+		#    desarrollo, que Next asigna solos cuando el 3000 está ocupado. De
+		#    ahí el comodín de puerto, que CSP sí permite.
+		#
+		# En un endurecimiento posterior, las entradas de localhost se quitan.
+		Content-Security-Policy "frame-ancestors 'self' https://nodeworkspace.com https://www.nodeworkspace.com https://app.nodeworkspace.com http://localhost:* http://127.0.0.1:*"
+	}
+}
+
+# ── Endurecimiento posterior (NO en el arranque) ────────────────────
+# La UI de OM es superficie de OPERADOR, no de usuario final (ver el README de
+# esta carpeta). Cuando P0 esté verde, la vuelta de tuerca natural es dejar
+# público sólo lo que Carbon necesita —el árbol /api/v1— y meter el resto tras
+# VPN o autenticación del propio proxy. No se hace ahora porque durante el
+# stand-up hace falta la UI para configurar los conectores.

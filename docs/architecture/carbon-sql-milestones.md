@@ -10,7 +10,7 @@
 > | **M3** · gramática de catálogo cerrada | ✅ **CERRADO** — [approach](carbon-sql-m3-approach.md) · F0·F1·F2·F3·F4a·F5 · matriz **60/60**, 2 agujeros de metadata cerrados, una sola lectura de Index, superficie publicada. *(F4b → M5)* |
 > | **M4** · vistas con dialecto | ✅ **CERRADO** — contrato del Iceberg View Spec, versiones inmutables por trigger, DEFINER |
 > | **M6** · publicar superficie y re-medir verbos | ✅ **CERRADO** — matriz en DOS planos, `UPDATE` admitido, y **M7 gana su beneficio** |
-> | **M5** · metadata desde Index | ✅ **N1–N5 HECHOS** — [approach](carbon-sql-m5-approach.md). Queda **desplegar** |
+> | **M5** · metadata desde Index | ✅ **CERRADO, DESPLEGADO Y VERIFICADO EN VIVO** — [approach](carbon-sql-m5-approach.md) · commit `f4649a8` |
 > | M7 · format-version 3 | 🔬 a evaluar, no comprometido |
 >
 > **M0–M4 y M6 están cerrados.** M0–M2 desplegados y verificados contra producción; M3
@@ -819,10 +819,27 @@ donde Carbon SQL *es* propio — y la forma la valida Spark: un comando de catá
 > **Una relación de metadata es, para el plan, una vista de cuerpo literal** — cero
 > código nuevo en el motor.
 >
-> **Gate: 4/5 EN VIVO** — joins entre relaciones, agregados libres (lo que el evaluador
-> cerrado no hace), un `WITH` del usuario, y la lectura normal intacta. El 5º
-> (`information_schema` ⋈ tabla real) espera al despliegue de N4 y está **verificado en
-> frío**: 0 sin resolver. Literal medido: **86 KB**; tope declarado 20.000 filas.
+> **Gate: ✅ 5/5 EN VIVO tras desplegar** (`f4649a8`) — joins entre relaciones, agregados
+> libres (lo que el evaluador cerrado no hace), un `WITH` del usuario, el cruce con una
+> tabla REAL, y la lectura normal intacta. Literal medido: **86 KB**; tope declarado
+> 20.000 filas.
+>
+> ### ✅ DESPLIEGUE VERIFICADO (2026-08-01) — por COMPORTAMIENTO, no por `/health`
+>
+> *«Un health-check dice que el proceso vive; sólo un e2e que ejerza el camino dice que
+> el camino existe.»* La sonda del despliegue fue **leer la vista**, que era lo que
+> estaba roto:
+>
+> | | Antes | Después |
+> |---|---|---|
+> | `SELECT * FROM gold_order_risk_episodes` | **403** `tabla_no_autorizada` | ✅ **17 columnas** |
+> | N5 · `information_schema` ⋈ tabla real | ❌ | ✅ |
+> | N1 · `information_schema.columns` | 65.656 ms | ✅ **408 ms** · 0 perdidas · 630/630 tipos |
+>
+> ⚠️ Y una precisión que no hay que confundir: `/columns` pasa a tardar 9,2 s con 92
+> tablas, **y no es por el tope** — el motor ya tiene esas tablas cargadas en el proceso,
+> así que no vuelve a pagar el coste *lazy*. Los 65 s eran el coste **en frío**, que es
+> el caso de un usuario que consulta por primera vez.
 >
 > ⚠️ **Un hueco que N5 abría, cerrado en el mismo commit:** una lectura sólo-metadata
 > llega con la rebanada vacía, y duck-server hacía `if body.catalog_slice:` — falso con

@@ -11,7 +11,7 @@
 // long-lived transport (undici Agent with disabled timeouts) lives in runner-fetch.ts,
 // shared with the fan-out client.
 
-import { buildNdjsonBody, longLivedFetch, runnerConfig } from './runner-fetch';
+import { buildNdjsonBody, longLivedFetch, warehouseWriterConfig } from './runner-fetch';
 import { resolveDatasetNamespace } from './dataset-namespace';
 
 export interface IcebergIngestField {
@@ -60,7 +60,7 @@ export async function ingestDatasetToIceberg(
   rows: AsyncIterable<Record<string, unknown>>,
   opts: IcebergIngestOptions = {},
 ): Promise<IcebergIngestResult> {
-  const { url, token } = runnerConfig();
+  const { url, token, dedicated } = warehouseWriterConfig();
   const meta = {
     dataset_id: datasetId,
     namespace: opts.namespace ?? (await resolveDatasetNamespace(datasetId)),
@@ -81,7 +81,19 @@ export async function ingestDatasetToIceberg(
 
   if (!res.ok) {
     const body = await res.text().catch(() => '');
-    throw new Error(`ml-runner /lakehouse/ingest ${res.status}: ${body.slice(0, 300)}`);
+    // ⚠️ El host va en el mensaje, y NO como adorno. Este error decía «ml-runner»
+    // fijo, viniera de donde viniera: cuando el writer se extrajo a su propio
+    // servicio (`WAREHOUSE_WRITER_URL`, 2026-07-31), un worker con el entorno rancio
+    // seguía llamando a `ml-runner` —que ya corre `SERVICE_PROFILE=compute` y NO
+    // monta el router de lakehouse— y devolvía 404. El mensaje mandaba a leer el
+    // servicio equivocado. Un 404 aquí casi siempre significa «apuntas al host que
+    // no es», así que el host y su procedencia son el dato que resuelve el fallo.
+    const host = (() => { try { return new URL(url).host; } catch { return url; } })();
+    throw new Error(
+      `POST ${host}/lakehouse/ingest ${res.status} ` +
+        `(${dedicated ? 'WAREHOUSE_WRITER_URL' : 'ML_RUNNER_URL — sin WAREHOUSE_WRITER_URL'}): ` +
+        body.slice(0, 300),
+    );
   }
   return (await res.json()) as IcebergIngestResult;
 }

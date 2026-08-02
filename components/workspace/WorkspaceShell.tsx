@@ -111,6 +111,9 @@ const OrganizationTab   = dynamic(() => import('./tabs/organization/Organization
 const CiroPanel         = dynamic(() => import('./tabs/ciro/CiroPanel'),              { ssr: false });
 const WarehouseTab      = dynamic(() => import('./tabs/warehouse/WarehouseTab'),       { loading: () => <ViewLoader />, ssr: false });
 const BITab             = dynamic(() => import('./tabs/bi/BITab'),                      { loading: () => <ViewLoader />, ssr: false });
+const SemanticGraphTab  = dynamic(() => import('./tabs/semantic/SemanticGraphTab'),      { loading: () => <ViewLoader />, ssr: false });
+const OpenMetadataEnclave = dynamic(() => import('./tabs/semantic/OpenMetadataEnclave'),  { loading: () => <ViewLoader />, ssr: false });
+const ObservabilityTab  = dynamic(() => import('./tabs/semantic/ObservabilityTab'),       { loading: () => <ViewLoader />, ssr: false });
 
 import GlobalSearchModal from './GlobalSearchModal';
 import ApplicationsModal, { type AppDefinition } from './tabs/applications/ApplicationsTab';
@@ -136,6 +139,9 @@ const APP_VIEW_MAP: Record<string, TabType> = {
   'map': 'map',
   'object-explorer': 'object-explorer',
   'vscode': 'code-file',
+  'semantic-graph': 'semantic-graph',
+  'openmetadata': 'openmetadata',
+  'observability': 'observability',
 };
 
 // 3×3 grid icon matching the Palantir screenshot
@@ -205,7 +211,7 @@ export type TabType =
   | 'settings' | 'files' | 'model' | 'twin' | 'studio' | 'dashboards'
   | 'sql-editor' | 'pages' | 'datasets' | 'organization' | 'jupyter'
   | 'pipelines' | 'map' | 'object-explorer' | 'media-set'
-  | 'warehouse' | 'code-file' | 'bi';
+  | 'warehouse' | 'code-file' | 'bi' | 'semantic-graph' | 'openmetadata' | 'observability';
 
 export interface WorkspaceTab {
   id: string;
@@ -372,6 +378,9 @@ const C: Record<string, string> = {
   'sql-editor': '#8E8E93',
   'code-file': '#0078D4',
   'bi': BI_COLOR,
+  'semantic-graph': '#14b8a6',
+  'openmetadata': '#14b8a6',
+  'observability': '#d29922',
 };
 
 const VIEW_ICONS: Record<TabType, any> = {
@@ -392,6 +401,9 @@ const VIEW_ICONS: Record<TabType, any> = {
   'warehouse': Network,
   'code-file': Layers,
   'bi': Layers,
+  'semantic-graph': Network,
+  'openmetadata': Layers,
+  'observability': Layers,
 };
 
 const VIEW_LABELS: Record<TabType, string> = {
@@ -414,6 +426,9 @@ const VIEW_LABELS: Record<TabType, string> = {
   'warehouse': 'Data Warehouse',
   'code-file': 'Code file',
   'bi': BI_LABEL,
+  'semantic-graph': 'Semantic Context Graph',
+  'openmetadata': 'OpenMetadata',
+  'observability': 'Observabilidad del dato',
 };
 
 // ============================================================================
@@ -740,7 +755,7 @@ function ToolRail({
   onOpenGraph, onOpenWorkflows, onOpenIntegrations,
   onOpenTwin, onOpenStudio, onOpenDashboards,
   onOpenPages, onOpenDatasets, onOpenOrganization, onOpenJupyter,
-  onOpenPipelines, onOpenMap, onOpenObjectExplorer, onOpenWarehouse,
+  onOpenPipelines, onOpenMap, onOpenObjectExplorer, onOpenWarehouse, onOpenOpenMetadata,
   onOpenSqlEditor, onOpenBI, onOpenVSCode,
   onToggleRecents, onOpenGlobalSearch, onOpenAskCiro,
   onOpenAppsModal, onOpenApp,
@@ -767,6 +782,7 @@ function ToolRail({
   onOpenMap: () => void;
   onOpenObjectExplorer: () => void;
   onOpenWarehouse: () => void;
+  onOpenOpenMetadata: () => void;
   onOpenSqlEditor: () => void;
   onOpenBI: () => void;
   onOpenVSCode: () => void;
@@ -901,6 +917,10 @@ function ToolRail({
         <Btn label="Files" active={currentView.type === 'files'} color={C.files} onClick={onOpenFiles} noActiveBg customIcon={<BpIcon name="folder-open" size={18} color={currentView.type === 'files' ? C.files : undefined} />} />
         {/* ── Fixed: Warehouse (the source of truth over the data lake) — sits right under Files ── */}
         <Btn label="Data Warehouse" active={currentView.type === 'warehouse'} color={C['warehouse']} onClick={onOpenWarehouse} noActiveBg customIcon={<BpIcon name="cloud-server" size={18} color={currentView.type === 'warehouse' ? C['warehouse'] : undefined} />} />
+        {/* ── El ENCLAVE: OpenMetadata entero, embebido. Zona de aterrizaje desde
+            la que se van migrando piezas a superficies nativas de Carbon. Cuando
+            no quede ninguna por migrar, este botón desaparece. ── */}
+        <Btn label="OpenMetadata" active={currentView.type === 'openmetadata'} color={C['openmetadata']} onClick={onOpenOpenMetadata} noActiveBg customIcon={<BpIcon name="cloud" size={18} color={currentView.type === 'openmetadata' ? C['openmetadata'] : undefined} />} />
         {/* ── Fixed: SQL Editor (workspace-level query surface) — sits right under Warehouse ── */}
         <Btn label="SQL Editor" active={currentView.type === 'sql-editor'} color={C['sql-editor']} onClick={onOpenSqlEditor} noActiveBg customIcon={<BpIcon name="console" size={18} color={currentView.type === 'sql-editor' ? C['sql-editor'] : undefined} />} />
         {/* ── Fixed: Business Intelligence (the reporting layer over the Warehouse) — sits right under SQL Editor ── */}
@@ -1116,6 +1136,8 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
     { id: 'pipelines', name: 'Data Pipeline', description: 'Build batch and streaming data pipelines on Spark, DataFusion or external compute.', category: 'Data Integration', icon: <BpIcon name="flow-branch" size={18} color={C.pipelines} />, color: C.pipelines, viewType: 'pipelines' },
     { id: 'map', name: 'Map', description: 'Analyze geospatial and geotemporal data on an interactive map — explore your objects and datasets across space and time.', category: 'Analytics & Operations', icon: <BpIcon name="path-search" size={18} color={C.map} />, color: C.map, viewType: 'map' },
     { id: 'vscode', name: 'VS Code', description: 'A full IDE shell — file tree, multi-tab Monaco editor and the Warehouse catalog side by side for SQL and Python files.', category: 'Developer Toolchain', icon: <img src="/logos/vscode.svg" alt="" width={20} height={20} style={{ display: 'block' }} />, color: C['code-file'], viewType: 'code-file' },
+    { id: 'observability', name: 'Data Observability', description: 'Alertas, pruebas de calidad e incidentes sobre los datos del catalogo — la salud del DATO, no la de los servicios.', category: 'Analytics & Operations', icon: <BpIcon name="pulse" size={18} color={C['observability']} />, color: C['observability'], viewType: 'observability' },
+    { id: 'semantic-graph', name: 'Semantic Context Graph', description: 'Define what your Warehouse data MEANS — business concepts, synonyms and their bindings to real tables. The governed context an agent layer consumes.', category: 'Data Integration', icon: <BpIcon name="graph" size={18} color={C['semantic-graph']} />, color: C['semantic-graph'], viewType: 'semantic-graph' },
   ], []);
 
   // handleOpenApp defined after navigateTo
@@ -1301,6 +1323,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   const openMap          = useCallback(() => navigateTo({ id: 'map', type: 'map', label: 'Map' }), [navigateTo]);
   const openObjectExplorer = useCallback(() => navigateTo({ id: 'object-explorer', type: 'object-explorer', label: 'Object Explorer' }), [navigateTo]);
   const openWarehouse      = useCallback(() => navigateTo({ id: 'warehouse', type: 'warehouse', label: 'Data Warehouse' }), [navigateTo]);
+  const openOpenMetadata   = useCallback(() => navigateTo({ id: 'openmetadata', type: 'openmetadata', label: 'OpenMetadata' }), [navigateTo]);
   const openBI             = useCallback(() => navigateTo({ id: 'bi', type: 'bi', label: BI_LABEL }), [navigateTo]);
   const openVSCode         = useCallback(() => navigateTo({ id: 'vscode', type: 'code-file', label: 'VS Code' }), [navigateTo]);
   const openHome = useCallback(() => {
@@ -1371,9 +1394,9 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
     <WorkspaceContext.Provider value={value}>
       <style>{`@keyframes wsFadeIn{from{opacity:0}to{opacity:1}}@keyframes wsSlideIn{from{transform:translateX(16px);opacity:0}to{transform:translateX(0);opacity:1}}@keyframes wsRecentsIn{from{opacity:0;transform:translateX(-6px) scale(0.97)}to{opacity:1;transform:translateX(0) scale(1)}}`}</style>
       <div style={{ display: 'flex', height: '100vh', overflow: 'hidden', background: 'var(--ws-bg)', color: 'var(--ws-text)', fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, sans-serif' }}>
-        <ToolRail darkMode={darkMode} activePanel={activePanel} expanded={railExpanded} currentView={currentView} showRecents={showRecents} favorites={favorites} appDefinitions={appDefinitions} onToggleExpanded={() => setRailExpanded(p => !p)} onTogglePanel={togglePanel} onToggleDarkMode={toggleDarkMode} onOpenFiles={openFiles} onOpenModel={openModel} onOpenHome={openHome} onOpenGraph={openGraph} onOpenWorkflows={openWorkflows} onOpenIntegrations={openIntegrations} onOpenTwin={openTwin} onOpenStudio={openStudio} onOpenDashboards={openDashboards} onOpenPages={openPages} onOpenDatasets={openDatasets} onOpenOrganization={openOrganization} onOpenJupyter={openJupyter} onOpenPipelines={openPipelines} onOpenMap={openMap} onOpenObjectExplorer={openObjectExplorer} onOpenWarehouse={openWarehouse} onOpenSqlEditor={openSqlEditor} onOpenBI={openBI} onOpenVSCode={openVSCode} onToggleRecents={toggleRecents} onOpenGlobalSearch={() => setShowGlobalSearch(true)} onOpenAskCiro={openAskCiro} onOpenAppsModal={() => setShowAppsModal(true)} onOpenApp={handleOpenApp} onToggleFavorite={toggleFavorite} />
+        <ToolRail darkMode={darkMode} activePanel={activePanel} expanded={railExpanded} currentView={currentView} showRecents={showRecents} favorites={favorites} appDefinitions={appDefinitions} onToggleExpanded={() => setRailExpanded(p => !p)} onTogglePanel={togglePanel} onToggleDarkMode={toggleDarkMode} onOpenFiles={openFiles} onOpenModel={openModel} onOpenHome={openHome} onOpenGraph={openGraph} onOpenWorkflows={openWorkflows} onOpenIntegrations={openIntegrations} onOpenTwin={openTwin} onOpenStudio={openStudio} onOpenDashboards={openDashboards} onOpenPages={openPages} onOpenDatasets={openDatasets} onOpenOrganization={openOrganization} onOpenJupyter={openJupyter} onOpenPipelines={openPipelines} onOpenMap={openMap} onOpenObjectExplorer={openObjectExplorer} onOpenWarehouse={openWarehouse} onOpenOpenMetadata={openOpenMetadata} onOpenSqlEditor={openSqlEditor} onOpenBI={openBI} onOpenVSCode={openVSCode} onToggleRecents={toggleRecents} onOpenGlobalSearch={() => setShowGlobalSearch(true)} onOpenAskCiro={openAskCiro} onOpenAppsModal={() => setShowAppsModal(true)} onOpenApp={handleOpenApp} onToggleFavorite={toggleFavorite} />
         <div style={{ marginLeft: railW, flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', height: '100vh', transition: `margin-left 0.25s ${EASE}, margin-right 0.25s ${EASE}`, marginRight: hasPanel ? panelW : 0 }}>
-          <div style={{ flex: 1, overflow: (currentView.type === 'graph' || currentView.type === 'twin' || currentView.type === 'pages' || currentView.type === 'datasets' || currentView.type === 'map' || currentView.type === 'object-explorer' || currentView.type === 'media-set' || currentView.type === 'code-file' || currentView.type === 'warehouse') ? 'hidden' : 'auto', position: 'relative' }}>
+          <div style={{ flex: 1, overflow: (currentView.type === 'graph' || currentView.type === 'twin' || currentView.type === 'pages' || currentView.type === 'datasets' || currentView.type === 'map' || currentView.type === 'object-explorer' || currentView.type === 'media-set' || currentView.type === 'code-file' || currentView.type === 'warehouse' || currentView.type === 'semantic-graph' || currentView.type === 'openmetadata' || currentView.type === 'observability') ? 'hidden' : 'auto', position: 'relative' }}>
             {currentView.type === 'home'         && <div style={{ height: '100%' }}>{children}</div>}
             {currentView.type === 'object'       && <ObjectTab tab={currentView} />}
             {currentView.type === 'explorer'     && <ExplorerTab tab={currentView} />}
@@ -1398,6 +1421,9 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
             {currentView.type === 'code-file'    && <CodeFileView deepState={currentView.deepState} />}
             {currentView.type === 'warehouse'   && <WarehouseTab deepState={currentView.deepState} />}
             {currentView.type === 'bi'          && <BITab deepState={currentView.deepState} />}
+            {currentView.type === 'semantic-graph' && <SemanticGraphTab deepState={currentView.deepState} />}
+            {currentView.type === 'openmetadata'   && <OpenMetadataEnclave deepState={currentView.deepState} />}
+            {currentView.type === 'observability'  && <ObservabilityTab deepState={currentView.deepState} />}
             {currentView.type === 'ai-studio' && (
               <div style={{ height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 14, opacity: 0.45 }}>
                 <div style={{ width: 56, height: 56, borderRadius: 18, background: `${C['ai-studio']}12`, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Brain size={28} style={{ color: C['ai-studio'] }} /></div>
