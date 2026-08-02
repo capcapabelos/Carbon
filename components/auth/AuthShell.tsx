@@ -3,6 +3,7 @@
 import Image from 'next/image';
 import styles from './AuthShell.module.css';
 import { AuthArt } from './AuthArt';
+import { COMPLIANCE_SEALS, type ComplianceSeal } from '@/lib/brand/compliance-seals';
 
 /** The triangle brand glyph — the "IO" mark used across the app. */
 function BrandMark({ className }: { className?: string }) {
@@ -59,18 +60,6 @@ const DEFAULT_CLAIMS = [
   'IO is HIPAA and SOC 2 Type 1 and Type 2 compliant, and GDPR compliant under the European Union’s General Data Protection Regulation',
 ];
 
-/**
- * Compliance seals rendered under the claims. All three PNGs carry a real
- * alpha channel (verified: fully transparent corners), so they sit straight
- * on the navy with no plate behind them. Intrinsic sizes come from the files
- * themselves — CSS pins the height and `object-fit` keeps the ratio.
- */
-const DEFAULT_SEALS = [
-  { src: '/images/hipaa.png', alt: 'HIPAA Seal of Compliance', width: 370, height: 199 },
-  { src: '/images/soc2.png', alt: 'AICPA SOC 2 for Service Organizations', width: 300, height: 300 },
-  { src: '/images/eu.png', alt: 'EU General Data Protection Regulation (GDPR)', width: 1024, height: 1024 },
-];
-
 const DEFAULT_CLOSER = 'Start your 15-day trial with $300 in free credits';
 
 export interface AuthShellProps {
@@ -85,7 +74,7 @@ export interface AuthShellProps {
   /** The product claims listed under the headline. */
   claims?: string[];
   /** Compliance seals rendered under the claims. */
-  seals?: { src: string; alt: string; width: number; height: number }[];
+  seals?: ComplianceSeal[];
   /** Accent line closing the claim list. */
   closer?: string;
 }
@@ -102,7 +91,7 @@ export function AuthShell({
   title = DEFAULT_TITLE,
   subtitle = DEFAULT_SUBTITLE,
   claims = DEFAULT_CLAIMS,
-  seals = DEFAULT_SEALS,
+  seals = COMPLIANCE_SEALS,
   closer = DEFAULT_CLOSER,
 }: AuthShellProps) {
   return (

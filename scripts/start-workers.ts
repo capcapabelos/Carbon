@@ -364,6 +364,20 @@ async function startWorkers(): Promise<void> {
     workerLogger.info({ redisHost }, `🔌 Worker Redis target: ${redisHost}`);
     console.log(`\n🔌 Worker consuming queues from Redis: ${redisHost}\n`);
 
+    // ── A quién le va a escribir este proceso ──────────────────────────
+    // El writer del warehouse se extrajo a su propio servicio el 2026-07-31
+    // (`WAREHOUSE_WRITER_URL`); `ml-runner` pasó a SERVICE_PROFILE=compute y **ya no
+    // monta el router de lakehouse**. Un proceso con el entorno rancio cae al
+    // fallback y toda escritura nativa muere con un 404 que parece del writer y es
+    // de la configuración. Se dice AL ARRANCAR, no cuando falla el primer sync:
+    // mismo criterio que el log de routing por dataset del DatasetWriter.
+    const writerTarget = process.env.WAREHOUSE_WRITER_URL ?? process.env.ML_RUNNER_URL ?? '(ninguna)';
+    const writerVia = process.env.WAREHOUSE_WRITER_URL
+      ? 'WAREHOUSE_WRITER_URL'
+      : (process.env.ML_RUNNER_URL ? '⚠️ ML_RUNNER_URL (fallback — NO sirve /lakehouse/*)' : '❌ sin configurar');
+    workerLogger.info({ writerTarget, writerVia }, `🏭 Warehouse writer: ${writerTarget} (${writerVia})`);
+    console.log(`🏭 Warehouse writer: ${writerTarget}\n   via ${writerVia}\n`);
+
     const dbHealth = await workerDb.healthCheck();
     if (!dbHealth.alive) throw new Error('Worker DB pool unhealthy');
     workerLogger.info({ poolSize: dbHealth.totalCount }, 'Worker DB pool healthy (direct pg)');

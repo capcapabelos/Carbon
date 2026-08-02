@@ -14,7 +14,7 @@
  */
 
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { dirname, resolve } from 'node:path'
 
 type Pt = readonly [number, number]
 
@@ -379,6 +379,9 @@ export function toSvg(pieces: Pt[][], fill: string, label: string): string {
 
 const INK = '#1B2A6B' // azul profundo, la tinta de la referencia
 
+/** La variante elegida como marca de la compañía. La que ve la interfaz. */
+const UI_MARK = 'io-twin.compact'
+
 /**
  * La marca elegida: silueta escuadra sólida, cortada por ranuras paralelas a la
  * hipotenusa. Todo lo que varía entre candidatas es DÓNDE cae el corte (`cuts`)
@@ -445,6 +448,42 @@ function main() {
     )
     console.log(`${v.file}: ${pieces.length} piezas`)
   }
+
+  emitMarkModule()
+}
+
+/**
+ * La marca que va en la interfaz, como módulo TS.
+ *
+ * El footer puede tirar del .svg por <img>, pero el navbar necesita invertir el
+ * color sobre el héroe oscuro y para eso la geometría tiene que ir inline con
+ * `currentColor`. Copiar los paths a mano en cada superficie es exactamente lo
+ * que acaba separándose; que los escriba el generador cierra esa puerta.
+ */
+function emitMarkModule() {
+  const chosen = VARIANTS.find((v) => v.file === UI_MARK)
+  if (!chosen) throw new Error(`UI_MARK "${UI_MARK}" no está entre las variantes`)
+
+  const paths = buildMark(chosen.params, 'escuadra', UI_MARK).map(toPath)
+  const body = `// GENERADO POR scripts/brand/gen-io-logo.ts — NO EDITAR A MANO.
+// Regenerar con: npx tsx scripts/brand/gen-io-logo.ts
+
+/** Variante de la marca que usa la interfaz. */
+export const IO_MARK_NAME = '${UI_MARK}'
+
+/** El viewBox en el que están trazados los paths. */
+export const IO_MARK_VIEWBOX = '0 0 ${SIZE} ${SIZE}'
+
+/** Las piezas de la marca. Se pintan con \`fill="currentColor"\`. */
+export const IO_MARK_PATHS: readonly string[] = [
+${paths.map((d) => `  '${d}',`).join('\n')}
+]
+`
+
+  const out = resolve(process.cwd(), 'lib/brand/io-mark.generated.ts')
+  mkdirSync(dirname(out), { recursive: true })
+  writeFileSync(out, body, 'utf8')
+  console.log(`lib/brand/io-mark.generated.ts: ${paths.length} piezas (${UI_MARK})`)
 }
 
 // Sólo al ejecutar el fichero: así el módulo se puede importar para tantear

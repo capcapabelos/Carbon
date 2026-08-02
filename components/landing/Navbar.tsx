@@ -4,6 +4,14 @@ import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { useUser, SignOutButton } from '@clerk/nextjs'
+import IoMark from '@/components/brand/IoMark'
+import { wordmarkFontPx, wordmarkGapPx } from '@/lib/brand/wordmark'
+
+/**
+ * Lado de la marca en el navbar. El lockup se deriva de aquí igual que en el
+ * footer: misma proporción, otra escala.
+ */
+const NAV_MARK_PX = 22
 
 // ============================================================================
 // EMBEDDED STYLES (hover, media queries, pseudo-elements, keyframes, focus)
@@ -103,6 +111,42 @@ body[data-theme='dark'] {
 .nb-brand:hover { opacity: 0.85; }
 .nb-brand-icon { transition: color 0.3s var(--nb-ease), opacity 0.3s var(--nb-ease); }
 .nb-brand-logo { transition: color 0.3s var(--nb-ease); }
+
+/* === Menú desplegable === */
+.nb-menu-panel {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  min-width: 232px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  background: var(--nb-bg-scroll);
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  border: 1px solid var(--nb-border-scroll);
+  border-radius: 14px;
+  box-shadow: 0 16px 48px rgba(0,0,0,0.15);
+  animation: nbMenuIn 0.18s var(--nb-ease);
+  z-index: 10;
+}
+@keyframes nbMenuIn {
+  from { opacity: 0; transform: translateY(-6px) scale(0.98); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+.nb-menu-link {
+  padding: 10px 12px;
+  border-radius: 10px;
+  color: var(--nb-text);
+  font-family: inherit;
+  font-size: 0.92rem;
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: background 0.2s var(--nb-ease);
+}
+.nb-menu-link:hover { background: var(--nb-hover-bg); }
+.nb-menu-link:focus-visible { outline: 2px solid var(--nb-accent); outline-offset: -2px; }
 
 /* === Nav items === */
 .nb-nav-item {
@@ -242,6 +286,54 @@ body[data-theme='dark'] {
 // Log Out) keeps working unchanged.
 const APP_ORIGIN = 'https://www.nodeworkspace.com';
 
+/** Mismo marcador que usa el footer: aún no existen estas páginas. */
+const NAV_COMING_SOON = '/legal/coming-soon'
+
+type NavLink = { label: string; href: string }
+
+/**
+ * El menú principal. Una entrada con `menu` despliega; una con `href` navega.
+ * Los productos son los que la propia landing ya anuncia — no inventados.
+ */
+const PRIMARY_NAV: Array<{ label: string; href?: string; menu?: NavLink[] }> = [
+  {
+    label: 'Products',
+    menu: [
+      { label: 'Carbon Workspace', href: NAV_COMING_SOON },
+      { label: 'Doberman', href: NAV_COMING_SOON },
+      { label: 'Business Intelligence Platform', href: NAV_COMING_SOON },
+    ],
+  },
+  {
+    label: 'Resources',
+    // Sin «Documentation»: eso ya es «Docs» aquí al lado, y repetirlo en el
+    // mismo nivel de navegación sólo obliga a elegir dos veces lo mismo.
+    menu: [
+      { label: 'Blog', href: NAV_COMING_SOON },
+      { label: 'Support', href: NAV_COMING_SOON },
+    ],
+  },
+  { label: 'Docs', href: NAV_COMING_SOON },
+]
+
+/** Mismo aspecto que los ítems que ya viven en la derecha del navbar. */
+const navItemStyle: React.CSSProperties = {
+  position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center',
+  height: 44, padding: '0 14px', background: 'transparent',
+  borderRadius: 'var(--nb-btn-radius)', color: 'var(--nb-text2)',
+  fontFamily: 'inherit', fontSize: '0.95rem', fontWeight: 500,
+  letterSpacing: '0.01em', textDecoration: 'none', whiteSpace: 'nowrap',
+}
+
+/** El mismo ítem, en la lista del panel móvil. */
+const mobPrimaryStyle: React.CSSProperties = {
+  display: 'flex', alignItems: 'center', gap: 14,
+  width: '100%', padding: '12px 18px', background: 'transparent',
+  borderRadius: 12, color: 'var(--nb-text)',
+  fontFamily: 'inherit', fontSize: '1.05rem', fontWeight: 500,
+  textAlign: 'left', textDecoration: 'none',
+}
+
 function isLandingHost(hostname: string): boolean {
   return hostname === 'node-web.com' || hostname === 'www.node-web.com';
 }
@@ -250,6 +342,7 @@ export default function Navbar({ forceDark = false }: { forceDark?: boolean }) {
   const router = useRouter()
   const { user, isLoaded } = useUser()
   const [menuOpen, setMenuOpen] = useState(false)
+  const [openMenu, setOpenMenu] = useState<string | null>(null)
   const [scrolled, setScrolled] = useState(false)
   const [isLanding, setIsLanding] = useState(false)
   const [onLight, setOnLight] = useState(false)
@@ -314,6 +407,25 @@ export default function Navbar({ forceDark = false }: { forceDark?: boolean }) {
     return () => { document.body.style.overflow = '' }
   }, [menuOpen])
 
+  // Un desplegable abierto se cierra al pulsar fuera, con Escape o al hacer
+  // scroll: si no, el panel se queda flotando sobre la página mientras baja.
+  useEffect(() => {
+    if (!openMenu) return
+    const onPointer = (e: MouseEvent) => {
+      if (!(e.target as Element | null)?.closest?.('[data-nb-menu]')) setOpenMenu(null)
+    }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpenMenu(null) }
+    const onScroll = () => setOpenMenu(null)
+    document.addEventListener('pointerdown', onPointer)
+    document.addEventListener('keydown', onKey)
+    window.addEventListener('scroll', onScroll, { passive: true })
+    return () => {
+      document.removeEventListener('pointerdown', onPointer)
+      document.removeEventListener('keydown', onKey)
+      window.removeEventListener('scroll', onScroll)
+    }
+  }, [openMenu])
+
   return (
     <>
       <style dangerouslySetInnerHTML={{ __html: NAV_STYLES }} />
@@ -343,6 +455,8 @@ export default function Navbar({ forceDark = false }: { forceDark?: boolean }) {
             pointerEvents: 'auto',
           }}
         >
+          {/* Marca + menú principal, como un solo grupo pegado al margen */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0 }}>
           {/* Logo */}
           <Link
             href="/"
@@ -350,32 +464,86 @@ export default function Navbar({ forceDark = false }: { forceDark?: boolean }) {
             onClick={() => setMenuOpen(false)}
             aria-label="IO"
             style={{
-              display: 'flex', alignItems: 'center', gap: '0.25rem',
+              display: 'flex', alignItems: 'center', gap: `${wordmarkGapPx(NAV_MARK_PX)}px`,
               textDecoration: 'none', transition: 'opacity 0.2s',
             }}
           >
-            <svg
+            {/* El mismo lockup del footer, a escala de navbar. La marca va
+                inline y en currentColor porque aquí se invierte sobre el
+                héroe oscuro; `--nb-mark-color` es quien la voltea. */}
+            <IoMark
               className="nb-brand-icon"
-              viewBox="0 0 100 100"
-              aria-hidden="true"
-              style={{
-                width: '1.125rem', height: '1.125rem', flexShrink: 0,
-                color: 'var(--nb-mark-color)',
-                opacity: 'var(--nb-mark-opacity)',
-              }}
-            >
-              <polygon points="100,0 0,100 100,100" fill="currentColor" />
-            </svg>
+              size={NAV_MARK_PX}
+              color="var(--nb-mark-color)"
+              style={{ opacity: 'var(--nb-mark-opacity)' }}
+            />
             <span
               className="nb-brand-logo"
               style={{
-                fontFamily: 'inherit', fontSize: '1.55rem', fontWeight: 700,
-                letterSpacing: '-0.01em', lineHeight: 1, color: 'var(--nb-text)',
+                fontFamily: 'inherit', fontSize: `${wordmarkFontPx(NAV_MARK_PX)}px`,
+                fontWeight: 700,
+                letterSpacing: '-0.03em', lineHeight: 1, color: 'var(--nb-text)',
               }}
             >
               IO
             </span>
           </Link>
+
+          {/* Menú principal (desktop). `nb-nav` le hereda el ocultado en móvil. */}
+          <nav className="nb-nav" style={{ display: 'flex', alignItems: 'center', gap: 2, marginLeft: 14 }}>
+            {PRIMARY_NAV.map((entry) => {
+              if (!entry.menu) {
+                return (
+                  <a key={entry.label} className="nb-nav-item" href={entry.href} style={navItemStyle}>
+                    {entry.label}
+                  </a>
+                )
+              }
+              const open = openMenu === entry.label
+              return (
+                <div key={entry.label} data-nb-menu style={{ position: 'relative' }}>
+                  <button
+                    type="button"
+                    className="nb-nav-item"
+                    aria-expanded={open}
+                    aria-haspopup="true"
+                    onClick={() => setOpenMenu(open ? null : entry.label)}
+                    style={{ ...navItemStyle, gap: 6, border: 'none', background: 'transparent', cursor: 'pointer' }}
+                  >
+                    {entry.label}
+                    <svg
+                      viewBox="0 0 24 24" fill="none" aria-hidden="true"
+                      style={{
+                        width: 14, height: 14, flexShrink: 0,
+                        transform: open ? 'rotate(180deg)' : 'none',
+                        transition: 'transform 0.2s var(--nb-ease)',
+                      }}
+                    >
+                      <path d="M6 9l6 6 6-6" stroke="currentColor" strokeWidth="2"
+                        strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                  </button>
+
+                  {open && (
+                    <div className="nb-menu-panel" role="menu" aria-label={entry.label}>
+                      {entry.menu.map((link) => (
+                        <a
+                          key={link.label}
+                          role="menuitem"
+                          className="nb-menu-link"
+                          href={link.href}
+                          onClick={() => setOpenMenu(null)}
+                        >
+                          {link.label}
+                        </a>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+          </nav>
+          </div>
 
           {/* Desktop Nav */}
           <nav className="nb-nav" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -544,6 +712,40 @@ export default function Navbar({ forceDark = false }: { forceDark?: boolean }) {
         }}
       >
         <div style={{ display: 'flex', flexDirection: 'column', padding: 6 }}>
+          {/* El menú principal, aplanado: en móvil no hay sitio para un
+              desplegable dentro de otro desplegable. */}
+          {PRIMARY_NAV.map((entry) => (
+            <div key={entry.label}>
+              {entry.href ? (
+                <a
+                  className="nb-mob-item"
+                  href={entry.href}
+                  onClick={() => setMenuOpen(false)}
+                  style={mobPrimaryStyle}
+                >
+                  {entry.label}
+                </a>
+              ) : (
+                <div style={{ ...mobPrimaryStyle, color: 'var(--nb-text-muted)', fontSize: '0.8rem', textTransform: 'uppercase', letterSpacing: '0.06em', paddingBottom: 4 }}>
+                  {entry.label}
+                </div>
+              )}
+              {entry.menu?.map((link) => (
+                <a
+                  key={link.label}
+                  className="nb-mob-item"
+                  href={link.href}
+                  onClick={() => setMenuOpen(false)}
+                  style={{ ...mobPrimaryStyle, paddingLeft: 32, fontSize: '0.98rem' }}
+                >
+                  {link.label}
+                </a>
+              ))}
+            </div>
+          ))}
+
+          <div style={{ height: 1, background: 'var(--nb-border-scroll)', margin: '8px 12px', opacity: 0.6 }} />
+
           {isLanding ? (
             // ── Marketing domain mobile — absolute links to app origin. ──
             <>
