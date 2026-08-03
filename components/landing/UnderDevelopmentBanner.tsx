@@ -4,12 +4,101 @@ import { useEffect, useRef, useState } from 'react'
 import DobermanCrystals from './DobermanCrystals'
 import CarbonCrystals from './CarbonCrystals'
 import BrainCrystals from './BrainCrystals'
+import { BRAND_COLOR, BRAND_NAME } from '@/lib/brand/wordmark'
 
 // No font-family here on purpose: the landing sets one typeface on its root
 // (app/landing/landingFont.ts) and the cards inherit it. This used to pin the
 // system stack, which made the cards the only part of the landing speaking a
 // different typeface from the BI section.
 const EASE = 'cubic-bezier(0.25, 0.1, 0.25, 1)'
+
+/**
+ * Los tres pilares de la cuña, en el orden en que ocurre el trabajo: entra el
+ * dato, se gobierna, se consume.
+ *
+ * ⚠️ **Sólo el primero está redactado.** Los otros dos son huecos a propósito
+ * (2026-08-03): se vaciaron para reescribirlos con la cuña delante, en vez de
+ * dejar en pie un texto que ya no la contaba. Se renderizan como tarjetas
+ * vacías para conservar la retícula de tres columnas mientras se redactan.
+ *
+ * Sin nombres de conectores ni cifras: se describe el TIPO de fuente, que es lo
+ * que no caduca.
+ */
+// `id` existe para que la clave de React no dependa del título: las tarjetas 2 y
+// 3 están VACÍAS a propósito (pendientes de redactar), y dos títulos vacíos
+// colisionarían como clave.
+const PILLARS: Array<{ id: string; title: string; description?: string; points: string[] }> = [
+  {
+    id: 'connect',
+    title: 'Connect your data',
+    description:
+      'Bring data from different systems into one place without changing your architecture.',
+    points: [
+      'On-premises and cloud systems',
+      'Relational databases and data lakes',
+      'Structured and unstructured data',
+      'Batch and real-time data',
+    ],
+  },
+  { id: 'slot-2', title: '', points: [] },
+  { id: 'slot-3', title: '', points: [] },
+]
+
+const pillarCardStyle: React.CSSProperties = {
+  display: 'flex',
+  flexDirection: 'column',
+  gap: '1rem',
+  padding: '1.75rem',
+  background: '#F6F7F8',
+  border: '1px solid rgba(0,0,0,0.05)',
+  borderRadius: 16,
+}
+
+const pillarTitleStyle: React.CSSProperties = {
+  margin: 0,
+  fontSize: '1.2rem',
+  fontWeight: 600,
+  lineHeight: 1.3,
+  letterSpacing: '-0.015em',
+  color: '#111',
+}
+
+/** La frase que dice qué hace la tarjeta, entre el título y las viñetas. Peso
+ *  intermedio: más oscura que un punto de la lista, más ligera que el título. */
+const pillarDescriptionStyle: React.CSSProperties = {
+  margin: 0,
+  color: 'rgba(0,0,0,0.72)',
+  fontSize: '0.98rem',
+  lineHeight: 1.55,
+  letterSpacing: '-0.005em',
+}
+
+const pillarListStyle: React.CSSProperties = {
+  listStyle: 'none',
+  padding: 0,
+  margin: 0,
+  display: 'flex',
+  flexDirection: 'column',
+  gap: '0.7rem',
+}
+
+const pillarPointStyle: React.CSSProperties = {
+  display: 'flex',
+  gap: '0.6rem',
+  color: 'rgba(0,0,0,0.66)',
+  fontSize: '0.95rem',
+  lineHeight: 1.55,
+}
+
+/** El mismo triángulo de la marca, reducido a viñeta. */
+const pillarBulletStyle: React.CSSProperties = {
+  flexShrink: 0,
+  width: 6,
+  height: 6,
+  marginTop: '0.55em',
+  background: BRAND_COLOR,
+  clipPath: 'polygon(100% 0, 0 100%, 100% 100%)',
+}
 
 // The wedge that sweeps in on hover, one tint per card.
 //
@@ -266,8 +355,58 @@ export default function UnderDevelopmentBanner() {
             letterSpacing: '-0.022em',
           }}
         >
-          Explore our software products.
+          Turn raw data into context you can trust.
         </h2>
+
+        {/* Línea de apoyo. El titular nombra la cuña; los atributos —limpio,
+            portable, gobernado, trazable, abierto— no caben a 2.5rem sin
+            convertirse en un párrafo disfrazado de titular. Ancho limitado a
+            ~62 caracteres, que es donde la lectura deja de saltar de línea. */}
+        <p
+          style={{
+            margin: '1rem 0 0',
+            maxWidth: '62ch',
+            color: 'rgba(0,0,0,0.62)',
+            fontSize: 'clamp(1rem, 1.15vw, 1.15rem)',
+            fontWeight: 400,
+            lineHeight: 1.6,
+            letterSpacing: '-0.005em',
+          }}
+        >
+           Paladio turns data from any source into a fully governed Semantic Model Graph. Built for agents, LLMs, and humans.
+        </p>
+      </div>
+
+      {/* Los tres pilares de la cuña: entrada, gobierno, consumo.
+          Hoy sólo el primero lleva texto — ver la nota sobre PILLARS. */}
+      <div
+        style={{
+          width: '100%',
+          maxWidth: '1600px',
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))',
+          gap: '1.25rem',
+        }}
+      >
+        {PILLARS.map((pillar) => (
+          <article key={pillar.id} style={pillarCardStyle}>
+            {/* Una tarjeta vacía no deja un `h3` ni un `ul` vacíos en el DOM:
+                un encabezado sin texto es ruido para un lector de pantalla y
+                una lista sin `li` no es HTML válido. */}
+            {pillar.title && <h3 style={pillarTitleStyle}>{pillar.title}</h3>}
+            {pillar.description && <p style={pillarDescriptionStyle}>{pillar.description}</p>}
+            {pillar.points.length > 0 && (
+              <ul style={pillarListStyle}>
+                {pillar.points.map((point) => (
+                  <li key={point} style={pillarPointStyle}>
+                    <span aria-hidden="true" style={pillarBulletStyle} />
+                    <span>{point}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </article>
+        ))}
       </div>
 
       <Card
