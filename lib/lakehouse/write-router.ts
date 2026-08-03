@@ -27,7 +27,7 @@
 // cuyo call-site no traiga brazo iceberg LANZA.
 // ══════════════════════════════════════════════════════════════════════════════
 
-import { getWriterSpec, type SinkMode, type FlagRow } from './port-registry';
+import { getWriterSpec, type SinkMode } from './port-registry';
 // Mismo vocabulario de ejes que el read seam (la piedra del contrato de Junction):
 // el router resuelve el SUBSTRATO; el MOTOR viaja en el resuelto. Type-only.
 import type { Substrate, Engine } from '../compute/contract';
@@ -37,11 +37,9 @@ export interface ResolveSinkOpts {
   workspaceId?: string | null;
 }
 
-/** Seam inyectable, conservado por firma. D·2 · ya no se consultan flags, así que no
- *  se usa; desaparece con el resto del andamiaje en D·4. */
-export interface SinkRouterDeps {
-  loadFlags?: (writerId: string) => Promise<FlagRow<SinkMode>[]>;
-}
+// 🪦 Aquí vivía `SinkRouterDeps`. Su propio comentario decía «desaparece con el
+// resto del andamiaje en D·4» — D·4 ocurrió, y esto se quedó. Retirado el
+// 2026-08-03 con la máquina de flags.
 
 export interface WriteExecutors<T> {
   /** La escritura al plano legacy. D·2 · OPCIONAL: sólo la ejecutan los puertos que
@@ -90,7 +88,6 @@ export async function resolveDatasetRowSink(
   writerId: string,
   datasetId: string,
   opts: ResolveSinkOpts = {},
-  deps: SinkRouterDeps = {},
 ): Promise<DatasetRowSink> {
   const spec = getWriterSpec(writerId);
   if (!spec) {

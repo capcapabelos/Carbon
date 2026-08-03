@@ -1,15 +1,15 @@
 // lib/lakehouse/port-registry.ts
 //
 // EL registry ÚNICO de puertos del warehouse. Unifica los antes-separados
-// reader-flags.ts + writer-flags.ts (que duplicaban `Difficulty`, el helper
-// `spec()`, `FlagRow`, `pickMode` y el flag-loader con cache).
+// reader-flags.ts + writer-flags.ts (que duplicaban `Difficulty` y el helper
+// `spec()`).
 //
 // Un PUERTO es una operación sobre la singularidad-warehouse: un READER (lee
 // filas) o un WRITER (escribe filas). Los namespaces de portId son DISJUNTOS
 // (un id es reader XOR writer), así que caben en un solo mapa discriminado por
-// `kind`. Cada puerto declara su modo compile-time + política, flippable en
-// runtime vía lakehouse_read_flags / lakehouse_write_flags (scope
-// dataset > workspace > global > default).
+// `kind`. Cada puerto declara su modo compile-time + política. **Ya no hay flip
+// en runtime**: los flags por scope se fueron con el plano de datos de Postgres
+// (2026-08-03) — sólo queda un substrato, así que no hay nada que elegir.
 //
 // Los portId son strings ESTABLES; renombrar uno rompe cualquier override de
 // flags que lo apunte.
@@ -319,70 +319,16 @@ export function writerIdForWriteMode(mode: 'UPSERT' | 'REPLACE' | 'APPEND'): str
 }
 
 // ══════════════════════════════════════════════════════════════════════════
-// Máquina de flags COMPARTIDA (antes duplicada en read-router + write-router)
+// 🪦 Aquí vivía la MÁQUINA DE FLAGS compartida — `FlagRow`, `pickPortMode` y
+// `makeFlagLoader` (loader con cache TTL sobre `lakehouse_read_flags` /
+// `lakehouse_write_flags`, con precedencia dataset > workspace > global).
+//
+// Retirada el 2026-08-03. Sus dos tablas se fueron con la demolición del plano
+// de datos de Postgres, así que el loader consultaba algo que ya no existe:
+// código EJECUTABLE sobre una tabla ausente, con cero llamantes. Los puntos de
+// inyección `loadFlags?` de read-router y write-router nunca recibieron nada, y
+// `pickPortMode` sólo lo usaba un censo que tampoco podía correr.
+//
+// Se retira entero en vez de dejarlo «por si acaso»: una pieza que no se puede
+// ejecutar no es una opción disponible, es una que parece disponible.
 // ══════════════════════════════════════════════════════════════════════════
-
-export interface FlagRow<M extends string> {
-  mode: M;
-  scope_workspace_id: string | null;
-  scope_dataset_id: string | null;
-}
-
-/** Precedencia de scope: dataset > workspace > global > default del registry. */
-export function pickPortMode<M extends string>(
-  flags: FlagRow<M>[],
-  datasetId: string,
-  workspaceId: string | null,
-  fallback: M,
-): M {
-  const ds = flags.find((f) => f.scope_dataset_id === datasetId);
-  if (ds) return ds.mode;
-  if (workspaceId) {
-    const ws = flags.find(
-      (f) => f.scope_dataset_id == null && f.scope_workspace_id === workspaceId,
-    );
-    if (ws) return ws.mode;
-  }
-  const global = flags.find(
-    (f) => f.scope_dataset_id == null && f.scope_workspace_id == null,
-  );
-  return global?.mode ?? fallback;
-}
-
-/**
- * Fabrica un loader de flags con cache TTL, parametrizado por la tabla + la
- * columna de id del puerto (`lakehouse_read_flags`/`reader_id` o
- * `lakehouse_write_flags`/`writer_id`). Cada loader cierra sobre su propio cache.
- * Los flags cambian solo por UPDATE operativo → un TTL corto deja el overhead
- * per-op cerca de cero; un flip surte efecto dentro del TTL.
- */
-export function makeFlagLoader<M extends string>(
-  table: string,
-  idColumn: string,
-  logTag: string,
-  ttlMs = 10_000,
-) {
-  const cache = new Map<string, { at: number; flags: FlagRow<M>[] }>();
-  return async function loadFlags(portId: string): Promise<FlagRow<M>[]> {
-    const now = Date.now();
-    const cached = cache.get(portId);
-    if (cached && now - cached.at < ttlMs) return cached.flags;
-
-    // Lazy import para que el módulo sea testeable sin env de Supabase.
-    const mod = await import('@/lib/db/client');
-    const supabaseAdmin = (mod as any).supabaseAdmin ?? (mod as any).default;
-    const { data, error } = await supabaseAdmin
-      .from(table)
-      .select('mode, scope_workspace_id, scope_dataset_id')
-      .eq(idColumn, portId);
-    if (error) {
-      console.warn(
-        `[${logTag}] flag load failed for "${portId}": ${error.message} — using registry default`,
-      );
-      return cached?.flags ?? [];
-    }
-    const flags = (data ?? []) as FlagRow<M>[];
-    cache.set(portId, { at: now, flags });
-    return flags;
-  };
-}

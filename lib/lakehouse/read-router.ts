@@ -9,14 +9,13 @@
 // P0 scope: the seam, the corrected freshness gate, mode resolution, and the
 // run() helper with fallback semantics. The Iceberg executor itself (the call
 // to ml-runner POST /lakehouse/read) is wired by each reader in P1+; P0 readers
-// pass only a `postgres` closure, so the seam is inert-but-ready until a reader
-// is flipped via lakehouse_read_flags.
+// pass only a `postgres` closure, so the seam was inert-but-ready until a reader
+// got flipped. (D·4: ya no hay flip — sólo queda un substrato. Ver el 🪦 abajo.)
 
 import {
   getReaderSpec,
   type ReadMode,
   type Freshness,
-  type FlagRow,
 } from './port-registry';
 // El vocabulario de los DOS EJES vive en la piedra del contrato (Junction). El
 // router resuelve el SUBSTRATO; el MOTOR viaja en el resuelto (F2, inerte hasta que
@@ -30,11 +29,9 @@ export interface ResolveOpts {
   freshness?: Freshness;
 }
 
-/** Injectable seams for testing (defaults hit Supabase + the oracle). */
-export interface RouterDeps {
-  /** D·4 · Conservados por firma; ya no se consultan (ni flags ni oráculo). */
-  loadFlags?: (readerId: string) => Promise<FlagRow<ReadMode>[]>;
-}
+// 🪦 Aquí vivía `RouterDeps` — la costura inyectable del cargador de flags y del
+// oráculo de frescura. Retirada el 2026-08-03 con la máquina de flags: no había
+// ni un llamante que pasara nada, y sus dos tablas ya no existen.
 
 export interface ReadExecutors<T> {
   /**
@@ -97,7 +94,6 @@ export async function resolveDatasetRowSource(
   readerId: string,
   datasetId: string,
   opts: ResolveOpts = {},
-  deps: RouterDeps = {},
 ): Promise<DatasetRowSource> {
   const spec = getReaderSpec(readerId);
   if (!spec) {
