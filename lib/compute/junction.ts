@@ -46,6 +46,8 @@
 
 import supabaseAdmin from '@/lib/db/client';
 import { tierOrNull } from '@/lib/datasets/tier';
+// C2·1 · La puerta se mide a sí misma. Inerte salvo `ENABLE_ACCESS_EVENTS`.
+import { recordAccessEvent, fingerprintQuery } from '@/lib/governance/access-event';
 import { resolveDatasetRowSource } from '../lakehouse/read-router';
 import { resolveDatasetRowSink } from '../lakehouse/write-router';
 import {
@@ -1071,13 +1073,82 @@ export async function loadItemForConsumption(
   principal: Principal,
   opts?: LoadOpts,
 ): Promise<DatasetHandle> {
-  const item = await resolveIdentity(ref, opts);
-  // Overlay de branch solo para lecturas (las escrituras de branch son otra frontera).
-  const overlay =
-    ref.branchId && (intent === 'read' || intent === 'stream')
-      ? await resolveBranchOverlay(item.datasetId, ref.branchId)
+  // C2·1 · La instrumentación va AQUÍ, en la puerta, y no en los N llamantes:
+  // así un camino nuevo queda medido por existir, no por acordarse. Coste cuando
+  // `ENABLE_ACCESS_EVENTS` está apagada: un `process.env` y un `performance.now()`.
+  const t0 = performance.now();
+  let datasetId: string | null = null;
+  try {
+    const item = await resolveIdentity(ref, opts);
+    datasetId = item.datasetId;
+    // Overlay de branch solo para lecturas (las escrituras de branch son otra frontera).
+    const overlay =
+      ref.branchId && (intent === 'read' || intent === 'stream')
+        ? await resolveBranchOverlay(item.datasetId, ref.branchId)
+        : null;
+    const handle = buildHandle(item, opts, principal, intent, overlay, ref.branchId);
+    emitDoorEvent(principal, datasetId, intent === 'read' || intent === 'stream' ? 'read' : 'resolve', 'ok', {
+      durationMs: performance.now() - t0,
+    });
+    return handle;
+  } catch (e) {
+    emitDoorEvent(principal, datasetId, intent === 'read' || intent === 'stream' ? 'read' : 'resolve',
+      e instanceof QueryRejectedError ? 'denied' : 'error', {
+        durationMs: performance.now() - t0,
+        deniedReason: e instanceof QueryRejectedError ? e.code : (e as Error)?.message?.slice(0, 200),
+      });
+    throw e;
+  }
+}
+
+/**
+ * C2·1 · El puente entre la puerta y el emisor de uso.
+ *
+ * Tres cosas que NO hace, y las tres a propósito:
+ *  · **no lanza** — R1: emitir jamás puede romper la lectura. `recordAccessEvent`
+ *    ya lo garantiza, y este envoltorio no añade nada que pueda fallar;
+ *  · **no inventa el securable** — si no hay dataset resuelto cae al workspace, y
+ *    si tampoco hay workspace **no emite**: la tabla exige `securable_id`, y
+ *    rellenarlo con un placeholder contaminaría todos los agregados;
+ *  · **no mide filas** — quién las cuenta es el motor, y tres de los cuatro no
+ *    pueden. `undefined` viaja como NULL = «no se sabe», nunca 0.
+ */
+function emitDoorEvent(
+  principal: Principal,
+  datasetId: string | null,
+  operation: 'resolve' | 'read' | 'query',
+  outcome: 'ok' | 'denied' | 'error',
+  extra: {
+    durationMs?: number;
+    deniedReason?: string;
+    rowsReturned?: number;
+    queryHash?: string;
+    engine?: string | null;
+    surface?: string | null;
+  } = {},
+): void {
+  const securable = datasetId
+    ? ({ kind: 'dataset', id: datasetId } as const)
+    : principal.workspaceId
+      ? ({ kind: 'workspace', id: principal.workspaceId } as const)
       : null;
-  return buildHandle(item, opts, principal, intent, overlay, ref.branchId);
+  if (!securable || !principal.workspaceId) return;
+
+  recordAccessEvent({
+    workspaceId: principal.workspaceId,
+    actorKind: principal.userId ? 'user' : 'service',
+    actorId: principal.userId ?? null,
+    securable,
+    operation,
+    surface: extra.surface ?? principal.purpose ?? null,
+    engine: extra.engine ?? null,
+    port: principal.readerId ?? principal.portId ?? null,
+    outcome,
+    deniedReason: extra.deniedReason ?? null,
+    durationMs: extra.durationMs != null ? Math.round(extra.durationMs) : null,
+    rowsReturned: extra.rowsReturned ?? null,
+    queryHash: extra.queryHash ?? null,
+  });
 }
 
 // ── LA 2ª ENTRADA · runQuery (live-SQL) — peer de loadItemForConsumption ─────────
@@ -1198,7 +1269,7 @@ export function classifyForRouting(sql: string): 'read' | 'write' {
  *     `pg`, la escritura de motor está apagada. Es el mismo canary por dataset
  *     que gobierna al resto de escritores, no un flag nuevo.
  */
-export const runQuery: RunQuery = async (rawSql, principal, opts) => {
+const runQueryInner: RunQuery = async (rawSql, principal, opts) => {
   const op = classifyForRouting(rawSql);
   if (op === 'write' && !opts?.writeTarget) {
     // El destino NO se parsea del SQL: se DECLARA. Esa es la diferencia entre
@@ -1566,4 +1637,56 @@ export const runQuery: RunQuery = async (rawSql, principal, opts) => {
   });
 
   return { ...result, columns: cols, rows, totalRows: rows.length, bindings, explain: !!explain };
+};
+
+/**
+ * C2·1 · `runQuery` instrumentado — la 2ª entrada de la puerta, medida.
+ *
+ * Envuelve al cuerpo en vez de sembrar `recordAccessEvent` por dentro, y eso no
+ * es comodidad: **el cuerpo tiene una docena de puntos de rechazo** (verbo no
+ * autorizado, sin workspace, sin tablas, plan fallido, cross-workspace ×2…) y
+ * uno nuevo aparecería sin medir. Envolviendo, un rechazo futuro queda contado
+ * por construcción.
+ *
+ * Emite DOS granos, porque uno solo no contesta las preguntas de C2·2:
+ *  · **un `query`** por llamada, a nivel de workspace, con la huella del SQL →
+ *    responde «quién consulta y cuánto»;
+ *  · **un `read` por tabla base** resuelta, tomada de `result.bindings` → es lo
+ *    único que responde «qué tablas se leen y cuáles no toca nadie».
+ *
+ * `bindings` ya venía en el resultado (era observabilidad para el editor), así
+ * que el grano por tabla sale **sin tocar una línea** del cuerpo.
+ */
+export const runQuery: RunQuery = async (rawSql, principal, opts) => {
+  const t0 = performance.now();
+  // La huella se calcula una vez y se reutiliza en los dos granos. Es el SQL
+  // normalizado y hasheado — el literal no entra nunca en la auditoría (R4).
+  const queryHash = fingerprintQuery(rawSql);
+  try {
+    const result = await runQueryInner(rawSql, principal, opts);
+    const durationMs = performance.now() - t0;
+    emitDoorEvent(principal, null, 'query', 'ok', {
+      durationMs,
+      queryHash,
+      rowsReturned: result.totalRows,
+      engine: result.engine ?? null,
+    });
+    // Una lectura por tabla base. `inline:` fuera: son relaciones de metadata
+    // con cuerpo literal, no objetos gobernados del Warehouse.
+    for (const b of result.bindings ?? []) {
+      if (!b.datasetId || b.datasetId.startsWith('inline:')) continue;
+      emitDoorEvent(principal, b.datasetId, 'read', 'ok', {
+        queryHash,
+        engine: result.engine ?? null,
+      });
+    }
+    return result;
+  } catch (e) {
+    emitDoorEvent(principal, null, 'query', e instanceof QueryRejectedError ? 'denied' : 'error', {
+      durationMs: performance.now() - t0,
+      queryHash,
+      deniedReason: e instanceof QueryRejectedError ? e.code : (e as Error)?.message?.slice(0, 200),
+    });
+    throw e;
+  }
 };

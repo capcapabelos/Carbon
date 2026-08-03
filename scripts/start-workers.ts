@@ -153,6 +153,10 @@ import {
   startReconcileScheduler,
   stopReconcileScheduler,
 } from '../lib/workers/lakehouse/reconcile-scheduler';
+import {
+  startUsageRollupScheduler,
+  stopUsageRollupScheduler,
+} from '../lib/workers/lakehouse/usage-rollup-scheduler';
 
 // ============================================================================
 // DATASPACE SYNC (Fase 3) — avanza dataspace_transfers vía la Management API EDC
@@ -308,6 +312,12 @@ const CONFIG = {
   ENABLE_LAKEHOUSE_RECONCILE: process.env.ENABLE_LAKEHOUSE_RECONCILE === 'true',
   LAKEHOUSE_RECONCILE_CRON: process.env.LAKEHOUSE_RECONCILE_CRON || '0 * * * *',
   LAKEHOUSE_RECONCILE_APPLY: process.env.LAKEHOUSE_RECONCILE_APPLY === 'true',
+
+  // C2·2 · barrido de uso (access_events → usage_daily). Ventana de 2 días e
+  // idempotente, así que solapar pasadas no duplica. Al minuto 20 para no caer
+  // en la misma punta que el reconciliador.
+  ENABLE_USAGE_ROLLUP: process.env.ENABLE_USAGE_ROLLUP === 'true',
+  USAGE_ROLLUP_CRON: process.env.USAGE_ROLLUP_CRON || '20 * * * *',
 
   // Polling scheduler
   ENABLE_POLLING_SCHEDULER: process.env.ENABLE_POLLING_SCHEDULER === 'true',
@@ -618,6 +628,20 @@ async function startWorkers(): Promise<void> {
       }
     }
 
+    // ── C2·2 · BARRIDO DE USO (hecho → proyección) ──
+    // El hecho lo escribe la puerta en caliente; la proyección se calcula aquí,
+    // en frío. Sin dry-run a propósito: no muta dato ni catálogo, sólo recomputa
+    // una derivada idempotente.
+    if (CONFIG.ENABLE_USAGE_ROLLUP) {
+      console.log('\n📊 Starting usage rollup...');
+      try {
+        startUsageRollupScheduler(CONFIG.USAGE_ROLLUP_CRON);
+        workerLogger.info({ cron: CONFIG.USAGE_ROLLUP_CRON }, 'usage rollup started');
+      } catch (err: any) {
+        workerLogger.error({ error: err.message }, 'Failed to start usage rollup');
+      }
+    }
+
     // ── SYSTEM WORKERS ──
     console.log('\n⚙️  Starting System Workers...');
     workers.push(createBusinessProfileWorker());
@@ -787,6 +811,13 @@ async function shutdown(): Promise<void> {
       workerLogger.info('Shutting down row_count Reconciler...');
       stopReconcileScheduler();
       workerLogger.info('row_count Reconciler stopped');
+    }
+
+    // C2·2 · Barrido de uso
+    if (CONFIG.ENABLE_USAGE_ROLLUP) {
+      workerLogger.info('Shutting down usage rollup...');
+      stopUsageRollupScheduler();
+      workerLogger.info('usage rollup stopped');
     }
 
     // Digital Twin Worker (v8.0)
