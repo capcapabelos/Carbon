@@ -101,11 +101,43 @@ lo herede nadie por ser dueño de una tabla.
 
 ## 4 · El orden, con el riesgo acotado
 
-**Fase A · Separar identidades** *(sin riesgo, reversible, hoy)*
-- [ ] Crear en Keycloak `lakekeeper-warehouse-writer` y `lakekeeper-duck-server`
-- [ ] Cada servicio usa la suya en `LAKEHOUSE_CATALOG_CREDENTIAL`
-- [ ] Verificar que **todo sigue funcionando** — con `allow-all` debe ser transparente
-- [ ] `/management/v1/whoami` desde cada servicio devuelve una identidad distinta
+**Fase A · Separar identidades — ✅ CERRADA (2026-08-03)**
+- [x] Identidades creadas en Keycloak y **dadas de alta en Lakekeeper**
+- [x] Cada consumidor usa la suya en `LAKEHOUSE_CATALOG_CREDENTIAL`
+- [x] `/management/v1/whoami` devuelve una identidad **distinta** para cada una
+- [x] ⭐ **`LAKEHOUSE_CATALOG_CREDENTIAL` SUPRIMIDA de `ml-runner`** — lo que de verdad cierra la fase
+- [x] Verificado que todo sigue funcionando
+
+| Identidad | Id en Lakekeeper | Quién · dónde corre |
+|---|---|---|
+| `lakekeeper-warehouse-writer` | `oidc~21a12588-76ec-4da6-bee6-5fef4345d91a` | warehouse-writer · Railway |
+| `lakekeeper-duck-server` | `oidc~c3219179-5134-4f44-94e3-0afdb32f7af8` | duck-server · Railway |
+| `lakekeeper-trino` | `oidc~4ae04c42-32c1-497f-8549-c9c9aa2417e2` | Trino · **VM de GCP** |
+| `lakekeeper-operator` | `oidc~8cd1e1be-f1df-465d-8de1-466af0486d75` | humanos y scripts · `.env.local` |
+
+> ⭐ **Crear las nuevas no separa nada. Separar es que la vieja deje de servir.**
+> Por eso la fase no se cierra con cuatro identidades: se cierra **quitándole la
+> credencial a `ml-runner`**. Y era seguro por una razón medible, no por confianza:
+> el único sitio del servicio que la lee es `app/lakehouse/writer.py`, el módulo
+> que con `SERVICE_PROFILE=compute` **ya no monta**.
+
+**La verificación, y no fue un health-check** *(«el proceso vive» no es «el camino
+existe» — lección 4 de `legacy-plane-removal.md`)*:
+
+| Prueba | Resultado |
+|---|---|
+| `facade-smoke` (write nativo → read/aggregate/schema + gobernanza propagada) | ✅ E2E completo |
+| Los 5 gates de gobernanza en vivo | ✅ **73 verdes / 0 rojos** |
+| Suites de `lib/{governance,compute,lakehouse}` | ✅ 342 tests |
+| `ml-runner` `/health` | 200 *(dato de apoyo, no prueba)* |
+
+**Pendiente, y es higiene:** rotar los **cinco** secretos (los cuatro nuevos y el
+de `ml-runner`) — todos pasaron por un chat.
+
+⚠️ **El SSH a la VM de OpenMetadata está muerto**: la VM se reconstruyó, cambió la
+clave de host y nuestra pública ya no está en `authorized_keys`. Hay que
+re-añadirla desde la consola de GCP — y hace falta antes del paso ⑤ de C5, porque
+Trino es el único consumidor del catálogo que vive fuera de la red privada.
 
 Con esto, el catálogo ya **sabe quién es quién** aunque todavía no le niegue nada. Y el
 día del incidente, los logs distinguen qué servicio hizo qué — que es valor por sí solo.

@@ -22,23 +22,46 @@ warehouse inaccesible para los servicios.
 
 ## Antes de activar
 
-**1 · Identidades separadas (Fase A).** Hoy `ml-runner`, `duck-server` y
-`warehouse-writer` comparten un solo service account (`lakekeeper-ml-runner`). Sin
-identidades propias no hay nada que autorizar de forma distinta. Crear en Keycloak:
+**1 · Identidades separadas (Fase A) — ✅ CREADAS Y SUSTITUIDAS (2026-08-03).**
 
-```
-lakekeeper-warehouse-writer
-lakekeeper-duck-server
-lakekeeper-operator
-```
+Los tres clientes existen en Keycloak (realm `lakehouse`), están dados de alta en
+Lakekeeper y **sus ids reales ya están puestos en `warehouse.cedar`**:
 
-Y obtener el id real de cada una — **con las credenciales de ese servicio**:
+| Cliente | Id en Lakekeeper | Quién lo usa · dónde corre |
+|---|---|---|
+| `lakekeeper-warehouse-writer` | `oidc~21a12588-76ec-4da6-bee6-5fef4345d91a` | warehouse-writer · Railway |
+| `lakekeeper-duck-server` | `oidc~c3219179-5134-4f44-94e3-0afdb32f7af8` | duck-server · Railway |
+| `lakekeeper-trino` | `oidc~4ae04c42-32c1-497f-8549-c9c9aa2417e2` | Trino · **VM de GCP, fuera de Railway** |
+| `lakekeeper-operator` | `oidc~8cd1e1be-f1df-465d-8de1-466af0486d75` | humanos y scripts · `.env.local` |
+| *(el compartido, que se retira)* `lakekeeper-ml-runner` | `oidc~b3f95571-eaf6-48f5-a201-378f75ffdb1b` | — |
 
-```
-GET /management/v1/whoami  →  {"id": "oidc~<uuid>", "user-type": "application"}
-```
+> **Un cliente de Keycloak es una IDENTIDAD, no un servicio.** No corre en ningún
+> sitio: es un nombre y un secreto que algo ya existente usa para demostrar quién
+> es. Nunca hay que desplegar nada para dar de alta una identidad — se mete en el
+> entorno de lo que ya corre.
 
-Sustituir los `REEMPLAZAR-ID-DE-…` de `warehouse.cedar`.
+> 🔎 **Hallazgo de la Fase A, para no perder media hora la próxima vez:** un
+> cliente recién creado en Keycloak da **404 `UserNotFound`** en `whoami`. No es
+> un fallo de configuración — **Lakekeeper mantiene su propio registro de
+> principals** y el alta ocurre en la primera llamada real al catálogo (la ficha
+> lo dice: `"last-updated-with": "config-call-creation"`). El servicio se da de
+> alta solo al arrancar con su credencial; para forzarlo antes:
+> `FASE_A_PROVISION=true LAKEHOUSE_CATALOG_CREDENTIAL=… npx tsx scripts/governance/fase-a-identities.ts`
+
+**Lo que queda de la Fase A: REPARTIRLAS.** Cada servicio de Railway debe pasar a
+usar la suya en `LAKEHOUSE_CATALOG_CREDENTIAL`, y verificarse que sigue
+funcionando — con `allow-all` puesto, el cambio debe ser transparente.
+
+⚠️ **`lakekeeper-operator` no es un servicio y no se despliega en ningún sitio.**
+Es la identidad de **los humanos y los scripts de operación** (las sondas, los
+gates, los runbooks). Hoy todo eso corre con la credencial de `.env.local`, que
+es la de `ml-runner` — es decir, **el trabajo de operación se hace con la
+identidad del escritor**. Repartirla significa cambiar `.env.local`, no desplegar
+nada.
+
+⚠️ **Los cuatro tienen `is-instance-admin: false`.** Si al activar Cedar el
+operador necesita administrar a nivel de servidor (y no sólo de warehouse), eso
+es un flag **de Lakekeeper**, aparte de estas políticas.
 
 **2 · Validar los nombres de acción.** Están inferidos del schema documentado, no
 verificados contra la instalación (ver la cabecera del `.cedar`). Una acción inexistente
