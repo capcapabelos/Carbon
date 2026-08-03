@@ -1,0 +1,316 @@
+// ═══════════════════════════════════════════════════════════════════
+// lib/governance/privilege.ts
+//
+// C3 · El VOCABULARIO de privilegios y la cadena de roles del Index Catalog.
+// Calcado del modelo de Apache Polaris — ver docs/architecture/index-catalog-sota.md §6·C3.
+//
+// ── ⚠️ LA ADVERTENCIA QUE VA PRIMERO ───────────────────────────────
+//   «C3 sin C5 es decoración.»
+// Ampliar el modelo sin mover el punto de aplicación no compra nada: pasar de 3
+// privilegios a 40 en una capa que no impide nada produce 40 declaraciones que no
+// impiden nada. Este módulo **resuelve**, no aplica. Quien aplique será la cara
+// Iceberg REST (N·3a) y el motor Cedar. Hasta entonces esto es INERTE por diseño,
+// y decirlo aquí evita confundir «modelado» con «gobernado».
+//
+// ── LA CADENA, y por qué son dos niveles y no uno ──────────────────
+//
+//   principal ──▶ principal role ──▶ catalog role ──▶ grant(privilegio, securable)
+//    (persona,      (equipo,           (paquete de
+//     servicio,      función)           permisos)
+//     agente)
+//
+// Las dos relaciones son N:M. El nivel de en medio es lo que resuelve el problema
+// que nuestra matriz 3×6 no podía expresar: *«este equipo lee el schema entero
+// salvo dos tablas»*. Con un solo nivel habría que repetir el paquete de permisos
+// por cada equipo; con dos, el paquete se define una vez y se presta.
+//
+// ── HERENCIA ───────────────────────────────────────────────────────
+// Un grant sobre un contenedor rige sobre todo lo que contiene: workspace →
+// catalog → schema → dataset. Es la MISMA jerarquía que resuelve C1 (políticas) y
+// sobre la que C2 agrupa el uso. Que los tres pilares compartan eje no es
+// elegancia: es lo que permite cruzar «qué se usó», «bajo qué política» y «con
+// qué permiso» con un `JOIN` en vez de con una tabla de traducción.
+//
+// Módulo PURO: sin I/O. La carga vive en `privilege-queries.ts`.
+// ═══════════════════════════════════════════════════════════════════
+
+import { SECURABLE_HIERARCHY, type SecurableKind, type SecurableRef } from './policy';
+
+// ── El principal ───────────────────────────────────────────────────
+
+/** Quién pide. Mismo vocabulario que `actor_kind` en C2, a propósito: lo que
+ *  autoriza y lo que se registra tienen que poder cruzarse. */
+export type PrincipalKind = 'user' | 'service' | 'agent' | 'job';
+
+export interface PrincipalRef {
+  kind: PrincipalKind;
+  id: string;
+}
+
+// ── El vocabulario ─────────────────────────────────────────────────
+
+/**
+ * Los privilegios, adaptados de Polaris a nuestros cuatro securables.
+ *
+ * Tres desviaciones deliberadas respecto del original, y las tres por el modelo,
+ * no por gusto:
+ *
+ *  1. **`WORKSPACE_*` no existe en Polaris.** Nosotros tenemos un nivel por
+ *     encima del catálogo —el inquilino— y sin privilegios ahí no habría dónde
+ *     colgar «administrador del workspace».
+ *  2. **`SCHEMA_*` en vez de `NAMESPACE_*`.** Mismo concepto, el nombre que usa
+ *     nuestro modelo de objetos. El namespace físico es otra cosa y ya nos costó
+ *     una fase separarlos.
+ *  3. **`TABLE_*` y `VIEW_*` conviven sobre el securable `dataset`**, porque
+ *     nuestra tabla `datasets` es la unión Table ∪ View. El discriminante es
+ *     `view_definition`, no el tipo de securable.
+ */
+export type Privilege =
+  // ── workspace (nuestro, no de Polaris)
+  | 'WORKSPACE_MANAGE_ACCESS'
+  | 'WORKSPACE_MANAGE_CONTENT'
+  | 'WORKSPACE_READ_PROPERTIES'
+  | 'WORKSPACE_WRITE_PROPERTIES'
+  // ── catalog
+  | 'CATALOG_MANAGE_ACCESS'
+  | 'CATALOG_MANAGE_CONTENT'
+  | 'CATALOG_MANAGE_METADATA'
+  | 'CATALOG_READ_PROPERTIES'
+  | 'CATALOG_WRITE_PROPERTIES'
+  | 'CATALOG_ATTACH_POLICY'
+  | 'CATALOG_DETACH_POLICY'
+  // ── schema (namespace)
+  | 'SCHEMA_CREATE'
+  | 'SCHEMA_DROP'
+  | 'SCHEMA_LIST'
+  | 'SCHEMA_READ_PROPERTIES'
+  | 'SCHEMA_WRITE_PROPERTIES'
+  | 'SCHEMA_FULL_METADATA'
+  | 'SCHEMA_ATTACH_POLICY'
+  | 'SCHEMA_DETACH_POLICY'
+  // ── table
+  | 'TABLE_CREATE'
+  | 'TABLE_DROP'
+  | 'TABLE_LIST'
+  | 'TABLE_READ_PROPERTIES'
+  | 'TABLE_WRITE_PROPERTIES'
+  | 'TABLE_READ_DATA'
+  | 'TABLE_WRITE_DATA'
+  | 'TABLE_FULL_METADATA'
+  | 'TABLE_ATTACH_POLICY'
+  | 'TABLE_DETACH_POLICY'
+  // ── view
+  | 'VIEW_CREATE'
+  | 'VIEW_DROP'
+  | 'VIEW_LIST'
+  | 'VIEW_READ_PROPERTIES'
+  | 'VIEW_WRITE_PROPERTIES'
+  | 'VIEW_FULL_METADATA'
+  // ── policy (la entidad de C1)
+  | 'POLICY_CREATE'
+  | 'POLICY_READ'
+  | 'POLICY_WRITE'
+  | 'POLICY_LIST'
+  | 'POLICY_DROP'
+  | 'POLICY_FULL_METADATA';
+
+interface PrivilegeSpec {
+  /** Dónde tiene sentido CONCEDERLO. Un grant fuera de esta lista se rechaza. */
+  grantableOn: readonly SecurableKind[];
+  /** Privilegios que este subsume. Se expande transitivamente al resolver. */
+  implies?: readonly Privilege[];
+}
+
+/** Los cuatro niveles como conjunto, para los privilegios concedibles en cualquiera. */
+const ANY = SECURABLE_HIERARCHY;
+const CONTAINERS = ['workspace', 'catalog', 'schema'] as const;
+
+export const PRIVILEGES: Record<Privilege, PrivilegeSpec> = {
+  // ⭐ Los agregados son la parte que más se usa y la que más se equivoca al
+  // copiarla: `*_FULL_METADATA` NO da acceso al DATO. Leer la metadata de una
+  // tabla y leer sus filas son permisos distintos, y fundirlos es cómo se
+  // filtran datos por accidente.
+  WORKSPACE_MANAGE_ACCESS: { grantableOn: ['workspace'] },
+  WORKSPACE_MANAGE_CONTENT: {
+    grantableOn: ['workspace'],
+    implies: ['CATALOG_MANAGE_CONTENT', 'CATALOG_MANAGE_METADATA'],
+  },
+  WORKSPACE_READ_PROPERTIES: { grantableOn: ['workspace'] },
+  WORKSPACE_WRITE_PROPERTIES: { grantableOn: ['workspace'] },
+
+  CATALOG_MANAGE_ACCESS: { grantableOn: ['workspace', 'catalog'] },
+  CATALOG_MANAGE_CONTENT: {
+    grantableOn: ['workspace', 'catalog'],
+    implies: [
+      'SCHEMA_CREATE', 'SCHEMA_DROP', 'SCHEMA_FULL_METADATA',
+      'TABLE_CREATE', 'TABLE_DROP', 'TABLE_FULL_METADATA', 'TABLE_WRITE_DATA', 'TABLE_READ_DATA',
+      'VIEW_CREATE', 'VIEW_DROP', 'VIEW_FULL_METADATA',
+    ],
+  },
+  CATALOG_MANAGE_METADATA: {
+    grantableOn: ['workspace', 'catalog'],
+    implies: ['SCHEMA_FULL_METADATA', 'TABLE_FULL_METADATA', 'VIEW_FULL_METADATA'],
+  },
+  CATALOG_READ_PROPERTIES: { grantableOn: ['workspace', 'catalog'] },
+  CATALOG_WRITE_PROPERTIES: { grantableOn: ['workspace', 'catalog'] },
+  CATALOG_ATTACH_POLICY: { grantableOn: ['workspace', 'catalog'] },
+  CATALOG_DETACH_POLICY: { grantableOn: ['workspace', 'catalog'] },
+
+  SCHEMA_CREATE: { grantableOn: CONTAINERS },
+  SCHEMA_DROP: { grantableOn: CONTAINERS },
+  SCHEMA_LIST: { grantableOn: CONTAINERS },
+  SCHEMA_READ_PROPERTIES: { grantableOn: CONTAINERS },
+  SCHEMA_WRITE_PROPERTIES: { grantableOn: CONTAINERS },
+  SCHEMA_FULL_METADATA: {
+    grantableOn: CONTAINERS,
+    implies: ['SCHEMA_LIST', 'SCHEMA_READ_PROPERTIES', 'SCHEMA_WRITE_PROPERTIES'],
+  },
+  SCHEMA_ATTACH_POLICY: { grantableOn: CONTAINERS },
+  SCHEMA_DETACH_POLICY: { grantableOn: CONTAINERS },
+
+  TABLE_CREATE: { grantableOn: CONTAINERS },
+  TABLE_DROP: { grantableOn: ANY },
+  TABLE_LIST: { grantableOn: ANY },
+  TABLE_READ_PROPERTIES: { grantableOn: ANY },
+  TABLE_WRITE_PROPERTIES: { grantableOn: ANY },
+  /** Leer FILAS. Deliberadamente NO lo implica ningún `*_METADATA`. */
+  TABLE_READ_DATA: { grantableOn: ANY },
+  TABLE_WRITE_DATA: { grantableOn: ANY },
+  TABLE_FULL_METADATA: {
+    grantableOn: ANY,
+    implies: ['TABLE_LIST', 'TABLE_READ_PROPERTIES', 'TABLE_WRITE_PROPERTIES'],
+  },
+  TABLE_ATTACH_POLICY: { grantableOn: ANY },
+  TABLE_DETACH_POLICY: { grantableOn: ANY },
+
+  VIEW_CREATE: { grantableOn: CONTAINERS },
+  VIEW_DROP: { grantableOn: ANY },
+  VIEW_LIST: { grantableOn: ANY },
+  VIEW_READ_PROPERTIES: { grantableOn: ANY },
+  VIEW_WRITE_PROPERTIES: { grantableOn: ANY },
+  VIEW_FULL_METADATA: {
+    grantableOn: ANY,
+    implies: ['VIEW_LIST', 'VIEW_READ_PROPERTIES', 'VIEW_WRITE_PROPERTIES'],
+  },
+
+  POLICY_CREATE: { grantableOn: CONTAINERS },
+  POLICY_READ: { grantableOn: ANY },
+  POLICY_WRITE: { grantableOn: ANY },
+  POLICY_LIST: { grantableOn: ANY },
+  POLICY_DROP: { grantableOn: ANY },
+  POLICY_FULL_METADATA: {
+    grantableOn: ANY,
+    implies: ['POLICY_LIST', 'POLICY_READ', 'POLICY_WRITE'],
+  },
+};
+
+export const ALL_PRIVILEGES = Object.keys(PRIVILEGES) as Privilege[];
+
+export function isPrivilege(v: unknown): v is Privilege {
+  return typeof v === 'string' && Object.prototype.hasOwnProperty.call(PRIVILEGES, v);
+}
+
+/** ¿Tiene sentido conceder este privilegio en este nivel? */
+export function isGrantableOn(p: Privilege, kind: SecurableKind): boolean {
+  return PRIVILEGES[p].grantableOn.includes(kind);
+}
+
+/**
+ * Cierre transitivo de las implicaciones de un privilegio (incluido él mismo).
+ *
+ * Se calcula con visitados para que un ciclo accidental en la tabla no cuelgue
+ * el resolvedor. Un ciclo sería un error de datos, pero un bucle infinito en el
+ * camino de autorización sería una caída.
+ */
+export function expandPrivilege(p: Privilege): Set<Privilege> {
+  const out = new Set<Privilege>();
+  const stack: Privilege[] = [p];
+  while (stack.length) {
+    const cur = stack.pop()!;
+    if (out.has(cur)) continue;
+    out.add(cur);
+    for (const next of PRIVILEGES[cur]?.implies ?? []) stack.push(next);
+  }
+  return out;
+}
+
+// ── Los grants y la resolución ─────────────────────────────────────
+
+/** Una concesión, ya resuelta la cadena de roles: privilegio sobre securable. */
+export interface Grant {
+  privilege: Privilege;
+  securable: SecurableRef;
+  /** De qué catalog role viene — para poder explicar POR QUÉ se concedió. */
+  viaCatalogRole?: string;
+}
+
+export interface PrivilegeDecision {
+  allowed: boolean;
+  /** El grant que lo concedió, si alguno. Es la mitad «por qué» de la respuesta. */
+  grantedBy?: Grant;
+  /** `true` si el grant estaba en un nivel por encima del objetivo. */
+  inherited?: boolean;
+}
+
+const key = (s: SecurableRef) => `${s.kind}:${s.id}`;
+
+/**
+ * ⭐ **La decisión.** ¿Puede este conjunto de grants ejercer `privilege` sobre el
+ * último securable de `chain`?
+ *
+ * @param chain del MENOS específico al MÁS específico, terminando en el objetivo.
+ *              La misma forma que consume el resolvedor de políticas de C1.
+ *
+ * Modelo **aditivo, sin deny** — igual que Polaris. Un `forbid` explícito es
+ * competencia de Cedar, que es quien lo sabe expresar; meterlo aquí sería tener
+ * dos motores de política otra vez, que es exactamente lo que la decisión del
+ * owner descartó.
+ *
+ * Devuelve el grant que concedió, no un booleano a secas: sin el «por qué», una
+ * autorización no se puede auditar — y es el `policy_id` de C2 aplicado a los
+ * permisos.
+ */
+export function decidePrivilege(
+  chain: readonly SecurableRef[],
+  grants: readonly Grant[],
+  privilege: Privilege,
+): PrivilegeDecision {
+  if (chain.length === 0) return { allowed: false };
+  const target = chain[chain.length - 1]!;
+  const inChain = new Map<string, number>();
+  chain.forEach((s, i) => inChain.set(key(s), i));
+
+  // Gana el grant MÁS ESPECÍFICO que conceda — no por precedencia (el modelo es
+  // aditivo y cualquiera bastaría) sino porque al explicar la decisión, el nivel
+  // más cercano al objeto es el que un humano espera ver.
+  let best: { grant: Grant; rank: number } | null = null;
+
+  for (const g of grants) {
+    const rank = inChain.get(key(g.securable));
+    if (rank === undefined) continue;              // fuera de la cadena
+    if (!expandPrivilege(g.privilege).has(privilege)) continue;
+    if (!best || rank > best.rank) best = { grant: g, rank };
+  }
+
+  if (!best) return { allowed: false };
+  return {
+    allowed: true,
+    grantedBy: best.grant,
+    inherited: key(best.grant.securable) !== key(target),
+  };
+}
+
+/** Todos los privilegios efectivos sobre el objetivo. Sirve para pintar una UI
+ *  de permisos sin preguntar cuarenta veces. */
+export function effectivePrivileges(
+  chain: readonly SecurableRef[],
+  grants: readonly Grant[],
+): Set<Privilege> {
+  const inChain = new Set(chain.map(key));
+  const out = new Set<Privilege>();
+  for (const g of grants) {
+    if (!inChain.has(key(g.securable))) continue;
+    for (const p of expandPrivilege(g.privilege)) out.add(p);
+  }
+  return out;
+}
