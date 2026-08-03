@@ -1,0 +1,102 @@
+// ═══════════════════════════════════════════════════════════════════
+// lib/governance/catalog-route.ts
+//
+// C5 · La traducción PURA de una petición Iceberg REST a una operación
+// gobernada. Es la mitad del enrutado que se puede probar sin servidor.
+//
+// La spec direcciona así:
+//   GET    /v1/config
+//   GET    /v1/namespaces
+//   GET    /v1/namespaces/{ns}
+//   GET    /v1/namespaces/{ns}/tables            → listar
+//   POST   /v1/namespaces/{ns}/tables            → crear
+//   GET    /v1/namespaces/{ns}/tables/{table}    → loadTable
+//   POST   /v1/namespaces/{ns}/tables/{table}    → commit (updateTable)
+//   DELETE /v1/namespaces/{ns}/tables/{table}    → drop
+//   …y lo mismo con `views`.
+//
+// ⚠️ **Lo que no se sabe traducir NO se deja pasar.** Un `null` aquí es un 404
+// gobernado, no un proxy a ciegas: reenviar lo que no entendemos sería abrir un
+// túnel a Lakehouse por la puerta que se supone que lo cierra.
+// ═══════════════════════════════════════════════════════════════════
+
+import type { CatalogOperation } from './catalog-authz';
+
+export interface RoutedRequest {
+  operation: CatalogOperation;
+  namespace?: string;
+  table?: string;
+}
+
+/** El separador de niveles de la spec dentro de un namespace multi-nivel. */
+const NS_SEP = '';
+
+/** `main%1Fdefault` → `main.default`. La spec usa el separador de unidad. */
+export function decodeNamespace(raw: string): string {
+  return decodeURIComponent(raw).split(NS_SEP).join('.');
+}
+
+/**
+ * Traduce (método, segmentos) a una operación gobernada, o `null` si no la
+ * conocemos.
+ *
+ * `segments` son los tramos DESPUÉS de `/v1` — p.ej. `['namespaces','main%1Fdefault','tables','ds_ab']`.
+ */
+export function routeCatalogRequest(method: string, segments: string[]): RoutedRequest | null {
+  const m = method.toUpperCase();
+  const [head, nsRaw, kind, tableRaw, ...rest] = segments;
+
+  // Nada más allá de {table}: `/metrics`, `/credentials`, `/plan`… no se gobiernan
+  // todavía, así que no se sirven. Mejor un 404 honesto que un agujero.
+  if (rest.length > 0) return null;
+  if (head !== 'namespaces') return null;
+
+  // /v1/namespaces
+  if (nsRaw === undefined) return m === 'GET' ? { operation: 'listNamespaces' } : null;
+
+  const namespace = decodeNamespace(nsRaw);
+
+  // /v1/namespaces/{ns}
+  if (kind === undefined) {
+    if (m === 'GET') return { operation: 'loadNamespace', namespace };
+    if (m === 'DELETE') return { operation: 'dropNamespace', namespace };
+    return null;
+  }
+
+  const esTabla = kind === 'tables';
+  const esVista = kind === 'views';
+  if (!esTabla && !esVista) return null;
+
+  // /v1/namespaces/{ns}/tables|views
+  if (tableRaw === undefined) {
+    if (m === 'GET') return { operation: esTabla ? 'listTables' : 'listViews', namespace };
+    if (m === 'POST') return { operation: esTabla ? 'createTable' : 'createView', namespace };
+    return null;
+  }
+
+  // /v1/namespaces/{ns}/tables|views/{name}
+  const table = decodeURIComponent(tableRaw);
+  if (m === 'GET') return { operation: esTabla ? 'loadTable' : 'loadView', namespace, table };
+  if (m === 'DELETE') return { operation: esTabla ? 'dropTable' : 'dropView', namespace, table };
+  // El commit de la spec es un POST sobre la tabla. Sólo aplica a tablas: una
+  // vista se reemplaza creándola de nuevo.
+  if (m === 'POST' && esTabla) return { operation: 'updateTable', namespace, table };
+  return null;
+}
+
+/**
+ * ¿El motor pidió que le entreguen la credencial de almacenamiento?
+ *
+ * La spec lo manda en `X-Iceberg-Access-Delegation` (valores `vended-credentials`
+ * y/o `remote-signing`). Es LA cabecera que decide si la petición pide metadata o
+ * pide la llave — ver `catalog-authz`.
+ */
+export function requestsDelegation(header: string | null | undefined): boolean {
+  if (!header) return false;
+  return /vended-credentials|remote-signing/i.test(header);
+}
+
+/** El cuerpo de error con la forma que la spec espera. Un motor sabe leerlo. */
+export function icebergError(status: number, type: string, message: string) {
+  return { error: { message, type, code: status } };
+}
