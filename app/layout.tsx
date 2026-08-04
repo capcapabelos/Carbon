@@ -14,7 +14,14 @@ export const metadata: Metadata = {
   title: BRAND_NAME,
   description: 'Plataforma de gestión de datos',
   icons: {
+    // El SVG va PRIMERO: es la marca de verdad (la misma que el footer) y
+    // escala sin pixelarse. Los PNG se quedan detrás como respaldo para los
+    // navegadores que no aceptan favicon vectorial.
     icon: [
+      {
+        url: '/icon.svg',
+        type: 'image/svg+xml',
+      },
       {
         url: '/icon.png',
         sizes: '32x32',
@@ -31,7 +38,7 @@ export const metadata: Metadata = {
         type: 'image/png',
       },
     ],
-    shortcut: '/icon.png',
+    shortcut: '/icon.svg',
     apple: [
       {
         url: '/icon.png',

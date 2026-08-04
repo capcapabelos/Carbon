@@ -168,7 +168,28 @@ la migración **no les afecta**… con una excepción:
 | duck-server | `duck-production-ef4a.up.railway.app` |
 | Keycloak | `charming-consideration-production.up.railway.app` |
 | ml-runner · warehouse-writer · node | `*.up.railway.app` |
-| **JupyterHub** | ⚠️ referenciado como `jupyter.nodeworkspace.com` en `.claude/settings.json`; su `NEXT_PUBLIC_APP_URL` es **la lista de ancestros permitidos del iframe** ([`jupyterhub_config.py:279`](../../services/jupyterhub/jupyterhub_config.py)) |
+| **JupyterHub** | ⚠️ el servicio se llama **`node`** en Railway, no «jupyter» — host real `node-production-c2a0.up.railway.app` ([`buildIframeUrl.ts:30`](../../lib/ml/jupyter/buildIframeUrl.ts)). Su `NEXT_PUBLIC_APP_URL` es **la lista de ancestros permitidos del iframe** ([`jupyterhub_config.py:1197`](../../services/jupyterhub/jupyterhub_config.py)) |
+
+> 🔴 **El Hub llevaba roto por DOS motivos distintos a la vez (2026-08-04).** En
+> *Public Networking* había dos dominios, y **cada uno fallaba por su lado**:
+>
+> | Dominio | Puerto | Fallo |
+> |---|---|---|
+> | `node-production-c2a0.up.railway.app` | **8082** | resolvía, pero **nadie escuchaba** en ese puerto |
+> | `jupyter.nodeworkspace.com` | 8080 | puerto correcto, pero **el registro DNS nunca se creó** |
+>
+> Quien montó el dominio personalizado acertó el puerto y no hizo el DNS; el
+> generado tenía el DNS y el puerto equivocado. **Ninguno funcionó nunca.**
+>
+> Cómo se distinguió: el 404 traía `server: railway-hikari` con cuerpo vacío — es
+> el **edge de Railway** diciendo «no hay nadie en ese puerto», no un 404 de la
+> aplicación. Un Hub caído habría dado 502.
+>
+> Arreglado poniendo el dominio generado en **8080**. Verificado:
+> `/hub/api` → `200 {"version": "5.5.0"}`.
+>
+> **La lección:** «la variable apunta a un host que existe» y «ese host llega al
+> proceso» son dos afirmaciones distintas, y aquí fallaban las dos por separado.
 
 > **Consecuencia útil:** Keycloak, Lakekeeper y el resto del warehouse **no se
 > enteran** de este cambio. Toda la gobernanza que construimos hoy es indiferente
