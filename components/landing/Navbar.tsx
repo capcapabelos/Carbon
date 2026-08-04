@@ -5,7 +5,8 @@ import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { useUser, SignOutButton } from '@clerk/nextjs'
 import IoMark from '@/components/brand/IoMark'
-import { wordmarkFontPx, wordmarkGapPx } from '@/lib/brand/wordmark'
+import { BRAND_NAME, wordmarkFontPx, wordmarkGapPx } from '@/lib/brand/wordmark'
+import { APP_ORIGIN, isLandingHost } from '@/lib/workspace/hosts'
 
 /**
  * Lado de la marca en el navbar. El lockup se deriva de aquí igual que en el
@@ -276,15 +277,18 @@ body[data-theme='dark'] {
 // COMPONENT
 // ============================================================================
 
-// When the navbar is rendered on the marketing domain (node-web.com),
-// Clerk's frontend API isn't reachable because that domain isn't the
-// registered Application domain of the instance. Calling useUser() there
-// would hang on `isLoaded=false` forever and the skeleton would never
-// resolve. We detect the landing host client-side and, when we're on it,
-// point Log In / Get Started straight at the app origin without ever
-// consulting Clerk. On the app domain the old signed-in UX (Dashboard +
-// Log Out) keeps working unchanged.
-const APP_ORIGIN = 'https://www.nodeworkspace.com';
+// When the navbar is rendered on a marketing domain, Clerk's frontend API
+// isn't reachable because that domain isn't the registered Application
+// domain of the instance. Calling useUser() there would hang on
+// `isLoaded=false` forever and the skeleton would never resolve. We detect
+// the landing host client-side and, when we're on it, point Log In / Get
+// Started straight at the app origin without ever consulting Clerk. On the
+// app domain the old signed-in UX (Dashboard + Log Out) keeps working
+// unchanged.
+//
+// La lista de hosts es la MISMA que usa el middleware — `lib/workspace/hosts.ts`.
+// Tenerla duplicada aquí era lo que hacía que añadir un dominio se olvidara en
+// un sitio de los dos.
 
 /** Mismo marcador que usa el footer: aún no existen estas páginas. */
 const NAV_COMING_SOON = '/legal/coming-soon'
@@ -314,6 +318,7 @@ const PRIMARY_NAV: Array<{ label: string; href?: string; menu?: NavLink[] }> = [
     ],
   },
   { label: 'Docs', href: NAV_COMING_SOON },
+  { label: 'Vision', href: NAV_COMING_SOON },
 ]
 
 /** Mismo aspecto que los ítems que ya viven en la derecha del navbar. */
@@ -332,10 +337,6 @@ const mobPrimaryStyle: React.CSSProperties = {
   borderRadius: 12, color: 'var(--nb-text)',
   fontFamily: 'inherit', fontSize: '1.05rem', fontWeight: 500,
   textAlign: 'left', textDecoration: 'none',
-}
-
-function isLandingHost(hostname: string): boolean {
-  return hostname === 'node-web.com' || hostname === 'www.node-web.com';
 }
 
 export default function Navbar({ forceDark = false }: { forceDark?: boolean }) {
@@ -462,9 +463,11 @@ export default function Navbar({ forceDark = false }: { forceDark?: boolean }) {
             href="/"
             className="nb-brand"
             onClick={() => setMenuOpen(false)}
-            aria-label="IO"
+            aria-label={BRAND_NAME}
             style={{
-              display: 'flex', alignItems: 'center', gap: `${wordmarkGapPx(NAV_MARK_PX)}px`,
+              // `baseline`: el borde inferior del <svg> hace de línea base, así
+              // que la palabra se apoya sobre la base del triángulo.
+              display: 'flex', alignItems: 'baseline', gap: `${wordmarkGapPx(NAV_MARK_PX)}px`,
               textDecoration: 'none', transition: 'opacity 0.2s',
             }}
           >
@@ -482,10 +485,10 @@ export default function Navbar({ forceDark = false }: { forceDark?: boolean }) {
               style={{
                 fontFamily: 'inherit', fontSize: `${wordmarkFontPx(NAV_MARK_PX)}px`,
                 fontWeight: 700,
-                letterSpacing: '-0.03em', lineHeight: 1, color: 'var(--nb-text)',
+                letterSpacing: '-0.02em', lineHeight: 1, color: 'var(--nb-text)',
               }}
             >
-              IO
+              {BRAND_NAME}
             </span>
           </Link>
 

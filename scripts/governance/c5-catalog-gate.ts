@@ -152,8 +152,14 @@ async function main() {
   } finally {
     console.log('\n⑧ Limpieza');
     await limpiar();
+    // ⚠️ Cuenta SU rastro, no el de la tabla. Contar `privilege_grants` entera
+    // era medir el sistema en vez de la sonda: el día que existan grants de
+    // verdad —el paso ② del runbook— el gate se pondría rojo sin que nada esté
+    // mal. Es la misma trampa que un trinquete a cero que mide el repo.
     const left = await c.query(
-      `select (select count(*) from privilege_grants)::int g,
+      `select (select count(*) from privilege_grants pg
+                 join catalog_roles cr on cr.id = pg.catalog_role_id
+                where cr.name like $1)::int g,
               (select count(*) from access_events where request_id like $1)::int e`, [`${MARK}%`]);
     left.rows[0].g === 0 && left.rows[0].e === 0
       ? ok('no queda rastro')

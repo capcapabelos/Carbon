@@ -36,6 +36,34 @@ export function decodeNamespace(raw: string): string {
   return decodeURIComponent(raw).split(NS_SEP).join('.');
 }
 
+export interface PrefixedSegments {
+  /** El prefijo de inquilino, si la ruta lo trae. Ver `catalog-tenant.ts`. */
+  prefix: string | null;
+  /** Los tramos que quedan, ya sin prefijo — lo que traduce `routeCatalogRequest`. */
+  rest: string[];
+}
+
+/**
+ * Separa el `prefix` de la spec del resto de la ruta.
+ *
+ * `/v1/{prefix}/namespaces/…` es cómo Iceberg REST direcciona un catálogo
+ * multi-inquilino, y es lo que devuelve nuestro `/v1/config`. Un motor que no lo
+ * mande cae en el camino sin prefijo, y se le negará por falta de inquilino —
+ * fail-closed, con un mensaje que dice qué configurar.
+ *
+ * ⚠️ **No se acepta cualquier cosa como prefijo.** Sólo la forma `w_<32 hex>`;
+ * un tramo desconocido en la primera posición sigue su camino y muere en la
+ * traducción, porque reenviar rutas que no entendemos es el túnel que esta
+ * puerta existe para cerrar.
+ */
+export function splitTenantPrefix(segments: readonly string[]): PrefixedSegments {
+  const [head, ...rest] = segments;
+  if (head !== undefined && head !== 'namespaces' && /^w_[0-9a-f]{32}$/i.test(head)) {
+    return { prefix: head, rest };
+  }
+  return { prefix: null, rest: [...segments] };
+}
+
 /**
  * Traduce (método, segmentos) a una operación gobernada, o `null` si no la
  * conocemos.

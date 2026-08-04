@@ -83,6 +83,9 @@ import {
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import LineageIcon from '@/components/workspace/shared/LineageIcon';
 import { prepareIntegrationsDeepLink } from '@/components/workspace/tabs/integrationsNav';
+import IoMark from '@/components/brand/IoMark';
+import { BRAND_NAME } from '@/lib/brand/wordmark';
+import { getAppRootUrl } from '@/lib/workspace/url';
 import { renderDatasetIcon, DATASET_COLOR } from '@/lib/icons/dataset';
 import { BI_COLOR, BI_ICON, BI_LABEL } from '@/lib/icons/bi';
 import dynamic from 'next/dynamic';
@@ -901,7 +904,11 @@ function ToolRail({
   return (
     <aside style={{ width: railW, height: '100vh', position: 'fixed', top: 0, left: 0, display: 'flex', flexDirection: 'column', alignItems: expanded ? 'stretch' : 'center', justifyContent: 'space-between', padding: '10px 0 12px', zIndex: 200, background: '#252d38', borderRight: '1px solid rgba(255,255,255,0.07)', boxShadow: 'inset -1px 0 0 rgba(255,255,255,0.04)', transition: `width 0.25s ${EASE}`, overflow: 'hidden' }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: expanded ? 'flex-end' : 'center', padding: expanded ? '2px 16px 0 0' : '2px 0 0', marginBottom: 2 }}>
-        <img src="/logos/logo.svg" alt="Node" style={{ width: 22, height: 22, objectFit: 'contain', filter: 'brightness(0) invert(1)' }} />
+        {/* La marca hereda el color del contexto, así que ya no hace falta el
+            `filter: brightness(0) invert(1)` que blanqueaba el <img>. */}
+        <span role="img" aria-label={BRAND_NAME} style={{ display: 'inline-flex' }}>
+          <IoMark size={22} color="#fff" />
+        </span>
       </div>
       <Div />
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: expanded ? 'stretch' : 'center', gap: 2, flex: 1, paddingTop: 4, overflowY: 'auto', overflowX: 'hidden' }}>
@@ -967,7 +974,7 @@ function ToolRail({
         <Btn label="Claude" active={activePanel === 'ciro'} color={C.ciro} onClick={onOpenAskCiro} customIcon={<img src="/logos/claude.svg" alt="Claude" width={19} height={19} style={{ display: 'block' }} />} />
         {mounted && isLoaded && isSignedIn && (
           <div style={{ marginTop: 6, padding: expanded ? '4px 12px' : '4px 0', display: 'flex', alignItems: 'center', gap: 10 }}>
-            <div style={{ borderRadius: '50%', padding: 2, background: 'rgba(255,255,255,0.06)', flexShrink: 0 }}><UserButton afterSignOutUrl="https://www.nodeworkspace.com/sign-in" /></div>
+            <div style={{ borderRadius: '50%', padding: 2, background: 'rgba(255,255,255,0.06)', flexShrink: 0 }}><UserButton afterSignOutUrl={getAppRootUrl('/sign-in')} /></div>
             {expanded && <span style={{ fontSize: 11.5, fontWeight: 450, color: 'rgba(255,255,255,0.4)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>Account</span>}
           </div>
         )}

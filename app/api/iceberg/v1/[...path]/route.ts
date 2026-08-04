@@ -23,35 +23,52 @@
 // ═══════════════════════════════════════════════════════════════════
 
 import { NextRequest, NextResponse } from 'next/server';
-import { authorizeCatalogRequest, datasetIdFromTableName } from '@/lib/governance/catalog-authz';
+import { authorizeCatalogRequest, datasetIdFromTableName, CATALOG_OPS } from '@/lib/governance/catalog-authz';
 import { principalFromRequest, workspaceFromNamespace } from '@/lib/governance/catalog-principal';
-import { icebergError, requestsDelegation, routeCatalogRequest } from '@/lib/governance/catalog-route';
-import { flushAccessEvents } from '@/lib/governance/access-event';
+import { icebergError, requestsDelegation, routeCatalogRequest, splitTenantPrefix } from '@/lib/governance/catalog-route';
+import { flushAccessEvents, recordAccessEvent } from '@/lib/governance/access-event';
 import { resolveDatasetSecurableChain } from '@/lib/governance/policy-queries';
+import { upstreamBase, upstreamPrefix, upstreamToken, upstreamUrl } from '@/lib/governance/catalog-upstream';
+import {
+  filterNamespacesResponse,
+  governedNamespaces,
+  tenantPrefix,
+  workspaceFromPrefix,
+} from '@/lib/governance/catalog-tenant';
 
 export const dynamic = 'force-dynamic';
 
 const habilitado = () => process.env.ENABLE_INDEX_REST_CATALOG === 'true';
 
-function lakekeeper(): { base: string; token: string | undefined } {
-  return {
-    base: (process.env.LAKEHOUSE_REST_URI ?? '').replace(/\/$/, ''),
-    token: process.env.LAKEHOUSE_CATALOG_TOKEN,
+/**
+ * El `/v1/config` que ve un motor al conectar: dónde pedir el token y **en
+ * nombre de qué inquilino va a hablar**. Se contesta sin autorizar — es el
+ * saludo, no un dato: lo único que devuelve es lo que el propio motor preguntó.
+ *
+ * ⭐ El `prefix` es la pieza que hace gobernable todo lo demás. El motor
+ * configura `warehouse=w_<workspace>`, la cara se lo devuelve como prefijo, y a
+ * partir de ahí **todas** sus rutas dicen de quién hablan — incluida
+ * `listNamespaces`, que no tiene ningún otro sitio donde llevarlo.
+ */
+function config(req: NextRequest) {
+  const pedido = (req.nextUrl.searchParams.get('warehouse') ?? '').trim();
+  const ws = workspaceFromPrefix(pedido);
+  const overrides: Record<string, string> = {
+    // El motor sigue pidiendo el token a KEYCLOAK: no emitimos identidad.
+    'oauth2-server-uri': process.env.LAKEHOUSE_CATALOG_OAUTH2_SERVER_URI ?? '',
+    scope: process.env.LAKEHOUSE_CATALOG_SCOPE ?? 'openid',
   };
-}
-
-/** El `/v1/config` que ve un motor al conectar: dónde pedir el token y qué
- *  warehouse hay. Se contesta sin autorizar — es el saludo, no un dato. */
-function config() {
+  if (ws) {
+    overrides.prefix = tenantPrefix(ws)!;
+    overrides.warehouse = overrides.prefix;
+  }
   return NextResponse.json({
     defaults: {},
-    overrides: {
-      // El motor sigue pidiendo el token a KEYCLOAK: no emitimos identidad.
-      'oauth2-server-uri': process.env.LAKEHOUSE_CATALOG_OAUTH2_SERVER_URI ?? '',
-      scope: process.env.LAKEHOUSE_CATALOG_SCOPE ?? 'openid',
-      warehouse: process.env.LAKEHOUSE_REST_WAREHOUSE ?? 'lakehouse',
-    },
+    overrides,
     endpoints: [],
+    // Sin inquilino no se falla aquí —la spec no lo contempla— pero se dice, y
+    // el 403 de la primera operación repetirá exactamente lo mismo.
+    ...(ws ? {} : { 'index-catalog': 'declara el inquilino con `warehouse=w_<workspace sin guiones>`' }),
   });
 }
 
@@ -59,7 +76,7 @@ async function handle(req: NextRequest, path: string[]): Promise<NextResponse> {
   if (!habilitado()) {
     return NextResponse.json(icebergError(404, 'NotFound', 'catálogo no habilitado'), { status: 404 });
   }
-  if (path.length === 1 && path[0] === 'config') return config();
+  if (path.length === 1 && path[0] === 'config') return config(req);
 
   // ① quién pregunta
   const auth = await principalFromRequest(req.headers.get('authorization'));
@@ -67,8 +84,10 @@ async function handle(req: NextRequest, path: string[]): Promise<NextResponse> {
     return NextResponse.json(icebergError(401, 'NotAuthorizedException', 'token ausente o inválido'), { status: 401 });
   }
 
-  // ② qué pide
-  const routed = routeCatalogRequest(req.method, path);
+  // ② qué pide — y en nombre de quién. El prefijo se separa ANTES de traducir:
+  // el resto de la ruta es la spec tal cual.
+  const { prefix, rest } = splitTenantPrefix(path);
+  const routed = routeCatalogRequest(req.method, rest);
   if (!routed) {
     return NextResponse.json(
       icebergError(404, 'NotFound', `operación no gobernada: ${req.method} /v1/${path.join('/')}`),
@@ -76,22 +95,57 @@ async function handle(req: NextRequest, path: string[]): Promise<NextResponse> {
     );
   }
 
-  // El inquilino: del namespace opaco (N·1) o, si la operación nombra una tabla,
-  // del propio dataset. Sin inquilino no se autoriza nada.
-  let workspaceId = routed.namespace ? workspaceFromNamespace(routed.namespace) : null;
-  if (!workspaceId && routed.table) {
+  // El inquilino, por orden de fiabilidad: el prefijo que el motor DECLARA, el
+  // namespace opaco (N·1) si lo hubiera, o el propio dataset. Sin inquilino no
+  // se autoriza nada.
+  const declarado = workspaceFromPrefix(prefix);
+  let workspaceId = declarado ?? (routed.namespace ? workspaceFromNamespace(routed.namespace) : null);
+
+  // ⭐ La tabla dice de quién es, y si contradice al prefijo se NIEGA. Sin esta
+  // comprobación, un principal con permisos en su inquilino podría nombrar la
+  // tabla de otro bajo su propio prefijo: los grants no casarían y la decisión
+  // sería la correcta por accidente, pero el evento quedaría anotado contra el
+  // workspace equivocado — una auditoría que miente es peor que no tenerla.
+  if (routed.table) {
     const dsId = datasetIdFromTableName(routed.table);
     if (dsId) {
       try {
         const chain = await resolveDatasetSecurableChain(dsId);
-        workspaceId = chain[0]?.id ?? null;
+        const dueño = chain[0]?.id ?? null;
+        if (dueño && workspaceId && dueño !== workspaceId) {
+          // Este intento es el que más vale de todos los denegados: alguien
+          // nombró la tabla de otro inquilino. Se anota contra el inquilino que
+          // DECLARÓ ser —que es de quien queremos saberlo— y se espera el
+          // volcado, igual que el resto del camino de decisión.
+          recordAccessEvent({
+            workspaceId,
+            actorKind: auth.principal.kind,
+            actorId: auth.principal.id,
+            securable: { kind: 'workspace', id: workspaceId },
+            operation: CATALOG_OPS[routed.operation].operation,
+            surface: 'iceberg-rest',
+            engine: req.headers.get('user-agent'),
+            outcome: 'denied',
+            deniedReason: `cross-tenant:${dueño}`,
+            requestId: req.headers.get('x-request-id'),
+          });
+          await flushAccessEvents().catch(() => {});
+          return NextResponse.json(
+            icebergError(403, 'ForbiddenException',
+              `la tabla no es del inquilino declarado (${prefix ?? routed.namespace})`),
+            { status: 403 },
+          );
+        }
+        workspaceId = workspaceId ?? dueño;
       } catch { /* se resuelve abajo como 403 */ }
     }
   }
+
   if (!workspaceId) {
     return NextResponse.json(
       icebergError(403, 'ForbiddenException',
-        'no se pudo determinar el workspace: el namespace no está bajo la forma gobernada `{env}.w_{workspace}`'),
+        'no se pudo determinar el inquilino: pide `/v1/config?warehouse=w_<workspace sin guiones>` ' +
+          'y usa el `prefix` que devuelve en todas las rutas'),
       { status: 403 },
     );
   }
@@ -123,20 +177,62 @@ async function handle(req: NextRequest, path: string[]): Promise<NextResponse> {
   }
 
   // ④ delegar
-  const { base, token } = lakekeeper();
+  //
+  // ⚠️ La credencial y el prefijo se resuelven ANTES de reenviar, y su fallo es
+  // un 502 NUESTRO. Reenviar sin token produce un 401 de Lakekeeper que el motor
+  // lee como «no me dejan», cuando lo que pasa es que la cara está mal
+  // configurada — y ese diagnóstico se paga en horas. Ver `catalog-upstream.ts`.
+  const base = upstreamBase();
   if (!base) {
     return NextResponse.json(icebergError(502, 'ServiceUnavailable', 'catálogo destino sin configurar'), { status: 502 });
   }
 
-  const upstream = `${base}/v1/${path.join('/')}${req.nextUrl.search}`;
-  const headers: Record<string, string> = { 'content-type': 'application/json' };
-  if (token) headers.authorization = `Bearer ${token}`;
+  let token: string;
+  let prefijoDestino: string;
+  try {
+    [token, prefijoDestino] = await Promise.all([upstreamToken(), upstreamPrefix()]);
+  } catch (e) {
+    return NextResponse.json(
+      icebergError(502, 'ServiceUnavailable', `la cara no puede hablar con el catálogo: ${(e as Error).message}`),
+      { status: 502 },
+    );
+  }
+
+  // ⭐ El prefijo del motor NO se reenvía: se SUSTITUYE por el del catálogo
+  // destino. Son dos espacios de direcciones distintos —el nuestro nombra al
+  // inquilino, el suyo al warehouse— y traducir entre ambos es precisamente lo
+  // que hace que un motor configurado contra Index no sepa nada de Lakekeeper.
+  const upstream = upstreamUrl(base, prefijoDestino, rest, req.nextUrl.search);
+  const headers: Record<string, string> = {
+    'content-type': 'application/json',
+    authorization: `Bearer ${token}`,
+  };
   const deleg = req.headers.get('x-iceberg-access-delegation');
   if (deleg) headers['x-iceberg-access-delegation'] = deleg;
 
   const body = req.method === 'GET' || req.method === 'HEAD' ? undefined : await req.text();
   const res = await fetch(upstream, { method: req.method, headers, body });
   const text = await res.text();
+
+  // ⭐ La respuesta de `listNamespaces` se FILTRA a lo que es del inquilino.
+  // El catálogo destino es uno solo para todos, y su listado trae namespaces que
+  // no son de quien pregunta (`bench`, `datasets`…). Autorizar la operación y
+  // reenviar el listado entero sería gobernar el acceso y regalar el mapa.
+  //
+  // (El filtrado tabla a tabla de `listTables` sigue pendiente — cuesta una
+  // consulta por lote y entra cuando el namespace deje de ser mono-inquilino.)
+  if (routed.operation === 'listNamespaces' && res.ok) {
+    try {
+      const filtrado = filterNamespacesResponse(JSON.parse(text), await governedNamespaces(workspaceId));
+      return NextResponse.json(filtrado, { status: res.status });
+    } catch {
+      // Un fallo al filtrar NO puede degradar en «te lo enseño todo».
+      return NextResponse.json(
+        icebergError(502, 'ServiceUnavailable', 'no se pudo acotar el listado al inquilino'),
+        { status: 502 },
+      );
+    }
+  }
 
   return new NextResponse(text, {
     status: res.status,

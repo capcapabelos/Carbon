@@ -90,20 +90,28 @@
   left: var(--gutter);
   z-index: 4;
   display: inline-flex;
-  align-items: center;
-  gap: 10px;
+  /*
+   * `baseline`, como en el footer: el baseline de un <svg> es su borde
+   * inferior, así que la palabra se apoya sobre la base del triángulo en vez
+   * de centrarse contra su caja. El `gap` lo pone el componente, derivado del
+   * tamaño de la marca.
+   */
+  align-items: baseline;
   color: #fff;
 }
+/*
+ * Sin width/height: los pone el componente por props. Si el CSS los forzara,
+ * el SVG se pintaría a un tamaño distinto del que la marca usa para calcular
+ * el engorde óptico del trazo, y la línea saldría mal calibrada.
+ */
 .lockupMark {
-  width: 17px;
-  height: 17px;
   flex-shrink: 0;
   opacity: 0.95;
 }
+/* El tamaño de fuente lo deriva `wordmarkFontPx` desde el lado del triángulo. */
 .lockupWord {
-  font-size: 1.28rem;
   font-weight: 700;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.02em;
   line-height: 1;
   color: #fff;
 }
@@ -318,16 +326,8 @@
 /* compact lockup shown above the form on mobile (hidden on desktop) */
 .mobileLockup {
   display: none;
-  align-items: center;
-  gap: 9px;
+  align-items: baseline;
   color: #fff;
-}
-.mobileLockup .lockupMark {
-  width: 16px;
-  height: 16px;
-}
-.mobileLockup .lockupWord {
-  font-size: 1.15rem;
 }
 
 /* invitation-ticket hint (sign-up) */

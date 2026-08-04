@@ -94,6 +94,35 @@ function clipConvex(subject: Pt[], clip: Pt[]): Pt[] {
   return output
 }
 
+/**
+ * Mete un polígono CONVEXO hacia dentro una distancia `d`: desplaza cada lado
+ * por su normal interior y vuelve a cortar los lados contiguos entre sí.
+ */
+function insetConvex(poly: Pt[], d: number): Pt[] {
+  if (d <= 0) return poly
+  const cw = signedArea(poly) < 0 ? [...poly].reverse() : poly
+
+  // Lado a→b desplazado: con orientación antihoraria, el interior queda a la
+  // izquierda, así que la normal interior es perp(b-a) girada a la izquierda.
+  const lines = cw.map((a, i) => {
+    const b = cw[(i + 1) % cw.length]
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1
+    const n: Pt = [-(b[1] - a[1]) / len, (b[0] - a[0]) / len]
+    return { p: [a[0] + n[0] * d, a[1] + n[1] * d] as Pt, dir: [(b[0] - a[0]) / len, (b[1] - a[1]) / len] as Pt }
+  })
+
+  const out: Pt[] = []
+  for (let i = 0; i < lines.length; i++) {
+    const l1 = lines[(i + lines.length - 1) % lines.length]
+    const l2 = lines[i]
+    const den = l1.dir[0] * l2.dir[1] - l1.dir[1] * l2.dir[0]
+    if (Math.abs(den) < 1e-9) continue // lados paralelos: no hay vértice
+    const t = ((l2.p[0] - l1.p[0]) * l2.dir[1] - (l2.p[1] - l1.p[1]) * l2.dir[0]) / den
+    out.push([l1.p[0] + l1.dir[0] * t, l1.p[1] + l1.dir[1] * t])
+  }
+  return out
+}
+
 /** Descarta polígonos degenerados (los que el recorte deja en una línea). */
 function isVisible(poly: Pt[]): boolean {
   return poly.length >= 3 && Math.abs(signedArea(poly)) > 0.05
@@ -134,6 +163,28 @@ function simplify(points: Pt[], eps: number): Pt[] {
     ...simplify(points.slice(0, idx + 1), eps).slice(0, -1),
     ...simplify(points.slice(idx), eps),
   ]
+}
+
+/**
+ * Tira los vértices que caen sobre la recta de sus vecinos.
+ *
+ * Douglas–Peucker no los caza todos: SIEMPRE conserva el punto de anclaje de
+ * la cadena, esté donde esté, así que si el ancla cae en mitad de un lado
+ * recto sobrevive. No se ve —la forma es idéntica— pero engorda el path y, en
+ * modo redondeado, mete una "esquina" que no es esquina.
+ */
+function dropCollinear(poly: Pt[], eps = 0.02): Pt[] {
+  if (poly.length < 4) return poly
+  const out: Pt[] = []
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[(i + poly.length - 1) % poly.length]
+    const v = poly[i]
+    const b = poly[(i + 1) % poly.length]
+    const cross = (v[0] - a[0]) * (b[1] - a[1]) - (v[1] - a[1]) * (b[0] - a[0])
+    const base = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1
+    if (Math.abs(cross) / base > eps) out.push(v)
+  }
+  return out.length >= 3 ? out : poly
 }
 
 /**
@@ -188,6 +239,25 @@ export interface BandParams {
    * se reparten a intervalos iguales y no hay forma de escorarlos.
    */
   cuts?: number[]
+  /**
+   * Radio de redondeo de las esquinas, como DISTANCIA TANGENTE en unidades del
+   * viewBox: cuánto se retrocede desde el vértice por cada lado antes de curvar.
+   *
+   * Se especifica así y no como radio de círculo porque estas piezas tienen
+   * ángulos de 45°, y en un ángulo agudo un radio fijo se traduce en una
+   * mordida enorme (t = r / tan(θ/2) se dispara). Con la tangente, lo que pides
+   * es lo que se come.
+   */
+  corner?: number
+  /**
+   * Grosor del perfilado. Si se indica, la marca deja de tener relleno y pasa a
+   * ser sólo contorno.
+   *
+   * La silueta se mete hacia dentro medio grosor: el trazo SVG se pinta centrado
+   * sobre el path, así que sin ese margen la mitad exterior se saldría del
+   * viewBox y aparecería cortada en plano.
+   */
+  outlineWidth?: number
   /** Perfil de grosor a lo largo del apilado. */
   taper: 'none' | 'center' | 'grow'
   /** Muestras por banda. Más = curva más limpia. */
@@ -288,7 +358,11 @@ function extentAlong(axis: Pt, poly: Pt[]): { min: number; max: number } {
 }
 
 export function buildMark(p: BandParams, shape: ShapeName = 'escuadra', label = 'mark'): Pt[][] {
-  const silhouette = SHAPES[shape]
+  // El trazo se pinta centrado sobre el path: sin meter la silueta medio
+  // grosor, la mitad exterior del perfilado se saldría del viewBox.
+  const silhouette = p.outlineWidth
+    ? insetConvex(SHAPES[shape], p.outlineWidth / 2)
+    : SHAPES[shape]
   clampedThisRun = false
   const rad = (p.angleDeg * Math.PI) / 180
   const dir: Pt = [Math.cos(rad), Math.sin(rad)]
@@ -317,7 +391,7 @@ export function buildMark(p: BandParams, shape: ShapeName = 'escuadra', label = 
       if (b - a <= 0.1) continue // ranura que se ha comido el trozo entero
       const band = buildBand((a + b) / 2, 0, b - a, p, reach)
       const clipped = clipConvex(band, silhouette)
-      if (isVisible(clipped)) pieces.push(simplifyClosed(clipped, 0.06))
+      if (isVisible(clipped)) pieces.push(dropCollinear(simplifyClosed(clipped, 0.06)))
     }
     return pieces
   }
@@ -337,7 +411,7 @@ export function buildMark(p: BandParams, shape: ShapeName = 'escuadra', label = 
     const t = thicknessAt(i, p.bands, pitch, p)
     const band = buildBand(offset, i * p.phaseStep, t, p, reach)
     const clipped = clipConvex(band, silhouette)
-    if (isVisible(clipped)) pieces.push(simplifyClosed(clipped, 0.06))
+    if (isVisible(clipped)) pieces.push(dropCollinear(simplifyClosed(clipped, 0.06)))
   }
 
   if (clampedThisRun) {
@@ -363,10 +437,80 @@ function toPath(poly: Pt[]): string {
   return `M${r(first[0])} ${r(first[1])}` + rest.map(([x, y]) => `L${r(x)} ${r(y)}`).join('') + 'Z'
 }
 
-export function toSvg(pieces: Pt[][], fill: string, label: string): string {
-  const body = pieces.map((poly) => `  <path d="${toPath(poly)}"/>`).join('\n')
+/**
+ * Cuánto se acercan los puntos de control al vértice. 0.55 reproduce un arco
+ * de circunferencia; por debajo, la curvatura entra y sale más gradualmente
+ * —el redondeo continuo al que suena «estilo Apple»— en vez de saltar de recta
+ * a arco de golpe.
+ */
+const CORNER_SMOOTH = 0.42
+
+/**
+ * El mismo polígono con las esquinas redondeadas. `t` es la distancia tangente:
+ * se retrocede `t` desde el vértice por cada lado y se une con una cúbica.
+ */
+function toRoundedPath(poly: Pt[], t: number): string {
+  if (t <= 0 || poly.length < 3) return toPath(poly)
+
+  const n = poly.length
+  const corners = poly.map((v, i) => {
+    const prev = poly[(i + n - 1) % n]
+    const next = poly[(i + 1) % n]
+    const toPrev = [prev[0] - v[0], prev[1] - v[1]]
+    const toNext = [next[0] - v[0], next[1] - v[1]]
+    const lenP = Math.hypot(toPrev[0], toPrev[1]) || 1
+    const lenN = Math.hypot(toNext[0], toNext[1]) || 1
+    const uP: Pt = [toPrev[0] / lenP, toPrev[1] / lenP]
+    const uN: Pt = [toNext[0] / lenN, toNext[1] / lenN]
+
+    // Media arista como techo: si dos esquinas contiguas se comen más que eso,
+    // sus curvas se solapan y el lado recto desaparece.
+    const cut = Math.min(t, lenP / 2, lenN / 2)
+
+    // Vértice casi recto: redondearlo no se ve y ensucia el path.
+    const cosA = uP[0] * uN[0] + uP[1] * uN[1]
+    if (cosA < -0.9995) return null
+
+    const entry: Pt = [v[0] + uP[0] * cut, v[1] + uP[1] * cut]
+    const exit: Pt = [v[0] + uN[0] * cut, v[1] + uN[1] * cut]
+    const c1: Pt = [entry[0] + (v[0] - entry[0]) * (1 - CORNER_SMOOTH), entry[1] + (v[1] - entry[1]) * (1 - CORNER_SMOOTH)]
+    const c2: Pt = [exit[0] + (v[0] - exit[0]) * (1 - CORNER_SMOOTH), exit[1] + (v[1] - exit[1]) * (1 - CORNER_SMOOTH)]
+    return { entry, exit, c1, c2 }
+  })
+
+  const P = (p: Pt) => `${r(p[0])} ${r(p[1])}`
+  const start = corners[0] ? corners[0].exit : poly[0]
+  let d = `M${P(start)}`
+  for (let i = 1; i <= n; i++) {
+    const c = corners[i % n]
+    if (!c) {
+      d += `L${P(poly[i % n])}`
+      continue
+    }
+    d += `L${P(c.entry)}C${P(c.c1)} ${P(c.c2)} ${P(c.exit)}`
+  }
+  return d + 'Z'
+}
+
+export function toSvg(
+  pieces: Pt[][],
+  fill: string,
+  label: string,
+  opts: { corner?: number; outlineWidth?: number } = {},
+): string {
+  const corner = opts.corner ?? 0
+  const body = pieces
+    .map((poly) => `  <path d="${corner > 0 ? toRoundedPath(poly, corner) : toPath(poly)}"/>`)
+    .join('\n')
+
+  // En modo perfil el color pasa al trazo y el relleno se apaga. `round` en
+  // juntas y extremos evita que quede una esquina viva donde no hubo redondeo.
+  const paint = opts.outlineWidth
+    ? `fill="none" stroke="${fill}" stroke-width="${opts.outlineWidth}" stroke-linejoin="round" stroke-linecap="round"`
+    : `fill="${fill}"`
+
   return [
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${SIZE} ${SIZE}" fill="${fill}" role="img" aria-label="${label}">`,
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${SIZE} ${SIZE}" ${paint} role="img" aria-label="${label}">`,
     body,
     '</svg>',
     '',
@@ -379,8 +523,18 @@ export function toSvg(pieces: Pt[][], fill: string, label: string): string {
 
 const INK = '#1B2A6B' // azul profundo, la tinta de la referencia
 
+/**
+ * Grafito frío: gris con un punto azulado, no un neutro de oficina.
+ *
+ * Elegido con el contraste delante y no sólo por gusto: una marca de LÍNEA
+ * apoya muchísima menos tinta que una rellena, así que necesita margen. Este
+ * da 9.4:1 sobre blanco. Un gris medio tipo #6B747E se queda en 4.5:1 y a
+ * tamaño pequeño el perfil se lava.
+ */
+const GRAPHITE = '#3F464E'
+
 /** La variante elegida como marca de la compañía. La que ve la interfaz. */
-const UI_MARK = 'io-twin.compact'
+const UI_MARK = 'io-skew.outline'
 
 /**
  * La marca elegida: silueta escuadra sólida, cortada por ranuras paralelas a la
@@ -402,21 +556,21 @@ const VARIANTS: Array<{ file: string; label: string; fill: string; params: BandP
   {
     // Petición 1: la misma marca, ranura más fina.
     file: 'io-fine',
-    label: 'IO',
+    label: 'Paladio',
     fill: INK,
     params: { ...CUT_BASE, cuts: [0.5], kerf: 4 },
   },
   {
     // Petición 2: un corte fino, escorado hacia el vértice de abajo.
     file: 'io-skew',
-    label: 'IO',
+    label: 'Paladio',
     fill: INK,
     params: { ...CUT_BASE, cuts: [0.7], kerf: 4 },
   },
   {
     // Petición 3: dos cortes finos, ambos en la parte baja.
     file: 'io-twin',
-    label: 'IO',
+    label: 'Paladio',
     fill: INK,
     params: { ...CUT_BASE, cuts: [0.68, 0.84], kerf: 3 },
   },
@@ -425,9 +579,33 @@ const VARIANTS: Array<{ file: string; label: string; fill: string; params: BandP
     // a 16 px un kerf de 3 son 0,48 px y el corte se cierra. Un sistema de
     // marca serio tiene una versión compacta; no es un parche, es el oficio.
     file: 'io-twin.compact',
-    label: 'IO',
+    label: 'Paladio',
     fill: INK,
     params: { ...CUT_BASE, cuts: [0.66, 0.83], kerf: 5.5 },
+  },
+  {
+    // io-skew perfilada: sin relleno, sólo contorno, con las esquinas
+    // redondeadas.
+    //
+    // El kerf sube de 4 a 10 por una razón dura, no estética: el trazo se pinta
+    // centrado sobre el path, así que se come `trazo/2` por CADA lado de la
+    // ranura. Con kerf 4 y trazo 4 el aire real es cero y las dos piezas se
+    // fusionan — el corte, que es la marca, desaparece. Aire real = kerf-trazo.
+    // El kerf sigue al trazo. El aire visible es `kerf - trazo`, así que al
+    // adelgazar la línea de 4 a 3.2 hay que bajar el kerf de 10 a 9.2 o la
+    // ranura se ensancha sola de 6 a 6.8 y cambia la proporción ya validada.
+    file: 'io-skew.outline',
+    label: 'Paladio',
+    fill: GRAPHITE,
+    params: { ...CUT_BASE, cuts: [0.68], kerf: 9.2, outlineWidth: 3.2, corner: 5 },
+  },
+  {
+    // La misma esquina redondeada, pero rellena: es la que aguanta a 16 px,
+    // donde un contorno de 4 unidades se convierte en menos de un píxel.
+    file: 'io-skew.round',
+    label: 'Paladio',
+    fill: INK,
+    params: { ...CUT_BASE, cuts: [0.7], kerf: 4, corner: 5 },
   },
 ]
 
@@ -439,14 +617,18 @@ function main() {
   // sigue ahí por si hay que volver, pero no ensucia public/.
   for (const v of VARIANTS) {
     const pieces = buildMark(v.params, 'escuadra', v.file)
-    writeFileSync(resolve(outDir, `${v.file}.svg`), toSvg(pieces, v.fill, v.label), 'utf8')
+    const render = { corner: v.params.corner, outlineWidth: v.params.outlineWidth }
+    writeFileSync(resolve(outDir, `${v.file}.svg`), toSvg(pieces, v.fill, v.label, render), 'utf8')
     // Gemela monocroma, para heredar el color del contexto igual que logo.svg.
     writeFileSync(
       resolve(outDir, `${v.file}.mono.svg`),
-      toSvg(pieces, 'currentColor', v.label),
+      toSvg(pieces, 'currentColor', v.label, render),
       'utf8',
     )
-    console.log(`${v.file}: ${pieces.length} piezas`)
+    const air = v.params.outlineWidth
+      ? ` · aire real ${r((v.params.kerf ?? 0) - v.params.outlineWidth)}`
+      : ''
+    console.log(`${v.file}: ${pieces.length} piezas${air}`)
   }
 
   emitMarkModule()
@@ -464,7 +646,15 @@ function emitMarkModule() {
   const chosen = VARIANTS.find((v) => v.file === UI_MARK)
   if (!chosen) throw new Error(`UI_MARK "${UI_MARK}" no está entre las variantes`)
 
-  const paths = buildMark(chosen.params, 'escuadra', UI_MARK).map(toPath)
+  // Se emiten con el MISMO tratamiento que el .svg: si la variante elegida
+  // lleva esquinas redondeadas o va perfilada, el componente inline tiene que
+  // heredarlo o el navbar dibujaría otra marca distinta del fichero.
+  const corner = chosen.params.corner ?? 0
+  const stroke = chosen.params.outlineWidth ?? null
+  const paths = buildMark(chosen.params, 'escuadra', UI_MARK).map((poly) =>
+    corner > 0 ? toRoundedPath(poly, corner) : toPath(poly),
+  )
+
   const body = `// GENERADO POR scripts/brand/gen-io-logo.ts — NO EDITAR A MANO.
 // Regenerar con: npx tsx scripts/brand/gen-io-logo.ts
 
@@ -473,6 +663,12 @@ export const IO_MARK_NAME = '${UI_MARK}'
 
 /** El viewBox en el que están trazados los paths. */
 export const IO_MARK_VIEWBOX = '0 0 ${SIZE} ${SIZE}'
+
+/**
+ * Grosor del perfilado, o \`null\` si la marca va rellena. Cuando lleva valor,
+ * los paths se pintan con \`stroke\` y \`fill="none"\`.
+ */
+export const IO_MARK_STROKE: number | null = ${stroke}
 
 /** Las piezas de la marca. Se pintan con \`fill="currentColor"\`. */
 export const IO_MARK_PATHS: readonly string[] = [

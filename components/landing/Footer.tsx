@@ -3,7 +3,7 @@
 import Image from 'next/image'
 import IoMark from '@/components/brand/IoMark'
 import { COMPLIANCE_SEALS } from '@/lib/brand/compliance-seals'
-import { wordmarkFontPx, wordmarkGapPx } from '@/lib/brand/wordmark'
+import { BRAND_COLOR, BRAND_NAME, wordmarkFontPx, wordmarkGapPx } from '@/lib/brand/wordmark'
 
 /**
  * Composición al modo IBM: la marca sola en una columna a la izquierda, los
@@ -25,32 +25,38 @@ export default function Footer() {
       }}
     >
       <div style={{ width: '100%', maxWidth: '1200px' }}>
-        {/* Cuerpo: marca + bloques */}
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4rem' }}>
+        {/* Cuerpo: marca + bloques.
+            El hueco es de 3rem y no 4: la columna de marca la dimensiona el
+            NOMBRE, y «Paladio» ocupa 222px donde «Ryu» ocupaba 94. Con 4rem los
+            cuatro bloques ya no caben en los 1200 y Compliance se caía a una
+            segunda fila. */}
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '3rem' }}>
           {/* La marca, sola en su columna */}
           <div style={{ flex: '0 0 auto', minWidth: 200 }}>
             <div
               style={{
                 display: 'flex',
-                alignItems: 'center',
+                // `baseline` y no `center`: el baseline de un <svg> es su borde
+                // inferior, así que las letras se apoyan justo sobre la base
+                // del triángulo. Centrar las cajas descuadraría la palabra en
+                // cuanto el nombre tuviera una ascendente o una descendente.
+                alignItems: 'baseline',
                 gap: `${wordmarkGapPx(MARK_PX)}px`,
               }}
             >
-              <IoMark size={MARK_PX} color={BRAND_INK} />
+              <IoMark size={MARK_PX} color={BRAND_COLOR} />
               <span
                 style={{
-                  // El tamaño lo decide `wordmarkFontPx`, no el ojo: hace que
-                  // la tinta de «IO» arranque en la base del triángulo y acabe
-                  // justo bajo el pico. Es mayor que la marca porque la caja de
-                  // texto incluye ascendente y descendente.
+                  // El tamaño lo decide `wordmarkFontPx`, no el ojo: iguala la
+                  // altura de mayúscula al lado del triángulo.
                   fontSize: `${wordmarkFontPx(MARK_PX)}px`,
                   fontWeight: 700,
-                  letterSpacing: '-0.03em',
+                  letterSpacing: '-0.02em',
                   lineHeight: 1,
-                  color: BRAND_INK,
+                  color: BRAND_COLOR,
                 }}
               >
-                IO
+                {BRAND_NAME}
               </span>
             </div>
           </div>
@@ -60,8 +66,10 @@ export default function Footer() {
             {FOOTER_SECTIONS.map((section) => (
               // Ancho fijo: con `auto` cada columna mide lo que mide su texto
               // más largo y las separaciones salen desiguales. Una rejilla se
-              // reconoce por el ritmo, no por el contenido.
-              <div key={section.heading} style={{ flex: '0 0 180px' }}>
+              // reconoce por el ritmo, no por el contenido. 160 es el máximo
+              // que deja caber Compliance en la misma fila; el enlace más largo
+              // («Terms and Conditions») pide 155.
+              <div key={section.heading} style={{ flex: '0 0 160px' }}>
                 <h4 style={headingStyle}>{section.heading}</h4>
                 <ul style={listStyle}>
                   {section.links.map((link) => (
@@ -110,7 +118,7 @@ export default function Footer() {
 
         {/* Línea legal, al mismo margen que la marca */}
         <div style={{ fontSize: '0.9rem', color: '#888' }}>
-          © {new Date().getFullYear()} IO. All rights reserved.
+          © {new Date().getFullYear()} {BRAND_NAME}. All rights reserved.
         </div>
       </div>
     </footer>
@@ -154,9 +162,6 @@ const FOOTER_SECTIONS: Array<{ heading: string; links: Array<{ label: string; hr
     ],
   },
 ]
-
-/** La tinta de la marca: el mismo azul que lleva dentro io-twin.compact.svg. */
-const BRAND_INK = '#1B2A6B'
 
 /** Lado del triángulo en el footer, en px. La marca es cuadrada. */
 const MARK_PX = 52

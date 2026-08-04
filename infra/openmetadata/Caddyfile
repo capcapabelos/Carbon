@@ -56,3 +56,56 @@ om.nodeworkspace.com {
 # público sólo lo que Carbon necesita —el árbol /api/v1— y meter el resto tras
 # VPN o autenticación del propio proxy. No se hace ahora porque durante el
 # stand-up hace falta la UI para configurar los conectores.
+
+# ═══════════════════════════════════════════════════════════════════
+# ⚠️ TRINO EXTERNO — COMENTADO. Es la puerta para clientes que NO viven en esta
+# VM (Stardog, un BI, un notebook de fuera). No se activa sola: sin las cuatro
+# piezas de `docs/runbooks/trino-acceso-externo.md` esto expone un motor SQL
+# **sin autenticar** con lectura sobre todo el Warehouse.
+#
+# Nótese lo que NO cambia: el compose sigue con `expose` y no con `ports`. El
+# 8080 no sale de la red de Docker, y este vhost es el único camino — que es
+# justo lo que hace seguro el `process-forwarded=true` de Trino. Si alguien
+# publicara el puerto en el host, un cliente podría poner `X-Forwarded-Proto`
+# a mano y saltarse la exigencia de TLS.
+# ═══════════════════════════════════════════════════════════════════
+
+# trino.nodeworkspace.com {
+# 	reverse_proxy 127.0.0.1:8080 {
+# 		# Trino los EXIGE para aceptar autenticación por contraseña: son la
+# 		# prueba de que el TLS existió. Caddy pone Proto y For por defecto;
+# 		# Host se declara porque Trino lo usa para construir las URLs de
+# 		# redirección del protocolo JDBC, y sin él manda al cliente al
+# 		# nombre del contenedor.
+# 		header_up X-Forwarded-Proto {scheme}
+# 		header_up X-Forwarded-Host  {host}
+# 		header_up X-Forwarded-For   {remote_host}
+#
+# 		# El perfilado de una tabla grande y una consulta de Stardog pueden
+# 		# tardar más que el minuto por defecto. Si el proxy corta antes que
+# 		# Trino, el cliente ve un 502 y el motor sigue quemando CPU con una
+# 		# consulta que ya no tiene a quién contestar.
+# 		transport http {
+# 			read_timeout  10m
+# 			write_timeout 10m
+# 		}
+# 	}
+#
+# 	header {
+# 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+# 		-Server
+#
+# 		# Esto NO es una UI y no se embebe en ninguna parte. A diferencia de
+# 		# `om.`, aquí el framing se niega entero.
+# 		Content-Security-Policy "frame-ancestors 'none'"
+# 		X-Frame-Options "DENY"
+# 	}
+#
+# 	# La red es la primera capa, la contraseña la segunda. Si los clientes
+# 	# externos son conocidos y estables —Stardog Cloud publica sus rangos—,
+# 	# esto convierte una contraseña filtrada en un incidente y no en una
+# 	# brecha. Descomentar con los CIDR reales:
+# 	#
+# 	# @ajenos not remote_ip <CIDR-de-Stardog> <tu-IP-de-oficina>
+# 	# respond @ajenos 403
+# }

@@ -4,8 +4,28 @@ import Image from 'next/image';
 import styles from './AuthShell.module.css';
 import { AuthArt } from './AuthArt';
 import { COMPLIANCE_SEALS, type ComplianceSeal } from '@/lib/brand/compliance-seals';
+import IoMark from '@/components/brand/IoMark';
+import { BRAND_NAME, wordmarkFontPx, wordmarkGapPx } from '@/lib/brand/wordmark';
 
-/** The triangle brand glyph — the "IO" mark used across the app. */
+/**
+ * Lockup sizes for this panel.
+ *
+ * 26px, not the 17px this panel used to draw: the mark is now an OUTLINE, and
+ * below ~20px the stroke — thickened so it stays a line and not a smear — eats
+ * the slot that separates the two pieces, and the cut that *is* the mark
+ * disappears. The wordmark follows from these via `wordmarkFontPx`, so the
+ * lockup keeps the exact proportion the footer uses.
+ */
+const LOCKUP_MARK_PX = 26;
+const LOCKUP_MARK_PX_MOBILE = 22;
+
+/**
+ * The plain triangle, kept ONLY for the claim bullets.
+ *
+ * Those render at 8px, where an outline mark is physically impossible — the
+ * stroke alone would fill the shape. A solid glyph is the right primitive at
+ * bullet size.
+ */
 function BrandMark({ className }: { className?: string }) {
   return (
     <svg
@@ -49,7 +69,7 @@ function LockShield() {
  * than a feature list. The closing line is the differentiator: the agent
  * never touches a table.
  */
-const DEFAULT_TITLE = 'IO Agentic Data Cloud';
+const DEFAULT_TITLE = `${BRAND_NAME} Agentic Data Cloud`;
 const DEFAULT_SUBTITLE =
   'Governed data products your agents can put into production';
 const DEFAULT_CLAIMS = [
@@ -57,7 +77,7 @@ const DEFAULT_CLAIMS = [
   'Govern end to end — lineage, quality and traceability, metadata-native on OpenMetadata',
   'Build with AI — go from raw source to a governed data product in minutes, curated and agent-ready',
   'Ship agentic applications to production, auditable from source to answer',
-  'IO is HIPAA and SOC 2 Type 1 and Type 2 compliant, and GDPR compliant under the European Union’s General Data Protection Regulation',
+  `${BRAND_NAME} is HIPAA and SOC 2 Type 1 and Type 2 compliant, and GDPR compliant under the European Union’s General Data Protection Regulation`,
 ];
 
 const DEFAULT_CLOSER = 'Start your 15-day trial with $300 in free credits';
@@ -105,9 +125,14 @@ export function AuthShell({
         {/* legibility scrim — dark under the copy, clear over the beam */}
         <div className={styles.scrim} />
 
-        <div className={styles.lockup}>
-          <BrandMark className={styles.lockupMark} />
-          <span className={styles.lockupWord}>IO</span>
+        <div className={styles.lockup} style={{ gap: wordmarkGapPx(LOCKUP_MARK_PX) }}>
+          <IoMark className={styles.lockupMark} size={LOCKUP_MARK_PX} />
+          <span
+            className={styles.lockupWord}
+            style={{ fontSize: wordmarkFontPx(LOCKUP_MARK_PX) }}
+          >
+            {BRAND_NAME}
+          </span>
         </div>
 
         <div className={styles.pitch}>
@@ -153,9 +178,14 @@ export function AuthShell({
       {/* ── Form panel ────────────────────────────────────────────── */}
       <main className={styles.form}>
         <div className={styles.formInner}>
-          <div className={styles.mobileLockup}>
-            <BrandMark className={styles.lockupMark} />
-            <span className={styles.lockupWord}>IO</span>
+          <div className={styles.mobileLockup} style={{ gap: wordmarkGapPx(LOCKUP_MARK_PX_MOBILE) }}>
+            <IoMark className={styles.lockupMark} size={LOCKUP_MARK_PX_MOBILE} />
+            <span
+              className={styles.lockupWord}
+              style={{ fontSize: wordmarkFontPx(LOCKUP_MARK_PX_MOBILE) }}
+            >
+              {BRAND_NAME}
+            </span>
           </div>
 
           {ticketEmail && (
