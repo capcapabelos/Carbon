@@ -206,13 +206,46 @@ es la implementación de un tercero llamando a esa API, no la API. La
 **sí documenta acotado por prefijo y TTL**, y llamándola nosotros no nos ata la forma en
 que Lakekeeper la usa.
 
+### ✅ El spike, corrido — **3 verdes / 0 rojos (2026-08-04)**
+
+`scripts/storage/r2-vending-spike.ts`, contra el R2 de producción:
+
+```
+   «inquilino A» : warehouse/019f1982-ce86-7aa1-afc6-91eac5dce76d/
+   «inquilino B» : warehouse/019f19a0-127f-76a0-85c9-b9216b429c4a/
+
+① credencial acuñada — caduca en 900 s
+② 200 — lee un objeto DENTRO del prefijo (1.726 bytes)
+③ ⭐ AccessDenied — y NO puede leer uno FUERA
+```
+
+> ## 🔴 Y esto corrige una premisa que cuatro documentos daban por cerrada
+>
+> *«R2 no soporta vending»* es **falso**. Lo verdadero, y es otra cosa: **el vending
+> de Lakekeeper contra R2 está roto**. La Temp-Credentials API de R2, llamada
+> directamente, **acuña credenciales acotadas por prefijo con TTL, y el acotado
+> aísla de verdad** — medido con el control negativo, que es el único que vale.
+>
+> La deducción que se hizo en julio —«falló por aquí, luego no se puede»— es la
+> misma forma de error que el 404 de Clerk de esta mañana: **se midió una
+> implementación y se concluyó sobre una capacidad.**
+
+⚠️ **Lo que el spike NO prueba, y es el siguiente gate:** que **los motores** sepan
+consumir una credencial de sesión. DuckDB tiene `s3_session_token` y Trino lo soporta
+por la vía de las vended credentials, pero **hasta que no se vea a Trino leer una tabla
+con una llave temporal, esto está probado con un SDK, no con el producto.**
+
+<details><summary>Cómo estaba planteado el spike antes de correrlo</summary>
+
 **⇒ F1 pasa a ser un spike de media hora, y decide todo lo demás:** llamar a la
 Temp-Credentials API directamente, obtener una credencial acotada a un prefijo, y hacer
 un `GET` real de un objeto con ella. Si funciona, el diseño de arriba es el bueno y el
 bucket por organización deja de ser el mecanismo de aislamiento para ser sólo la frontera
 física. Si no funciona, el plan de repliegue está en §3-quater.
 
-### §3-quater · El repliegue, si las credenciales temporales no sirven
+</details>
+
+### §3-quater · El repliegue, si las credenciales temporales no sirven — *(no hace falta: el spike salió verde)*
 
 Bucket + token por organización **como *tier*, no como arquitectura**: sirve para las
 decenas de clientes que exigen aislamiento físico por contrato, y el resto se queda en
