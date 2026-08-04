@@ -26,18 +26,22 @@ import MembersSection from './MembersSection';
 import InvitationsSection from './InvitationsSection';
 import RolesSection from './RolesSection';
 import GroupsSection from './GroupsSection';
+import StorageSection from './StorageSection';
 
 export interface OrganizationDeepState {
   section?: Section;
 }
 
-type Section = 'members' | 'invitations' | 'roles' | 'groups';
+type Section = 'members' | 'invitations' | 'roles' | 'groups' | 'storage';
 
 const SECTION_LABELS: Record<Section, string> = {
   members: 'Members',
   invitations: 'Invitations',
   roles: 'Roles & Permissions',
   groups: 'Groups',
+  // El espacio de datos: dónde viven los bytes de esta organización. La pestaña
+  // contestaba «quién entra»; esto es la otra mitad de la misma pregunta.
+  storage: 'Storage',
 };
 
 function Ico({ name, size = 16, color }: { name: string; size?: number; color?: string }) {
@@ -97,7 +101,7 @@ export default function OrganizationTab({ deepState }: { deepState?: Organizatio
           <>
             <span className={styles.topNavTitle}>Organization</span>
             <div className={styles.topNavDivider} />
-            {(['members', 'invitations', 'roles', 'groups'] as Section[]).map((s) => (
+            {(['members', 'invitations', 'roles', 'groups', 'storage'] as Section[]).map((s) => (
               <button
                 key={s}
                 className={`${styles.topNavLink} ${section === s ? styles.topNavLinkActive : ''}`}
@@ -122,6 +126,7 @@ export default function OrganizationTab({ deepState }: { deepState?: Organizatio
         {section === 'members' && <MembersSection organization={organization} isAdmin={isAdmin} currentUserId={user?.id ?? null} />}
         {section === 'invitations' && <InvitationsSection organization={organization} isAdmin={isAdmin} />}
         {section === 'roles' && <RolesSection />}
+        {section === 'storage' && <StorageSection isAdmin={isAdmin} />}
         {section === 'groups' && (
           <GroupsSection
             organization={organization}
