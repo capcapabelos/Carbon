@@ -46,6 +46,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from .types import coerce_value
+from .vending_client import fetch_storage_credential
 from .writer import (
     SyncResult,
     _snapshot_total_records,
@@ -449,7 +450,10 @@ async def run_lakehouse_ingest(
     # Resolve the target table + how many rows it already holds (blocking catalog work
     # → thread). Single writer, so that count is both the append continuation for
     # __row_index and the base of the commit's expected_total.
-    catalog = await offload(lambda: build_catalog(catalog_config_from_env(warehouse)))
+    # P4-bis · F3 · se PIDE la llave en vez de llevarla. `None` = la puerta no
+    # contesta o este despliegue no la usa todavia ⇒ cae a la del entorno.
+    _cred = await offload(lambda: fetch_storage_credential(dataset_id, "write"))
+    catalog = await offload(lambda: build_catalog(catalog_config_from_env(warehouse, _cred)))
     identifier = native_table_identifier(namespace, dataset_id)
     table, existing_rows = await offload(
         open_or_create_native_table, catalog, namespace, dataset_id, arrow_schema, write_mode

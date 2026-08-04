@@ -956,7 +956,12 @@ def build_catalog(config: dict[str, str], use_cache: bool = True) -> Any:
     catalog out from under concurrent production reads.
     """
     catalog_type = config.get("type", "rest")
-    cache_key = f"{catalog_type}|{config['uri']}|{config['warehouse']}"
+    # ⚠️ La credencial ENTRA en la clave. Sin esto, un catalogo cacheado
+    # conservaria una credencial temporal ya caducada y las escrituras
+    # empezarian a fallar con `SignatureDoesNotMatch` sin que nada hubiera
+    # cambiado — el peor sintoma posible: intermitente y sin causa aparente.
+    _cred_fp = config.get("s3.session-token", "")[-16:]
+    cache_key = f"{catalog_type}|{config['uri']}|{config['warehouse']}|{_cred_fp}"
     if use_cache:
         cached = _catalog_cache.get(cache_key)
         if cached is not None:
@@ -1050,7 +1055,10 @@ def build_catalog(config: dict[str, str], use_cache: bool = True) -> Any:
     return catalog
 
 
-def catalog_config_from_env(warehouse: str | None = None) -> dict[str, str]:
+def catalog_config_from_env(
+    warehouse: str | None = None,
+    credential: dict[str, str] | None = None,
+) -> dict[str, str]:
     """Read the lakehouse catalog + S3 config from the service environment.
 
     ── P3 · `warehouse` — EL ESPACIO DE LA ORGANIZACIÓN ───────────────────────
@@ -1128,6 +1136,17 @@ def catalog_config_from_env(warehouse: str | None = None) -> dict[str, str]:
     # parecería correcto.
     if warehouse:
         config["warehouse"] = warehouse
+
+    # P4-bis · F3 · La credencial ACUNADA gana sobre la del entorno.
+    #
+    # Va tambien la ultima, y por el mismo motivo que el warehouse: cualquier
+    # rama de arriba que escriba `s3.*` la pisaria y el fallo seria SILENCIOSO
+    # — se escribiria con la llave de bucket entero y todo parecería correcto.
+    #
+    # `s3.session-token` es la pieza que hace que la credencial temporal valga:
+    # sin ella, el par clave/secreto da `SignatureDoesNotMatch`.
+    if credential:
+        config.update(credential)
     return config
 
 
