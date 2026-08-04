@@ -3,12 +3,15 @@ import './globals.css';
 import { Providers } from './providers';
 import { Toaster } from 'sonner';
 import type { Metadata } from 'next';
+import { BRAND_NAME } from '@/lib/brand/wordmark';
 
 const inter = Inter({ subsets: ['latin'] });
 
 // Configuración completa de metadatos para optimizar el logo en la pestaña
 export const metadata: Metadata = {
-  title: 'Node',
+  // Sale de `wordmark.ts` para que el nombre de la pestaña no sea el único
+  // sitio del producto donde la marca se quedó sin renombrar.
+  title: BRAND_NAME,
   description: 'Plataforma de gestión de datos',
   icons: {
     icon: [

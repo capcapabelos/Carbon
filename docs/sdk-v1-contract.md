@@ -111,7 +111,7 @@ Hub spawn (pre_spawn_hook in jupyterhub_config.py):
        Body: { workspaceId, notebookId, userId, ttlSec: 86400 }
      → 200 { token, expiresAt }
   4. Inject env vars on the kernel process:
-       NODE_API_BASE       (e.g. https://www.nodeworkspace.com)
+       NODE_API_BASE       (e.g. https://app.paladio.io)
        NODE_API_TOKEN      (the JWT)
        NODE_TOKEN_EXPIRES_AT  (ISO timestamp, optional, hint for SDK)
 
@@ -148,7 +148,7 @@ lifecycle means there is no in-kernel refresh dance.
 ### Required env vars
 
 **On the Hub deployment** (Railway):
-- `NODE_API_BASE` — public Node URL (`https://www.nodeworkspace.com`).
+- `NODE_API_BASE` — public Node URL (`https://app.paladio.io`).
 - `JUPYTERHUB_PLATFORM_TOKEN` — already exists, reused for the mint call.
 
 **On the Next.js deployment** (Vercel):

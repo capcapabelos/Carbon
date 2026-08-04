@@ -8,7 +8,7 @@ export default function SignInPage() {
   return (
     <AuthShell>
       <SignIn
-        redirectUrl="/dashboard"
+        fallbackRedirectUrl="/dashboard"
         signUpUrl="/sign-up"
         appearance={authAppearance}
       />

@@ -107,7 +107,7 @@ export default function SignUpPage() {
   return (
     <AuthShell ticketEmail={ticketEmail}>
       <SignUp
-        redirectUrl="/dashboard"
+        fallbackRedirectUrl="/dashboard"
         signInUrl="/sign-in"
         appearance={appearance}
       />

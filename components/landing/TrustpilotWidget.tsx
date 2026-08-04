@@ -25,7 +25,7 @@ export default function TrustpilotWidget() {
       data-theme="light"
     >
       <a
-        href="https://www.trustpilot.com/review/nodeworkspace.com"
+        href="https://www.trustpilot.com/review/paladio.io"
         target="_blank"
         rel="noopener"
       >

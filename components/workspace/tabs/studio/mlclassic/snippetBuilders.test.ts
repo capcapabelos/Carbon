@@ -29,7 +29,7 @@ const FAKE_KEY: ApiKey = {
 };
 
 const BASE: SnippetInput = {
-  origin: 'https://app.nodeworkspace.com',
+  origin: 'https://app.paladio.io',
   modelName: 'churn',
   alias: '@staging',
   inputExample: { instances: [{ feature_a: 42 }] },

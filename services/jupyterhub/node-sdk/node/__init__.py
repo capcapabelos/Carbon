@@ -20,7 +20,7 @@ Public surface:
 The SDK reads its connection params from the kernel's environment:
 
     NODE_API_BASE   — base URL of the Node platform (e.g.
-                       https://www.nodeworkspace.com)
+                       https://app.paladio.io)
     NODE_API_TOKEN  — kernel JWT minted by the Hub at spawn time.
 
 These are injected by services/jupyterhub's pre_spawn_hook. User

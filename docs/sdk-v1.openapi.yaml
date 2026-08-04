@@ -32,8 +32,14 @@ info:
     name: Proprietary
 
 servers:
-  - url: https://www.nodeworkspace.com/api/sdk
+  - url: https://app.paladio.io/api/sdk
     description: Production
+  # El dominio anterior SIGUE sirviendo estas rutas directamente (no las
+  # redirige), para que los kernels y notebooks con el NODE_API_BASE viejo
+  # no se rompan. Se retira cuando deje de entrar tráfico por ahí — ver
+  # docs/runbooks/dominio-paladio-io.md, Tanda 7.
+  - url: https://www.nodeworkspace.com/api/sdk
+    description: Production (dominio anterior, en retirada)
   - url: http://localhost:3000/api/sdk
     description: Local development
 

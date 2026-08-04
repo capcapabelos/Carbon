@@ -9,10 +9,16 @@
  *   name  = "Victor's Organization"
  *   slug  = "victor-s-organization-1776281148429237564"
  *
- * That suffix is what users see in their per-workspace subdomain
- * (`<slug>.nodeworkspace.com`), and long random-looking hostnames trigger
- * Chrome Safe Browsing as potential phishing. The webhook strips the
- * suffix and PATCHes a clean slug back to Clerk on `organization.created`.
+ * That suffix es lo que el usuario ve en su URL —hoy como **prefijo de ruta**,
+ * `app.paladio.io/<slug>/…`— y una cadena larga de dígitos aleatorios ensucia
+ * cada enlace compartido. El webhook recorta el sufijo y hace PATCH de un slug
+ * limpio a Clerk en `organization.created`.
+ *
+ * ⚠️ Este comentario decía «subdominio por workspace (`<slug>.nodeworkspace.com`)».
+ * Eso NUNCA se implementó: `getWorkspaceShareUrl` siempre ha construido rutas
+ * (`/w/<slug>`), y no hay una sola línea que fabrique un host `<slug>.`. El
+ * comodín DNS que lo acompañaba era un vestigio y no se replicó en `paladio.io`
+ * — ver docs/runbooks/dominio-paladio-io.md §1.
  */
 export const SLUG_MAX_LENGTH = 40;
 

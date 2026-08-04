@@ -131,7 +131,7 @@ export default function LiveDeploymentTab({ modelNameOrId, modelName }: Props) {
     return m;
   }, [versionsQuery.data]);
 
-  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://your-workspace.nodeworkspace.com';
+  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://your-workspace.paladio.io';
 
   const handleRemove = useCallback(async (a: ModelAlias) => {
     const confirmed = window.confirm(

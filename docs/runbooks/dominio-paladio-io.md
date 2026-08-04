@@ -62,7 +62,20 @@ Y **cuatro subdominios** de `nodeworkspace.com` están en uso:
 | `NEXT_PUBLIC_BASE_URL` | ⏸️ **después** | construye el `redirect_uri` de Microsoft ([`connect/route.ts:13`](../../app/api/integrations/microsoft/connect/route.ts)). Debe cambiarse **a la vez** que el registro en Azure, o el OAuth muere con `redirect_uri_mismatch` |
 | `GOOGLE_{GMAIL,CALENDAR,DRIVE}_REDIRECT_URI` | ⏸️ **después** | ⚠️ **no estaban en el censo**. Tres redirect URIs de OAuth ([`refreshAccessToken.ts:137-146`](../../lib/oauth/refreshAccessToken.ts)); van con Google Cloud Console en lockstep |
 | `NEXT_PUBLIC_OPENMETADATA_URL` | ❌ no | sigue en `om.nodeworkspace.com` (Tanda 6) |
-| `NEXT_PUBLIC_JUPYTER_HOST` | ❌ no | es un host de Railway; nunca llevó nuestro dominio |
+| `NEXT_PUBLIC_JUPYTER_HOST` | 🔴 **sí, y estaba ROTO de antes** | ver abajo |
+
+> 🔴 **Corrección (2026-08-04).** Se dijo que esta variable «es un host de Railway y
+> nunca llevó nuestro dominio». **Falso**: valía `jupyter.nodeworkspace.com`, y ese
+> nombre **no resuelve — no existe el registro DNS**, ni en la zona vieja. Síntoma:
+> `Network error talking to Hub … fetch failed` al crear un notebook.
+>
+> **No lo rompió la migración**: llevaba roto y nadie lo había tocado. Se arregla
+> apuntando al dominio público del servicio en Railway
+> (`jupyter-production-xxxx.up.railway.app`, sin `https://`). Es `NEXT_PUBLIC_` ⇒
+> exige redeploy.
+>
+> **La lección, otra vez la misma:** que una variable *exista* no dice que su valor
+> *resuelva*. El censo la dio por buena porque nadie la había consultado nunca.
 
 > 🔸 **Decisión del owner (2026-08-04):** las integraciones de Google/Microsoft y
 > los webhooks se consideran **legacy** y no bloquean la migración. Se quedan
