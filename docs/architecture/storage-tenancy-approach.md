@@ -107,6 +107,21 @@ Sólo si sale bien tiene sentido escribir la provisión: bucket
 `carbon-w-<workspace sin guiones>` por organización, idempotente, con región, y **el alta
 de una organización nueva pasa a incluirlo** — el «creando tu espacio…» que hoy no existe.
 
+> **✅ F1 completo (2026-08-04):** el spike salió verde y la provisión está escrita —
+> [`lib/storage/tenant-bucket.ts`](../../lib/storage/tenant-bucket.ts) (14 tests) y
+> [`scripts/storage/provision-tenant-bucket.ts`](../../scripts/storage/provision-tenant-bucket.ts),
+> con modo plan y `--apply` idempotente.
+>
+> **Una desviación deliberada del nombre:** se acuña `carbon-<env>-w-<workspace>`, no
+> `carbon-w-<workspace>`. Dev y prod comparten la **misma cuenta de Cloudflare**, así que
+> sin el token de entorno los dos despliegues resolverían al MISMO bucket para el mismo
+> workspace — y el de test escribiría dentro del de producción sin que nada fallara. Es el
+> problema que N·1 ya resolvió en los namespaces, y la respuesta es la misma.
+>
+> ⚠️ **Crear el bucket no aísla nada todavía.** Es espacio reservado hasta F2 (un
+> warehouse por organización) y F3 (la cara resolviendo el prefijo por inquilino). El
+> script lo dice al terminar, para que nadie confunda «provisionado» con «aislado».
+
 **F2 · Un warehouse por organización en Lakekeeper**, con su storage profile apuntando a
 su bucket y su credencial guardada ahí. Aquí la llave sale de los entornos.
 

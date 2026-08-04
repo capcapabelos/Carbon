@@ -26,11 +26,26 @@ No es una capacidad teórica ni un plan: **hay un motor externo conectado y cons
 
 **Spark, Flink o StarRocks se conectarían hoy cambiando una URI.** La cintura estrecha funciona exactamente como se diseñó: *cómputo plural, catálogo único*.
 
-### Y por eso mismo, ésa es nuestra debilidad número uno
+### Y por eso mismo, ésa era nuestra debilidad número uno — 🏁 **CERRADA EL 2026-08-04**
+
+<details><summary>Lo que decía este documento el 3 de agosto, y por qué se conserva</summary>
 
 **Trino ve las 120 tablas del Warehouse sin pasar por una sola regla de Index Catalog.** No es una hipótesis de seguridad: es la configuración que corre. El motor externo obtiene el catálogo de Lakekeeper y **lee los bytes directamente de R2**, y en ese camino no hay tier, ni política, ni grant, ni una línea de auditoría nuestra.
 
 > **La conclusión que ordena todo el documento:** *ya somos un lakehouse abierto y conectable. Lo que no somos todavía es un lakehouse **gobernado**. La apertura llegó primero, y la gobernanza se quedó al lado del camino en vez de dentro.*
+
+</details>
+
+**Al día siguiente dejó de ser cierto, y está medido.** Trino ya no habla con Lakekeeper: habla con la cara Iceberg REST de Index Catalog, que decide con los grants de C3 y deja fila en `access_events` por cada resolución. Y no lo hace por convención — **el camino viejo está cerrado**: sin la audiencia `lakekeeper` en su token, el catálogo le contesta `401`.
+
+| | Antes (2026-08-03) | Ahora (2026-08-04) |
+|---|---|---|
+| `SHOW SCHEMAS` desde Trino | `bench` · `datasets` · `main` · `main.default` · `main.test` · `test` · `test.w_7b50…` | **`main` · `main.default` · `main.test`** — sólo lo del inquilino |
+| `DESCRIBE` en `main.test` (sin grant) | devolvía el esquema | **falla** |
+| Trino → Lakekeeper directo | 200 | **401** |
+| huella en la auditoría | ninguna | `17 ok · 1 denied`, con actor, acción y razón |
+
+> **La conclusión que ahora ordena el documento:** *la puerta gobierna el catálogo **y ya acuña la llave** — pero todos los inquilinos siguen viviendo en el mismo bucket.* El vending por tabla (§4·D10) le quitó la llave estática a Trino; las que quedan —`warehouse-writer`, `duck-server`, Lakekeeper— **abren el bucket entero**, y ahí dentro está el dato de todos. Mientras eso siga así, el aislamiento entre organizaciones es lógico, no físico. La siguiente frontera es ésa: [storage-tenancy-approach.md](storage-tenancy-approach.md).
 
 ### ⭐ El hallazgo que corrige el plan: **N·3 tiene dos mitades, y sólo una está disponible**
 

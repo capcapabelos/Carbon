@@ -114,9 +114,16 @@ Es el consejo literal de Databricks para R2, y convierte «un motor comprometido
 catástrofe en incidente. Verificado en vivo: la llave de duck **no puede escribir** (403) y
 **no alcanza otros buckets** (403).
 
-**B3 · El catálogo no autoriza** (`authz-backend: allow-all`). Cualquier token puede todo.
-Con el perímetro cerrado el daño está contenido, pero **la contención es geográfica, no
-lógica**: depende de que nadie más consiga las llaves, no de que se le nieguen.
+**B3 · El catálogo no autoriza** (`authz-backend: allow-all`) — 🟡 **matizado el 2026-08-04.**
+Sigue sin haber autorización *por acción* en el catálogo, y **no la va a haber pronto**:
+Cedar no está en el build OSS de Lakekeeper (medido; con `AUTHZ_BACKEND=cedar` arranca en
+`AllowAll` sin quejarse). Lo que sí se cerró es **quién puede hablarle**: sólo las
+identidades cuyo token lleva la audiencia `lakekeeper`, que son las cinco internas —
+`LAKEKEEPER__OPENID_AUDIENCE`. Un motor externo ya no llega (Trino: `401`).
+
+⇒ La contención dejó de ser sólo geográfica: hay una puerta, y es la cara REST de Index
+Catalog, que **sí** decide por acción y por objeto. Lo que el catálogo no puede hacer es
+negarle el commit a `duck-server` — esa regla vive únicamente en Index (C3).
 
 **B4 · Nada impide que el perímetro crezca.** Ningún trinquete vigila que mañana un tercer
 servicio lea `LAKEHOUSE_S3_*`, o que Next empiece a hablar con R2 «sólo para esto». Es
@@ -245,9 +252,16 @@ arquitectura, no una aproximación**:
   entrar el día que se decida — Snowflake no lo permite;
 - el storage es **egress-free**, que ninguno de los dos puede ofrecer.
 
-Y lo que NO podemos decir todavía, por honestidad: **no hay autorización en el catálogo**
-(B3). Mientras `allow-all` esté puesto, «gobernanza» describe a Index, no al warehouse. Ése
-es el contenido real de P2, y es lo siguiente.
+Y lo que NO podemos decir todavía, por honestidad: **la autorización por acción no está en
+el catálogo, y no va a estarlo** (B3) — vive en Index Catalog, en su cara Iceberg REST, que
+es por donde ahora entran los motores externos porque el camino directo está cerrado. Es
+una arquitectura defendible, pero hay que decirla como es: *un punto de aplicación arriba,
+y abajo un catálogo que sólo distingue quién entra, no qué hace.*
+
+Lo que sigue abierto es **el aislamiento entre organizaciones en el almacenamiento**: un
+solo bucket para todas, y las llaves estáticas que quedan (`warehouse-writer`,
+`duck-server`, Lakekeeper) lo abren entero. Ver
+[storage-tenancy-approach.md](storage-tenancy-approach.md).
 
 ---
 

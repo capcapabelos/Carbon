@@ -76,7 +76,12 @@ Eso es una decisión de diseño excelente y transferible: **el permiso de sacar 
 del sistema no se hereda de ningún otro.** Ser dueño de una tabla no implica poder
 entregarla; son dos cosas distintas y se conceden por separado.
 
-**Aplicado a nuestro caso**, cuando se retire `authz-backend: allow-all`:
+**Aplicado a nuestro caso** — y con una corrección del 2026-08-04: `allow-all` **no se
+retiró y no se va a retirar**, porque Cedar no está en el build OSS de Lakekeeper. La regla
+de abajo se cerró en la autenticación (`LAKEKEEPER__OPENID_AUDIENCE`) y **la aplicación por
+acción vive arriba**, en la cara REST de Index Catalog — que además sabe separar «ver la
+metadata» de «recibir la llave», que es justo el patrón de esta sección y que el catálogo
+no puede expresar:
 
 - cada servicio con **identidad propia** en el catálogo — hoy `warehouse-writer` y
   `ml-runner` comparten el cliente OIDC `lakekeeper-ml-runner`, cuyo nombre además ya
