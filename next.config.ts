@@ -25,6 +25,24 @@ const OPENMETADATA_FRAME_SRC = (() => {
 })();
 
 const nextConfig: NextConfig = {
+    // El typecheck NO se corre dentro del build. Lo tiene CI, y lo tiene con
+    // el heap que necesita: `.github/workflows/ci.yml` → paso «Typecheck»
+    // (`npm run typecheck`, que ya levanta NODE_OPTIONS a 8 GB).
+    //
+    // Aquí dentro era la segunda vez que el contenedor de Vercel moría: `next
+    // build` lanza el tsc en un *build worker* aparte, ese worker HEREDA el
+    // NODE_OPTIONS del padre, y los dos sumados no caben en los ~8 GB de la
+    // caja → SIGKILL en la fase «Running TypeScript» (2026-08-04). Es el mismo
+    // patrón que el `config.cache = false` de más abajo: recortar el pico de
+    // memoria de una fase que en Vercel no aporta nada nuevo.
+    //
+    // ⚠️ La contrapartida es real: un error de tipos ya NO tumba el deploy.
+    // Quien lo tumba es CI, ANTES del merge. Si alguien despliega saltándose
+    // CI, despliega sin red.
+    typescript: {
+        ignoreBuildErrors: true,
+    },
+
     images: {
         remotePatterns: [
             { protocol: "https", hostname: DALL_E_IMAGE_HOST },

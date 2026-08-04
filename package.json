@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "cross-env NODE_OPTIONS=--max-old-space-size=8192 next dev",
     "build": "next build --webpack",
-    "vercel-build": "NODE_OPTIONS='--max-old-space-size=8192' next build --webpack",
+    "vercel-build": "NODE_OPTIONS='--max-old-space-size=6144' next build --webpack",
     "start": "next start",
     "typecheck": "cross-env NODE_OPTIONS=--max-old-space-size=8192 tsc --noEmit",
     "lint": "next lint",
