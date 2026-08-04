@@ -88,9 +88,9 @@ registra la puerta.
 ```
 ① Fase A: identidades separadas en Keycloak      ✅ HECHO (2026-08-03)
 ② Poblar la cadena de C3 para esas identidades   ✅ HECHO (2026-08-03) — 21 grants
-③ Encender la cara REST (ENABLE_INDEX_REST_CATALOG)   ← Vercel
-④ Repuntar UN motor a la cara nueva              ← canario (Trino)
-⑤ ⭐ CERRAR LA RED a Lakekeeper                  ← aquí, y no antes, empieza a gobernar
+③ Encender la cara REST (ENABLE_INDEX_REST_CATALOG)   ✅ HECHO (2026-08-04) — 16 verdes en prod
+④ Repuntar UN motor a la cara nueva              ✅ HECHO (2026-08-04) — Trino, con 403 real
+⑤ ⭐ QUE SEA EL ÚNICO CAMINO                     ← lo único que queda
 ```
 
 **Por qué ⑤ va al final:** si se cierra la red antes de que la cara funcione, todo
@@ -168,7 +168,31 @@ npx dotenv -e .env.local -- npx tsx scripts/governance/c5-face-gate.ts --base ht
 
 ---
 
-## 4 · Paso ④ — el canario
+## 3-bis · ⚠️ El que tapaba la puerta, y no era el catálogo
+
+Encender `ENABLE_INDEX_REST_CATALOG` no bastó: **cada petición de un motor moría
+con un 404 antes de llegar a la cara**. La causa estaba en
+[`proxy.ts`](../../proxy.ts) — el middleware de Clerk, que en Next 16 se llama
+`proxy.ts` y no `middleware.ts`:
+
+```js
+if (!isPublicRoute(req)) { await auth.protect(); }   // Clerk responde 404, no 401
+```
+
+La cara valida **tokens de Keycloak**, no sesiones de Clerk; un motor externo no
+tiene ni puede tener una. Arreglo: `/api/iceberg(.*)` y `/api/management(.*)` en
+`isPublicRoute` — el mismo caso que la SDK, que ya estaba ahí con su aviso.
+
+> **Y la lección de diagnóstico, que costó cuatro hipótesis falsas:** un `curl`
+> no lleva sesión, así que **todo** lo que Clerk tapa parece «no desplegado». Se
+> descartaron por medición el dominio, la caché, el Build Command y `vercel.json`
+> — los cuatro sanos. Lo que rompió el empate fue el log de runtime: `/api/recents`
+> a **200 desde el navegador** y `/api/health` a **404 desde curl**, en el mismo
+> minuto. Ningún build al que le falten rutas produce eso.
+
+---
+
+## 4 · Paso ④ — el canario · ✅ HECHO (2026-08-04)
 
 El candidato es **Trino**, por dos razones: ya habla Iceberg REST con OAuth2
 contra Keycloak (no hay que enseñarle nada nuevo), y **sirve a OpenMetadata, no
@@ -202,16 +226,56 @@ LAKEHOUSE_CATALOG_CREDENTIAL="$TRINO_LAKEKEEPER_CREDENTIAL" \
 npx dotenv -e .env.local -- npx tsx scripts/governance/c5-face-gate.ts --base https://<carbon>
 ```
 
-- [ ] `SHOW SCHEMAS` sigue listando lo mismo;
-- [ ] una tabla con grant se lee;
-- [ ] **una tabla SIN grant devuelve 403** ← sin esta, sólo has cambiado una URL;
-- [ ] el intento denegado aparece en `access_events` con su razón.
+**Resultado, medido en vivo el 2026-08-04:**
+
+| Gate | Antes (Lakekeeper) | Después (Index Catalog) |
+|---|---|---|
+| `SHOW SCHEMAS` | `bench` · `datasets` · `main` · `main.default` · `main.test` · `test` · `test.w_7b50…` | **`main` · `main.default` · `main.test`** ✅ |
+| tablas en `main.default` / `main.test` | 78 / 45 | **78 / 45** — idénticas ✅ |
+| `DESCRIBE` en `main.default` (con grant) | ok | **ok** ✅ |
+| `DESCRIBE` en `main.test` (sin grant) | ok | **falla** ✅ |
+| el intento denegado, en `access_events` | *(no existía)* | `no-privilege:VIEW_READ_PROPERTIES` ✅ |
+
+⭐ **Ojo al primer renglón: `SHOW SCHEMAS` NO lista lo mismo, y ése es el punto.**
+El gate original pedía paridad porque se escribió antes de que la cara filtrara.
+Desaparecieron `bench`, `datasets` y `test.w_…`: son namespaces del warehouse que
+**no son de este inquilino**, y hasta hoy Trino los veía. Autorizar el acceso y
+regalar el mapa era media puerta.
+
+Y el registro del canario en sus primeros minutos: **17 `ok` · 1 `denied`**, todos
+con `actor_id = lakekeeper-trino` y `engine = Apache-HttpClient/5.6.2 (Java/25.0.3)`.
+Es la primera vez que un motor externo aparece en la auditoría de Carbon.
+
+⚠️ **Consecuencia buscada:** OpenMetadata deja de perfilar `main.test`. No es un
+fallo de la ingesta — es el grant.
 
 ---
 
-## 5 · Paso ⑤ — cerrar la red
+## 5 · Paso ⑤ — que la puerta sea el ÚNICO camino
 
-**Lakekeeper deja de ser alcanzable desde fuera; sólo Carbon habla con él.**
+> ### ⭐ Y aquí el plan CAMBIÓ de forma: no se cierra con la red, se cierra con Cedar
+>
+> El paso ⑤ decía «quitarle a Lakekeeper el dominio público y dejarlo en la red
+> privada de Railway». **No se puede: la cara vive en Vercel, que está fuera de
+> esa red privada.** Cerrar el dominio dejaría sin catálogo a la propia puerta —y
+> con ella al SQL Editor— mientras `warehouse-writer` y `duck-server`, que sí son
+> de Railway, seguirían tan tranquilos. El firewall no distingue lo que hay que
+> distinguir.
+>
+> **Lo que sí lo distingue es la identidad.** Activar Cedar en Lakekeeper
+> (`authz-backend`, hoy en `allow-all`) y permitir sólo a `lakekeeper-index-catalog`,
+> `warehouse-writer` y `duck-server` — **prohibiendo a `lakekeeper-trino`**. A partir
+> de ahí el único camino con permisos para un motor externo es la cara, que es lo
+> que ⑤ perseguía desde el principio. Las políticas están escritas y con los
+> nombres de acción validados en [`infra/lakekeeper/policies/`](../../infra/lakekeeper/policies/);
+> les falta la entrada de la identidad de la cara y el primer gate negativo.
+>
+> **El gate de ⑤, y es negativo:** con la credencial de Trino, hablar **directamente**
+> con Lakekeeper tiene que fallar, mientras la misma consulta por `app.paladio.io`
+> sigue funcionando. Hasta que eso pase, Trino entra por la puerta **porque se lo
+> pedimos, no porque no le quede otra**.
+
+<details><summary>El plan original (cerrar la red), conservado porque su tabla de olvidos sigue valiendo</summary>
 
 En Railway, el servicio de Lakekeeper: quitar el dominio público y dejarlo sólo
 en la red privada del proyecto. Los tres clientes internos (`warehouse-writer`,
@@ -234,6 +298,8 @@ curl -s -o /dev/null -w '%{http_code}\n' https://heroic-victory-production-41dd.
 ```
 
 Un `200` ahí significa que la puerta sigue teniendo la pared al lado.
+
+</details>
 
 ---
 
