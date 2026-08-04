@@ -157,6 +157,10 @@ import {
   startUsageRollupScheduler,
   stopUsageRollupScheduler,
 } from '../lib/workers/lakehouse/usage-rollup-scheduler';
+import {
+  startTenantBucketScheduler,
+  stopTenantBucketScheduler,
+} from '../lib/workers/lakehouse/tenant-bucket-scheduler';
 
 // ============================================================================
 // DATASPACE SYNC (Fase 3) — avanza dataspace_transfers vía la Management API EDC
@@ -318,6 +322,12 @@ const CONFIG = {
   // en la misma punta que el reconciliador.
   ENABLE_USAGE_ROLLUP: process.env.ENABLE_USAGE_ROLLUP === 'true',
   USAGE_ROLLUP_CRON: process.env.USAGE_ROLLUP_CRON || '20 * * * *',
+
+  // Espacio de almacenamiento por organización. El chokepoint lo asegura al
+  // nacer un dataset; esto es la red que cubre los nacimientos que no pasan
+  // por él (21 sitios crean datasets, 7 pasan por la puerta).
+  ENABLE_TENANT_BUCKET_RECONCILE: process.env.ENABLE_TENANT_BUCKET_RECONCILE === 'true',
+  TENANT_BUCKET_RECONCILE_CRON: process.env.TENANT_BUCKET_RECONCILE_CRON || '35 */6 * * *',
 
   // Polling scheduler
   ENABLE_POLLING_SCHEDULER: process.env.ENABLE_POLLING_SCHEDULER === 'true',
@@ -642,6 +652,20 @@ async function startWorkers(): Promise<void> {
       }
     }
 
+    // ── ESPACIO POR ORGANIZACIÓN (F1) ──
+    // Idempotente y tolerante: un fallo de Cloudflare no detiene el barrido ni
+    // rompe nada — una organización sin espacio propio no está rota, sus tablas
+    // viven donde han vivido siempre.
+    if (CONFIG.ENABLE_TENANT_BUCKET_RECONCILE) {
+      console.log('\nStarting tenant bucket reconcile...');
+      try {
+        startTenantBucketScheduler(CONFIG.TENANT_BUCKET_RECONCILE_CRON);
+        workerLogger.info({ cron: CONFIG.TENANT_BUCKET_RECONCILE_CRON }, 'tenant bucket reconcile started');
+      } catch (err: any) {
+        workerLogger.error({ error: err.message }, 'Failed to start tenant bucket reconcile');
+      }
+    }
+
     // ── SYSTEM WORKERS ──
     console.log('\n⚙️  Starting System Workers...');
     workers.push(createBusinessProfileWorker());
@@ -818,6 +842,12 @@ async function shutdown(): Promise<void> {
       workerLogger.info('Shutting down usage rollup...');
       stopUsageRollupScheduler();
       workerLogger.info('usage rollup stopped');
+    }
+
+    if (CONFIG.ENABLE_TENANT_BUCKET_RECONCILE) {
+      workerLogger.info('Shutting down tenant bucket reconcile...');
+      stopTenantBucketScheduler();
+      workerLogger.info('tenant bucket reconcile stopped');
     }
 
     // Digital Twin Worker (v8.0)

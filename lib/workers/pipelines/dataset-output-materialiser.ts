@@ -32,6 +32,7 @@ import type { ReadMode } from '@/lib/pipelines/readMode';
 import { watermarkLowerBound, windowAllowsDelta, nativeWritesInWindowSql } from '@/lib/pipelines/incremental';
 import { resolveStrategy } from './dataset-write-strategies';
 import { resolveDatasetRowSink } from '@/lib/lakehouse/write-router';
+import { ensureTenantBucket } from '@/lib/storage/ensure-tenant-bucket';
 import { writeOutputToTrident, buildAppendNewFilter } from '@/lib/pipelines/native-output-write';
 import { lockDatasetForWrite } from '@/lib/pipelines/dataset-build-lock';
 import { resolvePipelineSource } from '@/lib/pipelines/source-resolver';
@@ -969,6 +970,26 @@ export async function createDatasetArtifact(
      RETURNING id`,
     params,
   );
+  // ⭐ El espacio de la organización, asegurado sin que nadie lo pida.
+  //
+  // Va DESPUÉS del INSERT y **sin `await`** a propósito: reservar el bucket es
+  // accesorio para esta transacción —hoy las tablas siguen naciendo en el
+  // almacenamiento compartido— y una llamada a Cloudflare no puede alargar ni
+  // tumbar el nacimiento de un dataset. `ensureTenantBucket` no lanza nunca y es
+  // idempotente, así que el peor caso es que el espacio se reserve en el
+  // siguiente nacimiento o en el barrido.
+  //
+  // ⚠️ Y esto cubre SÓLO los nacimientos que pasan por esta puerta: el censo de
+  // I·2 midió 21 sitios que crean datasets y 7 que pasan por aquí. La red que
+  // cierra el resto es `tenant-bucket-scheduler`.
+  void ensureTenantBucket(input.workspaceId).then((r) => {
+    if (r.outcome === 'created') {
+      workerLogger.info({ workspaceId: input.workspaceId, bucket: r.bucket }, 'espacio de la organización reservado');
+    } else if (r.outcome === 'failed') {
+      workerLogger.warn({ workspaceId: input.workspaceId, error: r.error }, 'no se pudo reservar el espacio de la organización');
+    }
+  });
+
   return { datasetId: dsRes.rows[0].id, fileId };
 }
 
