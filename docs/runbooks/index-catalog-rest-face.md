@@ -1,12 +1,22 @@
 # Runbook · Encender la cara Iceberg REST de Index Catalog (C5 · N·3a)
 
-> **Estado: ② HECHO. La cara FUNCIONA extremo a extremo, medida en vivo.**
-> Lo que queda es infraestructura (③④⑤), y el orden importa más que los pasos.
-> Ancla: [index-catalog-sota.md](../architecture/index-catalog-sota.md) §6·C5.
+> # 🏁 **CERRADO — los cinco pasos, el 2026-08-04.**
 >
-> ⚠️ **La frase que resume el riesgo:** *mientras los motores puedan seguir
-> apuntando a Lakekeeper directamente, esta puerta es una puerta con la pared al
-> lado.* Encenderla sin cerrar la red no gobierna nada — sólo añade un camino más.
+> Un motor externo (Trino) entra por la cara, **el camino directo al catálogo está
+> cerrado** para él, y **lee R2 con una credencial que acuña la puerta**: acotada a
+> esa tabla y con caducidad. No le queda ninguna llave permanente.
+> Ancla: [index-catalog-sota.md](../architecture/index-catalog-sota.md) §6·C5 ·
+> [storage-tenancy-approach.md](../architecture/storage-tenancy-approach.md).
+>
+> ⚠️ **La frase que resumía el riesgo, y por qué ya no aplica:** *mientras los
+> motores puedan seguir apuntando a Lakekeeper directamente, esta puerta es una
+> puerta con la pared al lado.* La pared se tiró en ⑤ — pero **no como estaba
+> escrito**: no con la red (la cara vive en Vercel, fuera de la red privada) sino
+> con la **audiencia del token**. Ver §5.
+>
+> **Lo que este runbook conserva y sigue valiendo:** el orden, que no es
+> negociable; los tres bloqueantes de §0-bis, que no se veían leyendo el código; y
+> el gate negativo, que es lo único que distingue gobernar de cambiar una URL.
 
 ---
 
