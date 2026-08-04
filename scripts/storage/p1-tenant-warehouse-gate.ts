@@ -27,6 +27,7 @@ import {
   provisionTenantWarehouse,
   tenantKeyPrefix,
   tenantWarehouseName,
+  tenantUpstreamPrefix,
   workspaceFromKeyPrefix,
 } from '../../lib/storage/tenant-warehouse';
 import { upstreamToken } from '../../lib/governance/catalog-upstream';
@@ -122,6 +123,39 @@ async function main() {
   fila?.state === 'active' && fila.keyPrefix === prefijo
     ? ok('y la fila cuenta lo mismo que el catálogo')
     : ko('la fila y el catálogo no coinciden', JSON.stringify(fila));
+
+  // ── ⑥ P2 · la cara resuelve el destino POR INQUILINO ─────────────
+  //
+  // Es la decisión que P2 introduce, y se prueba donde se toma. El extremo a
+  // extremo —una tabla naciendo DENTRO del prefijo— no depende de la cara sino
+  // del escritor, que hoy apunta al warehouse compartido por variable de
+  // entorno: eso es P3/P4, y decirlo aquí evita dar por probado lo que no está.
+  console.log('\n⑥ ⭐ P2 · el destino se resuelve por inquilino');
+  const conEspacio = await tenantUpstreamPrefix(cobaya.id);
+  conEspacio === r.warehouseId
+    ? ok('la organización con espacio propio va a SU warehouse', conEspacio.slice(0, 8) + '…')
+    : ko('no resolvió al warehouse propio', String(conEspacio));
+
+  const otra = await (async () => {
+    const c2 = new Client({ connectionString: conn, ssl: { rejectUnauthorized: false } });
+    await c2.connect();
+    const q = await c2.query(
+      `select w.id from workspaces w
+        where w.deleted_at is null
+          and exists (select 1 from datasets d where d.workspace_id = w.id)
+        limit 1`);
+    await c2.end();
+    return q.rows[0]?.id as string | undefined;
+  })();
+
+  if (otra) {
+    const sinEspacio = await tenantUpstreamPrefix(otra);
+    // `null` NO es un fallo: es «usa el compartido». Es lo que permite que P2
+    // entre sin migrar nada ni romper al inquilino que ya funcionaba.
+    sinEspacio === null
+      ? ok('y la que no lo tiene cae al compartido — sin romperse')
+      : ko('una organización sin espacio propio resolvió a uno', String(sinEspacio));
+  }
 
   console.log(`\n═══ ${pass} verdes · ${fail} rojos ═══`);
   process.exit(fail === 0 ? 0 : 1);

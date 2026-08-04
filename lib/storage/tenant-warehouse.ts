@@ -286,6 +286,49 @@ export async function provisionTenantWarehouse(
   }
 }
 
+// ── P2 · El prefijo que la cara debe usar por inquilino ────────────
+
+/**
+ * ⚠️ **El `prefix` de Lakekeeper ES el id del warehouse.** Medido:
+ * `/v1/config?warehouse=lakehouse` devuelve `prefix = 4fb824d4-…`, que es el
+ * `id` de ese warehouse, no su nombre. Por eso la fila guarda `warehouse_id`: es
+ * literalmente lo que va en la URL de destino.
+ */
+const prefijoPorInquilino = new Map<string, { prefix: string | null; expiresAt: number }>();
+
+export function __resetTenantPrefixCache(): void {
+  prefijoPorInquilino.clear();
+}
+
+/**
+ * ⭐ El prefijo del catálogo destino **para este inquilino**.
+ *
+ * Devuelve `null` si la organización todavía no tiene espacio propio, y ese
+ * `null` significa «usa el compartido» — no es un error. Es lo que permite que
+ * P2 entre sin romper a nadie: quien no tenga warehouse propio sigue exactamente
+ * como estaba.
+ *
+ * Se cachea 5 minutos. Un alta recién hecha tarda eso en verse, y es aceptable:
+ * el alta la hace una persona en una pantalla, no un motor en un bucle. Lo que
+ * NO es aceptable es una consulta a PG en el camino de cada `loadTable`.
+ */
+export async function tenantUpstreamPrefix(
+  workspaceId: string,
+  ttlMs = 5 * 60_000,
+): Promise<string | null> {
+  const ahora = Date.now();
+  const cacheado = prefijoPorInquilino.get(workspaceId);
+  if (cacheado && cacheado.expiresAt > ahora) return cacheado.prefix;
+
+  const wh = await loadTenantWarehouse(workspaceId);
+  // Sólo `active` cuenta. Un warehouse en `provisioning` o `failed` no se puede
+  // servir: apuntar la cara a un espacio a medias daría 404 de tabla inexistente
+  // —el peor error posible, porque parece del dato y es del alta.
+  const prefix = wh?.state === 'active' ? wh.warehouseId : null;
+  prefijoPorInquilino.set(workspaceId, { prefix, expiresAt: ahora + ttlMs });
+  return prefix;
+}
+
 /** El espacio de una organización, si lo tiene. Sólo lectura. */
 export async function loadTenantWarehouse(workspaceId: string): Promise<TenantWarehouse | null> {
   const { data, error } = await supabaseAdmin

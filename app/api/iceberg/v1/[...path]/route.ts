@@ -29,6 +29,7 @@ import { icebergError, requestsDelegation, routeCatalogRequest, splitTenantPrefi
 import { flushAccessEvents, recordAccessEvent } from '@/lib/governance/access-event';
 import { resolveDatasetSecurableChain } from '@/lib/governance/policy-queries';
 import { upstreamBase, upstreamPrefix, upstreamToken, upstreamUrl } from '@/lib/governance/catalog-upstream';
+import { tenantUpstreamPrefix } from '@/lib/storage/tenant-warehouse';
 import {
   filterNamespacesResponse,
   governedNamespaces,
@@ -195,7 +196,23 @@ async function handle(req: NextRequest, path: string[]): Promise<NextResponse> {
   let token: string;
   let prefijoDestino: string;
   try {
-    [token, prefijoDestino] = await Promise.all([upstreamToken(), upstreamPrefix()]);
+    // ⭐ P2 · El prefijo se resuelve **POR INQUILINO**, no una vez para todos.
+    //
+    // Hasta aquí la cara cacheaba UN prefijo —el del warehouse compartido— y eso
+    // ataba la plataforma a un solo espacio de almacenamiento. Ahora cada
+    // organización con espacio propio se dirige al suyo, y quien no lo tenga
+    // sigue exactamente como estaba: `tenantUpstreamPrefix` devuelve `null` y se
+    // cae al compartido.
+    //
+    // Ese respaldo no es provisional: es lo que permite que P2 entre sin migrar
+    // nada. Ver docs/architecture/storage-tenancy-approach.md §6·P2.
+    const [tok, propio, compartido] = await Promise.all([
+      upstreamToken(),
+      tenantUpstreamPrefix(workspaceId),
+      upstreamPrefix(),
+    ]);
+    token = tok;
+    prefijoDestino = propio ?? compartido;
   } catch (e) {
     return NextResponse.json(
       icebergError(502, 'ServiceUnavailable', `la cara no puede hablar con el catálogo: ${(e as Error).message}`),
