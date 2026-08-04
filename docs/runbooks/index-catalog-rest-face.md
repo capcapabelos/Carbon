@@ -90,7 +90,7 @@ registra la puerta.
 ② Poblar la cadena de C3 para esas identidades   ✅ HECHO (2026-08-03) — 21 grants
 ③ Encender la cara REST (ENABLE_INDEX_REST_CATALOG)   ✅ HECHO (2026-08-04) — 16 verdes en prod
 ④ Repuntar UN motor a la cara nueva              ✅ HECHO (2026-08-04) — Trino, con 403 real
-⑤ ⭐ QUE SEA EL ÚNICO CAMINO                     ← lo único que queda
+⑤ ⭐ QUE SEA EL ÚNICO CAMINO                     ✅ HECHO (2026-08-04) — trino directo = 401
 ```
 
 **Por qué ⑤ va al final:** si se cierra la red antes de que la cara funcione, todo
@@ -251,7 +251,41 @@ fallo de la ingesta — es el grant.
 
 ---
 
-## 5 · Paso ⑤ — que la puerta sea el ÚNICO camino
+## 5 · Paso ⑤ — que la puerta sea el ÚNICO camino · ✅ **HECHO (2026-08-04)**
+
+> **Cerrado en la autenticación, con `LAKEKEEPER__OPENID_AUDIENCE=lakekeeper`.**
+> Los cinco clientes internos llevan un *audience mapper* en Keycloak; `lakekeeper-trino`
+> no. Medido en vivo al activarlo, en la misma vuelta de sondeo:
+>
+> ```
+> [4] operator=200  trino=200  cara=200
+> [5] operator=200  trino=401  cara=200   ⇐ la audiencia entra en vigor
+> ```
+>
+> Y el gate, con el motor real y no con `curl`:
+>
+> | | |
+> |---|---|
+> | ① `trino` **directo** a Lakekeeper | **401** — el camino viejo está cerrado |
+> | ② `trino` **por la cara** | **200** — sigue leyendo, gobernado y auditado |
+> | ③ `duck-server` directo | **200** — el SQL Editor no se entera |
+> | Trino en la VM: `SHOW SCHEMAS` | `main` · `main.default` · `main.test` |
+> | Trino en la VM: `DESCRIBE` en `main.default` | devuelve el esquema |
+>
+> **La frase que cierra el runbook:** *la puerta ya no es una convención.* Hasta hoy
+> Trino entraba por ella porque se lo pedimos; ahora es el único sitio por donde puede.
+>
+> ⚠️ **Lo que este cierre NO da, y hay que decirlo:** es todo-o-nada **por identidad**.
+> El catálogo no puede negarle el commit a `duck-server` — esa regla vive sólo en Index
+> (C3) y el gate la marca como hueco abierto. Para aplicarla también abajo harían falta
+> OpenFGA o el build comercial de Lakekeeper.
+>
+> **Los cinco clientes con audiencia:** `index-catalog` · `warehouse-writer` ·
+> `duck-server` · `operator` · **`lakekeeper-ui`** ← el que se olvida: la interfaz de
+> Lakekeeper usa su propio cliente, y sin la audiencia se pierde el acceso a la UI sin
+> que nada apunte a esto como causa.
+>
+> **Rollback:** quitar `LAKEKEEPER__OPENID_AUDIENCE`. Una variable.
 
 > ### 🔴 CORRECCIÓN (2026-08-04, medida): **Cedar NO existe en el build OSS de Lakekeeper**
 >
