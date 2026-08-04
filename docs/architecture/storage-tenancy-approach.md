@@ -204,7 +204,7 @@ Cada fase termina en algo comprobable, y ninguna deja el sistema peor que la ant
 
 **Gate:** `facade-smoke` verde y ningún bucket nuevo creado por un nacimiento de dataset.
 
-### **P1 · El warehouse por organización** *(la fase que de verdad aísla)*
+### **P1 · El warehouse por organización** — ✅ **HECHO (2026-08-04)** · 9 verdes
 Provisión de un warehouse en Lakekeeper por organización, con
 `key-prefix = w_<workspace sin guiones>/` sobre el bucket compartido, y su fila en Index
 (`workspace_id`, `warehouse_id`, `key_prefix`, región, jurisdicción, estado).
@@ -215,7 +215,7 @@ consultable, auditable y se une con el resto del catálogo.
 **Gate:** una organización nueva nace con warehouse y prefijo propios; sus tablas nacen
 **dentro** de su prefijo. Verificado leyendo el `metadata-location`, no la configuración.
 
-### **P2 · La cara deja de asumir un solo warehouse**
+### **P2 · La cara deja de asumir un solo warehouse** — ✅ **HECHO** · `c5-face-gate` sigue en 16 verdes
 `upstreamPrefix()` resuelve y cachea **por inquilino**. Es pequeño y localizado, y sin él
 P1 no se puede servir.
 
@@ -223,7 +223,24 @@ P1 no se puede servir.
 contaminarse. El gate negativo: el prefijo de A **no** sirve para pedir una tabla de B —
 ya está probado como `cross-tenant` en `c5-face-gate`.
 
-### **P3 · La llave acuñada, acotada al prefijo de la organización**
+### **P3 · La tabla nace DENTRO de su organización** — ✅ **HECHO (2026-08-04)**
+
+El escritor leía el warehouse de una variable de entorno, lo que lo hacía un proceso de un
+solo inquilino. Ahora el inquilino se resuelve en Carbon y viaja en la petición.
+
+```
+s3://lakehouse/test/w_cccc70a526ff412aba9299970b49c341/019fce5d-…
+```
+
+**El gate no mira configuración: mira el `metadata-location` de una tabla recién nacida**
+(`p3-born-in-tenant-gate.ts`, 3 verdes). Todo lo demás se puede tener entero y seguir
+escribiendo en el espacio compartido sin que nada falle — la escritura devuelve 200, la
+tabla existe, la consulta funciona. Lo único que no cuadra es dónde están los bytes.
+
+⚠️ **Y corrió ROJO primero, con el código ya pusheado**: el proceso desplegado aún no lo
+llevaba. Ésa es la distinción que este gate existe para hacer — *configurado* ≠ *aplicado*.
+
+### **P3-bis · La llave acuñada, acotada al prefijo de la organización**
 El vending ya acota **por tabla**; aquí se ata al prefijo del warehouse para que ninguna
 credencial pueda salir de su organización aunque el objetivo se calcule mal.
 
@@ -240,11 +257,14 @@ la suya: es la infraestructura del catálogo, no un inquilino.
 **Gate:** el entorno de los dos servicios ya no tiene llave de R2, y `facade-smoke` sigue
 verde. Sin lo segundo, lo primero es una avería.
 
-### **P5 · Migrar lo que ya existe**
-Las 112 tablas viven en `warehouse/<uuid>/`, fuera de cualquier prefijo de inquilino.
-Copiar objetos al prefijo nuevo y re-registrar. **Es la única fase con riesgo de pérdida**,
-y por eso va la última y en dos tiempos: primero 5 tablas nuevas en un workspace vacío
-(prueba la cadena sin tocar producción), después 5 reales (prueba la copia).
+### ~~**P5 · Migrar lo que ya existe**~~ — ❌ **RETIRADA (decisión del owner, 2026-08-04)**
+
+Las 112 tablas del inquilino histórico **no se migran**: son sustrato de desarrollo, no
+dato de cliente. Se quedan donde están, en `warehouse/<uuid>/`.
+
+⭐ **Con eso desaparece la única fase con riesgo de pérdida del plan**, y con ella la
+ventana en la que un inquilino tendría tablas en dos warehouses. Lo que queda es sólo
+construcción hacia delante.
 
 ---
 
