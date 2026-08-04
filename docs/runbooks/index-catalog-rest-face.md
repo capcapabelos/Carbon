@@ -418,10 +418,13 @@ Cada paso se deshace solo y en orden inverso:
 
 ## 7 · Lo que este runbook NO cubre
 
-- **El vending de credenciales acotadas** (`N·3b`): bloqueado por la Temp-Credentials
-  API de R2 ([lakekeeper#1630](https://github.com/lakekeeper/lakekeeper/issues/1630)).
-  La cara autoriza `X-Iceberg-Access-Delegation` y lo reenvía; lo que Lakekeeper
-  devuelva es asunto suyo.
+- ~~**El vending de credenciales acotadas** (`N·3b`)~~ → ✅ **HECHO el 2026-08-04, y por
+  aquí.** La cara ya no se limita a reenviar `X-Iceberg-Access-Delegation`: **acuña ella la
+  credencial**, acotada al prefijo de esa tabla y con caducidad, detrás de
+  `TABLE_READ_DATA`. Lo que estaba roto era el vending de *Lakekeeper* contra R2
+  ([lakekeeper#1630](https://github.com/lakekeeper/lakekeeper/issues/1630)), no la
+  Temp-Credentials API de R2. Trino lee sin ninguna llave permanente.
+  Ver [storage-tenancy-approach.md](../architecture/storage-tenancy-approach.md).
 - **El filtrado por tabla en `listTables`**: hoy se autoriza la operación a nivel de
   namespace y la respuesta se reenvía entera. (El de `listNamespaces` **sí** entró:
   ver §0-bis.) Filtrar tabla a tabla cuesta una consulta por lote y entra cuando el

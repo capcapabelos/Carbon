@@ -34,7 +34,7 @@ No es una capacidad teórica ni un plan: **hay un motor externo conectado y cons
 
 ### ⭐ El hallazgo que corrige el plan: **N·3 tiene dos mitades, y sólo una está disponible**
 
-[index-frontier.md §N·3](index-frontier.md) promete que Index implemente la spec y proxee a Lakekeeper, y que *«el vending de credenciales acotadas pasa a ser el punto de aplicación»*. **Esa segunda mitad está bloqueada por un tercero, y está medida dos veces:**
+[index-frontier.md §N·3](index-frontier.md) promete que Index implemente la spec y proxee a Lakekeeper, y que *«el vending de credenciales acotadas pasa a ser el punto de aplicación»*. **Esa segunda mitad se dio por bloqueada por un tercero, con dos mediciones — y la conclusión era falsa: ✅ HECHA el 2026-08-04.** Lo que estaba roto era el vending de *Lakekeeper* contra R2; la Temp-Credentials API de R2, llamada por nosotros, acota por prefijo y aísla. Lo de abajo se conserva porque explica bien **cómo suena un error de este tipo**:
 
 1. **El vending contra R2 no funciona.** Se probó `LAKEHOUSE_REST_VENDING=1` el 2026-07-09 contra este mismo R2 y **rompió lecturas y escrituras** (`HeadObject` 400, `CreateMultipartUpload` 400): la Temp-Credentials API de R2 no soporta `actions` todavía ([lakekeeper#1630](https://github.com/lakekeeper/lakekeeper/issues/1630)).
 2. **La ruta alternativa —remote signing— Trino no la soporta** ([trino#21189](https://github.com/trinodb/trino/issues/21189)): usa su filesystem S3 nativo, no el `FileIO` de Iceberg con `s3.signer`.
@@ -46,7 +46,7 @@ No es una capacidad teórica ni un plan: **hay un motor externo conectado y cons
 | | Qué es | ¿Se puede hoy? |
 |---|---|---|
 | **N·3a · La cara REST autorizada** | Index sirve la spec: `listNamespaces`, `listTables`, `loadTable` — y **decide qué ve cada principal**, filtra el listado, deniega la carga, y **audita cada resolución** | ✅ **SÍ, y no depende de nadie.** Es todo el valor de observabilidad y la mitad del de control |
-| **N·3b · El vending como punto de aplicación** | *«sin política no hay llave»*: credencial acotada por tabla y efímera | ⛔ **NO.** Bloqueado por la Temp-Credentials API de R2. Mientras tanto: **llaves estáticas acotadas por prefijo y por servicio**, que es defensa en profundidad, no aplicación |
+| **N·3b · El vending como punto de aplicación** | *«sin política no hay llave»*: credencial acotada por tabla y efímera | ✅ **HECHO (2026-08-04)** — y la premisa de esta fila era falsa: lo bloqueado era **el vending de Lakekeeper contra R2**, no la Temp-Credentials API de R2. **La puerta acuña la llave** en `loadTable` con delegación, detrás de `TABLE_READ_DATA`. Trino lee sin ninguna llave permanente |
 
 **Esto no invalida N·3 — lo abarata.** La fase cara e incierta era el vending; la fase valiosa e inmediata es la autorización sobre la spec. Se pueden separar, y hasta hoy iban juntas en el plan.
 
@@ -129,13 +129,13 @@ No es cortesía: son cosas que Polaris **no tiene**, y varias que Unity Catalog 
 >
 > | | Al empezar | Ahora |
 > |---|---|---|
-> | **D1** gobernanza fuera del camino | 🔴 | 🟡 **la puerta existe** (C5) · falta encender y **cerrar la red** |
+> | **D1** gobernanza fuera del camino | 🔴 | ✅ **CERRADA (2026-08-04)** — la cara encendida (③), Trino entrando por ella (④), y **el camino viejo cerrado** por audiencia OIDC (⑤). *La puerta ya no es una convención* |
 > | **D2** se declara y no se aplica | 🔴 | 🟡 el modelo aplica; **falta poblarlo** |
 > | **D3** modelo de autorización pobre | 🔴 | ✅ **C3** — 41 privilegios, herencia, implicaciones |
 > | **D4** cero telemetría de uso | 🔴 | ✅ **C2** — hecho + proyección + 3 preguntas |
 > | **D6** las políticas no existen | 🔴 | ✅ **C1** — entidad tipada, adjuntable, heredable |
 > | **D7** superficie de control propietaria | 🔴 | ✅ **C4** — dos APIs, OpenAPI generada |
-> | **D10** perímetro con llaves estáticas | 🔴 | 🟡 4 identidades separadas (Fase A 🏁) · el vending sigue bloqueado por R2 |
+> | **D10** perímetro con llaves estáticas | 🔴 | ✅ **la puerta acuña la llave** (2026-08-04): acotada por tabla, caduca, detrás de `TABLE_READ_DATA`. Trino ya no lleva ninguna. Quedan `warehouse-writer`, `duck-server` y Lakekeeper |
 > | **D5** linaje en seis almacenes | 🔴 | 🔴 **sin tocar** |
 > | **D8** cero descripciones (0/112) | 🔴 | 🔴 **sin tocar** — sigue siendo el arreglo más barato con más señal |
 > | **D9** ninguna puerta de escritura (I·2) | 🔴 | 🟡 el plano de control **es** una puerta; los 14 nacimientos siguen entrando por su cuenta |
@@ -153,7 +153,7 @@ Ordenadas por lo que cuestan, no por lo que duelen.
 | **D7** | **La superficie de control es propietaria** | El plano de control de Index es Next | **Viola nuestro propio invariante nº5** (*«la superficie de Index es una SPEC ABIERTA, nunca una API propietaria»*) |
 | **D8** | **Documentación del dato: cero** | **0 descripciones / 112**; `GovernanceBlock.tags` y `.classification` con **cero productores** | El arreglo más barato con más señal, y alimenta directo a OpenMetadata |
 | **D9** | **Ninguna puerta de ESCRITURA** | 21 nacimientos de dataset, 7 por el chokepoint; **los 5 cuerpos duplicados ya driftaron** (3 no propagan `tier`) | Es I·2, y sigue pendiente |
-| **D10** | **El perímetro de almacenamiento se aplica con llaves estáticas** | 5 servicios tocan R2; el vending acotado está bloqueado por R2 (§1) | Defensa en profundidad, **no** aplicación. Y no depende de nosotros arreglarlo |
+| **D10** | ~~El perímetro se aplica con llaves estáticas~~ **→ el vending es real** | La puerta acuña credenciales acotadas por tabla y caducas; **Trino corre sin ninguna llave de R2** (verificado con el motor). Quedan con llave permanente `warehouse-writer`, `duck-server` y Lakekeeper | De defensa en profundidad pasa a **aplicación**: sin `TABLE_READ_DATA` no hay llave |
 
 ---
 
@@ -190,7 +190,7 @@ Las dos columnas de la izquierda son el estado del **desayuno** y el de **la noc
 | Dimensión | Index Catalog (mañana) | **Index Catalog (ahora)** | Polaris 1.6 | |
 |---|---|---|---|---|
 | Autorización — **modelo** | 3 acciones × 6 roles | ✅ **41 privilegios**, implicaciones, herencia, cadena de roles N:M (**C3**) | 38 × 5 securables | 🟰 |
-| Autorización — **dónde aplica** | en la superficie Next | 🔜 **la cara Iceberg REST existe y decide** (**C5**); falta encenderla y cerrar la red | en el catálogo | 🟡 *código sí, despliegue no* |
+| Autorización — **dónde aplica** | en la superficie Next | ✅ **en la cara Iceberg REST, en producción** (**C5**): un motor externo entra por ella y el camino directo está cerrado | en el catálogo | 🟢 *y además la puerta acuña la llave del almacenamiento, que Polaris no hace para R2* |
 | Policy store | 5 tablas, 4 vacías, no aplican | ✅ **una entidad tipada, adjuntable, heredable** con enmascarado (**C1**) | entidad tipada con herencia | 🟰 |
 | Eventos / telemetría | cero | ✅ **hecho + proyección + 3 preguntas**, particionado mensual (**C2**) | listeners persistidos + métricas Iceberg | 🟰 |
 | Auditoría | `lifecycle_audit`(0) | ✅ **cada decisión de autorización deja fila, incluidas las DENEGADAS**, con `policy_id` | eventos persistidos | 🟢 *nosotros registramos la DECISIÓN* |
@@ -334,13 +334,14 @@ Polaris tiene la API de datos (Iceberg REST) y la de control (Management API) **
 
 ### C5 · ⭐ **El enforcement en el camino** — `N·3a`
 
-El que sostiene a los otros cuatro. **Y ahora sabemos que se puede partir** (§1): la mitad de autorización es hacible ya; la del vending está bloqueada por R2.
+El que sostiene a los otros cuatro. **Se partió en dos (§1) y las DOS mitades están hechas** (2026-08-04): la autorización en la cara REST, y el vending —que se creía bloqueado— acuñando la llave por tabla desde la propia puerta.
 
 **N·3a — Index Catalog sirve la spec Iceberg REST y decide:**
 - `listNamespaces` / `listTables` → **devuelven lo que ese principal puede ver**, no todo;
 - `loadTable` → autoriza contra la política resuelta (C1) + el tier + la tenencia, y **audita cada resolución** (C2);
 - `updateTable` → se **delega íntegro a Lakekeeper**, que sigue siendo el dueño del CAS ⇒ el invariante nº4 se respeta: *Index nunca serializa escrituras*;
-- y el día que R2 soporte `actions`, **N·3b entra por el mismo hueco sin rediseño**.
+- y **N·3b entró por ese mismo hueco sin rediseño** (2026-08-04): la delegación que la cara
+  ya autorizaba aparte es hoy la que reparte credenciales acotadas por tabla.
 
 Su condición de perímetro, que hay que decir en voz alta: **si los motores pueden seguir apuntando a Lakekeeper directamente, N·3a no aplica nada.** La cara REST de Index sólo gobierna si Lakekeeper deja de ser alcanzable por los motores. Eso es red, no código — y **es la parte más barata y más olvidable del trabajo.**
 
@@ -404,7 +405,7 @@ Precisamente porque la plaza está vacía, no hay migración, ni reconciliación
 **Además, del censo, y no cuestan una fase:**
 1. **Re-medir W·2** — sus tres tablas ya no existen (§2.4·3); puede estar cerrado por consecuencia.
 2. **Corregir `warehouse-index.md §5.4`** — `ml_model_training_data` no existe; el linaje son seis almacenes, no cinco.
-3. **Meter Trino en `check:storage-perimeter`** — es el 5º tocador de R2 y aún no está en el trinquete.
+3. ~~**Meter Trino en `check:storage-perimeter`**~~ — **ya no hace falta: Trino salió del perímetro** (2026-08-04, no lleva llave de R2). Lo que el trinquete debe vigilar ahora es lo contrario: que **no reaparezca** una llave estática en un motor, y que el token padre del vending sólo viva en la puerta.
 
 ---
 

@@ -106,7 +106,22 @@ da igual; ése sería el día de separarlos.
 
 Las tres se midieron. Las tres cambian la configuración.
 
-### 3.1 · El credential vending NO va a funcionar, y ya lo sabíamos
+### 3.1 · 🔴 **CORREGIDO (2026-08-04): el vending SÍ funciona, y Trino ya no lleva llave**
+
+> Lo que sigue se escribió el 2026-08-02 y **su conclusión era falsa**. Lo que estaba roto
+> era **el vending de LAKEKEEPER contra R2** (lakekeeper#1630) — no la Temp-Credentials API
+> de R2, que llamada directamente acota por prefijo y aísla (3/3 con control negativo en
+> `scripts/storage/r2-vending-spike.ts`).
+>
+> **Hoy la puerta acuña la llave** y Trino corre con `vended-credentials-enabled=true` y
+> **cero llaves estáticas** — verificado con el motor: `SELECT` en `main.default` ✅, en
+> `main.test` ✗, `grep '^s3.aws-'` → 0.
+>
+> *Se midió una implementación y se concluyó sobre una capacidad.* Es el error que más
+> veces se ha repetido en este proyecto; el original se deja debajo para que se vea cómo
+> suena cuando se comete.
+
+<details><summary>El diagnóstico original del 2026-08-02</summary>
 
 La respuesta bonita era: Lakekeeper vende credenciales STS, Trino las consume
 (`iceberg.rest-catalog.vended-credentials-enabled=true`), y la VM **nunca** ve una llave de
@@ -124,7 +139,9 @@ nativo, no el `FileIO` de Iceberg con `s3.signer`.
 
 ⇒ **Llave estática de R2, de sólo lectura.** No es pereza: es lo único que queda.
 
-### 3.2 · Trino es el 5º sitio que toca R2
+</details>
+
+### 3.2 · ~~Trino es el 5º sitio que toca R2~~ → **ya no toca R2 con llave propia (2026-08-04)**
 
 [`INFRA.md`](../INFRA.md) lista cuatro y avisa de que **el cuarto es el que se olvida**
 (Lakekeeper guarda su propia `storage-credential`, y rotar sin actualizarla rompe toda

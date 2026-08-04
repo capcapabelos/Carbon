@@ -98,7 +98,7 @@ permitidos, **defecto v2**.
 > |---|---|
 > | **P1** delegación | ✅ **resuelto por encuadre** — no delegamos (cómputo server-side, como Databricks/Snowflake). El [perímetro](storage-perimeter.md) A·B·C hecho; **D (rotación) pendiente** |
 > | **P3** retención | ✅ `delete-profile: soft · 7 días`. ⛔ la expiración de snapshots **no es configurable** en Lakekeeper 0.13.0 |
-> | **P2** autorización | 📝 decidido (**Cedar**, no OpenFGA) y [políticas escritas](../../infra/lakekeeper/policies/) · **no activas**: falta separar identidades en Keycloak |
+> | **P2** autorización | 🔴 **Cedar NO existe en el build OSS de Lakekeeper** (medido 2026-08-04: sólo `crates/authz-openfga`; con `cedar` puesto arranca en `AllowAll` sin quejarse). El camino se cerró **en la autenticación** — `LAKEKEEPER__OPENID_AUDIENCE`, audiencia sólo para las identidades internas ⇒ Trino no puede hablar con el catálogo. Las políticas siguen escritas y valen el día que haya autorizador |
 > | **P4** formato v3 | pendiente |
 > | **P5** metadata | pendiente — y ahora sabemos que Lakekeeper **ni compacta ni expira snapshots**: las dos son trabajo nuestro |
 
@@ -131,13 +131,28 @@ Es la propiedad más valiosa del diseño, destruida.
 ⇒ **Remote signing es un PUENTE, no el destino.** Sirve para desbloquear motores plurales
 ya, sabiendo que hay que salir de él.
 
-#### Por qué el destino (vending) está bloqueado, y de quién es la culpa
+#### 🔴 CORREGIDO (2026-08-04): el vending NO estaba bloqueado — lo estaba el de Lakekeeper
+
+> Lo de abajo mide bien y **concluye mal**. Falló `LAKEHOUSE_REST_VENDING=1`, es decir
+> **Lakekeeper llamando a la Temp-Credentials API de R2**. De ahí se dedujo «R2 no puede».
+>
+> **R2 sí puede.** Llamada por nosotros, esa API acota por prefijo, caduca, y el acotado
+> aísla — 3/3 con control negativo (`scripts/storage/r2-vending-spike.ts`). Desde el
+> 2026-08-04 **la puerta acuña la llave** en `loadTable` con delegación, detrás de
+> `TABLE_READ_DATA`, y Trino lee R2 sin ninguna credencial permanente.
+>
+> ⇒ **Remote signing deja de hacer falta**: no era un puente hacia el destino, era un rodeo
+> alrededor de un obstáculo que no estaba donde creíamos.
+
+<details><summary>El diagnóstico original del 2026-07-09, y de quién es la culpa</summary>
 
 Se intentó, medido en vivo el 2026-07-09: WRITES fallan en `CreateMultipartUpload`, READS
 en `HeadObject`, HTTP 400. **La causa es de R2**: su API de Temporary Credentials **no
 soporta scoping por `actions`** —sólo con firma local, no en el endpoint que Lakekeeper
 llama—, así que la credencial emitida no concede multipart. Sin multipart no hay escritura
 de Parquet de tamaño real. Seguimiento: `lakekeeper#1630`.
+
+</details>
 
 **Re-verificado el 2026-07-31:** la documentación de Cloudflare sigue diciendo *«scope by
 action is currently supported via local signing only»*. Sin cambios.

@@ -66,10 +66,18 @@ curl -sS https://heroic-victory-production-41dd.up.railway.app/health
 | **warehouse-writer** | **read-write** | acotada al bucket `lakehouse` |
 | **duck-server** | **read-only** | acotada al bucket `lakehouse` |
 | **Lakekeeper** | read-write *(la suya propia)* | ⚠️ **el 4º sitio, y el que se olvida** |
-| **trino** *(vivo desde 2026-08-02)* | **read-only** | acotada al bucket `lakehouse`; **el 5º** — motor de perfilado de OpenMetadata, corre en la VM `om-carbon-01`. Sólo-lectura **verificada en vivo** (`CREATE`/`INSERT` → `Access Denied`). Ver [architecture/trino-openmetadata-warehouse.md](architecture/trino-openmetadata-warehouse.md) |
+| **trino** | ⭐ **NINGUNA PERMANENTE** *(desde 2026-08-04)* | La pide en cada `loadTable` y **la acuña la puerta**: acotada a ESA tabla y con caducidad, sólo si tiene `TABLE_READ_DATA`. Verificado con el motor: `SELECT` en `main.default` ✅ · en `main.test` ✗ · `grep '^s3.aws-'` → **0**. `TRINO_R2_ACCESS_KEY_ID/_SECRET` **revocables**. Ver [architecture/storage-tenancy-approach.md](architecture/storage-tenancy-approach.md) |
 | ml-runner · Next · workers · SDK | **ninguna** | piden por la puerta |
 
-⚠️ **Son CINCO sitios, no tres** (Trino entró el 2026-08-02: la rotación que se olvide de
+> ⭐ **2026-08-04 · el perímetro dejó de ser una lista de llaves.** Trino fue el primero
+> en salir: **no lleva credencial de R2**, la recibe por petición y caduca. El camino para
+> los demás es el mismo — `duck-server` es el siguiente candidato, y el día que el writer
+> escriba por la puerta, también él. Lo que queda con llave permanente hoy:
+> `warehouse-writer` (RW), `duck-server` (RO), Lakekeeper (la suya), y **el token padre del
+> vending, que vive en Vercel porque la puerta es quien acuña** y es el activo más sensible
+> de la plataforma.
+
+⚠️ **Eran CINCO sitios, no tres** (Trino entró el 2026-08-02: la rotación que se olvide de
 él deja el perfilado de OpenMetadata muerto en silencio).
 El propio catálogo guarda una `storage-credential` y
 la usa para validar y operar sobre R2 al crear/commitear tablas. **Rotar sin actualizarla
@@ -102,9 +110,13 @@ desmantelar ese Postgres.
   400). Causa: la temp-cred de R2 no concede multipart ([lakekeeper#1630](https://github.com/lakekeeper/lakekeeper/issues/1630);
   la Temp-Credentials API de R2 aún no soporta `actions`) + probable storage-profile sin R2
   Admin token válido; los overrides de cliente son **inertes** (el config del catálogo manda).
-  **Ruta SOTA (diferida, con las escrituras) = REMOTE-SIGNING** — Lakekeeper firma cada request
-  con creds plenas (incluido multipart); requiere `FsspecFileIO` + `s3.signer`, NO
-  vended-credentials. Interim actual = llaves estáticas (funciona).
+  **🔴 CORREGIDO 2026-08-04 — y la distinción es la lección:** lo que está roto es **el
+  vending de LAKEKEEPER contra R2**, NO la Temp-Credentials API de R2. Llamada
+  directamente **acota por prefijo, caduca, y el acotado aísla** (control negativo en
+  `scripts/storage/r2-vending-spike.ts`, 3/3). ⇒ **La puerta acuña la llave** en
+  `loadTable` con delegación, detrás de `TABLE_READ_DATA`
+  (`lib/governance/storage-vending.ts`). Remote-signing deja de hacer falta.
+  *Se midió una implementación y se concluyó sobre una capacidad.*
 - El **layout de tablas** pone `data/` y `metadata/` bajo un prefijo único por
   tabla (`s3://lakehouse/warehouse/<ns>/ds_<uuid>/…`) → un cred R2 scoped a la
   tabla cubre ambos (validado en `writer.py:494`).

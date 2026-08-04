@@ -158,5 +158,6 @@ Trino ni lo mira.
   Catalog**, un nivel por debajo — que es donde debe decidirse.
 - **No abre la UI de Trino.** El vhost sirve el protocolo; la consola web sigue
   siendo cosa de `docker compose exec trino trino`.
-- **No toca el perímetro de R2.** Trino sigue llevando su llave estática de sólo
-  lectura: es el 5º tocador, y sale del [perímetro](../architecture/storage-perimeter.md), no de aquí.
+- **Ya NO toca el perímetro de R2 (2026-08-04).** Trino dejó de llevar llave estática: la
+  pide en cada `loadTable` y **se la acuña la puerta**, acotada a esa tabla y con caducidad,
+  sólo si tiene `TABLE_READ_DATA`. Ver [storage-tenancy-approach](../architecture/storage-tenancy-approach.md).
