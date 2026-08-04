@@ -18,6 +18,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { X, Check } from 'lucide-react';
+import { getAppRootUrl } from '@/lib/workspace/url';
 import styles from './organization.module.css';
 
 interface Props {
@@ -83,7 +84,7 @@ export default function InviteModal({ organization, onClose, onInvited }: Props)
     setBusy(true);
     setError(null);
     try {
-      const redirectUrl = 'https://nodeworkspace.com/sign-up';
+      const redirectUrl = getAppRootUrl('/sign-up');
       await organization.inviteMember({
         emailAddress: trimmed,
         role,

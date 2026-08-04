@@ -34,6 +34,10 @@ const nextConfig: NextConfig = {
             { protocol: "https", hostname: "*.clerk.com" },
             { protocol: "https", hostname: "clerk.nodeworkspace.com" },
             { protocol: "https", hostname: "accounts.nodeworkspace.com" },
+            // Migración a paladio.io — aditivo. Los de arriba se retiran en la
+            // Tanda 7, no antes. Ver docs/runbooks/dominio-paladio-io.md
+            { protocol: "https", hostname: "clerk.paladio.io" },
+            { protocol: "https", hostname: "accounts.paladio.io" },
             { protocol: "https", hostname: "i.ytimg.com" },
             { protocol: "https", hostname: "yt3.ggpht.com" },
             { protocol: "https", hostname: "i.vimeocdn.com" },
@@ -155,14 +159,23 @@ const nextConfig: NextConfig = {
     },
 
     async headers() {
-        // Clerk custom-domain hosts for this instance. The Frontend API lives
-        // at `clerk.nodeworkspace.com` (loads clerk-js bundle + handles auth
-        // XHRs), the hosted Account Portal at `accounts.nodeworkspace.com`.
-        // `*.clerk.accounts.dev` covers the dev instance (preview deploys),
-        // `*.clerk.services` covers Clerk's backend infra (email assets, etc).
+        // Clerk custom-domain hosts for this instance. The Frontend API loads
+        // the clerk-js bundle and handles auth XHRs; the Account Portal is the
+        // hosted sign-in surface. `*.clerk.accounts.dev` covers the dev
+        // instance (preview deploys), `*.clerk.services` covers Clerk's
+        // backend infra (email assets, etc).
+        //
+        // ⚠️ Migración a paladio.io — docs/runbooks/dominio-paladio-io.md.
+        // Los dos pares conviven A PROPÓSITO: la CSP tiene que aceptar el
+        // emisor nuevo ANTES de que Clerk empiece a emitir desde él (Tanda 3),
+        // o el flip de la Tanda 4 deja la app sin poder cargar clerk-js. Los
+        // hosts de `nodeworkspace.com` se retiran en la Tanda 7, no antes:
+        // mientras el rollback siga siendo posible, hacen falta los dos.
         const CLERK_HOSTS = [
             "https://clerk.nodeworkspace.com",
             "https://accounts.nodeworkspace.com",
+            "https://clerk.paladio.io",
+            "https://accounts.paladio.io",
             "https://*.clerk.accounts.dev",
             "https://*.clerk.com",
             "https://*.clerk.services",

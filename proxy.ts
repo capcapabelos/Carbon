@@ -10,19 +10,19 @@
  *      webhook (whose signature is verified inside the route itself).
  *
  *   2. HOST-AWARE ROUTING — the same deploy serves BOTH the marketing landing
- *      (node-web.com) and the app (nodeworkspace.com). We pick a content
- *      surface based on the incoming Host header:
+ *      and the app. We pick a content surface based on the incoming Host
+ *      header. The census itself lives in `lib/workspace/hosts.ts` (one list,
+ *      shared with the navbar); here we only act on the role it returns:
  *
- *        · node-web.com          → marketing only. Any app path (/dashboard,
- *                                   /sign-in, /api/*) is redirected to the
- *                                   app domain so we don't accidentally serve
- *                                   the same content at two URLs (bad SEO,
- *                                   confusing UX).
- *        · nodeworkspace.com     → app. `/` redirects to `/dashboard` so
- *                                   visitors don't see the marketing landing
- *                                   on the app origin.
- *        · localhost / *.vercel  → dev/preview — no host rewrite, everything
- *                                   served from one origin.
+ *        · landing → marketing only. Any app path (/dashboard, /sign-in,
+ *                     /api/*) is redirected to APP_ORIGIN so we don't serve
+ *                     the same content at two URLs (bad SEO, confusing UX).
+ *        · app     → the app. `/` redirects to `/dashboard` so visitors don't
+ *                     see the marketing landing on the app origin.
+ *        · parked  → the host resolves and has TLS, but its surface isn't
+ *                     switched on yet (migration in progress). Everything
+ *                     bounces to APP_ORIGIN, path preserved.
+ *        · dev     → localhost / previews — no host rewrite, one origin.
  *
  * Per-workspace tenancy (path-prefix):
  *   Authenticated routes live under `/<slug>/...`. The slug mirrors
@@ -45,6 +45,7 @@
 
 import { clerkMiddleware, createRouteMatcher } from '@clerk/nextjs/server';
 import { NextResponse } from 'next/server';
+import { APP_ORIGIN, classifyHost } from '@/lib/workspace/hosts';
 // import { checkTenantHeader, isTenantExemptPath } from '@/lib/workspace/tenant-check';
 
 // ── Routes public to anyone (no Clerk session required) ──────────────
@@ -65,23 +66,9 @@ const isPublicRoute = createRouteMatcher([
 ]);
 
 // ── Host classification ──────────────────────────────────────────────
-
-type HostRole = 'landing' | 'app' | 'dev';
-
-function classifyHost(host: string | null): HostRole {
-  if (!host) return 'app';
-  const h = host.toLowerCase();
-
-  if (h === 'node-web.com' || h === 'www.node-web.com') return 'landing';
-
-  if (h === 'nodeworkspace.com'
-      || h === 'www.nodeworkspace.com'
-      || h.endsWith('.nodeworkspace.com')) {
-    return 'app';
-  }
-
-  return 'dev';
-}
+// El censo de hosts y APP_ORIGIN viven en `lib/workspace/hosts.ts`, que es
+// también de donde los lee el navbar. Migración a `paladio.io` en curso:
+// docs/runbooks/dominio-paladio-io.md
 
 const isLandingRoute = createRouteMatcher([
   '/',
@@ -89,7 +76,11 @@ const isLandingRoute = createRouteMatcher([
   '/legal(.*)',
 ]);
 
-const APP_ORIGIN = 'https://www.nodeworkspace.com';
+/**
+ * Rutas de la SDK. Se sirven en CUALQUIER host, incluido el retirado: llevan su
+ * propia autenticación y su emisor no es un dominio (ver el bloque 1b).
+ */
+const isSdkRoute = createRouteMatcher(['/api/sdk(.*)']);
 
 // ── Middleware ───────────────────────────────────────────────────────
 
@@ -105,6 +96,24 @@ export default clerkMiddleware(async (auth, req) => {
       return NextResponse.redirect(target);
     }
     return NextResponse.next();
+  }
+
+  // 1b. Parked surface — the host still resolves and has TLS, but it can no
+  //     longer serve the app: Clerk stopped issuing a certificate for the old
+  //     Frontend API host, so clerk-js won't load and nobody could sign in
+  //     there. Bounce to the origin that works, preserving the path.
+  //
+  //     ⚠️ EXCEPT the SDK. A kernel or a customer notebook has NODE_API_BASE
+  //     baked in pointing at the old domain, and those calls are POSTs with a
+  //     body — a redirect is not something every HTTP client follows with the
+  //     body intact. They don't need Clerk either: lib/sdk/auth.ts verifies a
+  //     kernel JWT whose issuer is the literal string 'node-platform', not a
+  //     hostname. So we serve those directly and nothing breaks silently.
+  //     See docs/runbooks/dominio-paladio-io.md §2.6.
+  if (role === 'parked' && !isSdkRoute(req)) {
+    return NextResponse.redirect(
+      new URL(pathname + req.nextUrl.search, APP_ORIGIN),
+    );
   }
 
   // 2. App surface — visiting the app origin's root skips marketing and
