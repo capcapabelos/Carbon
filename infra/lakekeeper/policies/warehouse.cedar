@@ -127,22 +127,21 @@ forbid (
 
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 2-bis · trino — LEE. Y vive FUERA de Railway.
+// 2-bis · ⭐ index-catalog — LA CARA. El único motor externo que habla aquí.
 //
-// Es el motor que sirve el perfilado y los tests de calidad de OpenMetadata. Corre
-// en la VM de GCP, no en el proyecto de Railway — y eso importa dos veces:
+// `oidc~bc8c8a9e-…` es la identidad con la que la cara Iceberg REST de Index
+// Catalog (app/api/iceberg/v1) reenvía lo que YA ha autorizado. No es un motor:
+// es la puerta. Lo que llega por ella ya pasó por los grants de C3 y dejó fila
+// en `access_events`.
 //
-//   · es el ÚNICO consumidor del catálogo que está fuera de la red privada, así
-//     que es el que se rompe primero el día que se cierre (runbook C5, paso ⑤);
-//   · y por lo mismo, es el CANARIO natural para repuntarlo a la cara REST de
-//     Index Catalog: si se cae, no cae producto — cae el perfilado de OM.
-//
-// Sólo lectura, igual que duck-server: ya lleva una llave de R2 de sólo lectura
-// (es el 5º tocador del perímetro), y su vending está apagado
-// (`vended-credentials-enabled=false`, porque R2 no lo soporta).
+// Sólo LECTURA, y es deliberado: hoy ningún escritor pasa por la cara —
+// `warehouse-writer` commitea directo desde Railway. El día que el write arm
+// nativo entre por aquí, esto se amplía **con su propio gate**, no por si acaso.
+// Un permiso concedido «para el futuro» es un permiso que nadie sabe cuándo
+// empezó a usarse.
 // ─────────────────────────────────────────────────────────────────────────────
 permit (
-    principal == Lakekeeper::User::"oidc~4ae04c42-32c1-497f-8549-c9c9aa2417e2",
+    principal == Lakekeeper::User::"oidc~bc8c8a9e-2557-4d0c-9367-9948a79317ba",
     action in [
         Lakekeeper::Action::"WarehouseDescribeActions",
         Lakekeeper::Action::"NamespaceDescribeActions",
@@ -156,13 +155,43 @@ permit (
 when { resource has warehouse && resource.warehouse.name == "lakehouse" };
 
 forbid (
-    principal == Lakekeeper::User::"oidc~4ae04c42-32c1-497f-8549-c9c9aa2417e2",
+    principal == Lakekeeper::User::"oidc~bc8c8a9e-2557-4d0c-9367-9948a79317ba",
     action in [
         Lakekeeper::Action::"CommitTable",
         Lakekeeper::Action::"DropTable",
         Lakekeeper::Action::"WriteTableData",
         Lakekeeper::Action::"DeleteWarehouse"
     ],
+    resource
+);
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 2-ter · ⭐⭐ trino — PROHIBIDO AQUÍ. Y ése es el paso ⑤ entero.
+//
+// Hasta el 2026-08-04 este bloque era un `permit` de lectura, porque Trino
+// hablaba directamente con el catálogo. **Ya no**: desde el paso ④ entra por la
+// cara de Index Catalog (`app.paladio.io/api/iceberg`), que decide con los
+// grants y deja constancia de cada resolución.
+//
+// Mientras pueda seguir hablando por su cuenta, entra por la puerta **porque se
+// lo pedimos, no porque no le quede otra** — y eso no es gobernanza, es una
+// convención. Esto lo convierte en lo primero.
+//
+// ⚠️ Cedar ya es deny-by-default: bastaría con BORRAR su permit. Se deja un
+// `forbid` explícito por dos razones, y la segunda es la que importa:
+//   · dice en voz alta cuál es la regla, en un diff, para quien la lea dentro
+//     de un año;
+//   · **gana sobre cualquier `permit` futuro**. El día que alguien depure un
+//     problema de OpenMetadata concediéndole acceso «un momento», esto lo
+//     impide en vez de dejarlo pasar en silencio.
+//
+// Su acceso a los datos NO desaparece: pasa a resolverse por la cara, donde su
+// grant es «listar todo el workspace, leer sólo `main.default`».
+// ─────────────────────────────────────────────────────────────────────────────
+forbid (
+    principal == Lakekeeper::User::"oidc~4ae04c42-32c1-497f-8549-c9c9aa2417e2",
+    action,
     resource
 );
 

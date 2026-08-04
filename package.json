@@ -52,6 +52,7 @@
     "check:iceberg-freshness": "dotenv -e .env.local -- tsx scripts/check-iceberg-freshness.ts",
     "check:dataset-rows-seam": "tsx scripts/check-dataset-rows-seam.ts",
     "check:storage-perimeter": "tsx scripts/check-storage-perimeter.ts",
+    "check:cedar": "tsx scripts/governance/check-cedar.ts",
     "check:namespace-resolution": "tsx scripts/check-namespace-resolution.ts",
     "check:dataset-births": "tsx scripts/check-dataset-births.ts",
     "check:row-index-seam": "tsx scripts/check-row-index-seam.ts",
