@@ -463,6 +463,50 @@ Clerk muestra el dominio nuevo como *verificado pero no activo*.
 | Vercel | Variables → dominios nuevos |
 | JupyterHub (Railway) | **`NODE_API_BASE` → `https://app.paladio.io`** — es lo que se inyecta en cada kernel nuevo (§2.6). Los kernels ya vivos siguen con el viejo y dependen del 301 de la Tanda 5 |
 
+### ✅ Desplegado y verificado — commit `8674e7e` (2026-08-04)
+
+El build tardó ~6 min en aterrizar (`NEXT_PUBLIC_*` se incrusta **en tiempo de
+build**, así que la clave nueva no aplica hasta reconstruir). Medido en vivo:
+
+```
+app.paladio.io/sign-in            → pk decodifica a clerk.paladio.io$   ⭐
+app.paladio.io/                   → 307 → /dashboard
+paladio.io/                       → 308 → www.paladio.io/
+
+www.nodeworkspace.com/            → 307 → https://app.paladio.io/
+www.nodeworkspace.com/w/acme      → 307 → https://app.paladio.io/w/acme
+www.nodeworkspace.com/acme/dash…  → 307 → https://app.paladio.io/acme/dash…
+```
+
+**La excepción de la SDK, probada con una ruta real y su gemela:**
+
+```
+www.nodeworkspace.com/api/sdk/v1/whoami → 401 {"error":"AUTH_TOKEN_MISSING"}
+app.paladio.io/api/sdk/v1/whoami        → 401 {"error":"AUTH_TOKEN_MISSING"}   ← idéntico
+www.nodeworkspace.com/api/health        → 307 → app.paladio.io/api/health      ← control
+```
+
+El handler **corre** en el dominio retirado y responde igual que en el nuevo,
+mientras una ruta cualquiera de app sí se reenvía. Los notebooks existentes con
+`NODE_API_BASE` viejo siguen funcionando sin tocar nada.
+
+> ⚠️ **`main` estaba sin compilar y lo tapaba este mismo despliegue.** `aa14f67`
+> subió `UnderDevelopmentBanner.tsx` importando `BRAND_NAME`/`BRAND_COLOR` de
+> `lib/brand/wordmark.ts`, que se quedó **sin commitear** ⇒ cualquier build de
+> producción fallaba. Se detectó **porque el commit se aisló y se typecheckeó el
+> árbol exacto a desplegar**, no el árbol de trabajo. `wordmark.ts` entró en
+> `8674e7e` por obligación, no por criterio.
+>
+> **La lección:** typecheckear el working tree no dice nada sobre lo que se
+> despliega. Sólo lo dice typecheckear **lo que está en el índice**.
+
+**Pendiente de comprobación humana** (no se puede medir desde fuera):
+entrar y llegar a `app.paladio.io/<slug>/dashboard` · el iframe de Jupyter (exige
+redesplegar Railway con `CLERK_FRONTEND_API` y `NEXT_PUBLIC_APP_URL`) · los correos
+de invitación · y el enclave de OM, **roto a propósito** hasta recuperar el SSH.
+
+---
+
 **Gate — los tres que de verdad cierran la migración:**
 1. Un usuario **vuelve a entrar** y llega a `app.paladio.io/<slug>/dashboard`.
 2. Un **share link** `app.paladio.io/w/<slug>` abre y cambia de workspace.
@@ -478,9 +522,23 @@ borrarlos es lo que convierte un rollback de cinco minutos en una tarde.
 
 ### Tanda 5 · 301 y contrato · *después de 24-48 h estables*
 
+> 🔴 **CORRECCIÓN (2026-08-04). El 301 de Vercel sobre `nodeworkspace.com` NO se
+> hace — rompería la SDK.** Un redirect a nivel de dominio en Vercel actúa **en el
+> edge, antes del middleware**, así que se aplicaría también a `/api/sdk/*` y
+> anularía la excepción verificada en la Tanda 4. El reenvío de `nodeworkspace.com`
+> **ya está hecho y en el sitio correcto**: en [`proxy.ts`](../../proxy.ts), que
+> distingue rutas. En Vercel no hay nada que añadir para ese dominio.
+>
+> El mismo razonamiento vale para **borrar el dominio**: quitarlo de Vercel no
+> devuelve 404, deja de resolver al deploy ⇒ **error de TLS** y notebooks rotos sin
+> aviso. Eso es Tanda 7, y su condición no es el tiempo sino **la medida**: filtrar
+> los logs de Vercel por `Host: *.nodeworkspace.com` y comprobar que ya no entra
+> tráfico a `/api/sdk/*`. Mientras lo haya, hay un kernel o un notebook vivo ahí
+> fuera.
+
 | Dónde | Qué |
 |---|---|
-| Vercel | `node-web.com` → 301 a `paladio.io` · `nodeworkspace.com` → 301 a `app.paladio.io` |
+| Vercel | **sólo** `node-web.com` → 301 a `paladio.io`. Es marketing puro, sin SDK, y además arregla el contenido duplicado con la landing nueva. `nodeworkspace.com` **no se toca** |
 | `docs/sdk-v1.openapi.yaml:35` · `docs/sdk-v1-contract.md` | actualizar el `server` publicado. **La SDK sigue aceptando los dos** |
 | Shopify Partners | `application_url` y `redirect_urls` |
 | `LiveDeploymentTab.tsx` · `snippetBuilders.test.ts` | ejemplos que ve el usuario |

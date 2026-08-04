@@ -29,6 +29,14 @@
 export const APP_ORIGIN = 'https://app.paladio.io';
 
 /**
+ * El origen de marketing. Hace falta **absoluto** en un caso concreto: mandar a
+ * la landing a alguien que está dentro de la app. Un `redirect('/')` no vale —
+ * `/` en el host de la app lo devuelve el middleware a `/dashboard`, y quien
+ * venga de ahí entra en bucle.
+ */
+export const LANDING_ORIGIN = 'https://www.paladio.io';
+
+/**
  * - `landing` — sólo marketing. Cualquier ruta de app se manda a `APP_ORIGIN`.
  * - `app`     — la aplicación. `/` salta al dashboard.
  * - `parked`  — el host existe pero su superficie aún no está encendida: todo
