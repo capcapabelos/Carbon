@@ -63,6 +63,21 @@ const isPublicRoute = createRouteMatcher([
   //                       verified by authenticateSdkPlatformRequest.
   // Neither flow has a Clerk session — `auth.protect()` would 404 them.
   '/api/sdk(.*)',
+  // Index Catalog — las dos superficies de la spec abierta. Llevan su PROPIA
+  // autenticación y NO es de Clerk: validan un token de **Keycloak** contra su
+  // JWKS (lib/governance/catalog-principal.ts), que es el mismo que ya acepta
+  // Lakekeeper. Un motor externo —Trino, Spark, DuckDB— no tiene ni puede tener
+  // una sesión de Clerk.
+  //
+  // ⚠️ Sin esta línea, `auth.protect()` devuelve **404** a cada llamada del
+  // motor y la puerta no llega a ejecutarse: el 404 se lee como «esa tabla no
+  // existe» y el diagnóstico se va a buscar al catálogo, que está sano.
+  // Es el MISMO caso que la SDK de aquí arriba, y costó una tarde encontrarlo.
+  //
+  // Que sean públicas para Clerk no las abre: sin token válido, la cara REST
+  // responde 401 y el plano de control 403. Ver docs/runbooks/index-catalog-rest-face.md
+  '/api/iceberg(.*)',
+  '/api/management(.*)',
 ]);
 
 // ── Host classification ──────────────────────────────────────────────
