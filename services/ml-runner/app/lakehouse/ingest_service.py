@@ -414,6 +414,7 @@ async def run_lakehouse_ingest(
     primary_key: list[str] | None = None,
     executor: Executor | None = None,
     operation_id: str | None = None,
+    warehouse: str | None = None,
 ) -> SyncResult:
     """Ingest streamed rows into the dataset's iceberg-native table, chunk by chunk —
     the single-POST path (one request opens the table, streams, and commits).
@@ -448,7 +449,7 @@ async def run_lakehouse_ingest(
     # Resolve the target table + how many rows it already holds (blocking catalog work
     # → thread). Single writer, so that count is both the append continuation for
     # __row_index and the base of the commit's expected_total.
-    catalog = await offload(lambda: build_catalog(catalog_config_from_env()))
+    catalog = await offload(lambda: build_catalog(catalog_config_from_env(warehouse)))
     identifier = native_table_identifier(namespace, dataset_id)
     table, existing_rows = await offload(
         open_or_create_native_table, catalog, namespace, dataset_id, arrow_schema, write_mode

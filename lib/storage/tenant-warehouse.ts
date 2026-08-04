@@ -329,6 +329,27 @@ export async function tenantUpstreamPrefix(
   return prefix;
 }
 
+/**
+ * ⭐ P3 · El **nombre** del warehouse donde debe nacer la tabla de un dataset, o
+ * `null` si su organización no tiene espacio propio.
+ *
+ * ⚠️ Aquí va el NOMBRE y no el id, y la distinción no es cosmética: PyIceberg
+ * pide `warehouse` como el nombre del warehouse del catálogo REST, mientras que
+ * el `prefix` de la URL —lo que usa la cara— es su **id**. Son dos campos
+ * distintos del mismo objeto, y confundirlos da un 404 de catálogo que parece
+ * una tabla que no existe.
+ */
+export async function tenantWarehouseNameForDataset(datasetId: string): Promise<string | null> {
+  const { data, error } = await supabaseAdmin
+    .from('datasets')
+    .select('workspace_id')
+    .eq('id', datasetId)
+    .maybeSingle();
+  if (error || !data?.workspace_id) return null;
+  const wh = await loadTenantWarehouse(data.workspace_id as string);
+  return wh?.state === 'active' ? wh.warehouseName : null;
+}
+
 /** El espacio de una organización, si lo tiene. Sólo lectura. */
 export async function loadTenantWarehouse(workspaceId: string): Promise<TenantWarehouse | null> {
   const { data, error } = await supabaseAdmin

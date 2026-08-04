@@ -184,6 +184,10 @@ async def post_lakehouse_ingest(request: Request) -> dict:
     if not dataset_id or not fields:
         raise HTTPException(status_code=400, detail="meta requires dataset_id + schema")
     namespace = meta.get("namespace", "datasets")
+    # P3 · El espacio de la organizacion. Lo resuelve Carbon —que es quien sabe de
+    # quien es la peticion— y viaja aqui. Ausente = el warehouse del entorno, que
+    # es el compartido: asi entra sin romper a quien todavia no tiene el suyo.
+    warehouse = meta.get("warehouse") or None
     write_mode = meta.get("write_mode", "replace")
     primary_key = meta.get("primary_key") or None
     # JOP: viaja al snapshot_properties del commit → hace respondible
@@ -203,7 +207,7 @@ async def post_lakehouse_ingest(request: Request) -> dict:
         try:
             result = await run_lakehouse_ingest(
                 namespace, dataset_id, fields, _rows(), write_mode, primary_key,
-                executor=executor, operation_id=operation_id
+                executor=executor, operation_id=operation_id, warehouse=warehouse
             )
         except ValueError as err:
             raise HTTPException(status_code=400, detail=str(err)) from err

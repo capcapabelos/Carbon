@@ -1050,8 +1050,22 @@ def build_catalog(config: dict[str, str], use_cache: bool = True) -> Any:
     return catalog
 
 
-def catalog_config_from_env() -> dict[str, str]:
+def catalog_config_from_env(warehouse: str | None = None) -> dict[str, str]:
     """Read the lakehouse catalog + S3 config from the service environment.
+
+    ── P3 · `warehouse` — EL ESPACIO DE LA ORGANIZACIÓN ───────────────────────
+    Cuando el llamante pasa un `warehouse`, MANDA sobre el del entorno. Es lo que
+    permite que una tabla nazca dentro del prefijo de su organización en vez de
+    en el espacio compartido: el inquilino se resuelve en Carbon —que es quien lo
+    sabe— y viaja en la petición, en vez de volver a deducirse aquí.
+
+    Es deliberado que sea un parámetro y no otra variable de entorno: una
+    variable haría del escritor un proceso de UN inquilino, y habría que
+    desplegar uno por organización. Ver docs/architecture/storage-tenancy-approach.md §6·P3.
+
+    ⚠️ El caché de catálogos ya lleva el warehouse en su clave
+    (`cache_key`), así que servir a varios inquilinos NO devuelve el catálogo del
+    anterior. Esa línea era una coincidencia afortunada; ahora es portante.
 
     LAKEHOUSE_CATALOG_TYPE selects the catalog ('sql' default | 'rest'):
       - sql:  LAKEHOUSE_CATALOG_URI = the writable iceberg_catalog Postgres DSN
@@ -1107,6 +1121,13 @@ def catalog_config_from_env() -> dict[str, str]:
             val = os.environ.get(env_key)
             if val:
                 config[prop] = val
+
+    # P3 · El warehouse del LLAMANTE gana, y se aplica el ULTIMO a proposito: si
+    # se aplicara antes, la rama `rest` lo pisaria con el del entorno y el fallo
+    # seria SILENCIOSO — la tabla naceria en el espacio compartido y todo
+    # parecería correcto.
+    if warehouse:
+        config["warehouse"] = warehouse
     return config
 
 

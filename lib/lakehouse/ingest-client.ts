@@ -13,6 +13,7 @@
 
 import { buildNdjsonBody, longLivedFetch, warehouseWriterConfig } from './runner-fetch';
 import { resolveDatasetNamespace } from './dataset-namespace';
+import { tenantWarehouseNameForDataset } from '@/lib/storage/tenant-warehouse';
 
 export interface IcebergIngestField {
   name: string;
@@ -61,9 +62,18 @@ export async function ingestDatasetToIceberg(
   opts: IcebergIngestOptions = {},
 ): Promise<IcebergIngestResult> {
   const { url, token, dedicated } = warehouseWriterConfig();
+  // ⭐ P3 · El espacio de la organización viaja EN LA PETICIÓN.
+  //
+  // El inquilino se resuelve aquí —Carbon es quien lo sabe— y no en el escritor:
+  // hacerlo allí exigiría una variable de entorno por organización, es decir un
+  // escritor desplegado por cliente. `null` significa «el compartido», que es lo
+  // que permite que esto entre sin romper a quien todavía no tiene el suyo.
+  const warehouse = await tenantWarehouseNameForDataset(datasetId);
+
   const meta = {
     dataset_id: datasetId,
     namespace: opts.namespace ?? (await resolveDatasetNamespace(datasetId)),
+    ...(warehouse ? { warehouse } : {}),
     schema: fields,
     write_mode: opts.writeMode ?? 'replace',
     primary_key: opts.primaryKey ?? null,
