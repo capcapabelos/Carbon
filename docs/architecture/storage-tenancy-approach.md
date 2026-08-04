@@ -99,10 +99,13 @@ Cuántos buckets hay, qué tokens existen y a qué están acotados, y si la cuen
 tope de buckets subido. El límite documentado es 1.000.000, pero hay cuentas con 1.000 por
 defecto.
 
-**F1 · Provisión, idempotente y por script.** Por organización: bucket
-`carbon-w-<workspace sin guiones>` + token de R2 acotado **a ese bucket**. El script se
-puede volver a correr y no duplica nada; y **el alta de una organización nueva pasa a
-incluirlo**, que es el «creando tu espacio…» que hoy no existe.
+**F1 · ⭐ El spike de las credenciales temporales** *(sustituye a la provisión como primer
+paso — ver §3-ter)*. Llamar a la Temp-Credentials API de R2 directamente, acotar por
+prefijo, y **hacer un `GET` real de un objeto** con la credencial obtenida. Media hora, y
+decide si el diseño es «credencial efímera por petición» o el repliegue de §3-quater.
+Sólo si sale bien tiene sentido escribir la provisión: bucket
+`carbon-w-<workspace sin guiones>` por organización, idempotente, con región, y **el alta
+de una organización nueva pasa a incluirlo** — el «creando tu espacio…» que hoy no existe.
 
 **F2 · Un warehouse por organización en Lakekeeper**, con su storage profile apuntando a
 su bucket y su credencial guardada ahí. Aquí la llave sale de los entornos.
@@ -164,17 +167,75 @@ región.**
 
 ---
 
-## 3-bis · ⚠️ El riesgo que hay que medir en las primeras horas de F1
+## 3-ter · 🔴 EL TECHO, MEDIDO — y por qué mejora el diseño
+
+**Cloudflare admite 500 tokens de cuenta y 50 de usuario, y no está pensado para miles.**
+
+Eso no son 500 organizaciones: si cada una necesita un token de escritura y otro de
+lectura, el techo real ronda las **160-250**. Un producto no puede tener su límite de
+clientes en la cuota de API de su proveedor de almacenamiento.
+
+**Lo que cae NO es el bucket por organización — es el TOKEN por organización.** Y sin
+token por organización sólo queda la forma que siempre fue la correcta: **credencial
+efímera y acotada por petición**.
+
+### La forma nueva
+
+```
+  UN token padre (todos los buckets, RW) ── vive SÓLO en la puerta, jamás en un motor
+            │
+            ├─ la puerta autoriza `loadTable` + delegación (TABLE_READ_DATA, C3)
+            └─ y ACUÑA una credencial temporal acotada al prefijo de esa tabla, con TTL
+                        │
+                        ▼
+              el motor recibe una llave que caduca y que sólo abre lo que pidió
+```
+
+Tres cosas cambian, y las tres a mejor:
+
+- **el techo desaparece**: las credenciales temporales no son tokens de API;
+- **el radio de daño se concentra**: la llave larga existe en **un** sitio —la puerta—
+  en vez de en el entorno de cada motor;
+- **la granularidad sube de organización a TABLA**: es más de lo que el bucket por
+  organización iba a dar, porque el prefijo se puede acotar por petición.
+
+⚠️ **Y hay que decir qué se midió y qué no.** Lo que se probó roto el 2026-07-09 fue el
+**vending de Lakekeeper contra R2** (`actions` no soportadas, [lakekeeper#1630](https://github.com/lakekeeper/lakekeeper/issues/1630)):
+es la implementación de un tercero llamando a esa API, no la API. La
+[Temp-Credentials API de R2](https://developers.cloudflare.com/r2/api/s3/temporary-credentials/)
+**sí documenta acotado por prefijo y TTL**, y llamándola nosotros no nos ata la forma en
+que Lakekeeper la usa.
+
+**⇒ F1 pasa a ser un spike de media hora, y decide todo lo demás:** llamar a la
+Temp-Credentials API directamente, obtener una credencial acotada a un prefijo, y hacer
+un `GET` real de un objeto con ella. Si funciona, el diseño de arriba es el bueno y el
+bucket por organización deja de ser el mecanismo de aislamiento para ser sólo la frontera
+física. Si no funciona, el plan de repliegue está en §3-quater.
+
+### §3-quater · El repliegue, si las credenciales temporales no sirven
+
+Bucket + token por organización **como *tier*, no como arquitectura**: sirve para las
+decenas de clientes que exigen aislamiento físico por contrato, y el resto se queda en
+bucket compartido con aislamiento lógico (el que ya aplica la puerta). Es peor, es
+honesto, y no ata el techo de clientes al de la cuota — porque sólo consumen token los
+que lo pagan.
+
+---
+
+## 3-bis · ⚠️ El riesgo que había que medir — ✅ **MEDIDO (2026-08-04)**
 
 **¿Cuántos tokens de API admite la cuenta?** Un token por organización significa que el
 número de organizaciones que la plataforma puede tener **está acotado por un límite de
 Cloudflare**, no por el producto. Si ese tope es del orden de decenas, el diseño no
 escala y hay que saberlo con tres organizaciones, no con trescientas.
 
-Se mide creando los primeros y consultando el límite documentado de la cuenta. **Es el
-primer entregable de F1**, antes de escribir el script de provisión: si el tope es bajo,
-la alternativa es un token por *grupo* de organizaciones —lo que degrada el aislamiento a
-grupos— o pedir ampliación a Cloudflare. Mejor descubrirlo ahora.
+**Resultado: 500 tokens de cuenta · 50 de usuario · y el sistema no está diseñado para
+miles**, ni siquiera pidiendo ampliación. El techo es real y la consecuencia está en
+§3-ter.
+
+> **La lección, que vale más que el dato:** esto se midió **antes** de escribir el script
+> de provisión, y ha cambiado el diseño entero. Si se descubre con trescientos clientes
+> en producción, no se cambia el diseño: se rehace la plataforma.
 
 ---
 
