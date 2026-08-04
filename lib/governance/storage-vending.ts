@@ -207,3 +207,33 @@ export function withVendedCredential(
     ],
   };
 }
+
+// ── P3-bis · El cinturón: la llave NUNCA sale de su organización ───
+
+/**
+ * ⭐ ¿Cae esta tabla dentro del prefijo de su inquilino? **Función PURA.**
+ *
+ * La credencial ya se acota a la tabla, así que esto parece redundante — y no lo
+ * es, porque protege de un fallo distinto: **que el objetivo se calcule mal**.
+ * `tableLocationFromMetadata` deriva el prefijo del `metadata-location` que
+ * devuelve Lakekeeper, es decir de una respuesta remota. Si esa respuesta
+ * cambiara de forma, apuntara a otro warehouse, o alguien introdujera un bug al
+ * tocar la derivación, se acuñaría una llave perfectamente acotada… a la carpeta
+ * de otro inquilino, y **la petición funcionaría**.
+ *
+ * Este cinturón convierte ese fallo silencioso en un 502. Es el mismo patrón que
+ * el `forbid` de Cedar sobre `duck-server`: no protege del camino que hoy
+ * funciona, protege del que alguien abra mañana sin darse cuenta.
+ *
+ * `tenantPrefix` ausente = la organización no tiene espacio propio ⇒ no hay nada
+ * que comprobar y se deja pasar. No es un agujero: es que esa organización vive
+ * en el espacio compartido, que es el estado del que venimos.
+ */
+export function locationWithinTenant(
+  location: TableLocation,
+  tenantPrefix: string | null,
+): boolean {
+  if (!tenantPrefix) return true;
+  const esperado = tenantPrefix.endsWith('/') ? tenantPrefix : `${tenantPrefix}/`;
+  return location.prefix.startsWith(esperado);
+}

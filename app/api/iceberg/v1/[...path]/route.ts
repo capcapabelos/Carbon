@@ -29,7 +29,7 @@ import { icebergError, requestsDelegation, routeCatalogRequest, splitTenantPrefi
 import { flushAccessEvents, recordAccessEvent } from '@/lib/governance/access-event';
 import { resolveDatasetSecurableChain } from '@/lib/governance/policy-queries';
 import { upstreamBase, upstreamPrefix, upstreamToken, upstreamUrl } from '@/lib/governance/catalog-upstream';
-import { tenantUpstreamPrefix } from '@/lib/storage/tenant-warehouse';
+import { tenantStoragePrefix, tenantUpstreamPrefix } from '@/lib/storage/tenant-warehouse';
 import {
   filterNamespacesResponse,
   governedNamespaces,
@@ -37,6 +37,7 @@ import {
   workspaceFromPrefix,
 } from '@/lib/governance/catalog-tenant';
 import {
+  locationWithinTenant,
   mintTableCredential,
   tableLocationFromMetadata,
   withVendedCredential,
@@ -274,6 +275,31 @@ async function handle(req: NextRequest, path: string[]): Promise<NextResponse> {
         return NextResponse.json(
           icebergError(502, 'ServiceUnavailable',
             'no se pudo acotar la credencial a la tabla: forma de `metadata-location` desconocida'),
+          { status: 502 },
+        );
+      }
+      // ⭐ P3-bis · el cinturón: la llave no puede salir de su organización.
+      // Se comprueba contra el prefijo del INQUILINO, no contra el de la tabla:
+      // lo que protege es que el objetivo se haya calculado mal, no que se haya
+      // acotado mal. Ver `locationWithinTenant`.
+      const prefijoInquilino = await tenantStoragePrefix(workspaceId);
+      if (!locationWithinTenant(location, prefijoInquilino)) {
+        recordAccessEvent({
+          workspaceId,
+          actorKind: auth.principal.kind,
+          actorId: auth.principal.id,
+          securable: decision.securable ?? { kind: 'workspace', id: workspaceId },
+          operation: 'read',
+          surface: 'iceberg-rest',
+          engine: req.headers.get('user-agent'),
+          outcome: 'denied',
+          deniedReason: `credential-out-of-tenant:${location.prefix}`,
+          requestId: req.headers.get('x-request-id'),
+        });
+        await flushAccessEvents().catch(() => {});
+        return NextResponse.json(
+          icebergError(502, 'ServiceUnavailable',
+            'la tabla no cae dentro del espacio de su organización: no se acuña credencial'),
           { status: 502 },
         );
       }

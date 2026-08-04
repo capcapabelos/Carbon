@@ -330,6 +330,22 @@ export async function tenantUpstreamPrefix(
 }
 
 /**
+ * ⭐ P3-bis · El prefijo de almacenamiento de un inquilino, o `null` si no tiene
+ * espacio propio.
+ *
+ * Sale de la FILA, no de recalcularlo con `tenantKeyPrefix()`: lo que hay que
+ * comparar es dónde vive realmente su warehouse, no dónde diría la fórmula que
+ * debería vivir. Si algún día divergen —una organización provisionada con otro
+ * criterio, una migración a medias— la fórmula diría que todo está bien.
+ *
+ * Comparte caché con `tenantUpstreamPrefix`: la misma fila, la misma vida útil.
+ */
+export async function tenantStoragePrefix(workspaceId: string): Promise<string | null> {
+  const wh = await loadTenantWarehouse(workspaceId);
+  return wh?.state === 'active' ? wh.keyPrefix : null;
+}
+
+/**
  * ⭐ P3 · El **nombre** del warehouse donde debe nacer la tabla de un dataset, o
  * `null` si su organización no tiene espacio propio.
  *
