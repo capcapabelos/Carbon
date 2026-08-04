@@ -1,312 +1,259 @@
-# Bucket y llave por organización — el aislamiento del almacenamiento
+# El aislamiento del almacenamiento — *pool*, prefijo por organización y llave acuñada
 
-> **Estado: approach. Nada implementado.** Sucede a [index-catalog-rest-face.md](../runbooks/index-catalog-rest-face.md),
-> que cerró el camino del **catálogo**. Éste cierra el del **almacenamiento**, que es
-> la capa donde hoy la tenencia sigue siendo lógica.
+> **Entregable canónico (2026-08-04).** Sucede a [index-catalog-rest-face.md](../runbooks/index-catalog-rest-face.md),
+> que cerró el camino del **catálogo**. Éste cierra el del **almacenamiento**, que es la
+> capa donde la tenencia sigue siendo lógica.
 >
-> Cruza con: [warehouse-storage-perimeter](storage-perimeter.md) · [warehouse-authorization.md](warehouse-authorization.md) · [agentic-data-cloud.md](agentic-data-cloud.md)
+> **Sustituye al planteamiento anterior de este mismo fichero** («un bucket y una llave por
+> organización»). Lo medido se conserva entero — §3 — porque es lo que hizo cambiar el
+> diseño dos veces en el mismo día. Lo que cambia es la conclusión, y el motivo está en §1.
+>
+> Cruza con: [storage-perimeter.md](storage-perimeter.md) · [warehouse-authorization.md](warehouse-authorization.md) · [index-catalog-sota.md](index-catalog-sota.md) · [agentic-data-cloud.md](agentic-data-cloud.md)
 
 ---
 
-## 0 · Lo medido (2026-08-04, en vivo)
+## 1 · La idea de AWS, que tiene nombre y veinte años de rodaje
+
+AWS documenta este problema exacto —aislar inquilinos en almacenamiento de objetos— como
+dos patrones con nombre ([Design patterns for multi-tenant access control on Amazon S3](https://aws.amazon.com/blogs/storage/design-patterns-for-multi-tenant-access-control-on-amazon-s3)):
+
+| | Qué es | Su veredicto |
+|---|---|---|
+| **silo** | **un bucket por inquilino** | **anti-patrón a escala.** 100 buckets por cuenta (1.000 pidiéndolo), nombres globales y públicos. *«Works well with tens or hundreds; does not scale for larger populations»* |
+| **pool** | **un bucket, un PREFIJO por inquilino** | el patrón por defecto — miles de inquilinos en un bucket |
+
+Y el pool no aísla solo. Lo que lo hace seguro es la segunda mitad, que AWS publica como
+patrón aparte: la [**token vending machine**](https://docs.aws.amazon.com/prescriptive-guidance/latest/patterns/implement-saas-tenant-isolation-for-amazon-s3-by-using-an-aws-lambda-token-vending-machine.html)
+— un servicio que **acuña credenciales temporales acotadas al prefijo del inquilino** en
+cada petición, en vez de repartir llaves largas.
+
+> **La forma del patrón, en una línea:** *el prefijo es la frontera; la máquina de acuñar
+> es lo que la hace cumplir.* Sin la segunda, la primera es una convención de nombres.
+
+---
+
+## 2 · La traducción directa a nuestra estructura
+
+**La buena noticia es que la mitad difícil ya está construida.** Éste es el mapa, pieza a
+pieza, sin nada que inventar:
+
+| Patrón de AWS | Nuestra pieza | Estado |
+|---|---|---|
+| *pool* — un bucket | bucket `lakehouse` | ✅ es lo que hay |
+| **prefijo por inquilino** | **`key-prefix` del warehouse en Lakekeeper** | 🔜 **la pieza que falta** |
+| *token vending machine* | **la cara Iceberg REST** — `lib/governance/storage-vending.ts` | ✅ **hecha y viva** (2026-08-04) |
+| la política que decide a quién se acuña | `TABLE_READ_DATA` de C3 | ✅ existe desde C3 |
+| la auditoría de a quién se dio llave | `access_events` | ✅ C2 |
+
+### La pieza que falta, y es de Lakekeeper, no nuestra
+
+Hoy Lakekeeper coloca las tablas **planas**: `<base>/<tabular-uuid>`. Todas las
+organizaciones mezcladas, **sin prefijo por el que acotar**. Eso es lo que hacía parecer
+que la única frontera posible era el bucket.
+
+Pero la pieza existe, y su documentación es literal:
+
+> *«Buckets can be re-used for multiple Warehouses as long as the `key-prefix` is
+> different.»* — [Lakekeeper · storage](https://docs.lakekeeper.io/docs/nightly/storage/)
+
+⇒ **Un warehouse por organización, con su `key-prefix`.** Un bucket, N warehouses, N
+prefijos. El *pool* de AWS, dicho en el vocabulario que ya usamos.
+
+```
+  bucket lakehouse
+    └── w_<organización>/            ← key-prefix del warehouse de esa organización
+          └── <tabla-uuid>/metadata/…
+                    ▲
+       la puerta acuña una credencial acotada a ESE prefijo, con caducidad,
+       y sólo si el principal tiene TABLE_READ_DATA sobre esa tabla
+```
+
+### ⭐ Y esto es más limpio por una razón que no es de comodidad
+
+**La frontera del inquilino pasa a ser un objeto del catálogo, no un recurso de la nube.**
+Es exactamente el primitivo de Databricks —*external location* + *storage credential*— y
+tiene tres consecuencias que se notan:
+
+- **la llave deja de vivir en el entorno de un motor y pasa a vivir en el catálogo**,
+  cifrada (`LAKEKEEPER__PG_ENCRYPTION_KEY`). Es donde debe estar;
+- **una organización se da de alta con una fila, no con una llamada a Cloudflare** ⇒ el
+  alta es transaccional, auditable y reversible, en vez de un efecto secundario en un
+  proveedor externo que hay que reconciliar;
+- **el proveedor deja de estar en el vocabulario del producto.** «Espacio de la
+  organización» sobrevive a un cambio de R2 a S3 o a Azure; «bucket» no.
+
+---
+
+## 3 · Lo medido (2026-08-04, en vivo) — se conserva porque es lo que corrigió el diseño
+
+### 3.1 · El punto de partida
 
 | | |
 |---|---|
-| Warehouses en Lakekeeper | **1** — `lakehouse` |
-| Su storage profile | bucket `lakehouse` · `key-prefix: warehouse` · `sts-enabled: **false**` · soft-delete 7 d |
+| Warehouses en Lakekeeper | **1** — `lakehouse` (`key-prefix: warehouse`, `sts-enabled: false`, soft-delete 7 d) |
 | Datasets | 112, **todos de un workspace** (`7b500f4d…`); hay 4 workspaces |
 | Ficheros del repo que nombran bucket o llaves | **19** (TS y Python) |
-| Tokens de R2 | se acotan **por bucket, no por prefijo**; el scoping por prefijo sólo existe en la API de *temporary credentials* — la que está rota para nosotros ([lakekeeper#1630](https://github.com/lakekeeper/lakekeeper/issues/1630)) |
 | La cara Iceberg REST | resuelve y **cachea UN** prefijo de warehouse (`upstreamPrefix()`) |
 
-### F0 · El censo de Cloudflare (2026-08-04)
-
-**Un solo bucket: `lakehouse`.** Y cuatro tokens:
+### 3.2 · El censo de Cloudflare — un bucket y cuatro tokens
 
 | Token | Alcance | Permiso | Quién |
 |---|---|---|---|
 | `R2 Account Token writer` | bucket `lakehouse` | Object **Read & Write** | warehouse-writer |
 | `R2 Account Token` | bucket `lakehouse` | Object Read only | duck-server |
-| `R2 Account Token Trino` | bucket `lakehouse` | Object Read only | Trino |
+| `R2 Account Token Trino` | bucket `lakehouse` | Object Read only | Trino *(retirado: ya usa llave acuñada)* |
 | 🔴 `Cloudflare Agent Token - 2026-06-30` | **All buckets** | Admin Read only | *(de usuario, sin dueño declarado)* |
 
-Dos lecturas, y la segunda no la buscábamos:
+🔴 **Hay un token comodín sobre todos los buckets.** Hoy da igual porque sólo hay uno; el
+día que existan buckets de excepción (§5), los verá por construcción. **Retirarlo es P1.**
 
-- **la higiene de partida es buena**: los tres tokens de servicio ya están acotados al
-  bucket y separados por permiso — el de escritura es uno solo;
-- 🔴 **hay un token comodín sobre TODOS los buckets.** Hoy da igual porque sólo hay uno;
-  **el día que existan buckets por organización, ese token los verá todos por
-  construcción, incluidos los que aún no existen.** Es un token *de usuario* (muere si
-  el usuario sale de la organización) y `Admin Read` no lee objetos, pero es exactamente
-  la clase de comodín que convierte el aislamiento en aparente. **Revisar quién lo usa y
-  retirarlo entra en F1, no en «algún día».**
-
-**El hecho que ordena el diseño:** en Lakekeeper, **el bucket y su credencial son una
-propiedad del *warehouse***. No del namespace, no de la tabla. Así que «un bucket por
-organización» se dice, en el modelo que ya usamos, **«un warehouse por organización»** —
-y eso arrastra una consecuencia buena y una incómoda:
-
-- **buena:** la llave deja de vivir en el entorno de cada motor y pasa a vivir **en el
-  catálogo**, cifrada (`LAKEKEEPER__PG_ENCRYPTION_KEY`). Es donde debe estar;
-- **incómoda:** nuestra cara asume un único warehouse. Eso hay que deshacerlo.
-
----
-
-## 1 · La pregunta que decide todo lo demás: **¿quién sostiene la llave?**
-
-Crear buckets es la parte fácil. Lo difícil es que la llave de cada organización llegue
-al motor que la necesita sin volver a convertirse en lo que estamos quitando: una llave
-larga y compartida en el entorno de un servicio.
-
-**A · Cada motor lleva la llave de cada organización.** No escala: son N organizaciones ×
-M motores de variables de entorno, y basta una fuga para exponer un inquilino. Reintroduce
-el problema con más piezas. **Descartada.**
-
-**B · La llave vive en el catálogo y el motor la pide — el vending de la spec.** Es la
-respuesta correcta y **está bloqueada**: R2 no soporta `actions` en su Temp-Credentials
-API, y la ruta alternativa (remote signing) Trino no la implementa. Medido dos veces.
-
-**C · ⭐ La llave vive en el catálogo y LA PUERTA la entrega al motor autorizado.**
-
-Es B hecho por nosotros, y encaja con lo que ya está construido:
-
-- la spec ya tiene el mecanismo: `loadTable` con `X-Iceberg-Access-Delegation` devuelve
-  las credenciales dentro del `config` de la tabla — es literalmente cómo viaja el vending;
-- **nuestra cara ya autoriza esa cabecera aparte**: `loadTable` pide
-  `TABLE_READ_PROPERTIES`; con delegación pide **además `TABLE_READ_DATA`**. Ese
-  privilegio existe desde C3 y hoy no abre nada — con esto pasa a decidir quién recibe llave;
-- la granularidad que ganamos es **por organización**, no por tabla. Menos que el vending
-  ideal, infinitamente más que hoy;
-- y **degrada solo**: el día que R2 soporte `actions`, se sustituye lo que la puerta
-  inyecta por lo que Lakekeeper venda, sin tocar a ningún motor.
-
-> **La frase que lo resume:** hoy la llave es un secreto de despliegue; con esto pasa a
-> ser **una respuesta autorizada y auditada**. Es el mismo movimiento que hicimos con el
-> catálogo, una capa más abajo.
-
-⚠️ **Y su límite, dicho ahora:** una vez el motor tiene la llave del bucket de su
-organización, puede leer **todos** los bytes de esa organización, tenga grant o no sobre
-cada tabla. El control por tabla sigue viviendo arriba. Esto no es una regresión —hoy esa
-misma llave abre los bytes de **todas** las organizaciones— pero no hay que venderlo como
-lo que no es.
-
----
-
-## 2 · Las fases
-
-**F0 · Reconocimiento en Cloudflare** *(no se puede medir desde el repo)*
-Cuántos buckets hay, qué tokens existen y a qué están acotados, y si la cuenta tiene el
-tope de buckets subido. El límite documentado es 1.000.000, pero hay cuentas con 1.000 por
-defecto.
-
-**F1 · ⭐ El spike de las credenciales temporales** *(sustituye a la provisión como primer
-paso — ver §3-ter)*. Llamar a la Temp-Credentials API de R2 directamente, acotar por
-prefijo, y **hacer un `GET` real de un objeto** con la credencial obtenida. Media hora, y
-decide si el diseño es «credencial efímera por petición» o el repliegue de §3-quater.
-Sólo si sale bien tiene sentido escribir la provisión: bucket
-`carbon-w-<workspace sin guiones>` por organización, idempotente, con región, y **el alta
-de una organización nueva pasa a incluirlo** — el «creando tu espacio…» que hoy no existe.
-
-> **✅ F1 completo (2026-08-04):** el spike salió verde y la provisión está escrita —
-> [`lib/storage/tenant-bucket.ts`](../../lib/storage/tenant-bucket.ts) (14 tests) y
-> [`scripts/storage/provision-tenant-bucket.ts`](../../scripts/storage/provision-tenant-bucket.ts),
-> con modo plan y `--apply` idempotente.
->
-> **Una desviación deliberada del nombre:** se acuña `carbon-<env>-w-<workspace>`, no
-> `carbon-w-<workspace>`. Dev y prod comparten la **misma cuenta de Cloudflare**, así que
-> sin el token de entorno los dos despliegues resolverían al MISMO bucket para el mismo
-> workspace — y el de test escribiría dentro del de producción sin que nada fallara. Es el
-> problema que N·1 ya resolvió en los namespaces, y la respuesta es la misma.
->
-> ⚠️ **Crear el bucket no aísla nada todavía.** Es espacio reservado hasta F2 (un
-> warehouse por organización) y F3 (la cara resolviendo el prefijo por inquilino). El
-> script lo dice al terminar, para que nadie confunda «provisionado» con «aislado».
-
-**F2 · Un warehouse por organización en Lakekeeper**, con su storage profile apuntando a
-su bucket y su credencial guardada ahí. Aquí la llave sale de los entornos.
-
-**F3 · La cara deja de asumir un solo warehouse.** `upstreamPrefix()` pasa a resolver
-—y cachear— **por inquilino**. Es pequeño y localizado, y sin él F2 no se puede servir.
-
-**F4 · La puerta entrega la credencial** (opción C), detrás del privilegio
-`TABLE_READ_DATA` que ya existe. Gate negativo obligatorio: **sin ese privilegio, la
-petición con delegación no recibe llave** — ya está probado en `c5-catalog-gate`, aquí se
-prueba de extremo a extremo.
-
-**F5 · Migrar las 112 tablas existentes.** Copia de objetos entre buckets + re-registro en
-el warehouse nuevo. Es la parte cara y la única con riesgo de pérdida. **Decisión abierta
-—§3—: puede no hacerse.**
-
-**F6 · ⭐ Retirar la llave global de los motores.** Igual que en la Fase A de identidades:
-*crear las nuevas no separa nada — separar es que la vieja deje de servir para algo.*
-Mientras la llave global exista en el entorno de un servicio, todo lo anterior es
-decoración. El trinquete `check:storage-perimeter` es el sitio donde esto se fija.
-
----
-
-## 3 · Las dos decisiones — ✅ **TOMADAS (2026-08-04)**
-
-> **① Migración: piloto de 5 tablas, no las 112.** Y eso obliga a una secuencia que el
-> approach no tenía, porque **durante la ventana un inquilino tendría tablas en DOS
-> warehouses** — y la cara resuelve el warehouse *por inquilino*, no por tabla:
->
-> 1. **Primero el camino, con datos que no duelen:** provisión + warehouse + **5 tablas
->    NUEVAS** en uno de los tres workspaces vacíos. Prueba la cadena entera —bucket,
->    llave, warehouse, cara, entrega de credencial, escritura y lectura— sin tocar
->    producción y sin el problema de los dos warehouses.
-> 2. **Después la migración, con 5 tablas REALES.** Es lo único que prueba la copia y el
->    re-registro, que es la parte con riesgo de pérdida.
->
-> Son dos gates distintos y fallan por motivos distintos; juntarlos es cómo un fallo de
-> copia se diagnostica como un fallo de provisión.
->
-> **② La región entra ya en la provisión**, aunque todas las organizaciones nazcan en la
-> misma. Cuesta un campo ahora y otra migración después.
-
-<details><summary>Cómo estaban planteadas</summary>
-
-**① ¿Se migran las 112 tablas existentes, o sólo nacen así las nuevas?**
-Migrar es copiar objetos y re-registrar, con una ventana en la que una tabla existe en dos
-sitios. No migrar deja el bucket compartido vivo indefinidamente para el inquilino
-histórico — que hoy es *el* inquilino con datos, así que «sólo las nuevas» significa que
-el aislamiento no aplica a nada de lo que hay. **Recomendación: migrar, pero después de
-F1-F4, y con el bucket viejo en sólo-lectura durante la ventana.**
-
-**② ¿Bucket por organización, o también por región?**
-La residencia del dato es lo que bloquea contratos en Europa, y R2 tiene *location hints*.
-Decidirlo ahora cuesta un campo en la provisión; decidirlo después cuesta otra migración.
-**Recomendación: el campo entra en F1 aunque todas las organizaciones nazcan en la misma
-región.**
-
-</details>
-
----
-
-## 3-ter · 🔴 EL TECHO, MEDIDO — y por qué mejora el diseño
+### 3.3 · ⭐ El techo que tumbó el «token por organización»
 
 **Cloudflare admite 500 tokens de cuenta y 50 de usuario, y no está pensado para miles.**
+Con un token de lectura y otro de escritura por organización, el techo real ronda las
+**160-250 organizaciones**. Un producto no puede tener su límite de clientes en la cuota
+de API de su proveedor de almacenamiento.
 
-Eso no son 500 organizaciones: si cada una necesita un token de escritura y otro de
-lectura, el techo real ronda las **160-250**. Un producto no puede tener su límite de
-clientes en la cuota de API de su proveedor de almacenamiento.
+> **La lección, que vale más que el dato:** se midió **antes** de escribir la provisión, y
+> cambió el diseño entero. Con trescientos clientes en producción eso no se cambia: se
+> rehace la plataforma.
 
-**Lo que cae NO es el bucket por organización — es el TOKEN por organización.** Y sin
-token por organización sólo queda la forma que siempre fue la correcta: **credencial
-efímera y acotada por petición**.
-
-### La forma nueva
-
-```
-  UN token padre (todos los buckets, RW) ── vive SÓLO en la puerta, jamás en un motor
-            │
-            ├─ la puerta autoriza `loadTable` + delegación (TABLE_READ_DATA, C3)
-            └─ y ACUÑA una credencial temporal acotada al prefijo de esa tabla, con TTL
-                        │
-                        ▼
-              el motor recibe una llave que caduca y que sólo abre lo que pidió
-```
-
-Tres cosas cambian, y las tres a mejor:
-
-- **el techo desaparece**: las credenciales temporales no son tokens de API;
-- **el radio de daño se concentra**: la llave larga existe en **un** sitio —la puerta—
-  en vez de en el entorno de cada motor;
-- **la granularidad sube de organización a TABLA**: es más de lo que el bucket por
-  organización iba a dar, porque el prefijo se puede acotar por petición.
-
-⚠️ **Y hay que decir qué se midió y qué no.** Lo que se probó roto el 2026-07-09 fue el
-**vending de Lakekeeper contra R2** (`actions` no soportadas, [lakekeeper#1630](https://github.com/lakekeeper/lakekeeper/issues/1630)):
-es la implementación de un tercero llamando a esa API, no la API. La
-[Temp-Credentials API de R2](https://developers.cloudflare.com/r2/api/s3/temporary-credentials/)
-**sí documenta acotado por prefijo y TTL**, y llamándola nosotros no nos ata la forma en
-que Lakekeeper la usa.
-
-### ✅ El spike, corrido — **3 verdes / 0 rojos (2026-08-04)**
+### 3.4 · ✅ El spike del vending — 3 verdes / 0 rojos
 
 `scripts/storage/r2-vending-spike.ts`, contra el R2 de producción:
 
 ```
-   «inquilino A» : warehouse/019f1982-ce86-7aa1-afc6-91eac5dce76d/
-   «inquilino B» : warehouse/019f19a0-127f-76a0-85c9-b9216b429c4a/
-
 ① credencial acuñada — caduca en 900 s
 ② 200 — lee un objeto DENTRO del prefijo (1.726 bytes)
 ③ ⭐ AccessDenied — y NO puede leer uno FUERA
 ```
 
-> ## 🔴 Y esto corrige una premisa que cuatro documentos daban por cerrada
+> 🔴 **Y corrige una premisa que cuatro documentos daban por cerrada.** *«R2 no soporta
+> vending»* es **falso**. Lo cierto es otra cosa: **el vending de Lakekeeper contra R2
+> está roto** ([lakekeeper#1630](https://github.com/lakekeeper/lakekeeper/issues/1630)).
+> La Temp-Credentials API, llamada directamente, acota por prefijo y el acotado **aísla de
+> verdad** — medido con control negativo, que es el único que vale.
 >
-> *«R2 no soporta vending»* es **falso**. Lo verdadero, y es otra cosa: **el vending
-> de Lakekeeper contra R2 está roto**. La Temp-Credentials API de R2, llamada
-> directamente, **acuña credenciales acotadas por prefijo con TTL, y el acotado
-> aísla de verdad** — medido con el control negativo, que es el único que vale.
->
-> La deducción que se hizo en julio —«falló por aquí, luego no se puede»— es la
-> misma forma de error que el 404 de Clerk de esta mañana: **se midió una
+> Es la misma forma de error que el 404 de Clerk de esa mañana: **se midió una
 > implementación y se concluyó sobre una capacidad.**
 
-⚠️ **Lo que el spike NO prueba, y es el siguiente gate:** que **los motores** sepan
-consumir una credencial de sesión. DuckDB tiene `s3_session_token` y Trino lo soporta
-por la vía de las vended credentials, pero **hasta que no se vea a Trino leer una tabla
-con una llave temporal, esto está probado con un SDK, no con el producto.**
+### 3.5 · Los dos campos de R2, que no pesan igual
 
-<details><summary>Cómo estaba planteado el spike antes de correrlo</summary>
+De la [documentación de Cloudflare](https://developers.cloudflare.com/r2/reference/data-location/), literal:
 
-**⇒ F1 pasa a ser un spike de media hora, y decide todo lo demás:** llamar a la
-Temp-Credentials API directamente, obtener una credencial acotada a un prefijo, y hacer
-un `GET` real de un objeto con ella. Si funciona, el diseño de arriba es el bueno y el
-bucket por organización deja de ser el mecanismo de aislamiento para ser sólo la frontera
-física. Si no funciona, el plan de repliegue está en §3-quater.
+- `locationHint` → *«a best effort and not a guarantee»* ⇒ **preferencia** de rendimiento;
+- jurisdicción (`eu`, `fedramp`) → *«once created, the jurisdiction cannot be changed»* ⇒
+  **compromiso**, y para siempre.
 
-</details>
-
-### §3-quater · El repliegue, si las credenciales temporales no sirven — *(no hace falta: el spike salió verde)*
-
-Bucket + token por organización **como *tier*, no como arquitectura**: sirve para las
-decenas de clientes que exigen aislamiento físico por contrato, y el resto se queda en
-bucket compartido con aislamiento lógico (el que ya aplica la puerta). Es peor, es
-honesto, y no ata el techo de clientes al de la cuota — porque sólo consumen token los
-que lo pagan.
+⇒ La única pregunta que merece hacérsele a un cliente es la residencia. La región puede
+decidirla Cloudflare por proximidad de uso real.
 
 ---
 
-## 3-bis · ⚠️ El riesgo que había que medir — ✅ **MEDIDO (2026-08-04)**
+## 4 · ⭐ La corrección, y la limpieza que arrastra
 
-**¿Cuántos tokens de API admite la cuenta?** Un token por organización significa que el
-número de organizaciones que la plataforma puede tener **está acotado por un límite de
-Cloudflare**, no por el producto. Si ese tope es del orden de decenas, el diseño no
-escala y hay que saberlo con tres organizaciones, no con trescientas.
+**El bucket por organización deja de ser la arquitectura y pasa a ser la excepción.**
 
-**Resultado: 500 tokens de cuenta · 50 de usuario · y el sistema no está diseñado para
-miles**, ni siquiera pidiendo ampliación. El techo es real y la consecuencia está en
-§3-ter.
+Se construyó en este orden equivocado —la provisión **antes** que lo que la consume— y el
+síntoma fue tener que inventar mecanismos para mantener sincronizado algo con nada:
 
-> **La lección, que vale más que el dato:** esto se midió **antes** de escribir el script
-> de provisión, y ha cambiado el diseño entero. Si se descubre con trescientos clientes
-> en producción, no se cambia el diseño: se rehace la plataforma.
+| Lo que se construyó | Veredicto |
+|---|---|
+| `lib/storage/tenant-bucket.ts` (nombre, provisión idempotente) | ✅ **se queda** — es la vía de la excepción (§5) |
+| El botón de alta en `Organization → Storage` | ✅ **se queda**, hablando de *espacio* y no de *bucket* |
+| El barrido `tenant-bucket-scheduler` | 🔁 **se queda como REPARACIÓN**, no como creador |
+| 🔴 El enganche en `createDatasetArtifact` | ❌ **se retira** |
 
----
+**Por qué se retira el enganche del chokepoint**, y es el corazón de la limpieza: dejaba
+**tres creadores del mismo objeto** —botón, chokepoint y barrido— para un recurso que hoy
+no recibe datos. Un objeto con tres dueños no tiene ninguno. La provisión es **un acto**,
+y su sitio es el alta del espacio de la organización, no el camino caliente del nacimiento
+de un dataset.
 
-## 4 · Los gates
-
-En positivo:
-- [ ] `warehouse-writer` escribe en el bucket de su organización — `facade-smoke`;
-- [ ] el SQL Editor lee;
-- [ ] Trino sigue leyendo por la cara.
-
-En negativo — **sin esto sólo se han creado buckets**:
-- [ ] ⭐ con la llave de la organización **A**, un `GET` a un objeto de **B** falla;
-- [ ] ⭐ una petición con `X-Iceberg-Access-Delegation` **sin `TABLE_READ_DATA` no recibe llave**;
-- [ ] ningún servicio conserva la llave global (trinquete, no inspección a ojo).
+> **El criterio, para la próxima:** *si hace falta un mecanismo para mantener algo
+> sincronizado con nada, lo que sobra no es el mecanismo — es haber construido ese algo
+> antes de tiempo.*
 
 ---
 
-## 5 · Lo que este approach NO cubre
+## 5 · Cuándo SÍ un bucket propio — la excepción, y es principiada
 
-- **El aislamiento de la capa semántica** (ontología, embeddings, contexto de agentes).
-  Es la joya del producto y merece su propio approach: una recuperación mal acotada no da
-  error, **devuelve contexto ajeno**.
-- **La política de egress al LLM** — qué proveedor y qué región puede ver el dato de cada
-  organización. La primitiva existe (`egress_policies`) y está vacía.
-- **El *dedicated deployment* como tier.** No es arquitectura: es topología, y sólo se
-  sostiene si todo lo del inquilino se sigue direccionando por su id.
+El silo no desaparece: se reserva para los dos casos donde el prefijo no basta, y los dos
+son **contractuales, no técnicos**:
+
+1. **Residencia legal.** La jurisdicción (`eu`) es una propiedad **del bucket**: no se
+   puede prefijar. Un cliente que exige que sus objetos no salgan de la UE **necesita su
+   bucket**, y ésa es la razón correcta para dárselo.
+2. **«El dato no sale de mi cuenta» (BYOB).** El cliente trae su propio bucket y su propia
+   credencial; el catálogo apunta ahí. Es lo que desbloquea las cuentas grandes, y la
+   arquitectura ya lo permite porque el storage profile es del warehouse.
+
+En los dos casos, lo que cambia es **dónde apunta el warehouse** — no el modelo. Ésa es la
+prueba de que la abstracción es la correcta.
+
+---
+
+## 6 · El plan, por fases
+
+Cada fase termina en algo comprobable, y ninguna deja el sistema peor que la anterior.
+
+### **P0 · La limpieza** *(inmediata, resta código)*
+- retirar `ensureTenantBucket` de `createDatasetArtifact`;
+- el barrido pasa a estar documentado como **reparación**;
+- retirar el token comodín `Cloudflare Agent Token` (§3.2).
+
+**Gate:** `facade-smoke` verde y ningún bucket nuevo creado por un nacimiento de dataset.
+
+### **P1 · El warehouse por organización** *(la fase que de verdad aísla)*
+Provisión de un warehouse en Lakekeeper por organización, con
+`key-prefix = w_<workspace sin guiones>/` sobre el bucket compartido, y su fila en Index
+(`workspace_id`, `warehouse_id`, `key_prefix`, región, jurisdicción, estado).
+
+⭐ **El estado deja de deducirse llamando a Cloudflare y pasa a ser una fila** — que es
+consultable, auditable y se une con el resto del catálogo.
+
+**Gate:** una organización nueva nace con warehouse y prefijo propios; sus tablas nacen
+**dentro** de su prefijo. Verificado leyendo el `metadata-location`, no la configuración.
+
+### **P2 · La cara deja de asumir un solo warehouse**
+`upstreamPrefix()` resuelve y cachea **por inquilino**. Es pequeño y localizado, y sin él
+P1 no se puede servir.
+
+**Gate:** dos organizaciones con warehouses distintos resuelven por la misma cara sin
+contaminarse. El gate negativo: el prefijo de A **no** sirve para pedir una tabla de B —
+ya está probado como `cross-tenant` en `c5-face-gate`.
+
+### **P3 · La llave acuñada, acotada al prefijo de la organización**
+El vending ya acota **por tabla**; aquí se ata al prefijo del warehouse para que ninguna
+credencial pueda salir de su organización aunque el objetivo se calcule mal.
+
+**Gate negativo (el que vale):** con la llave acuñada para A, un `GET` a un objeto de B
+devuelve `AccessDenied`. Es el mismo control que el spike, ahora sobre el camino real.
+
+### **P4 · Retirar las llaves estáticas que quedan**
+`warehouse-writer` y `duck-server` piden credencial en vez de llevarla. Lakekeeper conserva
+la suya: es la infraestructura del catálogo, no un inquilino.
+
+> *Crear las nuevas no separa nada — separar es que la vieja deje de servir para algo.*
+> El trinquete `check:storage-perimeter` es donde esto se fija.
+
+**Gate:** el entorno de los dos servicios ya no tiene llave de R2, y `facade-smoke` sigue
+verde. Sin lo segundo, lo primero es una avería.
+
+### **P5 · Migrar lo que ya existe**
+Las 112 tablas viven en `warehouse/<uuid>/`, fuera de cualquier prefijo de inquilino.
+Copiar objetos al prefijo nuevo y re-registrar. **Es la única fase con riesgo de pérdida**,
+y por eso va la última y en dos tiempos: primero 5 tablas nuevas en un workspace vacío
+(prueba la cadena sin tocar producción), después 5 reales (prueba la copia).
+
+---
+
+## 7 · Lo que este approach NO cubre
+
+- **El control por tabla dentro de una organización.** Una vez el motor tiene la llave de
+  su prefijo, lee los bytes de esa organización tenga grant o no sobre cada tabla — salvo
+  que el vending acote por tabla, que es lo que hoy hace. Es una decisión por operación,
+  no una propiedad del modelo, y conviene no venderla como tal.
+- **El cifrado por inquilino.** Otra frontera, otro approach.
+- **El coste por organización.** R2 factura por cuenta; atribuir por prefijo exige leer
+  métricas que hoy no consumimos.

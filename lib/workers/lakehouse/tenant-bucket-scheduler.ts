@@ -3,14 +3,20 @@
 // El barrido que garantiza que **toda** organización acabe con su espacio.
 // Approach: docs/architecture/storage-tenancy-approach.md
 //
-// ── POR QUÉ HACE FALTA, SI YA SE ASEGURA AL NACER UN DATASET ───────
-// Porque el chokepoint no cubre todos los nacimientos. El censo de I·2 lo midió:
-// **21 sitios crean datasets y sólo 7 pasan por `createDatasetArtifact`.** Colgar
-// la garantía de ahí sería colgarla de una cobertura del 33%.
+// ── ⭐ ESTO REPARA; NO CREA ────────────────────────────────────────
+// El alta del espacio de una organización es **un acto**, y su sitio es el alta
+// —la pantalla de la organización—, no un efecto secundario repartido por el
+// código. Durante unas horas esto también colgaba del nacimiento de un dataset,
+// y eso dejaba **tres creadores del mismo objeto**: un objeto con tres dueños no
+// tiene ninguno.
 //
-// Este barrido no depende de por dónde nazca nada: mira las organizaciones que
-// existen y asegura las que falten. **Las dos piezas juntas son la garantía** —
-// el chokepoint la hace inmediata donde llega, el barrido la hace cierta.
+// Lo que hace este barrido es otra cosa, y por eso sobrevive a la limpieza:
+// **cerrar el hueco entre lo que debería existir y lo que existe**. Una
+// organización que se dio de alta cuando Cloudflare estaba caído, una creada
+// antes de que esto existiera, un alta a medias. Es reparación, y la reparación
+// tiene que ser ciega a por dónde apareció el hueco.
+//
+// Approach: docs/architecture/storage-tenancy-approach.md §4.
 //
 // ── TRES DECISIONES ────────────────────────────────────────────────
 //

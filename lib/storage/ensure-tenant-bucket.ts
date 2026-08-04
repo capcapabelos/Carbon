@@ -21,13 +21,23 @@
 // creada dos veces» o en «organización sin espacio y nadie se entera». Aquí, en
 // cambio, reintentar es gratis — la provisión es idempotente.
 //
-// ── LO QUE ESTA PIEZA **NO** ARREGLA, Y HAY QUE DECIRLO ────────────
-// Sólo cubre los nacimientos que pasan por el chokepoint. El censo de I·2 midió
-// **21 sitios que crean datasets y sólo 7 pasan por él** ⇒ enganchar aquí
-// garantiza el camino gobernado, no todos. La red que cierra el resto es el
-// barrido de `lib/workers/lakehouse/tenant-bucket-scheduler.ts`, que no depende
-// de por dónde nazca nada. **Las dos piezas juntas son la garantía; ninguna sola
-// lo es.**
+// ── ⚠️ QUIÉN LLAMA A ESTO, Y QUIÉN YA NO ──────────────────────────
+// Durante unas horas esto colgaba también del nacimiento de un dataset
+// (`createDatasetArtifact`). **Se retiró**, y el motivo es la regla de diseño
+// que ordena todo el approach:
+//
+//   *un objeto con tres creadores no tiene ninguno.*
+//
+// Había tres —el botón de la UI, el chokepoint y el barrido— provisionando un
+// recurso que **hoy no recibe datos**. Y ese fue el síntoma que delató el orden
+// equivocado: se construyó la provisión ANTES que lo que la consume, y hubo que
+// inventar mecanismos para mantener sincronizado algo con nada.
+//
+// Ahora los llamantes son dos y tienen papeles distintos:
+//   · el ALTA del espacio (la UI) — crea;
+//   · el BARRIDO (`tenant-bucket-scheduler`) — **repara** lo que falte.
+//
+// Ver docs/architecture/storage-tenancy-approach.md §4.
 // ═══════════════════════════════════════════════════════════════════
 
 import { provisionTenantBucket, tenantBucketName } from './tenant-bucket';
