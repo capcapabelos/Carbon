@@ -35,6 +35,11 @@ import {
   tenantPrefix,
   workspaceFromPrefix,
 } from '@/lib/governance/catalog-tenant';
+import {
+  mintTableCredential,
+  tableLocationFromMetadata,
+  withVendedCredential,
+} from '@/lib/governance/storage-vending';
 
 export const dynamic = 'force-dynamic';
 
@@ -229,6 +234,37 @@ async function handle(req: NextRequest, path: string[]): Promise<NextResponse> {
       // Un fallo al filtrar NO puede degradar en «te lo enseño todo».
       return NextResponse.json(
         icebergError(502, 'ServiceUnavailable', 'no se pudo acotar el listado al inquilino'),
+        { status: 502 },
+      );
+    }
+  }
+
+  // ⭐ EL VENDING: si el motor pidió la llave y se le autorizó `TABLE_READ_DATA`,
+  // la PUERTA la acuña — acotada a esta tabla y con caducidad.
+  //
+  // Es el único sitio donde puede hacerse bien, porque es el único que sabe las
+  // tres cosas a la vez: quién pregunta, qué tabla es, y si tiene derecho al
+  // DATO y no sólo a la metadata. Lakekeeper no puede (su vending contra R2 está
+  // roto) y un motor con llave estática no debería.
+  //
+  // ⚠️ Un fallo al acuñar NO degrada en «te la mando sin llave»: sería un 200
+  // que el motor traduce en un error de almacenamiento tres capas más abajo.
+  if (routed.operation === 'loadTable' && res.ok && requestsDelegation(deleg)) {
+    try {
+      const cuerpo = JSON.parse(text) as { 'metadata-location'?: string };
+      const location = tableLocationFromMetadata(cuerpo['metadata-location'] ?? '');
+      if (!location) {
+        return NextResponse.json(
+          icebergError(502, 'ServiceUnavailable',
+            'no se pudo acotar la credencial a la tabla: forma de `metadata-location` desconocida'),
+          { status: 502 },
+        );
+      }
+      const cred = await mintTableCredential(location);
+      return NextResponse.json(withVendedCredential(cuerpo, location, cred), { status: res.status });
+    } catch (e) {
+      return NextResponse.json(
+        icebergError(502, 'ServiceUnavailable', `no se pudo acuñar la credencial: ${(e as Error).message}`),
         { status: 502 },
       );
     }
