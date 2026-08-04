@@ -85,15 +85,43 @@ un SHA-256 de ese JWT. Tres consecuencias:
 - **latencia ≈ 0**: es criptografía en proceso, sin viaje de red;
 - **no consume el presupuesto** de 1.200 peticiones cada 5 minutos por cuenta — que es el
   techo que de verdad nos preocupa cuando haya cientos de inquilinos;
-- ⭐ **es la ÚNICA vía que soporta `actions`** (la lista explícita de operaciones S3). La
-  API sólo da presets `object-read-only` / `object-read-write`.
+- ~~es la única vía que soporta `actions`~~ → **ver el resultado de F1**.
 
 ⇒ **La escritura debe ir por firmado local desde el principio.** Es lo que hace que la
-objeción de la latencia deje de existir, y de paso lo que más se acerca a la *session
-policy* de AWS.
+objeción de la latencia deje de existir.
 
-⚠️ Con una reserva honesta: el firmado local **no está medido todavía**. La API sí lo está
-(spike de 3 verdes). La fase F1 es exactamente eso, y es de media hora.
+### ✅ F1 corrido — **5 verdes / 0 rojos (2026-08-04)**, y con una promesa caída
+
+```
+① acuñada en 0,94 ms — sin viaje de red
+② 200 — lee un objeto DENTRO del prefijo (1.726 bytes)
+③ ⭐ AccessDenied — y NO puede leer uno FUERA
+④ ⭐⭐ AccessDenied — y con `scope` de lectura NO puede escribir ni en su propio prefijo
+```
+
+**0,94 ms frente a 100-300 ms.** La objeción de la latencia deja de existir: acuñar por
+escritura es más barato que el propio `JSON.parse` de la petición.
+
+> 🔴 **Pero `actions` NO funciona.** La documentación la anuncia como exclusiva del firmado
+> local (*«currently supported via local signing only»*) y era el argumento principal de
+> esta fase. **Medido: R2 devuelve `InvalidArgument: X-Amz-Security-Token` en las cinco
+> variantes probadas** — nombres del propio ejemplo (`GetObject`, `HeadObject`), con
+> prefijo `s3:`, sola y junto a `scope`.
+>
+> Es **el mismo género de hallazgo que Cedar**: documentado, anunciado en las notas de
+> versión, y ausente en el producto. Y se caza igual — intentándolo con un control
+> negativo, no leyendo.
+>
+> **Qué cambia:** nada de lo que importa. El preset `scope` distingue
+> `object-read-only` de `object-read-write`, que es exactamente la granularidad que F3 y F4
+> necesitan — un motor que lee frente a un escritor que commitea. Lo que se pierde es el
+> refinamiento por operación, que era un *nice to have*. `signR2Credential` **lanza** si
+> alguien pasa `actions`, para que el próximo que lea la documentación no repita la media
+> hora.
+
+> 🔎 **Y una trampa de forma, por si alguien la reimplementa:** las dos listas de `paths`
+> —`prefixPaths` y `objectPaths`— **van siempre, aunque una esté vacía**. Omitir la vacía
+> produce el mismo `InvalidArgument` opaco, que no menciona el campo que falta.
 
 ---
 
@@ -101,7 +129,7 @@ policy* de AWS.
 
 | Lo que AWS da | En R2 |
 |---|---|
-| STS + *session policy* con acciones | **no hay STS**. Presets + prefijos; `actions` sólo por firmado local |
+| STS + *session policy* con acciones | **no hay STS**. Presets + prefijos — y `actions` **tampoco por firmado local**, pese a estar documentado (F1) |
 | *Bucket policies* como segunda red («deny salvo que el prefijo coincida») | **no existen** |
 | **Session tags → atribución por inquilino en CloudTrail** | 🔴 **no existe.** R2 devuelve el `accessKeyId` **del token padre**: en el almacenamiento todos los accesos se ven iguales |
 
@@ -114,7 +142,7 @@ approach: no es higiene, es la condición para que la auditoría signifique algo
 
 ## 6 · Las fases
 
-### **F1 · El firmado local, medido** *(media hora, y decide el resto)*
+### **F1 · El firmado local, medido** — ✅ **HECHO (2026-08-04)** · 5 verdes
 Implementar la alternativa sin API y comprobarla con el **mismo control negativo** que el
 spike: leer dentro del prefijo, y que leer fuera dé `AccessDenied`.
 
