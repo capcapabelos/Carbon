@@ -247,7 +247,31 @@ credencial pueda salir de su organización aunque el objetivo se calcule mal.
 **Gate negativo (el que vale):** con la llave acuñada para A, un `GET` a un objeto de B
 devuelve `AccessDenied`. Es el mismo control que el spike, ahora sobre el camino real.
 
-### **P4 · Retirar las llaves estáticas que quedan**
+### **P4 · Retirar las llaves estáticas que quedan** — 🟡 **PARCIAL (2026-08-04)**
+
+| Quién | Antes | Ahora |
+|---|---|---|
+| **karma** | llaves de R2 **en un servicio INERTE** (`KARMA_SQL_URL` ausente en Carbon) | ✅ **retiradas** — el perímetro baja de 4 tocadores a 3 |
+| **duck-server** | su secret de DuckDB iba **SIN SCOPE**: *«alcanza todo `s3://`»*, y lo avisaba en cada arranque | ✅ `DUCK_S3_SCOPE=s3://lakehouse/` — arranca con `r2 secret SCOPED to s3://lakehouse/`, y `facade-smoke` verde DESPUÉS |
+
+**Las dos excepciones que quedan, y sus motivos son distintos:**
+
+- 🔴 **`duck-server` conserva su llave (de sólo lectura) porque se ata DIRECTAMENTE a
+  Lakekeeper** (`CREATE SECRET lake_oauth` + attach): **se salta la cara a nivel de
+  catálogo**, que es el bypass que cerramos para Trino. Atarlo a la cara choca con lo que
+  P1 construyó — **DuckDB ata un catálogo por CONEXIÓN y ahora hay un warehouse por
+  inquilino**, así que una conexión no puede servir a dos organizaciones sin re-atar. Es
+  un approach, no una variable.
+- 🔴 **`warehouse-writer` conserva la suya porque no hay a quién pedírsela**: la puerta
+  acuña en `loadTable` con delegación, y el camino de escritura no pasa por ahí. Salidas:
+  aceptarla como infraestructura —igual que la de Lakekeeper, que nadie discute— o
+  **extender el vending a la escritura**, acuñando RW acotado al prefijo en el momento del
+  commit, lo que toca el ledger.
+
+> **No se da por cerrada.** El vending cubre **lectura**, y sólo para quien **entra por la
+> cara**. Cada excepción incumple una de las dos condiciones.
+
+<details><summary>El planteamiento original</summary>
 `warehouse-writer` y `duck-server` piden credencial en vez de llevarla. Lakekeeper conserva
 la suya: es la infraestructura del catálogo, no un inquilino.
 
@@ -256,6 +280,8 @@ la suya: es la infraestructura del catálogo, no un inquilino.
 
 **Gate:** el entorno de los dos servicios ya no tiene llave de R2, y `facade-smoke` sigue
 verde. Sin lo segundo, lo primero es una avería.
+
+</details>
 
 ### ~~**P5 · Migrar lo que ya existe**~~ — ❌ **RETIRADA (decisión del owner, 2026-08-04)**
 
