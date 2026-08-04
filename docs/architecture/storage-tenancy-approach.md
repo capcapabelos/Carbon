@@ -19,6 +19,28 @@
 | Tokens de R2 | se acotan **por bucket, no por prefijo**; el scoping por prefijo sólo existe en la API de *temporary credentials* — la que está rota para nosotros ([lakekeeper#1630](https://github.com/lakekeeper/lakekeeper/issues/1630)) |
 | La cara Iceberg REST | resuelve y **cachea UN** prefijo de warehouse (`upstreamPrefix()`) |
 
+### F0 · El censo de Cloudflare (2026-08-04)
+
+**Un solo bucket: `lakehouse`.** Y cuatro tokens:
+
+| Token | Alcance | Permiso | Quién |
+|---|---|---|---|
+| `R2 Account Token writer` | bucket `lakehouse` | Object **Read & Write** | warehouse-writer |
+| `R2 Account Token` | bucket `lakehouse` | Object Read only | duck-server |
+| `R2 Account Token Trino` | bucket `lakehouse` | Object Read only | Trino |
+| 🔴 `Cloudflare Agent Token - 2026-06-30` | **All buckets** | Admin Read only | *(de usuario, sin dueño declarado)* |
+
+Dos lecturas, y la segunda no la buscábamos:
+
+- **la higiene de partida es buena**: los tres tokens de servicio ya están acotados al
+  bucket y separados por permiso — el de escritura es uno solo;
+- 🔴 **hay un token comodín sobre TODOS los buckets.** Hoy da igual porque sólo hay uno;
+  **el día que existan buckets por organización, ese token los verá todos por
+  construcción, incluidos los que aún no existen.** Es un token *de usuario* (muere si
+  el usuario sale de la organización) y `Admin Read` no lee objetos, pero es exactamente
+  la clase de comodín que convierte el aislamiento en aparente. **Revisar quién lo usa y
+  retirarlo entra en F1, no en «algún día».**
+
 **El hecho que ordena el diseño:** en Lakekeeper, **el bucket y su credencial son una
 propiedad del *warehouse***. No del namespace, no de la tabla. Así que «un bucket por
 organización» se dice, en el modelo que ya usamos, **«un warehouse por organización»** —
@@ -104,7 +126,26 @@ decoración. El trinquete `check:storage-perimeter` es el sitio donde esto se fi
 
 ---
 
-## 3 · Las dos decisiones abiertas
+## 3 · Las dos decisiones — ✅ **TOMADAS (2026-08-04)**
+
+> **① Migración: piloto de 5 tablas, no las 112.** Y eso obliga a una secuencia que el
+> approach no tenía, porque **durante la ventana un inquilino tendría tablas en DOS
+> warehouses** — y la cara resuelve el warehouse *por inquilino*, no por tabla:
+>
+> 1. **Primero el camino, con datos que no duelen:** provisión + warehouse + **5 tablas
+>    NUEVAS** en uno de los tres workspaces vacíos. Prueba la cadena entera —bucket,
+>    llave, warehouse, cara, entrega de credencial, escritura y lectura— sin tocar
+>    producción y sin el problema de los dos warehouses.
+> 2. **Después la migración, con 5 tablas REALES.** Es lo único que prueba la copia y el
+>    re-registro, que es la parte con riesgo de pérdida.
+>
+> Son dos gates distintos y fallan por motivos distintos; juntarlos es cómo un fallo de
+> copia se diagnostica como un fallo de provisión.
+>
+> **② La región entra ya en la provisión**, aunque todas las organizaciones nazcan en la
+> misma. Cuesta un campo ahora y otra migración después.
+
+<details><summary>Cómo estaban planteadas</summary>
 
 **① ¿Se migran las 112 tablas existentes, o sólo nacen así las nuevas?**
 Migrar es copiar objetos y re-registrar, con una ventana en la que una tabla existe en dos
@@ -118,6 +159,22 @@ La residencia del dato es lo que bloquea contratos en Europa, y R2 tiene *locati
 Decidirlo ahora cuesta un campo en la provisión; decidirlo después cuesta otra migración.
 **Recomendación: el campo entra en F1 aunque todas las organizaciones nazcan en la misma
 región.**
+
+</details>
+
+---
+
+## 3-bis · ⚠️ El riesgo que hay que medir en las primeras horas de F1
+
+**¿Cuántos tokens de API admite la cuenta?** Un token por organización significa que el
+número de organizaciones que la plataforma puede tener **está acotado por un límite de
+Cloudflare**, no por el producto. Si ese tope es del orden de decenas, el diseño no
+escala y hay que saberlo con tres organizaciones, no con trescientas.
+
+Se mide creando los primeros y consultando el límite documentado de la cuenta. **Es el
+primer entregable de F1**, antes de escribir el script de provisión: si el tope es bajo,
+la alternativa es un token por *grupo* de organizaciones —lo que degrada el aislamiento a
+grupos— o pedir ampliación a Cloudflare. Mejor descubrirlo ahora.
 
 ---
 
