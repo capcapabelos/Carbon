@@ -149,7 +149,7 @@ spike: leer dentro del prefijo, y que leer fuera dé `AccessDenied`.
 **Gate:** 3 verdes como el spike de la API, **más** uno nuevo — que una credencial firmada
 localmente con `actions` de sólo lectura **no pueda escribir**.
 
-### **F2 · La máquina, como superficie propia**
+### **F2 · La máquina, como superficie propia** — ✅ **HECHO (2026-08-04)** · 7 verdes
 Extraer `mintTableCredential` a una entrada interna con su política: `TABLE_READ_DATA` para
 leer, **`TABLE_WRITE_DATA` para escribir** — el privilegio existe desde C3 y hoy no abre
 nada. `loadTable` con delegación pasa a ser **un cliente más**.

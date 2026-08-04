@@ -78,6 +78,9 @@ const isPublicRoute = createRouteMatcher([
   // responde 401 y el plano de control 403. Ver docs/runbooks/index-catalog-rest-face.md
   '/api/iceberg(.*)',
   '/api/management(.*)',
+  // P4-bis · la máquina de acuñar credenciales de almacenamiento. Mismo caso:
+  // la llama `warehouse-writer` con su token de Keycloak, no un navegador.
+  '/api/storage/credential',
 ]);
 
 // ── Host classification ──────────────────────────────────────────────
