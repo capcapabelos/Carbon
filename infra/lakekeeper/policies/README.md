@@ -14,9 +14,32 @@ relaciones en un store: estado opaco que no aparece en ninguna revisión.
 Es la misma disciplina que los cinco trinquetes de la plataforma: la regla se ve en la
 revisión.
 
-## Estado: **escritas y actualizadas al mundo post-④. NO activas.**
+## 🔴 Estado: **NO SE PUEDEN ACTIVAR — Cedar no está en el build OSS de Lakekeeper**
 
-El catálogo sigue con `authz-backend: allow-all`. Estas políticas no están en vigor.
+Medido el 2026-08-04 contra la v0.13.0 que corremos, tras ponerlo en producción:
+
+- con `LAKEKEEPER__AUTHZ_BACKEND=cedar` y la política dentro del contenedor, el proceso
+  arranca **sin una sola queja** y escribe `Using AllowAll authorizer`;
+- en el código: el workspace sólo tiene `crates/authz-openfga`, **no hay crate de
+  Cedar**, y el binario hace `bail!("Unsupported authz backend")` para todo lo que no
+  sea `openfga`.
+
+La documentación lo describe y las release notes lo anuncian en 0.13.0, pero **la
+distribución Apache-2.0 no lo lleva** — encaja con el `license-status` que devuelve
+`/management/v1/info`. Es de su build comercial.
+
+⚠️ **El modo de fallo es el peor posible: una configuración que parece aplicada y no lo
+está.** Sólo lo cazó tener el gate calibrado contra el estado permisivo.
+
+**Estas políticas se quedan escritas y no se borran**, por dos razones: valen tal cual
+el día que haya un autorizador que las lea (build comercial, o el trabajo de traducirlas
+a OpenFGA), y **son la especificación legible de la regla** — lo que cada identidad debe
+poder hacer en el catálogo, en un diff.
+
+**Lo que se hace mientras tanto:** cerrar el camino en la **autenticación** con
+`LAKEKEEPER__OPENID_AUDIENCE` — ver [runbook C5 §5](../../../docs/runbooks/index-catalog-rest-face.md).
+Es todo-o-nada por identidad en vez de por acción, y eso basta para lo que ⑤ persigue:
+que Trino no pueda hablar con el catálogo por su cuenta.
 
 Lo que dicen hoy (`npm run check:cedar` → 6 permit · 3 forbid):
 

@@ -253,7 +253,70 @@ fallo de la ingesta — es el grant.
 
 ## 5 · Paso ⑤ — que la puerta sea el ÚNICO camino
 
-> ### ⭐ Y aquí el plan CAMBIÓ de forma: no se cierra con la red, se cierra con Cedar
+> ### 🔴 CORRECCIÓN (2026-08-04, medida): **Cedar NO existe en el build OSS de Lakekeeper**
+>
+> Se activó `LAKEKEEPER__AUTHZ_BACKEND=cedar` con la política dentro del contenedor, y
+> el proceso arrancó **sin una sola queja** escribiendo `Using AllowAll authorizer`.
+> La causa está en el código de la v0.13.0 que corremos:
+>
+> - el workspace sólo tiene `crates/authz-openfga` — **no hay crate de Cedar**;
+> - el binario resuelve `AuthZBackend::External(e) if e == "openfga"` y para cualquier
+>   otro valor hace `bail!("Unsupported authz backend")`.
+>
+> La documentación de Lakekeeper describe Cedar y las release notes lo anuncian en
+> 0.13.0, pero **la distribución Apache-2.0 no lo lleva** (encaja con el `license-status`
+> de `/management/v1/info`): es de su build comercial.
+>
+> ⚠️ **El modo de fallo es el peor que hay: una configuración que parece aplicada y no
+> lo está.** Servicio verde, variable correcta byte a byte, fichero en su sitio, y la
+> autorización apagada. Sólo lo cazó tener el gate **calibrado contra el estado
+> permisivo** — si el gate no supiera distinguir «permitido» de «denegado», esto se
+> habría dado por cerrado.
+>
+> ⇒ Tumba una premisa de la decisión **P2**: *«Cedar compone mejor que OpenFGA porque es
+> una librería embebida y no un servicio»*. Cierto como diseño, **falso como capacidad
+> disponible**.
+>
+> ### ⭐ El plan que sí se puede ejecutar: cerrar en la AUTENTICACIÓN
+>
+> Lakekeeper tiene `LAKEKEEPER__OPENID_AUDIENCE`: **rechaza todo token cuya audiencia no
+> sea la esperada**, antes de mirar permisos. Y en Keycloak la audiencia se concede por
+> cliente. Entonces:
+>
+> - `index-catalog`, `warehouse-writer`, `duck-server` y `operator` la reciben → siguen entrando;
+> - **`trino` no la recibe → Lakekeeper le rechaza el token**, y no hace falta autorizador;
+> - y su token **sigue valiendo en nuestra cara**, que verifica la firma contra el JWKS
+>   y no mira la audiencia.
+>
+> Eso cumple el objetivo de ⑤ —que la puerta sea el único camino— sin un cuarto
+> servicio, sin licencia y sin migración.
+>
+> **Su límite, dicho claro:** es todo-o-nada **por identidad**, no por acción. El
+> catálogo deja de poder negarle el commit a `duck-server`. Pero esa regla ya vive
+> arriba (C3: `duck-server` no tiene `TABLE_WRITE_DATA`) y el gate la declara como hueco
+> abierto en vez de fingir que la cubre.
+>
+> **⚠️ EL ORDEN, y es el mismo tipo de trampa que ②-⑤:** poner `OPENID_AUDIENCE` antes
+> de que las identidades internas lleven esa audiencia deja el catálogo inaccesible
+> **para todas ellas, el escritor incluido** — y el síntoma parecería del escritor.
+> Por eso el gate mide la audiencia de cada identidad ANTES de tocar nada:
+>
+> ```bash
+> npx dotenv -e .env.local -- npx tsx scripts/governance/c5-cedar-gate.ts
+> ```
+>
+> 1. Keycloak → cada cliente interno → *Client scopes* → `<cliente>-dedicated` →
+>    *Add mapper* → *By configuration* → **Audience** → *Included Custom Audience* =
+>    `lakekeeper`, con *Add to access token* activado. **A `trino` no se le pone.**
+> 2. Correr el gate: las cuatro internas en verde, `trino` en verde por no llevarla.
+> 3. Sólo entonces, en Railway: `LAKEKEEPER__OPENID_AUDIENCE=lakekeeper`.
+> 4. Gate otra vez: ① pasa a **401** y ② sigue en **200**.
+>
+> **Rollback:** quitar `LAKEKEEPER__OPENID_AUDIENCE`. Una variable.
+
+<details><summary>El plan de Cedar, conservado porque la política sigue escrita y vale el día que haya un autorizador</summary>
+
+> ### El plan CAMBIÓ de forma: no se cierra con la red, se cierra con Cedar
 >
 > El paso ⑤ decía «quitarle a Lakekeeper el dominio público y dejarlo en la red
 > privada de Railway». **No se puede: la cara vive en Vercel, que está fuera de
@@ -274,6 +337,8 @@ fallo de la ingesta — es el grant.
 > con Lakekeeper tiene que fallar, mientras la misma consulta por `app.paladio.io`
 > sigue funcionando. Hasta que eso pase, Trino entra por la puerta **porque se lo
 > pedimos, no porque no le quede otra**.
+
+</details>
 
 <details><summary>El plan original (cerrar la red), conservado porque su tabla de olvidos sigue valiendo</summary>
 

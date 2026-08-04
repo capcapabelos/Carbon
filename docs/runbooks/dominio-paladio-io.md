@@ -149,9 +149,41 @@ T6   A      om       → <IP de la VM de GCP>     (diferido)
 > certificado nuevo, y para eso **necesita el puerto 80 abierto y el DNS ya
 > propagado** — no al revés.
 >
-> ⚠️ **Y hoy no hay acceso:** el SSH a esa VM está roto (se reconstruyó, cambió la
-> clave de host y nuestra pública ya no está en `authorized_keys`). **Hay que
-> recuperarlo antes**, o esta parte no se puede tocar.
+> ⚠️ **Y hoy no hay acceso.** Diagnosticado a fondo el 2026-08-04:
+>
+> | Comprobación | Resultado |
+> |---|---|
+> | `10.138.0.2:22` | ❌ inalcanzable — **es la IP privada de la VPC**, no se enruta desde fuera |
+> | `34.168.67.167:22` | ✅ abierto · banner `SSH-2.0-OpenSSH_8.9p1 Ubuntu-3ubuntu0.16` |
+> | Clave de host | ✅ **COINCIDE** con `known_hosts:1` (`SHA256:Ck6+hE5+adJEXy1RexoDx14r+wGcG0tbDh+lMV1jQfA`) |
+> | Nuestra clave | ✅ existe y **se ofrece** (`SHA256:xt4s2sHK4aWaM/tcfjE2fVM3IXr1DIbkD3XwnZL2ZkY`) |
+> | Autenticación | ❌ `Permission denied (publickey)` · el servidor sólo admite `publickey`, sin contraseña |
+>
+> 🔴 **Corrección: la clave de host NO cambió.** Este runbook decía «se reconstruyó,
+> cambió la clave de host y nuestra pública ya no está en `authorized_keys`». La
+> primera mitad es **falsa** —el host key valida contra `known_hosts` sin rechistar,
+> así que la VM no se reconstruyó—; la segunda es **cierta**: la clave se ofrece y
+> el servidor la rechaza.
+>
+> ⇒ El fallo está **sólo** en la autorización de la clave, no en la identidad de la
+> máquina. Eso lo hace mucho más fácil de arreglar de lo que este documento decía.
+>
+> **Pista sobre el origen:** el comentario de nuestra clave pública es
+> `carbon-openmetadata`, que es justo la convención con la que **GCE deriva el
+> usuario Linux de una clave puesta en metadatos**. O sea, se aprovisionó por
+> metadatos y algo la retiró — o se activó **OS Login**, que hace que GCE ignore
+> `authorized_keys` y los metadatos por completo.
+>
+> **Cómo recuperarlo** (`gcloud` NO está instalado en local):
+> 1. GCP Console → Compute Engine → la VM → **Edit → Metadata → ver si existe
+>    `enable-oslogin`**. Ese dato decide el camino.
+> 2. Si **no** está: *Edit → SSH Keys → Add item* y pegar la línea completa de
+>    `~/.ssh/id_ed25519.pub`. GCE recrea el `authorized_keys` del usuario.
+> 3. Si **sí** está: los metadatos no valen; hay que registrarla por OS Login, y
+>    entonces el usuario **no** será `carbon-openmetadata` sino el derivado del
+>    correo.
+> 4. Alternativa que evita elegir: instalar `gcloud` y usar `gcloud compute ssh`,
+>    que aprovisiona la clave por el camino que corresponda.
 >
 > ✅ **Pero `frame-ancestors` (Caddyfile:49) sí hay que tocarlo** —y eso **sí**
 > requiere el SSH— porque si no, el enclave de OM deja de renderizar dentro de

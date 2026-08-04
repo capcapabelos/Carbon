@@ -36,7 +36,28 @@ porque **sin identidades separadas no hay nada que autorizar de forma distinta.*
 
 ---
 
-## 2 · La decisión: **Cedar, no OpenFGA**
+## 2 · La decisión: **Cedar, no OpenFGA** — 🔴 **CON UNA PREMISA CAÍDA (2026-08-04)**
+
+> **Cedar no está en el build open-source de Lakekeeper.** Se intentó activar en
+> producción sobre la v0.13.0: el proceso arranca sin quejarse y escribe `Using AllowAll
+> authorizer`. En el código, el workspace sólo tiene `crates/authz-openfga` y el binario
+> hace `bail!("Unsupported authz backend")` para cualquier valor que no sea `openfga`.
+> La doc lo describe y las release notes lo anuncian en 0.13.0, pero la distribución
+> Apache-2.0 no lo incluye — es de su build comercial.
+>
+> **Lo que sigue en pie de esta sección:** el modelo de permisos de §3 (quién puede qué)
+> y el orden de §4. **Lo que cae:** *«Cedar compone mejor porque es una librería embebida
+> y no un servicio»* — cierto como diseño, **falso como capacidad disponible**. Y con él
+> cae *«Cedar permite escalonar»*: no hay nada que escalonar si no se puede cargar.
+>
+> **Lo que se hace en su lugar** (runbook C5 §5): cerrar el camino en la **autenticación**
+> con `LAKEKEEPER__OPENID_AUDIENCE`, que es todo-o-nada por identidad. Las reglas por
+> acción ya viven arriba, en Index Catalog (C3+C5) — el autorizador del catálogo siempre
+> fue defensa en profundidad, no el punto de aplicación. Si algún día hacen falta ahí,
+> las opciones son **OpenFGA** (sí está en OSS, reabre la comparación de abajo con
+> información nueva) o el build comercial.
+
+<details><summary>La decisión original, tal como se tomó el 2026-07-31</summary>
 
 Lakekeeper ofrece tres backends. Descartado `allow-all` (es el problema), quedan dos:
 
@@ -46,7 +67,7 @@ Lakekeeper ofrece tres backends. Descartado `allow-all` (es el problema), quedan
 | Cómo se declara el permiso | grafo de relaciones en un store | **ficheros de política** |
 | Puesta en marcha | `migrate` + `reconcile` + **re-bootstrap** + recrear grants a mano | configurar `LAKEKEEPER__CEDAR__POLICY_SOURCES__LOCAL_FILES` |
 | Al migrar desde `allow-all` | la jerarquía se reconstruye, pero **ownership, grants y roles NO** | no hay nada que reconstruir: las políticas se escriben |
-| Disponibilidad | OSS | integrado, sin servicio externo |
+| Disponibilidad | OSS | ~~integrado, sin servicio externo~~ 🔴 **falso: no está en el build OSS** (medido 2026-08-04) |
 
 **Cedar gana por dos razones, y la segunda pesa más que la primera:**
 
@@ -62,6 +83,8 @@ legible.
 Y hay un tercer factor operativo: **Cedar permite escalonar**. Se escriben las políticas,
 se prueban, y sólo entonces se activa la comprobación — mientras que el camino de OpenFGA
 pasa por un re-bootstrap que reabre el acceso inicial.
+
+</details>
 
 ---
 

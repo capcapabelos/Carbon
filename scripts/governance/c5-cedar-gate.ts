@@ -83,13 +83,59 @@ async function prefijoDestino(jwt: string): Promise<string> {
   return j.overrides?.prefix ?? j.defaults?.prefix ?? '';
 }
 
+/** La audiencia que cierra la puerta. Ver la cabecera y el runbook §5. */
+const AUDIENCIA = process.env.LAKEHOUSE_CATALOG_AUDIENCE ?? 'lakekeeper';
+
+function audiencias(jwt: string): string[] {
+  try {
+    const p = JSON.parse(Buffer.from(jwt.split('.')[1]!, 'base64url').toString());
+    return Array.isArray(p.aud) ? p.aud : p.aud ? [p.aud] : [];
+  } catch { return []; }
+}
+
 async function main() {
-  console.log('═══ ⑤ · GATE DE CEDAR — «la puerta es el único camino» ═══\n');
+  console.log('═══ ⑤ · GATE DE «LA PUERTA ES EL ÚNICO CAMINO» ═══\n');
   console.log(`   catálogo : ${base()}`);
   console.log(`   cara     : ${FACE}\n`);
 
   const opJwt = await token(process.env.LAKEHOUSE_CATALOG_CREDENTIAL);
   if (!opJwt) { console.log('❌ sin credencial de operator no se puede ni empezar'); process.exit(1); }
+
+  // ── ⓪ El terreno: qué autorizador hay, y quién lleva la audiencia ──
+  //
+  // ⚠️ **ESTE BLOQUE ES EL QUE EVITA UNA CAÍDA.** Poner
+  // `LAKEKEEPER__OPENID_AUDIENCE` antes de que las identidades INTERNAS lleven
+  // esa audiencia deja el catálogo inaccesible para todas ellas — el escritor
+  // incluido, y el síntoma parecería del escritor. Se mira antes, no después.
+  const infoRes = await fetch(`${base().replace(/\/catalog$/, '')}/management/v1/info`,
+    { headers: { authorization: `Bearer ${opJwt}` } });
+  const backend = infoRes.ok
+    ? ((await infoRes.json()) as { 'authz-backend'?: string })['authz-backend'] ?? '?'
+    : '?';
+  console.log(`⓪ El terreno — authz-backend: ${backend}`);
+  if (backend === 'allow-all') {
+    console.log('   ℹ️  sin autorizador en el catálogo: el cierre lo hace la AUDIENCIA del token.');
+    console.log('      (Cedar no existe en el build OSS de Lakekeeper — medido en v0.13.0.)');
+  }
+
+  for (const [quien, cred, debeLlevarla] of [
+    ['operator   ', process.env.LAKEHOUSE_CATALOG_CREDENTIAL, true],
+    ['duck-server', process.env.CEDAR_GATE_DUCK_CREDENTIAL, true],
+    ['la cara    ', process.env.CEDAR_GATE_FACE_CREDENTIAL, true],
+    ['trino      ', process.env.CEDAR_GATE_TRINO_CREDENTIAL, false],
+  ] as const) {
+    const jwt = await token(cred);
+    if (!jwt) { na(`aud de ${quien}`, 'sin credencial'); continue; }
+    const tiene = audiencias(jwt).includes(AUDIENCIA);
+    if (debeLlevarla) {
+      tiene ? ok(`${quien} lleva aud=${AUDIENCIA}`)
+            : ko(`${quien} NO lleva aud=${AUDIENCIA}`, 'si activas OPENID_AUDIENCE, se queda fuera');
+    } else {
+      tiene ? ko(`${quien} SÍ lleva aud=${AUDIENCIA}`, 'entonces el cierre no cierra nada')
+            : ok(`${quien} no lleva la audiencia — correcto, es el que se cierra`);
+    }
+  }
+  console.log('');
   const prefix = await prefijoDestino(opJwt);
   console.log(`   prefijo del warehouse: ${prefix || '(vacío)'}\n`);
 
@@ -156,6 +202,13 @@ async function main() {
          : ko(`${r.status} — se quedó sin lectura`, (await r.text()).slice(0, 120));
 
     console.log('\n④ ⭐ …y duck-server intentando COMMITEAR');
+    if (backend === 'allow-all') {
+      // Honestidad, no indulgencia: sin autorizador en el catálogo esta regla
+      // NO está aplicada ahí, y un rojo perpetuo enseña a ignorar el gate.
+      // La regla existe arriba (C3: duck no tiene TABLE_WRITE_DATA) y se prueba
+      // en `c5-catalog-gate`. Aquí queda declarada como hueco abierto.
+      na('el catálogo no puede negar el commit', 'sin autorizador; la regla vive en Index (C3), no aquí');
+    } else {
     // Requisito imposible a propósito: si la autorización pasa, falla al
     // evaluarlo (409/400) sin haber tocado nada. Si niega, 403.
     const r2 = await fetch(
@@ -171,6 +224,7 @@ async function main() {
     r2.status === 403
       ? ok('403 — el catálogo le niega el commit')
       : ko(`${r2.status} — la autorización lo DEJÓ ENTRAR`, 'el forbid no está aplicando');
+    }
   }
 
   // ── ⑤ · la cara ─────────────────────────────────────────────────
