@@ -4,21 +4,31 @@
 // El espacio de almacenamiento de una organización — leerlo y crearlo.
 // Approach: docs/architecture/storage-tenancy-approach.md
 //
-// ── ⭐ LA DECISIÓN QUE EXPLICA ESTA RUTA ───────────────────────────
-// El bucket **no** se provisiona en el webhook de Clerk, que es donde nace la
-// organización. Por dos razones, y las dos se pagan caras si se ignoran:
+// ── ⭐ QUÉ SE PREGUNTA, Y QUÉ NO ───────────────────────────────────
+// De los dos campos que acepta R2 al crear un bucket, **sólo uno es una
+// decisión**, y confundirlos costó una iteración de este fichero. La doc de
+// Cloudflare es literal:
 //
-//  ① **La región es INMUTABLE.** Cambiarla es copiar objetos y re-registrar
-//     tablas — la parte cara y la única con riesgo de pérdida. Una decisión así
-//     se toma delante de quien la sufre, no por defecto y a su espalda. Y la
-//     organización nace en el modal de Clerk, que no es nuestro: allí no se
-//     puede preguntar nada.
-//  ② **El webhook tiene reintentos.** Meter una llamada a Cloudflare ahí dentro
-//     convierte un timeout de red en «organización creada dos veces» o en
-//     «organización sin espacio y nadie se entera».
+//   · `locationHint`  → *«Location Hints are a best effort and not a guarantee»*
+//                       ⇒ es una PREFERENCIA de rendimiento. No prometerla.
+//   · jurisdicción    → *«Once an R2 bucket is created, the jurisdiction cannot
+//                       be changed»* ⇒ es un COMPROMISO, y es para siempre.
 //
-// ⇒ La organización nace sin espacio propio —y la UI lo DICE— y el alta es un
-// acto explícito, idempotente, de un clic.
+// ⇒ La única pregunta que merece hacerse al usuario es la residencia (`eu`).
+// La región puede decidirla Cloudflare por proximidad real de uso.
+//
+// ── POR QUÉ EL ALTA NO VA EN EL WEBHOOK DE CLERK ───────────────────
+// No por la región —que no es irreversible— sino porque **el webhook tiene
+// reintentos**: una llamada a Cloudflare ahí dentro convierte un timeout de red
+// en «organización creada dos veces» o en «organización sin espacio y nadie se
+// entera». El alta es idempotente precisamente para poder ser perezosa: se
+// asegura la primera vez que hace falta, y repetirla es seguro.
+//
+// ── LA VENTANA BARATA, QUE CONVIENE NO PERDER ──────────────────────
+// Un espacio recién creado está VACÍO. Rehacerlo con jurisdicción europea es
+// casi gratis mientras siga así — el coste de esa decisión no crece con el
+// tiempo, crece con los datos. Por eso el estado incluye `datasets`: es lo que
+// permitirá ofrecer «muévelo a la UE» exactamente mientras sea barato.
 //
 // ── LO QUE ESTA RUTA NO HACE ───────────────────────────────────────
 // No borra buckets (ese camino es la retención, no un botón), no mueve datos, y
@@ -128,9 +138,13 @@ export async function POST(req: NextRequest) {
     region?: LocationHint;
     jurisdiction?: Jurisdiction;
   };
-  if (!body.region || !REGIONES.some((r) => r.value === body.region)) {
+  // La región es OPCIONAL: sin ella, Cloudflare coloca el dato por proximidad de
+  // uso, que es mejor que una corazonada nuestra. Lo que no se acepta es un
+  // valor inventado — un hint desconocido se ignoraría en silencio y el usuario
+  // creería haber elegido algo.
+  if (body.region && !REGIONES.some((r) => r.value === body.region)) {
     return NextResponse.json(
-      { error: 'region_required', message: 'La región es obligatoria y no se puede cambiar después.' },
+      { error: 'region_invalid', message: `Región desconocida: ${body.region}` },
       { status: 400 },
     );
   }

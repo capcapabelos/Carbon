@@ -19,9 +19,18 @@
  * que un cliente descubre en una auditoría y no en una demo. El estado lo
  * calcula el servidor (`/api/organization/storage`), no este componente.
  *
- * ── Y LA REGIÓN NO SE PUEDE CAMBIAR ───────────────────────────────────
- * Cambiarla es copiar objetos y re-registrar tablas. Por eso se elige en un
- * paso explícito, con el aviso delante, y no hay botón de editar después.
+ * ── ⭐ QUÉ ES UNA DECISIÓN Y QUÉ NO ───────────────────────────────────
+ * De los dos campos que R2 acepta al crear un bucket, sólo uno lo es — y
+ * confundirlos costó una iteración de esta pantalla. Cloudflare, literal:
+ *
+ *   · región (`locationHint`) → «a best effort and not a guarantee».
+ *     Es una PREFERENCIA de rendimiento. Pedirla como si fuera un compromiso
+ *     carga al usuario con una decisión que ni siquiera es una promesa.
+ *   · jurisdicción (`eu`)     → «once created, the jurisdiction cannot be
+ *     changed». Eso sí es un COMPROMISO, y es para siempre.
+ *
+ * Por eso la región es opcional (y por defecto la elige Cloudflare, que sabe
+ * dónde se usa el dato) y el aviso está sobre la residencia, no sobre ella.
  */
 
 'use client';
@@ -85,13 +94,14 @@ export default function StorageSection({ isAdmin }: { isAdmin: boolean }) {
   useEffect(() => { void cargar(); }, [cargar]);
 
   const crear = useCallback(async () => {
-    if (!region) return;
     setCreating(true);
     try {
       const res = await fetch('/api/organization/storage', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ region, jurisdiction: eu ? 'eu' : 'default' }),
+        // Sin región se manda sin ella: que la coloque Cloudflare por proximidad
+        // de uso real, que acierta más que una corazonada nuestra.
+        body: JSON.stringify({ ...(region ? { region } : {}), jurisdiction: eu ? 'eu' : 'default' }),
       });
       const j = await res.json();
       if (!res.ok) throw new Error(j?.message ?? 'No se pudo crear el espacio');
@@ -159,25 +169,34 @@ export default function StorageSection({ isAdmin }: { isAdmin: boolean }) {
                 dejan de compartir espacio con los de otras.
               </div>
 
+              {/* ⚠️ Las dos cosas de abajo NO tienen el mismo peso, y confundirlas
+                  fue un error de diseño que costó una iteración. Cloudflare es
+                  explícito: «Location Hints are a best effort and not a guarantee»
+                  y «once an R2 bucket is created, the jurisdiction cannot be
+                  changed». La región es una preferencia; la residencia es un
+                  compromiso. Sólo la segunda merece una advertencia. */}
               <div className={styles.infoBanner} style={{ marginTop: 14 }}>
                 <AlertTriangle size={14} />
                 <span>
-                  <b>La región no se puede cambiar después.</b> Mover un espacio de región
-                  significa copiar todos los objetos y volver a registrar las tablas. Elige
-                  pensando en dónde están tus usuarios y qué exige tu contrato.
+                  <b>La residencia europea no se puede cambiar después.</b> Es el único campo
+                  irreversible de esta pantalla: una vez creado el espacio, su jurisdicción es
+                  para siempre. La región de abajo, en cambio, es sólo una preferencia de
+                  rendimiento y Cloudflare puede no honrarla.
                 </span>
               </div>
 
               <div style={{ marginTop: 14, display: 'flex', gap: 10, alignItems: 'flex-end', flexWrap: 'wrap' }}>
                 <div>
-                  <div className={styles.formLabel}>Región</div>
+                  <div className={styles.formLabel}>
+                    Región <span className={styles.formLabelHint}>(preferencia, no garantía)</span>
+                  </div>
                   <select
                     className={styles.formSelect}
                     value={region}
                     onChange={(e) => setRegion(e.target.value)}
                     disabled={!isAdmin || creating}
                   >
-                    <option value="">Elige una región…</option>
+                    <option value="">Que la elija Cloudflare</option>
                     {s.regiones.map((r) => (
                       <option key={r.value} value={r.value}>{r.label}</option>
                     ))}
@@ -192,10 +211,11 @@ export default function StorageSection({ isAdmin }: { isAdmin: boolean }) {
                     disabled={!isAdmin || creating}
                   />
                   <span>
-                    <ShieldCheck size={12} /> Residencia europea
+                    <ShieldCheck size={12} /> Residencia europea <b>(irreversible)</b>
                     <em className={styles.formLabelHint}>
-                      Compromiso legal de que los objetos no salen de la UE. Es distinto de la
-                      región: la región dice dónde están; esto dice dónde <b>pueden</b> estar.
+                      Garantía de que los objetos no salen de la UE. Es lo que piden los
+                      contratos con RGPD, y lo único de esta pantalla que no se puede
+                      deshacer: la jurisdicción de un espacio no se cambia nunca.
                     </em>
                   </span>
                 </label>
@@ -203,7 +223,7 @@ export default function StorageSection({ isAdmin }: { isAdmin: boolean }) {
                 <button
                   className={styles.primaryBtn}
                   onClick={() => void crear()}
-                  disabled={!isAdmin || !region || creating}
+                  disabled={!isAdmin || creating}
                 >
                   {creating ? 'Creando…' : 'Crear espacio'}
                 </button>
