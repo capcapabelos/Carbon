@@ -259,15 +259,24 @@ De paso: **emitir de una vez la llave R2 de verdad read-only** (hoy `_RO_` == la
 - **Gate:** dos queries concurrentes de dos workspaces distintos, ninguna con `engine_busy`;
   y `LAKEHOUSE_S3_RO_*` con un token que **falle** al intentar escribir.
 
-> #### ✅ P1a · EL POOL DE CURSORES, HECHO Y MEDIDO (2026-08-05) · ⏳ P1b pendiente del operador
+> #### 🏁 P1 · CERRADO, DESPLEGADO Y VERIFICADO EN VIVO (2026-08-05) — `ac3dad1`
 >
-> **Medido de punta a punta** (HTTP → router → pool, `httpx.ASGITransport` sobre la app real):
+> **En producción** (`duck-production-ef4a…`, JWT firmado, tabla real de `bench`):
 >
 > | | |
 > |---|---|
-> | 1 query sola | **4,13 s** |
-> | **6 queries a la vez** | **3,71 s** *(serializadas: ~24,75 s)* |
-> | pool tras la tanda | `en_vuelo 0 · slots_perdidos 0 · cursores_libres 6` |
+> | `SELECT * … LIMIT 3` | **200 · 3 filas · 10 columnas** ⇒ la llave **read-only** llega a los bytes de R2 |
+> | 1 query sola | **0,62 s** |
+> | **6 queries a la vez** | **0,83 s** *(serializadas: ~3,74 s)* |
+> | pool tras la tanda | `en_vuelo 0 · slots_perdidos 0 · cursores_libres 6` · `storage_credential: read_only` |
+>
+> ⚠️ La lectura se comprueba con `SELECT *`, **no con `count(*)` ni con `/health?deep=1`**:
+> el conteo lo contesta la metadata del snapshot y el health cuenta tablas del catálogo.
+> Los dos dan verde con el acceso a los bytes roto — es la misma trampa que ya costó una
+> sesión con Trino («listar es catálogo, leer es storage»).
+>
+> En frío, sobre la app ASGI real, el mismo experimento daba **6 en 3,71 s contra 4,13 s
+> una sola**.
 >
 > **Qué cambió:** la conexión única + lock se sustituye por un pool de cursores sobre la
 > misma instancia, acotado por semáforo (`DUCK_MAX_CONCURRENT_QUERIES`, default 8). La
@@ -298,10 +307,9 @@ De paso: **emitir de una vez la llave R2 de verdad read-only** (hoy `_RO_` == la
 > semáforo a 8 y dejar ése en 6 habría mudado el cuello de botella a un sitio **sin
 > fail-fast**. Se dimensiona desde la misma cifra que el pool.
 >
-> **Estado:** 221 tests verdes (`tests/test_pool.py` fija los cinco invariantes). **Sin
-> desplegar.**
+> **Estado:** 221 tests verdes (`tests/test_pool.py` fija los cinco invariantes).
 >
-> #### ⏳ P1b · la llave read-only — el código está, el token no
+> #### ✅ P1b · la llave read-only — ya existe, y se probó que lo es
 >
 > 🔴 **El paso B del perímetro se daba por hecho y no lo estaba.** `LAKEHOUSE_S3_RO_ACCESS_KEY_ID`
 > tiene en Railway **el mismo valor** que la read-write: la variable existía, la capacidad no,
@@ -311,12 +319,21 @@ De paso: **emitir de una vez la llave R2 de verdad read-only** (hoy `_RO_` == la
 >
 > Lo hecho en código: el arranque **compara las dos llaves** y grita `PERIMETRO ABIERTO`;
 > `/health` publica `storage_credential`; y existe el **control negativo**
-> (`scripts/storage/duck-ro-credential-gate.ts`): llaves distintas · la RO lee · **no puede
-> escribir** · **no puede borrar**, exigiendo rechazo *por permiso*.
+> (`scripts/storage/duck-ro-credential-gate.ts`).
 >
-> **Lo que falta es acción de operador**, no código: emitir en Cloudflare un token R2
-> *Object Read only* acotado al bucket `lakehouse` y ponerlo en Railway
-> ([runbook](../runbooks/storage-perimeter-a-b.md) §2-3, con su verificación ya corregida).
+> **Token emitido y verificado el 2026-08-05** — puesto en `.env.local` y en Railway, y
+> pasado por el control negativo antes de confiar en él: **6 ✅ / 0 ❌**.
+>
+> | | |
+> |---|---|
+> | ① las dos llaves | **distintas** (`1cbc1f…` vs `34e79a…`) |
+> | ② la RO **lee** | `LIST` ✅ · `GET` ✅ · `SELECT *` en vivo ✅ |
+> | ③ ⭐ **no escribe** | `PutObject` → **AccessDenied** |
+> | ④ ⭐ **no borra** | `DeleteObject` → **AccessDenied** |
+>
+> El orden importó: la credencial se **midió antes** de ponerla en producción. «Token de
+> sólo lectura» es una etiqueta; que no pueda escribir es un hecho, y sólo se sabe
+> intentándolo.
 
 ### **P2 · Que `duck-client.ts` mande el `warehouse` del tenant** — *F-A del approach vivo*
 Sin esto, P1 de tenencia existe en Lakekeeper y **no lo usa nadie**.
