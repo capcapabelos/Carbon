@@ -3,92 +3,89 @@
 // El barrido que garantiza que **toda** organización acabe con su espacio.
 // Approach: docs/architecture/storage-tenancy-approach.md
 //
-// ── ⭐ ESTO REPARA; NO CREA ────────────────────────────────────────
-// El alta del espacio de una organización es **un acto**, y su sitio es el alta
-// —la pantalla de la organización—, no un efecto secundario repartido por el
-// código. Durante unas horas esto también colgaba del nacimiento de un dataset,
-// y eso dejaba **tres creadores del mismo objeto**: un objeto con tres dueños no
-// tiene ninguno.
+// ── ⭐ ESTO ES EL ALTA, Y ADEMÁS REPARA ───────────────────────────
 //
-// Lo que hace este barrido es otra cosa, y por eso sobrevive a la limpieza:
-// **cerrar el hueco entre lo que debería existir y lo que existe**. Una
-// organización que se dio de alta cuando Cloudflare estaba caído, una creada
-// antes de que esto existiera, un alta a medias. Es reparación, y la reparación
-// tiene que ser ciega a por dónde apareció el hueco.
+// 🔁 **Corrección del 2026-08-05.** Este barrido estaba escrito como «sólo
+// reparación», y era una lectura equivocada del criterio *«un objeto con tres
+// creadores no tiene ninguno»*: el criterio valía, pero se eligió mal cuál
+// sobrevivía. En la doctrina de onboarding de AWS, **el flujo asíncrono
+// disparado por el registro de inquilinos ES el mecanismo principal** — la
+// pantalla pide, el control plane ejecuta, *«porque la lógica de provisión corre
+// con permisos potentes y no debe ser alcanzable desde código de cara al
+// inquilino»*. Lo que sobraba era el enganche en el nacimiento de datasets.
 //
-// Approach: docs/architecture/storage-tenancy-approach.md §4.
+// ── LO QUE HACE ────────────────────────────────────────────────────
+// Recorre `tenant_provisioning_gaps` —los inquilinos a los que les falta el
+// espacio, los permisos, o que quedaron en `failed`— y los completa. Es a la vez
+// el alta y su reparación, y eso NO son dos cosas: un alta idempotente que se
+// repite hasta que sale es exactamente lo mismo que una reparación.
+//
+// Lo que sí sobraba, y se retiró, era colgar la provisión del NACIMIENTO DE UN
+// DATASET: eso dejaba tres creadores del mismo objeto y ninguno responsable.
 //
 // ── TRES DECISIONES ────────────────────────────────────────────────
 //
-// ① **Idempotente por construcción.** `ensureTenantBucket` no lanza y trata «ya
-//    existe» como éxito, así que solapar pasadas no cuesta nada y un fallo se
-//    corrige solo en la siguiente.
+// ① **Idempotente de punta a punta.** El warehouse se reutiliza si existe y los
+//    roles se reconcilian por nombre, así que solapar pasadas no cuesta nada y
+//    un fallo se corrige solo en la siguiente.
 //
-// ② **Cada seis horas, no cada minuto.** Una organización sin espacio no está
-//    rota: sus tablas viven donde han vivido siempre. Esto no persigue latencia,
-//    persigue que no se quede ninguna atrás — y la REST API de Cloudflare tiene
-//    un presupuesto de 1.200 peticiones cada 5 minutos que comparte con el
-//    vending, que sí está en el camino caliente.
+// ② **Cada seis horas, no cada minuto.** Un inquilino a medias no está roto: sus
+//    tablas viven donde han vivido siempre. Esto no persigue latencia, persigue
+//    que no se quede ninguno atrás — y la REST API de Cloudflare tiene un
+//    presupuesto de 1.200 peticiones cada 5 minutos que comparte con el vending,
+//    que sí está en el camino caliente.
 //
-// ③ **Un fallo NO detiene el barrido.** Se anota y se sigue con la siguiente
-//    organización: que Cloudflare rechace una no es motivo para dejar sin
-//    espacio a las demás.
+// ③ **Un fallo NO detiene el barrido.** Se anota en la fila del inquilino y se
+//    sigue: que uno falle no puede dejar sin alta a los demás.
 //
-// OPT-IN vía `ENABLE_TENANT_BUCKET_RECONCILE`, como el resto de los jobs del
-// lakehouse. Con `TENANT_BUCKET_RECONCILE_DRY_RUN=true` sólo cuenta lo que haría.
+// OPT-IN vía `ENABLE_TENANT_BUCKET_RECONCILE`. Con
+// `TENANT_BUCKET_RECONCILE_DRY_RUN=true` sólo enumera lo que haría.
 
 import * as cron from 'node-cron';
 import { workerLogger } from '@/lib/logger';
-import supabaseAdmin from '@/lib/db/client';
-import { ensureTenantBucket } from '@/lib/storage/ensure-tenant-bucket';
-import { tenantBucketName } from '@/lib/storage/tenant-bucket';
+import { provisionTenant, tenantsPendingProvision } from '@/lib/storage/tenant-provisioning';
 
 let task: ReturnType<typeof cron.schedule> | null = null;
 
 export interface ReconcileResult {
-  organizaciones: number;
-  creados: number;
-  yaEstaban: number;
+  pendientes: number;
+  completados: number;
   fallos: number;
   /** `true` si sólo se contó lo que se haría. */
   dryRun: boolean;
 }
 
-/** Una pasada. Devuelve el recuento; no lanza salvo que la BD no conteste. */
+/**
+ * Una pasada del alta. Recorre los inquilinos INCOMPLETOS —los que no tienen
+ * espacio, o no tienen permisos, o quedaron en `failed`— y los completa.
+ *
+ * No lanza salvo que la BD no conteste: `provisionTenant` devuelve el fallo en
+ * vez de propagarlo, precisamente para que un inquilino roto no deje sin alta a
+ * los demás.
+ */
 export async function runTenantBucketReconcile(dryRun = false): Promise<ReconcileResult> {
-  const { data, error } = await supabaseAdmin
-    .from('workspaces')
-    .select('id, name')
-    .is('deleted_at', null);
-  if (error) throw new Error(`tenant-bucket reconcile: workspaces: ${error.message}`);
+  const pendientes = await tenantsPendingProvision();
+  const res: ReconcileResult = { pendientes: pendientes.length, completados: 0, fallos: 0, dryRun };
 
-  const res: ReconcileResult = {
-    organizaciones: (data ?? []).length,
-    creados: 0,
-    yaEstaban: 0,
-    fallos: 0,
-    dryRun,
-  };
-
-  for (const ws of data ?? []) {
-    const id = ws.id as string;
+  for (const t of pendientes) {
     if (dryRun) {
-      // En seco no se llama a Cloudflare: sólo se comprueba que el nombre se
-      // puede acuñar, que es lo único que puede fallar sin red de por medio.
-      try { tenantBucketName(id); } catch { res.fallos++; }
+      workerLogger.info(
+        { workspaceId: t.workspace_id, faltaEspacio: t.falta_espacio, faltanGrants: t.faltan_grants },
+        'alta pendiente (dry-run)',
+      );
       continue;
     }
-    const r = await ensureTenantBucket(id);
-    if (r.outcome === 'created') {
-      res.creados++;
-      workerLogger.info({ workspaceId: id, bucket: r.bucket }, 'espacio de organización reservado (barrido)');
-    } else if (r.outcome === 'existed' || r.outcome === 'memoized') {
-      res.yaEstaban++;
-    } else if (r.outcome === 'failed') {
+    const r = await provisionTenant(t.workspace_id, 'tenant-provisioning-scheduler');
+    if (r.state === 'active') {
+      res.completados++;
+      workerLogger.info(
+        { workspaceId: t.workspace_id, warehouseId: r.warehouseId, grants: r.grants?.grants },
+        'alta de inquilino COMPLETA',
+      );
+    } else {
       res.fallos++;
-      workerLogger.warn({ workspaceId: id, error: r.error }, 'no se pudo reservar el espacio (barrido)');
+      workerLogger.warn({ workspaceId: t.workspace_id, error: r.error }, 'el alta del inquilino falló');
     }
-    // `unconfigured` no cuenta como fallo: este despliegue no provisiona.
   }
 
   return res;

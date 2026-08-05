@@ -1009,6 +1009,17 @@ def build_catalog(config: dict[str, str], use_cache: bool = True) -> Any:
         "s3.region": config.get("s3.region", "us-east-1"),
         "py-io-impl": "pyiceberg.io.pyarrow.PyArrowFileIO",
     }
+    # P4-bis · F3 · EL TOKEN DE SESION, sin el cual una credencial temporal NO VALE.
+    #
+    # ⚠️ Esta lista es una LISTA BLANCA, y por eso hubo que tocarla: la credencial
+    # acuñada llegaba entera a `config` y aquí se quedaba fuera, porque nadie la
+    # había declarado. El síntoma fue `SIGNATURE_DOES_NOT_MATCH` en
+    # `CreateMultipartUpload` — un error que apunta a la firma y hace pensar en un
+    # secreto equivocado, cuando lo que faltaba era el tercer campo.
+    #
+    # Medido el 2026-08-05, con la credencial ya acotada al prefijo correcto.
+    if config.get("s3.session-token"):
+        s3_props["s3.session-token"] = config["s3.session-token"]
 
     catalog: Any
     if catalog_type == "rest":
