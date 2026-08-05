@@ -340,6 +340,52 @@ Sin esto, P1 de tenencia existe en Lakekeeper y **no lo usa nadie**.
 Ver [duck-server-tenant-warehouse-routing.md §7](duck-server-tenant-warehouse-routing.md).
 - **Gate:** una query de una organización real viaja con su `warehouse` en el body.
 
+> #### ✅ P2 · HECHO Y DESPLEGADO (2026-08-05, `cd9791e`) — y APAGADO a propósito
+>
+> `duck-client.ts` era el único de los tres clientes Node que no resolvía el inquilino.
+> Ya lo manda; `duck-server` lo comprueba y **rechaza con 409** un warehouse que no
+> sirve, en vez de servir el compartido sin decirlo. Gate en vivo: **3 ✅ / 0 ❌**.
+>
+> **Pero el enrutado nace apagado (`DUCK_TENANT_WAREHOUSE_ROUTING`), y el motivo está
+> medido:** los ocho `tenant_warehouses` están `active` y **vacíos**. Encenderlo hoy
+> dejaría al único workspace con datos (112 datasets) sin ver ninguna tabla.
+>
+> ##### 🔴 Lo que la sonda de P5 zanjó (`scripts/storage/p5-register-table-probe.ts`)
+>
+> La pregunta era si mover un inquilino cuesta horas o semanas — es decir, si basta
+> re-registrar la tabla en el otro warehouse (metadata) o hay que copiar los bytes.
+> Medido con dos ubicaciones inexistentes, para no apostar 112 tablas vivas a una
+> lectura del contrato, y leyendo la **diferencia** entre los dos errores:
+>
+> | | resultado |
+> |---|---|
+> | ① `register` con ubicación **ajena** (prefijo del compartido) | `400` · *«Provided location … is not a valid sublocation of the storage profile s3://lakehouse/test/w_7b5…»* |
+> | ② `register` con ubicación **propia** (control) | `400` · *«IO error … NotFound»* — pasó la validación de ubicación |
+>
+> ⇒ **Lakekeeper valida el prefijo ANTES de leer la metadata. Re-registrar sin mover
+> datos es imposible.** El control es lo que lo hace concluyente: sin ②, el primer
+> error podía ser del fichero y no de la ubicación.
+>
+> **La consecuencia real, y no es la que parecía:** eso NO encarece a la vez las dos
+> salidas, las separa.
+>
+> | | ¿cuesta copiar datos? |
+> |---|---|
+> | **A · inquilino = warehouse** (P1) — aislamiento en dos capas | **sí**, copia real |
+> | **B · inquilino = primer nivel del namespace** (`w_<ws>.main.default`, mismo warehouse) | **no** — la ubicación sigue siendo sublocation válida del compartido ⇒ metadata pura |
+>
+> B da **posición** al inquilino sin mover un byte; el aislamiento sigue apoyado en
+> autorización (una capa). A da aislamiento de verdad y cuesta una copia. La sonda no
+> elige: acota el precio de cada una, que es lo que faltaba para poder decidir.
+>
+> ##### ⏰ Y una asimetría ARMADA, no disparada
+>
+> El **camino de escritura ya enruta** al warehouse del inquilino (`ingest-client.ts`,
+> P3); el de **lectura no** (P2, apagado). Medido: `0 de 112` datasets nacidos después
+> de que existiera el warehouse — porque se creó **hoy a las 07:10** y el último
+> dataset es del 3 de agosto. **El primer dataset que se cree en ese workspace nacerá
+> donde el SQL Editor no mira.** No es un riesgo futuro: es una cuenta atrás.
+
 ### **P3 · Promover Trino a motor de Carbon** — `lib/compute/engines/trino.ts`, detrás de Junction
 Como **brazo de escala**, no como sustitución.
 - **Gate (los dos, y ninguno se puede saltar):** (a) **una** query medida que DuckDB no
