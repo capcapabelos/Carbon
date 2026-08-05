@@ -8,6 +8,7 @@
 
 import { decodeIcebergRow, type SchemaColumn } from '@/lib/types/iceberg-decode';
 import { resolveDatasetNamespace } from './dataset-namespace';
+import { tenantWarehouseNameForDataset } from '@/lib/storage/tenant-warehouse';
 import { warehouseWriterConfig } from './runner-fetch';
 
 /** Predicate ops (Fase 2 WS3). `value` is unused for is_null/not_null. Most push
@@ -90,6 +91,8 @@ async function requestRead(datasetId: string, opts: IcebergReadOptions): Promise
     body: JSON.stringify({
       dataset_id: datasetId,
       namespace: opts.namespace ?? (await resolveDatasetNamespace(datasetId)),
+      // P4-bis · el espacio de la organización, igual que en la escritura.
+      warehouse: (await tenantWarehouseNameForDataset(datasetId)) ?? undefined,
       columns: opts.columns ?? null,
       limit: opts.limit ?? null,
       format: 'ndjson',
@@ -236,6 +239,8 @@ export async function aggregateDistinctValues(
     body: JSON.stringify({
       dataset_id: datasetId,
       namespace: opts.namespace ?? (await resolveDatasetNamespace(datasetId)),
+      // P4-bis · el espacio de la organización, igual que en la escritura.
+      warehouse: (await tenantWarehouseNameForDataset(datasetId)) ?? undefined,
       column: opts.column,
       contains: opts.contains ?? null,
       limit: opts.limit ?? null,

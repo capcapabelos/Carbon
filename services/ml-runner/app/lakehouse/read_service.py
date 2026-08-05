@@ -120,10 +120,11 @@ def _read_arrow(
     offset: int | None = None,
     order_by: list[dict[str, Any]] | None = None,
     snapshot_id: int | None = None,
+    warehouse: str | None = None,
 ) -> tuple[pa.Table, int | None]:
     """Return (rows, snapshot_id) — the window, plus the snapshot it was served
     against so the caller can pin the next window to the SAME result."""
-    catalog = build_catalog(catalog_config_from_env())
+    catalog = build_catalog(catalog_config_from_env(warehouse))
     identifier = resolve_existing_identifier(catalog, namespace, dataset_id) or _table_identifier(namespace, dataset_id)
     table = catalog.load_table(identifier)
 
@@ -197,8 +198,16 @@ async def read_dataset_arrow(
     offset: int | None = None,
     order_by: list[dict[str, Any]] | None = None,
     snapshot_id: int | None = None,
+    warehouse: str | None = None,
 ) -> tuple[pa.Table, int | None]:
-    """Read the Iceberg table off the event loop (PyIceberg + S3 are blocking)."""
+    """Read the Iceberg table off the event loop (PyIceberg + S3 are blocking).
+
+    P4-bis · `warehouse` es el espacio de la organizacion, igual que en la
+    escritura. **Sin esto, una tabla escrita en el warehouse del inquilino no se
+    puede leer**: la lectura ira al compartido y devolvera `NoSuchTable`, un 404
+    que parece que la tabla no existe cuando lo que pasa es que se busca en el
+    sitio equivocado. Medido el 2026-08-05 con facade-smoke.
+    """
     return await asyncio.to_thread(
         _read_arrow,
         namespace,
@@ -209,6 +218,7 @@ async def read_dataset_arrow(
         offset,
         order_by,
         snapshot_id,
+        warehouse,
     )
 
 

@@ -986,6 +986,10 @@ class LakehouseOrderBy(BaseModel):
 class LakehouseReadRequest(BaseModel):
     dataset_id: str
     namespace: str = "datasets"
+    # P4-bis · el espacio de la organizacion. Ausente = el compartido. Sin esto,
+    # una tabla escrita en el warehouse del inquilino devuelve NoSuchTable al
+    # leerla — un 404 que parece «no existe» y es «no la busco donde esta».
+    warehouse: str | None = None
     columns: list[str] | None = None
     limit: int | None = Field(default=None, ge=1)
     format: Literal["ndjson", "arrow"] = "ndjson"
@@ -1021,6 +1025,7 @@ async def post_lakehouse_read(body: LakehouseReadRequest) -> Response:
             body.offset,
             [o.model_dump() for o in body.order_by] if body.order_by else None,
             body.snapshot_id,
+            body.warehouse,
         )
     except Exception as err:  # noqa: BLE001 — surface a clean 500 to the caller
         logger.exception("lakehouse read failed", extra={"dataset_id": body.dataset_id})
