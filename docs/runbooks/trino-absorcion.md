@@ -271,12 +271,26 @@ de una capa que ya conocemos — no se vende como más.
 
 ```properties
 retry-policy=TASK
-exchange.base-directories=s3://lakehouse/_exchange   # [confirmar] bucket aparte mejor
+exchange.base-directories=gs://carbon-trino-exchange   # GCS en europe-west1, NO R2
 ```
 
-⚠️ **El exchange NO va dentro del prefijo de un inquilino.** Son datos intermedios de
-todas las queries; meterlos bajo `warehouse/` los pondría al alcance de una credencial
-acuñada para una tabla.
+> ### ⭐ El exchange va a GCS **en la misma región**, no a R2
+>
+> Corregido tras fijar la región (2026-08-05). Son **datos intermedios efímeros** de
+> cada *shuffle*, y ahí lo que manda es la latencia. R2 vive en **WEUR** y el cluster en
+> **`europe-west1`**: mandar los intercambios a R2 sería cruzar a otra red en cada
+> etapa de cada query, para escribir algo que se borra al terminar.
+>
+> Un bucket GCS en `europe-west1` está **dentro de la misma región** que los workers.
+>
+> ⇒ **Y esto es lo que hace NECESARIA la Workload Identity** (F0): sin ella, autenticar
+> contra GCS obliga a montar un fichero de clave de service account en los pods — justo
+> el tipo de credencial durable que este proyecto lleva meses quitando de todas partes.
+
+⚠️ **Y el exchange NO va dentro del prefijo de un inquilino, ni del warehouse.** Son
+datos de todas las queries de todos: bajo `warehouse/` quedarían al alcance de una
+credencial acuñada para una tabla. Bucket propio, ciclo de vida corto (borrado
+automático a los pocos días) y nadie más escribiendo ahí.
 
 **Autoescalado por COLA, no por CPU** (KEDA sobre queries encoladas + presión de
 memoria). Escalar por CPU en un motor que se pasa la vida esperando a la red del storage
