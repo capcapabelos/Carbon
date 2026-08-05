@@ -100,6 +100,26 @@ const isLandingRoute = createRouteMatcher([
  */
 const isSdkRoute = createRouteMatcher(['/api/sdk(.*)']);
 
+/**
+ * ⭐ Rutas que **se sirven en CUALQUIER host, sin rebotar** — porque quien las
+ * llama no es un navegador, tiene la URL grabada en su configuración, y **hace
+ * POST con cuerpo**.
+ *
+ * 🔴 El webhook de Clerk estaba fuera de esta lista, y costó caro: tras mudar el
+ * dominio a `paladio.io`, Clerk siguió entregando en
+ * `www.nodeworkspace.com/api/clerk-webhook`, el proxy respondió **307**, y
+ * **Svix no sigue redirecciones con el cuerpo intacto**. Resultado: desde la
+ * migración **no se creó ni una sola organización** — y el síntoma no apuntaba
+ * al webhook, sino a que el usuario «no podía entrar al dashboard» (sin fila en
+ * `workspaces` no hay membresía, y el stub de `/dashboard` lo manda a la
+ * landing). Medido el 2026-08-05: última fila creada, 27 de mayo.
+ *
+ * La lección, que ya estaba escrita para la SDK y no se aplicó aquí: **un
+ * integrador con la URL grabada no puede recibir un redirect.** Si algo hace
+ * POST desde fuera, va en esta lista.
+ */
+const isWebhookRoute = createRouteMatcher(['/api/clerk-webhook']);
+
 // ── Middleware ───────────────────────────────────────────────────────
 
 export default clerkMiddleware(async (auth, req) => {
@@ -109,6 +129,7 @@ export default clerkMiddleware(async (auth, req) => {
 
   // 1. Landing surface — only marketing paths, everything else → app.
   if (role === 'landing') {
+    if (isWebhookRoute(req)) return NextResponse.next();
     if (!isLandingRoute(req)) {
       const target = new URL(pathname + req.nextUrl.search, APP_ORIGIN);
       return NextResponse.redirect(target);
@@ -128,7 +149,7 @@ export default clerkMiddleware(async (auth, req) => {
   //     kernel JWT whose issuer is the literal string 'node-platform', not a
   //     hostname. So we serve those directly and nothing breaks silently.
   //     See docs/runbooks/dominio-paladio-io.md §2.6.
-  if (role === 'parked' && !isSdkRoute(req)) {
+  if (role === 'parked' && !isSdkRoute(req) && !isWebhookRoute(req)) {
     return NextResponse.redirect(
       new URL(pathname + req.nextUrl.search, APP_ORIGIN),
     );
