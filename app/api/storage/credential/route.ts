@@ -76,15 +76,27 @@ export async function POST(req: NextRequest) {
   }
   if (!workspaceId) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
 
-  const decision = await vendCredential({
-    principal: auth.principal,
-    workspaceId,
-    datasetId: body.datasetId,
-    mode: body.mode,
-    location: body.prefix ? { bucket: body.bucket ?? (process.env.LAKEHOUSE_S3_BUCKET ?? 'lakehouse'), prefix: body.prefix } : undefined,
-    engine: req.headers.get('user-agent'),
-    requestId: req.headers.get('x-request-id'),
-  });
+  // ⚠️ Un fallo de CONFIGURACIÓN no puede salir como un 500 mudo. El caso real:
+  // el firmado local necesita `R2_PARENT_SECRET_ACCESS_KEY`, que la vía por API
+  // **no necesitaba** — así que en un entorno migrado desde aquélla falta, y el
+  // 500 vacío manda a leer los logs de la puerta en vez de la variable.
+  let decision: Awaited<ReturnType<typeof vendCredential>>;
+  try {
+    decision = await vendCredential({
+      principal: auth.principal,
+      workspaceId,
+      datasetId: body.datasetId,
+      mode: body.mode,
+      location: body.prefix ? { bucket: body.bucket ?? (process.env.LAKEHOUSE_S3_BUCKET ?? 'lakehouse'), prefix: body.prefix } : undefined,
+      engine: req.headers.get('user-agent'),
+      requestId: req.headers.get('x-request-id'),
+    });
+  } catch (e) {
+    return NextResponse.json(
+      { error: 'vending_unavailable', message: (e as Error).message },
+      { status: 503 },
+    );
+  }
 
   // La constancia de una decisión de acceso SÍ se espera: perderla por un
   // apagado sería perder la única atribución que R2 no da.
