@@ -28,6 +28,11 @@ def _engine(**kw) -> DuckEngine:
     kw.setdefault("query_timeout_s", 0.5)
     kw.setdefault("lock_timeout_s", 0.3)
     kw.setdefault("interrupt_grace_s", 2.0)
+    # P1 · Los relojes se prueban con UN solo cursor a propósito: lo que se fija aquí
+    # es el comportamiento del reloj, no el del pool (eso vive en test_pool.py). Con
+    # el default de 8 slots, «ocupar el motor» exigiría lanzar ocho queries lentas y
+    # el test mediría otra cosa sin decirlo.
+    kw.setdefault("max_concurrency", 1)
     return DuckEngine(con, "lake", **kw)
 
 
@@ -90,11 +95,14 @@ def test_sin_turno_falla_rapido_en_vez_de_encolarse():
 
 def test_query_que_ignora_el_interrupt_marca_wedged_y_cierra_la_puerta():
     """Simula lo que pasó de verdad: trabajo que NO está dentro del motor (una
-    espera de red), así que el interrupt de DuckDB no lo alcanza."""
-    eng = _engine(query_timeout_s=0.3, interrupt_grace_s=0.3)
+    espera de red), así que el interrupt de DuckDB no lo alcanza.
+
+    Con UN solo cursor, perderlo es perderlo todo — y eso se sigue diciendo. Con
+    varios ya no (test_pool.py), que es justo lo que P1 vino a cambiar."""
+    eng = _engine(query_timeout_s=0.3, interrupt_grace_s=0.3, max_concurrency=1)
 
     with pytest.raises(QueryTimeout) as exc:
-        eng._run_locked(lambda: time.sleep(30))
+        eng._run_leased(lambda cur: time.sleep(30))
     assert exc.value.wedged is True
     assert eng.wedged is True
 
@@ -131,7 +139,8 @@ def test_health_reporta_degradado_cuando_esta_wedged(monkeypatch):
     try:
         with TestClient(main_mod.app) as client:
             assert client.get("/health").status_code == 200
-            eng._wedged = True
+            # P1 · `wedged` ya no es una bandera: es «se han perdido TODOS los slots».
+            eng._perdidos = eng._max_concurrency
             r = client.get("/health")
             assert r.status_code == 503
             assert r.json()["engine"] == "wedged"

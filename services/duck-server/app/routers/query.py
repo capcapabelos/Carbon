@@ -296,7 +296,7 @@ async def post_query(
                     "sql": entrada[:180],
                 }))
 
-            resuelto, sin_resolver = await asyncio.to_thread(
+            resuelto, sin_resolver, testigo = await asyncio.to_thread(
                 engine.resolver, entrada, body.catalog_slice
             )
             if sin_resolver and body.resolve_mode == "enforce":
@@ -311,12 +311,17 @@ async def post_query(
             #   · con `logical_sql` → contra lo que Node cualificó (el `sql`), pasado
             #     por la MISMA impresora para que lo cosmético no cuente;
             #   · sin él → contra el testigo (la propia entrada re-impresa).
+            #
+            # ⚠️ P1 · el testigo llega DEVUELTO por `resolver()`. Antes se leía de
+            # `engine.ultimo_testigo`, estado compartido del motor: con una query a la
+            # vez daba igual, con el pool de cursores otra petición se cuela entre la
+            # llamada y esta línea y la sombra compara contra un testigo ajeno.
             if body.logical_sql and not en_enforce:
                 patron = await asyncio.to_thread(engine.reimprimir, sql)
             else:
                 # En enforce la entrada YA es `sql`, así que el testigo (esa misma
                 # entrada re-impresa) es el patrón correcto.
-                patron = engine.ultimo_testigo
+                patron = testigo
             mismo = (
                 resuelto is not None
                 and _normaliza(resuelto) == _normaliza(patron or sql)

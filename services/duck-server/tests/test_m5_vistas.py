@@ -42,7 +42,7 @@ REBANADA = {
 def test_una_vista_expandida_resuelve_entera(motor: DuckEngine) -> None:
     """La forma que produce `buildDuckReadPlan`: la vista es una CTE."""
     sql = 'WITH "v" AS (SELECT * FROM ventas) SELECT count(*) FROM "v"'
-    resuelto, sin_resolver = motor.resolver(sql, REBANADA)
+    resuelto, sin_resolver, _ = motor.resolver(sql, REBANADA)
     assert sin_resolver == [], "la tabla base de la vista está autorizada"
     assert resuelto is not None
     assert "ds_aaa" in resuelto, "la base se reescribió a su identidad física"
@@ -60,7 +60,7 @@ def test_una_vista_con_CTEs_PROPIAS_dentro(motor: DuckEngine) -> None:
         "  select oi.order_id, cli.* from oi join cli on true"
         ') SELECT * FROM "v"'
     )
-    resuelto, sin_resolver = motor.resolver(sql, REBANADA)
+    resuelto, sin_resolver, _ = motor.resolver(sql, REBANADA)
     assert sin_resolver == []
     assert resuelto is not None
     assert "ds_aaa" in resuelto and "ds_bbb" in resuelto
@@ -74,7 +74,7 @@ def test_LA_GOBERNANZA_ve_dentro_del_cuerpo_de_la_vista(motor: DuckEngine) -> No
     que se va a ejecutar, se delata.
     """
     sql = 'WITH "v" AS (SELECT * FROM ventas JOIN ajena ON true) SELECT * FROM "v"'
-    _, sin_resolver = motor.resolver(sql, REBANADA)
+    _, sin_resolver, _ = motor.resolver(sql, REBANADA)
     assert sin_resolver == ["ajena"], "la tabla de dentro del cuerpo se delata"
 
 
@@ -82,7 +82,7 @@ def test_el_nombre_de_la_vista_NO_necesita_estar_en_la_rebanada(motor: DuckEngin
     """Una vista no tiene identidad física: meterla en la rebanada sería inventarle
     una. Lo que se autoriza son sus tablas base."""
     sql = 'WITH "gold_algo" AS (SELECT * FROM ventas) SELECT * FROM "gold_algo"'
-    _, sin_resolver = motor.resolver(sql, REBANADA)
+    _, sin_resolver, _ = motor.resolver(sql, REBANADA)
     assert "gold_algo" not in sin_resolver
 
 

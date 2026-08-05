@@ -86,16 +86,27 @@ class Settings(BaseSettings):
     # gobernada SIEMPRE mande el destino. (Si va write_target, se enforcea SIEMPRE,
     # con o sin este flag.)
     duck_require_write_target: bool = False
+    # ── Concurrencia (P1) ───────────────────────────────────────
+    # Cuántas queries pueden correr A LA VEZ. Antes de P1 la respuesta era 1 —no por
+    # DuckDB, sino por un lock nuestro— y ése era el techo real del servicio, muy por
+    # debajo del "single node".
+    #
+    # No multiplica el trabajo del motor: el planificador de tareas de DuckDB es de la
+    # INSTANCIA, así que `threads` se reparte entre las queries en vuelo en vez de
+    # sumarse. Lo que sí comparten es el `memory_limit`, también global (medido: un
+    # `SET` desde un cursor cambia el de todos) — por eso este número se sube mirando
+    # la memoria del contenedor, no el número de núcleos.
+    duck_max_concurrent_queries: int = 8
     # ── Timeouts de ejecución ───────────────────────────────────
-    # El motor es UNA conexión serializada por un lock. Sin timeout, una query
-    # atascada (típicamente esperando a la red del storage) retiene el lock para
-    # siempre y deja el servicio inservible mientras /health sigue diciendo ok —
-    # medido el 2026-07-31: >4 min con el proceso "sano". Estos tres cortan eso:
+    # Sin timeout, una query atascada (típicamente esperando a la red del storage)
+    # retiene su cursor para siempre; antes de P1 ese cursor era el único que había y
+    # el servicio quedaba inservible mientras /health seguía diciendo ok — medido el
+    # 2026-07-31: >4 min con el proceso "sano". Estos tres cortan eso:
     #   · query_timeout_s  — cuánto puede correr una query antes del interrupt
     #   · lock_timeout_s   — cuánto espera un request SU TURNO antes de 503
     #                        (fail-fast en vez de encolarse detrás de un atasco)
-    #   · interrupt_grace_s— margen que se le da al interrupt antes de declarar
-    #                        la conexión ATASCADA (y /health degradado)
+    #   · interrupt_grace_s— margen que se le da al interrupt antes de dar el cursor
+    #                        por retenido (y perder ESE slot, no el servicio)
     duck_query_timeout_s: float = 120.0
     duck_lock_timeout_s: float = 20.0
     duck_interrupt_grace_s: float = 5.0

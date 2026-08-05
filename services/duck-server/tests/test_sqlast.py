@@ -226,16 +226,20 @@ def test_el_motor_clasifica_por_su_conexion_dedicada():
     """
     from app.duck import DuckEngine
 
-    eng = DuckEngine(duckdb.connect(), "lake", query_timeout_s=30.0, lock_timeout_s=5.0)
+    eng = DuckEngine(
+        duckdb.connect(), "lake",
+        query_timeout_s=30.0, lock_timeout_s=5.0, max_concurrency=1,
+    )
     assert eng.clasificar("SELECT 1") == "read"
     assert eng.clasificar("DELETE FROM t") == "write"
     assert eng.clasificar("WITH x AS (SELECT 1) INSERT INTO t SELECT * FROM x") == "write"
-    # Con el lock del EJECUTOR tomado, clasificar sigue respondiendo.
-    assert eng._lock.acquire(timeout=1)
+    # Con el EJECUTOR sin slots libres (P1: antes era «con el lock tomado»),
+    # clasificar sigue respondiendo — el parser no compite por ellos.
+    turno = eng._tomar_turno()
     try:
         assert eng.clasificar("SELECT 1") == "read"
     finally:
-        eng._lock.release()
+        eng._devolver(turno, reutilizable=True)
 
 
 def test_la_sombra_no_puede_tumbar_una_query():
@@ -407,7 +411,7 @@ def test_resuelve_lo_que_el_ESCANER_de_texto_no_ve():
     resolver. El AST la descubre porque es un `BASE_TABLE` como cualquier otro.
     """
     eng = _motor()
-    sql, sin = eng.resolver("PIVOT ventas ON tipo IN ('a') USING count(*)", {"ventas": FQN})
+    sql, sin, _ = eng.resolver("PIVOT ventas ON tipo IN ('a') USING count(*)", {"ventas": FQN})
     assert sin == []
     assert "ds_38b26211ad93416da1eaf66aa519b3c5" in sql
     assert "ventas" not in sql
@@ -415,13 +419,13 @@ def test_resuelve_lo_que_el_ESCANER_de_texto_no_ve():
 
 def test_una_tabla_fuera_de_la_rebanada_se_DELATA():
     eng = _motor()
-    _, sin = eng.resolver("SELECT * FROM ventas JOIN ajena ON true", {"ventas": FQN})
+    _, sin, _ = eng.resolver("SELECT * FROM ventas JOIN ajena ON true", {"ventas": FQN})
     assert sin == ["ajena"]
 
 
 def test_conserva_el_prefijo_EXPLAIN():
     eng = _motor()
-    sql, _ = eng.resolver("EXPLAIN SELECT * FROM ventas", {"ventas": FQN})
+    sql, _, _ = eng.resolver("EXPLAIN SELECT * FROM ventas", {"ventas": FQN})
     assert sql.upper().startswith("EXPLAIN")
     assert "ds_38b26211ad93416da1eaf66aa519b3c5" in sql
 
@@ -429,7 +433,7 @@ def test_conserva_el_prefijo_EXPLAIN():
 def test_lo_que_no_da_AST_devuelve_None_sin_romper():
     """Un DML no se serializa: no es un error, es que el caller decide qué hacer."""
     eng = _motor()
-    sql, sin = eng.resolver("DELETE FROM ventas WHERE id = 1", {"ventas": FQN})
+    sql, sin, _ = eng.resolver("DELETE FROM ventas WHERE id = 1", {"ventas": FQN})
     assert sql is None and sin == []
 
 
@@ -484,7 +488,7 @@ def test_una_tabla_YA_FISICA_y_autorizada_no_es_sin_resolver():
     """
     eng = _motor()
     ya_fisica = f'SELECT count(*) FROM {FQN}'
-    _, sin = eng.resolver(ya_fisica, {"ventas": FQN})
+    _, sin, _ = eng.resolver(ya_fisica, {"ventas": FQN})
     assert sin == []
 
 
@@ -496,7 +500,7 @@ def test_pero_el_FQN_fisico_de_OTRO_tenant_SI_se_delata():
     """
     eng = _motor()
     ajena = 'SELECT * FROM lake."main.default".ds_de_otro_tenant'
-    _, sin = eng.resolver(ajena, {"ventas": FQN})
+    _, sin, _ = eng.resolver(ajena, {"ventas": FQN})
     assert sin == ['lake.main.default.ds_de_otro_tenant']
 
 
@@ -508,19 +512,37 @@ def test_el_TESTIGO_hace_desaparecer_las_diferencias_COSMETICAS():
     """
     eng = _motor()
     sql = f'SELECT count(*) AS n FROM "{FQN.split(".", 1)[0]}"."main.test"."ds_38b26211ad93416da1eaf66aa519b3c5"'
-    resuelto, sin = eng.resolver(sql, {"ventas": FQN})
+    resuelto, sin, testigo = eng.resolver(sql, {"ventas": FQN})
     assert sin == []
     # Sin reescritura real, resuelto y testigo tienen que ser el MISMO texto.
-    assert resuelto == eng.ultimo_testigo
+    assert resuelto == testigo
 
 
 def test_cuando_SI_hay_reescritura_la_diferencia_es_REAL():
     eng = _motor()
-    resuelto, sin = eng.resolver("SELECT count(*) FROM ventas", {"ventas": FQN})
+    resuelto, sin, testigo = eng.resolver("SELECT count(*) FROM ventas", {"ventas": FQN})
     assert sin == []
-    assert resuelto != eng.ultimo_testigo          # aquí sí cambió algo
+    assert resuelto != testigo                     # aquí sí cambió algo
     assert "ds_38b26211ad93416da1eaf66aa519b3c5" in resuelto
-    assert "ventas" in (eng.ultimo_testigo or "")
+    assert "ventas" in (testigo or "")
+
+
+def test_el_testigo_viaja_en_el_RETORNO_y_no_en_el_motor():
+    """P1 · La carrera que el pool de cursores habría abierto.
+
+    El testigo vivía en `engine.ultimo_testigo` y el router lo leía DESPUÉS de
+    resolver. Con una query a la vez era imposible fallar; con cursores concurrentes,
+    la resolución de otra petición se cuela entre medias y la sombra compara contra un
+    testigo ajeno — sin romper nada visible, que es lo que lo hacía peligroso.
+    """
+    eng = _motor()
+    assert not hasattr(eng, "ultimo_testigo"), (
+        "el testigo volvió a ser estado compartido del motor"
+    )
+    _, _, t_a = eng.resolver("SELECT count(*) FROM ventas", {"ventas": FQN})
+    _, _, t_b = eng.resolver('SELECT 1 AS uno', {"ventas": FQN})
+    # Cada llamada trae el suyo: la segunda no puede pisar a la primera.
+    assert "ventas" in (t_a or "") and "ventas" not in (t_b or "")
 
 
 # ── 10 · el bug que el diferencial destapó en la resolución POR TEXTO ─────────
@@ -538,7 +560,7 @@ def test_el_AST_no_toca_los_literales_de_texto():
     distinto de una referencia a tabla, así que la reescritura ni lo mira.
     """
     eng = _motor()
-    resuelto, sin = eng.resolver(
+    resuelto, sin, testigo = eng.resolver(
         "SELECT 'ventas' AS etiqueta, count(*) FROM ventas", {"ventas": FQN}
     )
     assert sin == []
@@ -548,7 +570,7 @@ def test_el_AST_no_toca_los_literales_de_texto():
 
 def test_tampoco_toca_un_nombre_dentro_de_un_COMENTARIO():
     eng = _motor()
-    resuelto, _ = eng.resolver("/* ventas */ SELECT count(*) FROM ventas", {"ventas": FQN})
+    resuelto, _, _ = eng.resolver("/* ventas */ SELECT count(*) FROM ventas", {"ventas": FQN})
     # El comentario desaparece al reimprimir el AST; lo que importa es que la tabla
     # se resolvió y que no quedó ninguna otra ocurrencia sustituida por error.
     assert resuelto.count("ds_38b26211ad93416da1eaf66aa519b3c5") == 1
@@ -565,7 +587,7 @@ def test_SHOW_dentro_de_una_lectura_legitima_se_DELATA():
     que rechazar — porque lo que se cuela no es una tabla."""
     eng = _motor()
     sql = "SELECT (SELECT count(*) FROM (SHOW ALL TABLES)) AS x, count(*) FROM ventas"
-    _, sin = eng.resolver(sql, {"ventas": FQN})
+    _, sin, _ = eng.resolver(sql, {"ventas": FQN})
     assert sin == []                                   # la resolución NO lo ve…
     assert eng.inspeccionar_catalogo(sql)              # …y por eso hace falta esto
 
@@ -604,7 +626,7 @@ def test_SUMMARIZE_sobre_tabla_ajena_sigue_gobernado_por_la_rebanada():
     """La otra mitad: lo que SÍ es una tabla se gobierna donde siempre."""
     eng = _motor()
     assert eng.inspeccionar_catalogo("SUMMARIZE ajena") == []
-    _, sin = eng.resolver("SUMMARIZE ajena", {"ventas": FQN})
+    _, sin, _ = eng.resolver("SUMMARIZE ajena", {"ventas": FQN})
     assert sin == ["ajena"]
 
 

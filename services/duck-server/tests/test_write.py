@@ -91,6 +91,15 @@ class _FlakyCon:
             raise self.exc
         return _StubCursor()
 
+    # P1 · el motor ya no ejecuta en la conexión: pide un cursor. El doble se presta a
+    # sí mismo para que lo que se cuenta siga siendo lo que se quería contar (los
+    # intentos de `execute`), en vez de convertir el test en uno del pool.
+    def cursor(self):
+        return self
+
+    def close(self):
+        pass
+
 
 def _engine_with(con):
     # Por el CONSTRUCTOR real, no por __new__ + atributos a mano: montarlo a mano

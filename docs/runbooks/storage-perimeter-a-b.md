@@ -70,20 +70,38 @@ LAKEHOUSE_S3_RO_ACCESS_KEY_ID     = <access key del paso 2>
 LAKEHOUSE_S3_RO_SECRET_ACCESS_KEY = <secret del paso 2>
 ```
 
+> ### 🔴 Este paso se dio por hecho, y no lo estaba (medido el 2026-08-05)
+>
+> Las variables RO estaban puestas en Railway, el log decía `perimetro B`… y su valor
+> era **idéntico** al de `LAKEHOUSE_S3_ACCESS_KEY_ID`. `duck-server` llevaba, y lleva,
+> una llave que puede escribir todo el warehouse.
+>
+> **Por qué no se detectó:** la comprobación que había aquí ejecutaba
+> `facade-smoke.ts`, que escribe **por `ml-runner`**. Eso mide que el escritor sigue
+> escribiendo — no que la llave de `duck-server` haya dejado de poder hacerlo. Un
+> instrumento que mide otra cosa da verde y tranquiliza, que es lo peor que puede
+> hacer. Sustituido abajo por un **control negativo** sobre la credencial real.
+
 - [ ] Redesplegar
-- [ ] El log de arranque debe decir ahora
-      `r2 secret usa la credencial de SOLO LECTURA (perimetro B)`
-- [ ] **Verificar que sigue leyendo**: una consulta por `duck-server` sobre una tabla
-      conocida devuelve filas
-- [ ] **Verificar que ya NO puede escribir** — es la comprobación que da valor al paso, y
-      sin ella sólo has cambiado una variable:
+- [ ] El log de arranque debe decir
+      `r2 secret usa la credencial de SOLO LECTURA (perimetro B)` — y **no** debe
+      aparecer `PERIMETRO ABIERTO: … es EL MISMO valor que …`
+- [ ] `GET /health` de `duck-server` devuelve `"storage_credential": "read_only"`
+      *(si devuelve `shared_read_write`, las dos llaves coinciden)*
+- [ ] ⭐ **El control negativo** — es lo que da valor al paso; sin él sólo has cambiado
+      una variable:
 
 ```bash
-npx dotenv -e .env.local -- npx tsx scripts/dataspaces/facade-smoke.ts
+npx dotenv -e .env.local -- npx tsx scripts/storage/duck-ro-credential-gate.ts
 ```
 
-  La escritura debe seguir funcionando (va por `ml-runner`, que conserva read-write). Si
-  falla aquí, has puesto las RO en el servicio equivocado.
+  Comprueba las cuatro cosas, y las dos últimas son el gate: que las llaves sean
+  **distintas**, que la RO **lea**, que **NO pueda escribir** y que **NO pueda borrar**
+  — exigiendo en ambos casos un rechazo **por permiso**, no un fallo cualquiera.
+
+- [ ] **Y que no se haya roto lo de siempre**: la escritura por `ml-runner` sigue viva
+      (`npx dotenv -e .env.local -- npx tsx scripts/dataspaces/facade-smoke.ts`). Si
+      falla, has puesto las RO en el servicio equivocado.
 
 ---
 

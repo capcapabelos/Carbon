@@ -4,9 +4,14 @@ Reutiliza el setup validado en F0 (scripts/duckdb/f0-smoke.sql):
 INSTALL/LOAD iceberg+httpfs+icu · SECRET OAuth2 (keycloak) · SECRET s3 (R2
 estáticas) · ATTACH con ACCESS_DELEGATION_MODE 'none' (vending roto, §7.2).
 
-Concurrencia F1: una sola conexión serializada por un threading.Lock; las
-queries corren en el threadpool (asyncio.to_thread) desde los handlers async.
-Cuando la concurrencia importe, migrar a cursor-por-query (con.cursor()).
+Concurrencia (P1, 2026-08-05): un POOL DE CURSORES sobre una sola instancia. La
+conexión padre es la dueña del ATTACH, de los SECRET y del contrato de dialecto;
+el SQL de usuario NUNCA corre en ella — corre en cursores prestados, acotados por
+un semáforo. Hasta P1 había un único lock, o sea **una query concurrente para
+todos los workspaces**: el segundo que pulsaba Ejecutar se iba con 503.
+
+Las cuatro propiedades en las que descansa el pool están MEDIDAS sobre 1.5.4, no
+supuestas — ver `scripts/duckdb/probe-cursor-pool.py`.
 """
 
 from __future__ import annotations
@@ -14,6 +19,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import queue
 import random
 import re
 import threading
@@ -600,6 +606,36 @@ def verify_extension_pin(con: "duckdb.DuckDBPyConnection", settings: Settings) -
     logger.info("extensiones verificadas contra el manifiesto: %s", real)
 
 
+# Los cuatro ajustes que SON el contrato de dialecto. Se declaran con `SET GLOBAL`
+# —no con `SET`— por lo que se midió en P1, y es una diferencia que no se ve venir:
+#
+#   `SET x=…` en la conexión padre **NO lo heredan los cursores**. Medido en 1.5.4:
+#   padre `errors_as_json`=true · cursor recién creado=false · y sus errores salen
+#   SIN el JSON estructurado. `SET GLOBAL x=…` sí se hereda (verificado igual).
+#
+# ⚠️ Y no vale mirar `duckdb_settings()` para saberlo. Su columna `scope` describe de
+# dónde viene el valor EN VIGOR, no la capacidad del ajuste: en una conexión limpia
+# `errors_as_json` sale `GLOBAL` —que es justo lo que hace creer que `SET` basta— y en
+# cuanto alguien hace un `SET` normal pasa a `LOCAL`. La misma consulta contesta dos
+# cosas distintas según lo que haya pasado antes.
+#
+# Es la misma clase de error que ya costó una tarde con `SUPPORT_NESTED_NAMESPACES`: un
+# comportamiento ajeno gobernando el nuestro sin que nadie lo decidiera. Por eso debajo
+# no se declara y ya: se COMPRUEBA sobre un cursor nuevo, que es el ejecutor real.
+_CONTRATO_DIALECTO = (
+    # Casting implícito desde VARCHAR: apagado (ya es el default).
+    ("old_implicit_casting", "false"),
+    # Semántica IEEE754 en flotantes: declarada.
+    ("ieee_floating_point_ops", "true"),
+    # Un subquery escalar con varias filas es un ERROR, no una fila al azar.
+    ("scalar_subquery_error_on_multiple_rows", "true"),
+    # ⭐ Errores ESTRUCTURADOS: exception_type · error_subtype · position ·
+    #    candidates («¿quisiste decir?»). Hoy `parse_duck_error` saca la línea con
+    #    una regex sobre el texto; esto lo entrega el motor.
+    ("errors_as_json", "true"),
+)
+
+
 def apply_dialect_contract(con: "duckdb.DuckDBPyConnection") -> None:
     """M0 · Declara la ESTRICTEZ, aunque coincida con el default (spec §7.6).
 
@@ -612,21 +648,34 @@ def apply_dialect_contract(con: "duckdb.DuckDBPyConnection") -> None:
     Divergencia CONOCIDA y publicada: la división por cero devuelve `inf`/`NULL` en vez
     de lanzar, y **no existe palanca** para cambiarlo (`ieee_floating_point_ops=false`
     la pasa de `inf` a `NULL`, pero sigue sin lanzar). Se documenta, no se simula.
+
+    P1 · Se declara GLOBAL y **se verifica sobre un cursor nuevo**, porque desde P1 el
+    SQL de usuario NO corre en esta conexión: corre en cursores. Un contrato que el
+    ejecutor real no ve no es un contrato.
     """
-    for sql in (
-        # Casting implícito desde VARCHAR: apagado (ya es el default).
-        "SET old_implicit_casting=false",
-        # Semántica IEEE754 en flotantes: declarada.
-        "SET ieee_floating_point_ops=true",
-        # Un subquery escalar con varias filas es un ERROR, no una fila al azar.
-        "SET scalar_subquery_error_on_multiple_rows=true",
-        # ⭐ Errores ESTRUCTURADOS: exception_type · error_subtype · position ·
-        #    candidates («¿quisiste decir?»). Hoy `parse_duck_error` saca la línea con
-        #    una regex sobre el texto; esto lo entrega el motor.
-        "SET errors_as_json=true",
-    ):
-        con.execute(sql)
-    logger.info("contrato de dialecto aplicado (Carbon SQL · estrictez declarada)")
+    for nombre, valor in _CONTRATO_DIALECTO:
+        con.execute(f"SET GLOBAL {nombre}={valor}")
+
+    # El control: lo que ve un cursor RECIÉN creado, que es lo que verá una query.
+    sonda = con.cursor()
+    try:
+        desvios = [
+            f"{nombre}: esperado={valor} cursor={real}"
+            for nombre, valor in _CONTRATO_DIALECTO
+            for (real,) in [sonda.execute(f"SELECT current_setting('{nombre}')").fetchone()]
+            if str(real).lower() != valor
+        ]
+    finally:
+        sonda.close()
+    if desvios:
+        raise RuntimeError(
+            "contrato_de_dialecto_no_heredado: los cursores NO ven la estrictez declarada — "
+            + " · ".join(desvios)
+            + ". El SQL de usuario corre en cursores; servir así sería publicar un contrato falso."
+        )
+    logger.info(
+        "contrato de dialecto aplicado y VERIFICADO sobre un cursor (Carbon SQL · estrictez declarada)"
+    )
 
 
 def build_engine(settings: Settings) -> "DuckEngine":
@@ -662,6 +711,13 @@ def build_engine(settings: Settings) -> "DuckEngine":
     # consulta; no escribe snapshots (su DML va por la puerta, no por esta secret).
     # Ver docs/architecture/storage-perimeter.md §2·B.
     _ro = bool(settings.lakehouse_s3_ro_access_key_id and settings.lakehouse_s3_ro_secret_access_key)
+    # ⚠️ P1 · «tener la variable puesta» no es «tener credencial de sólo lectura». En
+    # Railway `LAKEHOUSE_S3_RO_ACCESS_KEY_ID` y `LAKEHOUSE_S3_ACCESS_KEY_ID` son EL MISMO
+    # VALOR: el código elegía la RO, el log decía «perímetro B» y el perímetro no existía.
+    # Un nombre de variable no es una capacidad — se compara, y si coinciden se dice.
+    _ro_es_la_misma = _ro and (
+        settings.lakehouse_s3_ro_access_key_id == settings.lakehouse_s3_access_key_id
+    )
     _key = settings.lakehouse_s3_ro_access_key_id if _ro else settings.lakehouse_s3_access_key_id
     _sec = settings.lakehouse_s3_ro_secret_access_key if _ro else settings.lakehouse_s3_secret_access_key
     con.execute(
@@ -675,7 +731,16 @@ def build_engine(settings: Settings) -> "DuckEngine":
         + "URL_STYLE 'path',"
         "USE_SSL true)"
     )
-    if _ro:
+    if _ro_es_la_misma:
+        logger.error(
+            "PERIMETRO ABIERTO: LAKEHOUSE_S3_RO_ACCESS_KEY_ID es EL MISMO valor que "
+            "LAKEHOUSE_S3_ACCESS_KEY_ID — la variable existe pero la credencial de solo "
+            "lectura NO. duck-server lleva hoy una llave que puede ESCRIBIR todo el "
+            "warehouse. Emite un token R2 'Object Read only' acotado al bucket "
+            "(docs/runbooks/storage-perimeter-a-b.md) y compruébalo con el control "
+            "negativo: scripts/storage/duck-ro-credential-gate.ts"
+        )
+    elif _ro:
         logger.info("r2 secret usa la credencial de SOLO LECTURA (perimetro B)")
     else:
         logger.warning(
@@ -726,6 +791,8 @@ def build_engine(settings: Settings) -> "DuckEngine":
         query_timeout_s=settings.duck_query_timeout_s,
         lock_timeout_s=settings.duck_lock_timeout_s,
         interrupt_grace_s=settings.duck_interrupt_grace_s,
+        max_concurrency=settings.duck_max_concurrent_queries,
+        storage_credential="read_only" if (_ro and not _ro_es_la_misma) else "shared_read_write",
     )
 
 
@@ -735,6 +802,23 @@ class EngineBusy(Exception):
     Es fail-fast DELIBERADO. Sin esto los requests se encolan detrás de una query
     atascada y el cliente ve un cuelgue indistinguible de un servicio caído.
     """
+
+
+class _Turno:
+    """Un cursor prestado + el estado de su devolución, en un solo objeto.
+
+    Existe porque la devolución puede ocurrir desde DOS hilos que no se conocen: el
+    trabajador que termina, y el que se cansó de esperarlo. Sin un sitio único donde
+    apuntar «esto ya se devolvió», el segundo suelta un slot que el primero ya soltó y
+    el semáforo empieza a contar de más — que es un fallo silencioso y creciente, el
+    peor de los que se pueden meter en un contador de concurrencia.
+    """
+
+    __slots__ = ("cur", "estado")
+
+    def __init__(self, cur: "duckdb.DuckDBPyConnection") -> None:
+        self.cur = cur
+        self.estado = "vivo"          # vivo → devuelto | abandonado → recuperado
 
 
 class QueryTimeout(Exception):
@@ -756,19 +840,47 @@ class DuckEngine:
         query_timeout_s: float = 120.0,
         lock_timeout_s: float = 20.0,
         interrupt_grace_s: float = 5.0,
+        max_concurrency: int = 8,
+        storage_credential: str = "unknown",
     ) -> None:
         self._con = con
         self._alias = alias
-        self._lock = threading.Lock()
         self._query_timeout_s = query_timeout_s
         self._lock_timeout_s = lock_timeout_s
         self._interrupt_grace_s = interrupt_grace_s
+        self._storage_credential = storage_credential
+        # ── P1 · el pool de cursores ────────────────────────────────────────────
+        #
+        # Hasta aquí había UN lock sobre UNA conexión: duck-server servía a todos los
+        # workspaces con **una query concurrente**, y el segundo que pulsaba Ejecutar
+        # se iba con 503. El techo no era «un solo nodo» — era mucho más bajo, y era
+        # nuestro: DuckDB soporta lectores concurrentes; lo serializábamos nosotros.
+        #
+        # Un `.cursor()` es una conexión nueva a la MISMA instancia. Medido en 1.5.4
+        # antes de escribir esto (`services/duck-server/scripts/probe_cursor_pool.py`):
+        #   · comparte el ATTACH del catálogo y los SECRET de R2  ⇒ prestarlo es gratis
+        #   · corre DE VERDAD en paralelo (0,9 ms mientras otra llevaba 10,8 s)
+        #   · `interrupt()` es POR CURSOR: mata la suya, los vecinos siguen, y el
+        #     cursor se REUTILIZA después                        ⇒ el atasco es local
+        #
+        # Esa última línea es la que cambia la naturaleza del fallo: antes, una query
+        # que ignoraba el interrupt dejaba el servicio entero inservible (`wedged`).
+        # Ahora cuesta UN slot de N, y si el hilo termina tarde el slot se recupera.
+        self._max_concurrency = max(1, int(max_concurrency))
+        self._slots = threading.BoundedSemaphore(self._max_concurrency)
+        self._libres: "queue.LifoQueue[duckdb.DuckDBPyConnection]" = queue.LifoQueue()
+        self._contab = threading.Lock()
+        self._perdidos = 0            # slots retenidos por cursores que ignoraron el interrupt
+        self._en_vuelo = 0
+        # Cursor de parseo POR HILO: parsear no toca catálogo ni red (es en memoria),
+        # pero compartía un lock con todas las peticiones. Con el pool eso volvía a
+        # serializar lo que acabamos de paralelizar.
+        self._parser_tls = threading.local()
         # M2 · Conexión DEDICADA a parsear. Es el mismo binario —misma librería, misma
         # versión— así que la garantía «el parser no puede divergir del ejecutor» se
         # mantiene entera; lo que se evita es que parsear compita por el lock de la
         # conexión que ejecuta. Parsear no toca catálogo ni red: es en memoria.
         self._parser_con = duckdb.connect()
-        self._parser_lock = threading.Lock()
         self._sombra_lock = threading.Lock()
         self._sombra: dict = {
             "total": 0, "escritura_colada": 0, "lectura_rechazada": 0,
@@ -781,10 +893,6 @@ class DuckEngine:
             "total": 0, "identicas": 0, "difieren": 0,
             "sin_resolver": 0, "sin_ast": 0, "muestras": [],
         }
-        # Se pone a True cuando una query ignora el interrupt: la conexión quedó
-        # ocupada para siempre y el proceso ya no sirve. Lo lee /health.
-        self._wedged = False
-
     @property
     def alias(self) -> str:
         return self._alias
@@ -794,8 +902,34 @@ class DuckEngine:
         return duckdb.__version__
 
     @property
+    def storage_credential(self) -> str:
+        """`read_only` | `shared_read_write` — qué llave de R2 lleva el motor.
+
+        No es cosmético: es la diferencia entre «un motor comprometido es un incidente»
+        y «es una catástrofe». Se reporta porque tener la variable puesta no prueba
+        nada — en prod las dos apuntaban al mismo token."""
+        return self._storage_credential
+
+    @property
     def wedged(self) -> bool:
-        return self._wedged
+        """El motor ya NO puede servir a nadie.
+
+        Antes era «una query ignoró su interrupt». Ahora eso cuesta un slot de N, así
+        que la pregunta correcta es otra: **¿se han perdido TODOS?** Un servicio con 7
+        de 8 slots vivos está degradado, no muerto, y decir lo contrario es el mismo
+        fallo de observabilidad al revés."""
+        with self._contab:
+            return self._perdidos >= self._max_concurrency
+
+    def concurrencia(self) -> dict:
+        """Instantánea del pool, para /health. Barata: no toca la conexión."""
+        with self._contab:
+            return {
+                "max": self._max_concurrency,
+                "en_vuelo": self._en_vuelo,
+                "slots_perdidos": self._perdidos,
+                "cursores_libres": self._libres.qsize(),
+            }
 
     # ── M2 · El parser del motor como autoridad (hoy en SOMBRA) ────────────────
 
@@ -890,34 +1024,61 @@ class DuckEngine:
             d["acuerdo"] = round(d["identicas"] / comparables, 5) if comparables else 0.0
             return d
 
+    def _parser(self) -> "duckdb.DuckDBPyConnection":
+        """El cursor de parseo DE ESTE HILO.
+
+        Antes esto era un lock sobre una conexión, y con el pool de P1 habría vuelto a
+        serializar lo que el pool acaba de paralelizar: cada petición parsea antes de
+        ejecutar, así que el lock del parser se habría convertido en el nuevo cuello de
+        botella — el mismo fallo, mudado de sitio.
+
+        Un cursor por hilo lo elimina sin sincronización ninguna: el pool de hilos de
+        FastAPI los reutiliza, así que su número está acotado por el pool, no por el
+        tráfico. Parsear no toca catálogo ni red; son sesiones vacías sobre una
+        instancia en memoria.
+        """
+        cur = getattr(self._parser_tls, "cur", None)
+        if cur is None:
+            cur = self._parser_con.cursor()
+            self._parser_tls.cur = cur
+        return cur
+
     def clasificar(self, sql: str) -> str:
         """`'read'` | `'write'` según el parser del propio motor. Ver `app/sqlast.py`.
 
-        Va por la conexión dedicada a parsear: no toma el lock del ejecutor, así que
+        Va por la conexión dedicada a parsear: no toma un slot del ejecutor, así que
         una query en curso no retrasa la clasificación de la siguiente.
         """
         from . import sqlast
 
-        with self._parser_lock:
-            return sqlast.clasificar(self._parser_con, sql)
+        return sqlast.clasificar(self._parser(), sql)
 
     def diagnosticar(self, sql: str) -> str:
         """`'read'` | `'write'` | `'no_parsea'` — para MEDIR, no para decidir."""
         from . import sqlast
 
-        with self._parser_lock:
-            return sqlast.diagnosticar(self._parser_con, sql)
+        return sqlast.diagnosticar(self._parser(), sql)
 
-    def resolver(self, sql: str, rebanada: "dict[str, str]") -> "tuple[str | None, list[str]]":
+    def resolver(
+        self, sql: str, rebanada: "dict[str, str]"
+    ) -> "tuple[str | None, list[str], str | None]":
         """M2c · Resuelve los nombres del SQL a identidad FÍSICA, por el AST.
 
         `rebanada`: `{nombre lógico: "catalogo.esquema.tabla"}`, ya autorizada por la
-        puerta. Devuelve `(sql resuelto | None, tablas sin resolver)`.
+        puerta. Devuelve `(sql resuelto | None, tablas sin resolver, testigo)`.
 
         `None` significa «el motor no puede darme un AST de esto» (p. ej. no es un
         SELECT serializable), no «está mal»: el caller decide. Una tabla que no esté en
         la rebanada **no se reescribe y sale en la lista** — deny-by-default, y la
         diferencia con un escáner de texto es que aquí es imposible no verla.
+
+        ⚠️ **P1 · el testigo se DEVUELVE, ya no se guarda en el objeto.** Antes vivía en
+        `self._ultimo_testigo` y el router lo leía después de llamar aquí. Con una sola
+        query a la vez eso no podía fallar; con el pool, la resolución de otra petición
+        se cuela entre medias y el router compara contra el testigo AJENO. No rompe
+        nada visible —la sombra no decide, mide— y ése es justo el problema: habría
+        corrompido en silencio la cifra que gobierna el flip. El comentario de
+        `inspeccionar_catalogo` ya avisaba de esta clase de fallo; aquí seguía vivo.
         """
         from . import sqlast
 
@@ -925,22 +1086,25 @@ class DuckEngine:
             k.lower(): tuple(sqlast._split3(v))  # type: ignore[attr-defined]
             for k, v in (rebanada or {}).items()
         }
-        with self._parser_lock:
-            prefijo, cuerpo = sqlast.pelar_explain(sql)
-            ast = sqlast.serializar(self._parser_con, cuerpo)
-            if ast is None:
-                return None, []
-            # El TESTIGO: el mismo SQL de entrada pasado por la impresora del motor,
-            # SIN reescribir. Comparar contra esto —y no contra el texto original—
-            # hace que lo cosmético desaparezca por construcción: `count(*)` y
-            # `count_star()`, o un identificador citado y otro sin citar, imprimen
-            # igual. Normalizar a mano habría sido perseguir canonicalizaciones una a
-            # una, y cada una olvidada es un falso positivo.
-            testigo = sqlast.deparse(self._parser_con, sqlast.serializar(self._parser_con, cuerpo))
-            sin_resolver = sqlast.reescribir_refs(ast, mapa)
-            resuelto = sqlast.deparse(self._parser_con, ast)
-        self._ultimo_testigo = f"{prefijo} {testigo}" if prefijo else testigo
-        return (f"{prefijo} {resuelto}" if prefijo else resuelto), sin_resolver
+        con = self._parser()
+        prefijo, cuerpo = sqlast.pelar_explain(sql)
+        ast = sqlast.serializar(con, cuerpo)
+        if ast is None:
+            return None, [], None
+        # El TESTIGO: el mismo SQL de entrada pasado por la impresora del motor,
+        # SIN reescribir. Comparar contra esto —y no contra el texto original—
+        # hace que lo cosmético desaparezca por construcción: `count(*)` y
+        # `count_star()`, o un identificador citado y otro sin citar, imprimen
+        # igual. Normalizar a mano habría sido perseguir canonicalizaciones una a
+        # una, y cada una olvidada es un falso positivo.
+        testigo = sqlast.deparse(con, sqlast.serializar(con, cuerpo))
+        sin_resolver = sqlast.reescribir_refs(ast, mapa)
+        resuelto = sqlast.deparse(con, ast)
+        return (
+            (f"{prefijo} {resuelto}" if prefijo else resuelto),
+            sin_resolver,
+            (f"{prefijo} {testigo}" if prefijo else testigo),
+        )
 
     def inspeccionar_catalogo(self, sql: str) -> "list[str]":
         """M3 · F1 · Los constructos de CATÁLOGO DEL MOTOR que hay en el SQL.
@@ -950,18 +1114,19 @@ class DuckEngine:
 
         **Parsea aparte a propósito**, en vez de devolverlo desde `resolver()`: el
         resultado de una comprobación de SEGURIDAD no puede viajar en estado del
-        objeto (`_ultimo_testigo` y compañía), porque dos peticiones concurrentes se lo
-        pisarían. Un `json_serialize_sql` más sobre la conexión de parseo es barato;
-        una carrera en un control de acceso, no.
+        objeto, porque dos peticiones concurrentes se lo pisarían. Un
+        `json_serialize_sql` más sobre la conexión de parseo es barato; una carrera en
+        un control de acceso, no. *(P1 aplicó el mismo criterio al testigo de
+        `resolver()`, que era el último sitio donde esa carrera seguía viva.)*
         """
         from . import sqlast
 
-        with self._parser_lock:
-            _, cuerpo = sqlast.pelar_explain(sql)
-            ast = sqlast.serializar(self._parser_con, cuerpo)
-            if ast is None:
-                return []
-            return sqlast.refs_de_catalogo(ast)
+        con = self._parser()
+        _, cuerpo = sqlast.pelar_explain(sql)
+        ast = sqlast.serializar(con, cuerpo)
+        if ast is None:
+            return []
+        return sqlast.refs_de_catalogo(ast)
 
     def reimprimir(self, sql: str) -> "str | None":
         """El mismo SQL pasado por la impresora del motor, sin tocar nada.
@@ -970,54 +1135,114 @@ class DuckEngine:
         de formato desaparezcan por construcción, en vez de perseguirlas a mano."""
         from . import sqlast
 
-        with self._parser_lock:
-            prefijo, cuerpo = sqlast.pelar_explain(sql)
-            ast = sqlast.serializar(self._parser_con, cuerpo)
-            if ast is None:
-                return None
-            fuera = sqlast.deparse(self._parser_con, ast)
+        con = self._parser()
+        prefijo, cuerpo = sqlast.pelar_explain(sql)
+        ast = sqlast.serializar(con, cuerpo)
+        if ast is None:
+            return None
+        fuera = sqlast.deparse(con, ast)
         return f"{prefijo} {fuera}" if prefijo else fuera
 
-    @property
-    def ultimo_testigo(self) -> "str | None":
-        """El SQL de entrada re-impreso por el motor, de la última `resolver()`.
-
-        Es contra ESTO contra lo que hay que comparar el resuelto: la diferencia que
-        queda es entonces real (una tabla reescrita), no de formato."""
-        return getattr(self, "_ultimo_testigo", None)
-
-    # ── El envoltorio de ejecución: turno acotado + query acotada ──────────────
+    # ── El arriendo de un cursor: turno acotado + query acotada ────────────────
     #
-    # Todo lo que toca la conexión pasa por aquí. Dos relojes distintos, porque
-    # son dos fallos distintos:
-    #   · esperar el TURNO (lock) — la culpa es de otra query; fail-fast → 503
-    #   · esperar la QUERY        — la culpa es de ésta;      interrupt  → 504
+    # Todo lo que ejecuta SQL pasa por aquí. Dos relojes distintos, porque son dos
+    # fallos distintos:
+    #   · esperar el TURNO  — la culpa es de otras queries; fail-fast → 503
+    #   · esperar la QUERY  — la culpa es de ésta;          interrupt → 504
     #
-    # El trabajo corre en un hilo aparte para poder abandonarlo. El lock lo suelta
-    # ESE hilo (un threading.Lock no tiene dueño, se puede liberar desde otro), y
-    # no antes: así, si la query sobrevive al interrupt, el lock sigue tomado a
-    # propósito y nadie más entra a una conexión que aún está ocupada.
-    def _run_locked(self, fn, *, timeout: "float | None" = None):
-        if self._wedged:
+    # El trabajo corre en un hilo aparte para poder abandonarlo, y la devolución del
+    # cursor la hace ESE hilo, no el que espera: si la query sobrevive al interrupt,
+    # el cursor sigue ocupado de verdad y devolverlo al pool sería entregarle a otra
+    # petición una conexión que aún está dentro de una query.
+
+    def _tomar_turno(self) -> "_Turno":
+        if self.wedged:
             raise EngineBusy(
-                "engine_wedged: una query anterior ignoró el interrupt y la conexión "
-                "sigue ocupada — el proceso necesita reiniciarse"
+                f"engine_wedged: los {self._max_concurrency} cursores están retenidos por "
+                "queries que ignoraron su interrupt — el proceso necesita reiniciarse"
             )
-        if not self._lock.acquire(timeout=self._lock_timeout_s):
+        if not self._slots.acquire(timeout=self._lock_timeout_s):
             raise EngineBusy(
                 f"engine_busy: no se obtuvo turno en {self._lock_timeout_s:g}s "
-                "(hay otra query en curso)"
+                f"({self._max_concurrency} queries ya en curso)"
             )
+        try:
+            try:
+                cur = self._libres.get_nowait()
+            except queue.Empty:
+                # Un cursor nuevo hereda el ATTACH, los SECRET y el contrato de
+                # dialecto (`SET GLOBAL`, verificado en el arranque). Crearlo es barato
+                # y perezoso: el pool crece hasta el techo sólo si hace falta.
+                cur = self._con.cursor()
+            with self._contab:
+                self._en_vuelo += 1
+            return _Turno(cur)
+        except BaseException:
+            self._slots.release()
+            raise
 
+    def _devolver(self, turno: "_Turno", *, reutilizable: bool) -> None:
+        """Cierra el arriendo UNA sola vez, lo llame quien lo llame.
+
+        Tres caminos llegan aquí y hay que distinguirlos, porque dos de ellos son el
+        mismo cursor visto desde hilos distintos:
+          · `vivo` → el trabajador terminó a tiempo: cursor al pool, slot libre.
+          · `abandonado` → nos cansamos de esperar; el hilo sigue dentro. El slot NO se
+            libera: sería prestar un cursor ocupado.
+          · `abandonado` y el trabajador termina TARDE → se recupera el slot y se cierra
+            el cursor. Un atasco temporal deja de ser permanente, que es la diferencia
+            entre degradarse y morir.
+        """
+        with self._contab:
+            estado = turno.estado
+            if estado == "devuelto" or estado == "recuperado":
+                return
+            if estado == "abandonado":
+                turno.estado = "recuperado"
+                self._perdidos -= 1
+                self._en_vuelo -= 1
+                recuperar = True
+            else:
+                turno.estado = "devuelto"
+                self._en_vuelo -= 1
+                recuperar = False
+        if recuperar:
+            logger.info("un cursor abandonado terminó tarde — slot recuperado")
+        try:
+            if reutilizable and not recuperar:
+                self._libres.put(turno.cur)
+            else:
+                turno.cur.close()
+        except Exception as err:  # noqa: BLE001 — cerrar nunca debe tumbar al caller
+            logger.warning("cierre de cursor falló: %s", err)
+        self._slots.release()
+
+    def _abandonar(self, turno: "_Turno") -> None:
+        with self._contab:
+            if turno.estado != "vivo":
+                return
+            turno.estado = "abandonado"
+            self._perdidos += 1
+            perdidos = self._perdidos
+        logger.error(
+            "la query NO respondió al interrupt en %.1fs — cursor retenido "
+            "(%d/%d slots perdidos)",
+            self._interrupt_grace_s, perdidos, self._max_concurrency,
+        )
+
+    def _run_leased(self, fn, *, timeout: "float | None" = None):
+        turno = self._tomar_turno()
         box: dict = {}
 
         def _work() -> None:
             try:
-                box["value"] = fn()
+                box["value"] = fn(turno.cur)
             except BaseException as err:  # noqa: BLE001 — se re-lanza en el caller
                 box["error"] = err
             finally:
-                self._lock.release()
+                # Un cursor que llegó hasta aquí está sano, incluso si su query falló:
+                # un error de SQL no ensucia la sesión.
+                self._devolver(turno, reutilizable=True)
 
         limit = self._query_timeout_s if timeout is None else timeout
         worker = threading.Thread(target=_work, name="duck-query", daemon=True)
@@ -1025,20 +1250,14 @@ class DuckEngine:
         worker.join(limit)
 
         if worker.is_alive():
-            logger.warning("query excedió %.1fs — interrumpiendo", limit)
+            logger.warning("query excedió %.1fs — interrumpiendo su cursor", limit)
             try:
-                self._con.interrupt()
+                turno.cur.interrupt()   # POR CURSOR: los vecinos ni se enteran
             except Exception as err:  # noqa: BLE001
                 logger.warning("interrupt falló: %s", err)
             worker.join(self._interrupt_grace_s)
             if worker.is_alive():
-                # No soltamos el lock: el hilo sigue dentro de la conexión.
-                self._wedged = True
-                logger.error(
-                    "la query NO respondió al interrupt en %.1fs — conexión ATASCADA, "
-                    "/health pasa a degradado",
-                    self._interrupt_grace_s,
-                )
+                self._abandonar(turno)
                 raise QueryTimeout(
                     f"query_timeout: excedió {limit:g}s y no respondió al interrupt",
                     wedged=True,
@@ -1051,14 +1270,14 @@ class DuckEngine:
 
     def query_arrow(self, sql: str):
         """Ejecuta SQL y devuelve un pyarrow.Table (duckdb→arrow, sin pytz)."""
-        return self._run_locked(lambda: self._con.execute(sql).fetch_arrow_table())
+        return self._run_leased(lambda cur: cur.execute(sql).fetch_arrow_table())
 
     def query_typed(self, sql: str, cap: int) -> "tuple[list[dict], list[dict], int, bool]":
         """Ejecuta SQL → (columns[{name,type,nullable}], rows, total, truncated).
         Tipos lógicos desde el schema Arrow; int64/decimal/binary se serializan
         como string (precisión). El overlay de los 12 tipos complejos lo hace Node.
         """
-        tbl = self._run_locked(lambda: self._con.execute(sql).fetch_arrow_table())
+        tbl = self._run_leased(lambda cur: cur.execute(sql).fetch_arrow_table())
         total = tbl.num_rows
         truncated = total > cap
         if truncated:
@@ -1081,8 +1300,8 @@ class DuckEngine:
         return columns, rows, total, truncated
 
     def list_schemas(self) -> list[str]:
-        rows = self._run_locked(
-            lambda: self._con.execute(
+        rows = self._run_leased(
+            lambda cur: cur.execute(
                 "SELECT DISTINCT schema_name FROM duckdb_tables() "
                 "WHERE database_name = ? ORDER BY 1",
                 [self._alias],
@@ -1091,8 +1310,8 @@ class DuckEngine:
         return [r[0] for r in rows]
 
     def list_tables(self) -> list[dict]:
-        rows = self._run_locked(
-            lambda: self._con.execute(
+        rows = self._run_leased(
+            lambda cur: cur.execute(
                 "SELECT schema_name, table_name FROM duckdb_tables() "
                 "WHERE database_name = ? ORDER BY 1, 2",
                 [self._alias],
@@ -1105,8 +1324,8 @@ class DuckEngine:
 
     def probe(self) -> int:
         """Cuenta tablas del catálogo — sonda barata para /health?deep=1."""
-        (n,) = self._run_locked(
-            lambda: self._con.execute(
+        (n,) = self._run_leased(
+            lambda cur: cur.execute(
                 "SELECT count(*) FROM duckdb_tables() WHERE database_name = ?",
                 [self._alias],
             ).fetchone()
@@ -1126,24 +1345,24 @@ class DuckEngine:
         ]
         if not fqns:
             return []
-        # H4 · se valida ANTES de tomar el lock y ANTES de ejecutar nada: un FQN
-        # malo del lote no debe dejar medio lote cargado.
+        # H4 · se valida ANTES de pedir turno y ANTES de ejecutar nada: un FQN malo
+        # del lote no debe dejar medio lote cargado.
         qualified = [safe_table_fqn(self._alias, f) for f in fqns]
 
-        def _load_and_read():
+        def _load_and_read(cur):
             names: list[str] = []
             for safe_fqn, table in qualified:
-                self._con.execute(f"SELECT * FROM {safe_fqn} LIMIT 0")  # carga (lazy)
+                cur.execute(f"SELECT * FROM {safe_fqn} LIMIT 0")  # carga (lazy)
                 names.append(table)
             placeholders = ",".join(["?"] * len(names))
-            return self._con.execute(
+            return cur.execute(
                 f"SELECT {', '.join(fields)} FROM information_schema.columns "
                 f"WHERE table_name IN ({placeholders}) "
                 f"ORDER BY table_name, ordinal_position",
                 names,
             ).fetchall()
 
-        rows = self._run_locked(_load_and_read)
+        rows = self._run_leased(_load_and_read)
         return [dict(zip(fields, r)) for r in rows]
 
     # ── Escritura gobernada (F4.1) — INERTE salvo allow_writes=true por-request ──
@@ -1151,9 +1370,9 @@ class DuckEngine:
     def ensure_namespace(self, namespace: str) -> None:
         """Crea el namespace destino (parent-first) si no existe. INERTE hasta que
         el write-path lo pida (CTAS)."""
-        self._run_locked(lambda: self._ensure_namespace_locked(namespace))
+        self._run_leased(lambda cur: self._ensure_namespace_en(cur, namespace))
 
-    def _ensure_namespace_locked(self, namespace: str) -> None:
+    def _ensure_namespace_en(self, cur, namespace: str) -> None:
         # Parent-first (espeja ml-runner writer._ensure_namespace): crea cada
         # prefijo del namespace multi-nivel. DuckDB mapea el identificador citado
         # con puntos ("main.test") al namespace Iceberg multi-nivel (['main','test'])
@@ -1167,7 +1386,7 @@ class DuckEngine:
             return
         for i in range(1, len(parts) + 1):
             prefix = safe_namespace(".".join(parts[:i]))
-            self._con.execute(f"CREATE SCHEMA IF NOT EXISTS {self._alias}.{prefix}")
+            cur.execute(f"CREATE SCHEMA IF NOT EXISTS {self._alias}.{prefix}")
 
     def execute_write(
         self,
@@ -1191,14 +1410,14 @@ class DuckEngine:
         idempotencia (commit-uuid en el snapshot summary + read-back-on-ambiguous,
         F4.5). Por eso `max_retries=0` por defecto (inerte)."""
 
-        def _write() -> dict:
+        def _write(cur) -> dict:
             if ensure_namespace:
-                self._ensure_namespace_locked(ensure_namespace)
+                self._ensure_namespace_en(cur, ensure_namespace)
             attempt = 0
             while True:
                 try:
-                    cur = self._con.execute(sql)
-                    return {"rows_affected": _extract_affected(cur)}
+                    res = cur.execute(sql)
+                    return {"rows_affected": _extract_affected(res)}
                 except Exception as exc:  # noqa: BLE001
                     if _is_conflict(exc) and attempt < max_retries:
                         delay = (retry_base_ms / 1000.0) * (2 ** attempt) + random.uniform(
@@ -1213,16 +1432,30 @@ class DuckEngine:
                     raise
 
         # El reloj cubre TODO el intento, reintentos OCC incluidos: lo que se acota
-        # es el tiempo que este request retiene la conexión, no una sentencia suelta.
-        return self._run_locked(_write)
+        # es el tiempo que este request retiene su cursor, no una sentencia suelta.
+        #
+        # ⚠️ P1 · con el pool, dos escrituras a la MISMA tabla Iceberg ya pueden
+        # solaparse de verdad. No es un riesgo nuevo —el catálogo resuelve el segundo
+        # commit con un conflicto OCC, que es exactamente lo que `_is_conflict` mira—
+        # pero antes era imposible provocarlo desde este servicio y ahora no lo es.
+        # El retry sigue en 0 por defecto, y por el mismo motivo de siempre: reintentar
+        # a ciegas un DML no idempotente ante un 409 falso-negativo duplica el efecto.
+        return self._run_leased(_write)
 
     def close(self) -> None:
-        # En apagado NO se espera indefinidamente: si la conexión quedó atascada,
-        # bloquear aquí cuelga el shutdown del contenedor. Se pide turno con reloj
-        # y, si no llega, se cierra igual (el proceso muere justo después).
-        got = self._lock.acquire(timeout=self._lock_timeout_s)
+        # En apagado NO se espera indefinidamente: si algún cursor quedó atascado,
+        # bloquear aquí cuelga el shutdown del contenedor. Se cierra lo que está libre
+        # y luego el padre; los cursores en vuelo mueren con el proceso, que es justo
+        # lo que va a pasar a continuación.
+        while True:
+            try:
+                self._libres.get_nowait().close()
+            except queue.Empty:
+                break
+            except Exception as err:  # noqa: BLE001
+                logger.warning("cierre de cursor libre falló: %s", err)
         try:
-            self._con.close()
-        finally:
-            if got:
-                self._lock.release()
+            self._parser_con.close()
+        except Exception as err:  # noqa: BLE001
+            logger.warning("cierre de la conexión de parseo falló: %s", err)
+        self._con.close()
