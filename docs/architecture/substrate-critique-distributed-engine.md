@@ -386,6 +386,72 @@ Ver [duck-server-tenant-warehouse-routing.md §7](duck-server-tenant-warehouse-r
 > dataset es del 3 de agosto. **El primer dataset que se cree en ese workspace nacerá
 > donde el SQL Editor no mira.** No es un riesgo futuro: es una cuenta atrás.
 
+> #### 🏁 P2 · CERRADO (2026-08-05) — con la decisión de mapeo tomada
+>
+> ##### La decisión: **un catálogo = un warehouse. Un schema = un namespace de UN nivel.**
+>
+> El error no era dónde están las tablas: era **el nivel al que proyectamos**. Metíamos
+> el catálogo *dentro* del namespace (`main.default`) y dejábamos el prefijo REST sin
+> usar. Los tres referentes coinciden en lo contrario:
+>
+> | Nivel | Databricks UC | Snowflake Open Catalog | Lakekeeper | **Carbon (destino)** |
+> |---|---|---|---|---|
+> | unidad de aislamiento, con **storage propio** | **catálogo** | catálogo | **warehouse** = `{prefix}` | `catalogs` de Index → **un warehouse** |
+> | agrupación lógica | schema | namespace | namespace | `schemas` de Index → **namespace de 1 nivel** |
+> | dato | tabla | tabla | tabla | tabla |
+>
+> Fuentes, y son prescriptivas, no interpretación:
+> *«catalogs should be used as the **primary unit of isolation**»* · *«assign managed
+> storage **at the catalog level** for logical data isolation»* · *«**Bind specific
+> catalogs to specific workspaces**»*
+> ([UC best practices](https://learn.microsoft.com/en-us/azure/databricks/data-governance/unity-catalog/best-practices) ·
+> [managed storage](https://docs.databricks.com/aws/en/connect/unity-catalog/cloud-storage/managed-storage)).
+> UC lo expone tal cual en su cara Iceberg:
+> `/v1/catalogs/<uc_catalog>/namespaces/<uc_schema>/tables/<t>` — **el catálogo ES el
+> prefijo**. Y AWS lo dice desde el otro lado: el patrón *pool* es «un prefijo por
+> inquilino con la credencial fijada a él», que es exactamente el `key-prefix` de un
+> warehouse; el *bridge* (silo para quien lo exija, pool para el resto) es lo que ya
+> reserva §5 de `storage-tenancy-approach.md` para residencia o bucket del cliente.
+>
+> ##### La transformación, que es mecánica
+>
+> ```
+>   HOY      warehouse `lakehouse`  ·  namespace `main.default`  ·  ds_<uuid>
+>   DESTINO  warehouse del catálogo ·  namespace `default`       ·  ds_<uuid>
+>                     ▲                          ▲
+>            el `main` SUBE aquí        y desaparece de aquí
+> ```
+>
+> **El primer nivel del namespace no se borra: asciende al prefijo.** Por eso el
+> destino no inventa nada — reordena lo que ya existe.
+>
+> ⚠️ **Un matiz que hay que dejar escrito ahora para no pagarlo luego:** P1 nombró los
+> warehouses **por workspace** (`carbon-<env>-w-<ws>`), y la regla correcta es **por
+> catálogo**. Hoy coinciden —cada workspace tiene exactamente un catálogo, `main`,
+> medido— así que los warehouses de P1 sirven tal cual. El día que un workspace quiera
+> un segundo catálogo, ese catálogo necesita **su propio warehouse**, y el nombre
+> tendrá que llevar el catálogo, no el workspace. No se renombra hoy (renombrar un
+> warehouse es recrearlo); se registra la deuda.
+>
+> ##### Qué queda cerrado y qué no
+>
+> ✅ **P2 (el enrutado) está hecho, desplegado y verificado** — `cd9791e`, gate 3/0.
+> El campo viaja, `duck-server` rechaza con 409 lo que no sirve, y la palanca
+> `DUCK_TENANT_WAREHOUSE_ROUTING` espera.
+>
+> 🔜 **Lo que falta es P5, y ya no es una incógnita: es un trabajo acotado.** La sonda
+> midió que exige copia, y el volumen resultó ser **75,5 MB en 1.680 objetos** — la
+> tabla mayor, 13,9 MB. La superficie real son **92 tablas**, no 112: los 20 «sin
+> namespace» (18 vacíos) no están materializados en Iceberg y quedan fuera **por
+> medición, no por borrado**. Tramos: `main.test` (14, las activas) como canario,
+> luego `main.default` (78, ninguna tocada en 30 días).
+>
+> **Y no se recortan las tablas para abaratar el canario.** El coste de esta migración
+> no son los bytes —son segundos— sino la superficie de corrección: los `__row_index`
+> legados, el `default-sort-order-id` que bloquea escrituras en las pre-D·4, las 5
+> vacías. Una migración validada sobre 3 tablas elegidas a mano es el fallo que ya
+> tenemos escrito: *un instrumento que mide una copia no mide el sistema*.
+
 ### **P3 · Promover Trino a motor de Carbon** — `lib/compute/engines/trino.ts`, detrás de Junction
 Como **brazo de escala**, no como sustitución.
 - **Gate (los dos, y ninguno se puede saltar):** (a) **una** query medida que DuckDB no
