@@ -454,13 +454,25 @@ Ver [duck-server-tenant-warehouse-routing.md §7](duck-server-tenant-warehouse-r
 
 ### **P3 · Promover Trino a motor de Carbon** — `lib/compute/engines/trino.ts`, detrás de Junction
 
-> #### 🔄 EL GATE DE ESCALA NO SE CUMPLE — y el motivo para entrar es OTRO (2026-08-05)
+> #### 🔄 EL GATE ESTABA MAL FORMADO (corregido 2026-08-05)
 >
-> El gate original era *«una consulta MEDIDA que DuckDB no aguante»*. **No se cumple, y
-> probablemente no se cumpla en meses:** el warehouse entero mide **75,5 MB en 1.680
-> objetos**, la tabla mayor **13,9 MB**. A esa escala DuckDB gana a cualquier motor
-> distribuido, y sostener lo contrario sería el «capability-check por fe» que el
-> contrato prohíbe.
+> El gate original era *«una consulta MEDIDA que DuckDB no aguante»*. **Mide hoy, no el
+> objetivo de diseño**, y por eso está del revés: el volumen actual —75,5 MB— es una
+> **decisión de producto**, no una restricción. El sustrato tiene que estar
+> **físicamente preparado para concurrencia masiva**, al nivel de Snowflake o
+> ClickHouse, *antes* de que llegue la carga. Un gate que sólo dispara cuando ya duele
+> es reactivo; para una plataforma que se vende como enterprise desde el sustrato, no
+> sirve.
+>
+> Se sustituye por los gates de [trino-substrate-approach.md §5](trino-substrate-approach.md):
+> alcanzarlo por la vía correcta, identidad y política, y el tercer brazo del
+> comparador. Ninguno depende de cuántos datos haya hoy.
+>
+> Lo que **sí** se conserva del razonamiento anterior es que la entrada de Trino no se
+> justifica por rendimiento, y hay que decirlo para no vender lo que no se ha medido —
+> «capability-check por fe» es exactamente lo que prohíbe `junction.md` §9 principio 12
+> (*no nombrar capas que aún están huecas*) y principio 11
+> (*harness-diferencial-antes-de-servir*).
 >
 > Lo que sí apareció, midiendo P1 y P2, son **dos límites estructurales** que no se
 > arreglan esperando a tener más datos:
@@ -483,17 +495,19 @@ Ver [duck-server-tenant-warehouse-routing.md §7](duck-server-tenant-warehouse-r
 > no lo incluye. `write: false` a propósito: el escritor del Warehouse es uno y sólo
 > uno, y la ACL `read-only` es una de las tres capas que protegen esa invariante.
 >
-> #### 🔜 Los dos gates que SIGUEN vivos, y son los que quedan
+> #### ⛔ Y el Trino de la VM de OpenMetadata NO es el camino
 >
-> 1. **Alcanzarlo.** Las cuatro piezas de [`trino-acceso-externo.md`](../runbooks/trino-acceso-externo.md)
->    —htpasswd, vhost TLS, las dos líneas de `config.properties`— **van las cuatro o
->    ninguna**: tres de cuatro deja un motor SQL sin autenticar con lectura sobre todo
->    el Warehouse. Y antes, repuntarlo a `/api/iceberg` (paso ④ de
->    [`index-catalog-rest-face.md`](../runbooks/index-catalog-rest-face.md)), porque el
->    orden inverso funciona igual el primer día y deja una puerta trasera para siempre.
-> 2. **El tercer brazo de `equivalence.ts`.** 25 sondas, dos brazos: con tres motores
->    divergen en silencio. Por eso `features: []` — la lista blanca se puebla
->    **midiendo**, no declarando.
+> Es un `docker-compose` sin puerto publicado, sin autenticación, sin TLS y sin
+> aislamiento, montado para que el perfilado de OM tuviera números. Cumplió su función
+> y **es legacy**. Absorberlo como motor principal desde ahí sería heredar sus
+> limitaciones y llamarlo arquitectura.
+>
+> **La vía correcta está en [trino-substrate-approach.md](trino-substrate-approach.md)**:
+> operador en Kubernetes (`TrinoCluster` + `TrinoCatalog` como CRDs — que es justo lo
+> que hace declarativo «un catálogo por warehouse de inquilino»), Trino Gateway
+> delante, TLS + shared secret + OIDC contra el Keycloak que ya tenemos, **OPA** para
+> row-filters y column-masks (con el bridge oficial de Lakekeeper), FTE con exchange
+> manager y autoescalado por cola. Fases T1-T5 con sus gates.
 
 ### **P4 · Mover la gobernanza al camino, también para Trino**
 Bridge **OPA + OpenFGA** de Lakekeeper ⇒ *row filters* y *column masks* aplicados **por el
