@@ -57,10 +57,32 @@ Sin estas tres, el runbook no arranca. No las toma este documento:
 
 ### 2.1 · GKE
 
+**El cluster está EN CÓDIGO**, no en el formulario de la consola:
+
 ```bash
-gcloud container clusters create-auto carbon-compute \
-  --project "<proyecto>" --region "<region>"      # [confirmar] Autopilot vs Standard
+bash infra/gke/carbon-compute.sh
 ```
+
+> ### Por qué es un script y no una pantalla
+>
+> El primer intento se hizo por la consola: una hora de decisiones y, al pulsar Create,
+> `«Google Compute Engine does not have enough resources available to fulfill request:
+> europe-west1»` — un **stockout**, falta de inventario en la zona. La respuesta
+> correcta es cambiar de zona y reintentar; por formulario eso es rehacerlo todo.
+>
+> ```bash
+> ZONA=europe-west1-c bash infra/gke/carbon-compute.sh    # el reintento entero
+> ```
+>
+> Y el motivo de fondo: **este cluster no tiene estado**. Su forma barata de existir es
+> **borrarlo cuando no se usa** — ~$137/mes encendido contra $0 borrado — y eso sólo es
+> viable si crearlo es un comando.
+>
+> El script incluye lo que la consola deja fuera o esconde: la **cuenta de servicio
+> mínima** de los nodos (la que propone la UI trae rol *Editor* sobre todo el
+> proyecto), el **disco `pd-balanced`** (el default de la consola es `pd-standard`, o
+> sea HDD), la **clave KMS** con su binding, y el **Cloud NAT** — sin el cual los nodos
+> privados no descargan ni su primera imagen.
 
 > ⚠️ **Autopilot vs Standard no es indiferente.** El Helm oficial avisa: *«Trino works
 > best with fewer pods each having more resources available»* y **nunca dos pods de
