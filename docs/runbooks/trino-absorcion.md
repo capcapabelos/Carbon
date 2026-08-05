@@ -1,0 +1,355 @@
+# Runbook · Absorción de Trino como motor distribuido de la plataforma
+
+> **Runbook de ejecución, no approach.** El *por qué* y la topología de referencia están
+> en [trino-substrate-approach.md](../architecture/trino-substrate-approach.md). Aquí
+> está el **cómo**, paso a paso, con sus gates y su rollback.
+>
+> **Alcance:** levantar Trino como motor distribuido de Carbon **por la vía de la
+> industria** — Kubernetes, operador, TLS, OIDC, OPA, FTE, Gateway — y **retirar** el
+> `docker-compose` de la VM de OpenMetadata, que es legacy.
+>
+> ⚠️ **Convención heredada del resto de runbooks:** lo marcado **`[confirmar]`** cambia
+> entre versiones y se verifica **en el momento de ejecutar**, no se copia a ciegas.
+> Lo demás es alcance y decisión.
+
+---
+
+## 0 · Antes de tocar nada: lo que este runbook CAMBIA en la arquitectura
+
+**Adoptar Trino de verdad no es añadir un motor. Es mover el punto de control.** Cuatro
+cosas que hoy dice el diseño de Junction dejan de ser ciertas, y conviene decirlas antes
+de ejecutar y no después:
+
+| # | Lo que dice hoy | Por qué deja de sostenerse con Trino |
+|---|---|---|
+| **1** | *«Junction es la puerta única»* ([junction.md](../architecture/junction.md)) | Los clientes externos —BI, notebooks, Stardog, cualquier JDBC— **entran por Trino, no por Junction**. Si el control vive en la capa de aplicación, esos clientes lo esquivan por definición. **El punto de aplicación baja a la cara Iceberg + OPA.** Junction pasa a ser *un cliente privilegiado*, no la puerta |
+| **2** | *«el motor es un ejecutor CIEGO»*, con el `QueryRequest` cerrado y la rebanada pre-autorizada | Es una abstracción **con forma de DuckDB**: sirve cuando el motor no tiene capa de autorización. Trino sí la tiene, y mejor que la nuestra — **row filters y column masks NO se pueden precalcular en Node**, porque dependen de la fila. Forzar Trino por el contrato de motor ciego tira justo la capacidad por la que lo adoptamos |
+| **3** | *«la capa-3 seleccionará el motor»* | **Trino Gateway ya es ese router**, con reglas, salud y blue/green, y lleva años en producción en Lyft y Expedia. Reimplementarlo en TypeScript sería competir con un proyecto del ecosistema |
+| **4** | `features: []` poblado por el diferencial | Correcto como **gate de migración**, equivocado como contrato permanente: la industria estandariza un dialecto y mide **conformidad**, no mantiene una lista blanca cruzada entre motores para siempre. El tercer brazo es un instrumento de transición, no una capa |
+
+
+> **El resumen, y es la decisión de fondo de este runbook:** con Trino dentro, la
+> gobernanza deja de estar en la aplicación y pasa al **catálogo + OPA**, que es donde
+> la ponen Unity Catalog y Polaris. Junction sigue siendo valiosísimo —resuelve
+> identidad, binding, frescura, linaje y escritura— pero **deja de ser el único sitio
+> donde se dice que no**.
+>
+> Esto **no invalida** los principios 11 y 12 de `junction.md` (*inert-first*,
+> *no nombrar capas huecas*): los refuerza. Lo que invalida es el §159 de la tabla de
+> superficies, donde el SQL Editor aparece como el chokepoint natural. Con Trino, el
+> chokepoint es la cara.
+
+---
+
+## 1 · Las tres decisiones que NO son técnicas
+
+Sin estas tres, el runbook no arranca. No las toma este documento:
+
+| | Decisión | Por qué bloquea |
+|---|---|---|
+| **A** | **Proyecto y cluster GCP** (`[confirmar]` nombre y región) | La región fija la latencia contra R2 y el coste de egress |
+| **B** | **Dominio del Gateway** — p. ej. `trino.<dominio>` | Caddy/cert-manager pide el certificado al arrancar y **necesita el DNS ya propagado**; en ese orden |
+| **C** | **Realm y clientes de Keycloak** | Hacen falta **dos**: uno para usuarios (OIDC, *authorization code*) y otro para Junction (*client credentials*). Reutilizar uno para ambos mezcla dos ciclos de vida de secreto |
+
+---
+
+## 2 · F0 · El cluster y el operador
+
+### 2.1 · GKE
+
+```bash
+gcloud container clusters create-auto carbon-compute \
+  --project "<proyecto>" --region "<region>"      # [confirmar] Autopilot vs Standard
+```
+
+> ⚠️ **Autopilot vs Standard no es indiferente.** El Helm oficial avisa: *«Trino works
+> best with fewer pods each having more resources available»* y **nunca dos pods de
+> Trino en el mismo host físico**. En Autopilot no controlas la colocación; si vas a
+> exigir anti-afinidad de verdad, Standard con node pools dedicados.
+
+### 2.2 · El operador Stackable
+
+```bash
+stackablectl operator install trino commons secret listener   # [confirmar] la lista
+kubectl get crd | grep -E 'trinoclusters|trinocatalogs'
+```
+
+**Por qué el operador y no el Helm suelto:** los CRDs son `TrinoCluster` **y
+`TrinoCatalog`**. Ese segundo es la pieza que nos importa — con él, *«un catálogo por
+warehouse de inquilino»* (la decisión de P2) deja de ser un fichero de propiedades y
+pasa a ser **un recurso declarativo que se crea con el alta de la organización**.
+
+> El Helm oficial del proyecto es perfectamente válido para **un** cluster, y es lo que
+> el propio Trino recomienda para empezar. Sus huecos están documentados y hay que
+> cubrirlos aparte: **no cubre autoscaling, ni secretos/TLS, ni exchange manager, ni
+> HA**. Para una plataforma, esos cuatro no son opcionales.
+
+**Gate F0:** los dos CRDs existen y el operador está `Running`. Nada más — todavía no
+hay Trino.
+
+---
+
+## 3 · F1 · El primer cluster, con TLS desde el minuto uno
+
+**El orden importa: TLS primero.** OAuth 2.0 **exige** TLS en el coordinador; montar
+primero sin TLS y añadirlo después significa que existe una ventana en la que el motor
+sirve sin cifrar, y esa ventana siempre dura más de lo previsto.
+
+```yaml
+# trino-cluster.yaml  [confirmar] apiVersion contra la versión del operador
+apiVersion: trino.stackable.tech/v1alpha1
+kind: TrinoCluster
+metadata: { name: carbon-interactive }
+spec:
+  image: { productVersion: "483" }        # [confirmar] la que valides
+  clusterConfig:
+    catalogLabelSelector:
+      matchLabels: { trino: carbon }
+    tls:
+      serverSecretClass: tls              # TLS del coordinador
+      internalSecretClass: trino-internal # ⭐ y el de coordinador↔workers
+  coordinators:
+    roleGroups: { default: { replicas: 1 } }
+  workers:
+    roleGroups: { default: { replicas: 3 } }
+```
+
+> ⚠️ **`internalSecretClass` no es decorativo.** Es el
+> `internal-communication.shared-secret` de Trino: sin él, **cualquier pod que alcance
+> la red del cluster puede presentarse como worker** y recibir fragmentos de datos. Es
+> el equivalente de la llave compartida, y se olvida siempre porque nada falla sin ella.
+
+**Gate F1 — los tres, y el tercero es el que importa:**
+
+```bash
+# ① el coordinador responde por HTTPS
+kubectl exec -it <pod> -- curl -sk https://localhost:8443/v1/info | head -c 120
+
+# ② los workers están registrados
+kubectl exec -it <pod> -- curl -sk https://localhost:8443/v1/node | jq length
+
+# ③ ⭐ CONTROL NEGATIVO: en claro NO se sirve
+kubectl exec -it <pod> -- curl -s -o /dev/null -w '%{http_code}\n' http://localhost:8080/v1/info
+#   esperado: fallo de conexión o redirección. Un 200 aquí significa que el HTTP
+#   plano sigue abierto y todo lo que venga después se apoya en arena.
+```
+
+---
+
+## 4 · F2 · El catálogo — contra NUESTRA cara, nunca contra Lakekeeper
+
+```yaml
+apiVersion: trino.stackable.tech/v1alpha1
+kind: TrinoCatalog
+metadata:
+  name: carbon-shared
+  labels: { trino: carbon }
+spec:
+  connector:
+    generic:
+      connectorName: iceberg
+      properties:
+        iceberg.catalog.type: { value: rest }
+        # ⭐ la CARA de Carbon, no Lakekeeper
+        iceberg.rest-catalog.uri: { value: "https://<carbon>/api/iceberg" }
+        iceberg.rest-catalog.warehouse: { value: "lakehouse" }
+        # sin esto el catálogo aparece VACÍO y sin error (namespaces de 2 niveles)
+        iceberg.rest-catalog.nested-namespace-enabled: { value: "true" }
+        # la llave la acuña la puerta, por tabla y con caducidad
+        iceberg.rest-catalog.vended-credentials-enabled: { value: "true" }
+        iceberg.rest-catalog.security: { value: "OAUTH2" }
+```
+
+> ### ⛔ El error de orden que deja una puerta trasera para siempre
+>
+> | | Camino | Qué pasa |
+> |---|---|---|
+> | ❌ | Trino → **Lakekeeper** | Entra por fuera de Index Catalog: sin grants, sin registro, sin políticas |
+> | ✅ | Trino → **`/api/iceberg`** → Lakekeeper | Hereda la gobernanza sin configurar nada |
+>
+> Funciona igual de bien el primer día por los dos caminos. Por eso se equivoca tanto.
+
+**Y el catálogo por inquilino** es este mismo objeto con otro `warehouse` — un
+`TrinoCatalog` por warehouse, creado en el alta:
+
+```yaml
+metadata: { name: t-w-cbe70f74, labels: { trino: carbon } }
+spec: { connector: { generic: { properties:
+  { iceberg.rest-catalog.warehouse: { value: "carbon-prod-w-cbe70f74…" } } } } }
+```
+
+⚠️ **`catalog.management=dynamic` + `CREATE CATALOG` NO se usa para esto.** Existe, pero
+es **experimental** y **loguea la sentencia completa —credenciales incluidas— en la Web
+UI**. El CRD es declarativo, versionado y no filtra nada.
+
+**Gate F2 — cuatro, en orden, y el 3 puede pasar con el 4 roto:**
+
+```sql
+SHOW SCHEMAS FROM carbon_shared;                       -- ① salen los ANIDADOS
+SHOW TABLES FROM carbon_shared."main.default";         -- ② hay tablas
+SELECT count(*) FROM carbon_shared."main.default".<t>; -- ③ metadata del snapshot
+SELECT * FROM carbon_shared."main.default".<t> LIMIT 3;-- ④ ⭐ los BYTES
+```
+
+> **④ es el único que prueba que la credencial llega a R2.** ① y ② son catálogo; ③ lo
+> contesta la metadata del snapshot. Los tres dan verde con el acceso a los datos roto
+> — es la trampa que ya nos costó una sesión: *listar es catálogo, leer es storage*.
+
+Y la invariante, que no es de humo:
+
+```sql
+CREATE TABLE carbon_shared."main.test".canario (x int);  -- debe FALLAR
+```
+
+Si eso crea una tabla, hay una **segunda ruta de escritura** sobre el Warehouse y la
+atomicidad del CAS del catálogo deja de estar garantizada. Se para todo hasta arreglarlo.
+
+---
+
+## 5 · F3 · Identidad — OIDC para personas, JWT para Junction
+
+```properties
+# config.properties  [confirmar] contra la versión
+http-server.authentication.type=OAUTH2,JWT
+http-server.authentication.oauth2.issuer=https://<keycloak>/realms/<realm>
+http-server.authentication.oauth2.client-id=trino-users
+http-server.authentication.oauth2.client-secret=${ENV:TRINO_OIDC_SECRET}
+http-server.authentication.jwt.key-file=https://<keycloak>/realms/<realm>/protocol/openid-connect/certs
+```
+
+Trino lee el *discovery document* del proveedor, así que no hay que transcribir
+endpoints a mano. **Dos mecanismos a la vez y es deliberado:** las personas entran por
+el flujo de navegador (OAuth2) y Junction por JWT de cliente. Con OAuth2 configurado,
+los JWT los maneja él.
+
+**Gate F3 — el negativo primero:**
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' https://trino.<dominio>/v1/info   # → 401
+curl -s -H "Authorization: Bearer <jwt>" https://trino.<dominio>/v1/info   # → 200
+```
+
+⚠️ **Y el que se olvida:** añadir autenticación afecta a **todos** los clientes,
+incluido el que ya funcionaba. Comprueba que la ingesta de OpenMetadata sigue viva
+antes de dar F3 por bueno — y si se rompe, la salida **no** es quitar la autenticación:
+es darle su propia identidad.
+
+---
+
+## 6 · F4 · Autorización — OPA, y es la fase que justifica todo lo demás
+
+```properties
+access-control.name=opa
+opa.policy.uri=http://opa:8181/v1/data/trino/allow
+opa.policy.row-filters-uri=http://opa:8181/v1/data/trino/rowFilters
+opa.policy.column-masking-uri=http://opa:8181/v1/data/trino/columnMask
+```
+
+**Lakekeeper publica un bridge OPA oficial** que traduce sus permisos OpenFGA al formato
+que Trino espera. No hay que escribir políticas desde cero.
+
+> ⚠️ **Y hay que decir qué modelo de confianza se está comprando**, porque no es el que
+> parece. El bridge funciona con Trino autenticándose ante el catálogo con **un usuario
+> técnico todopoderoso**, y es el **motor** quien consulta y aplica los permisos —
+> *compute enforces permissions*. Trino **no** propaga la identidad del usuario final al
+> catálogo ([trino#27917](https://github.com/trinodb/trino/issues/27917), abierto).
+>
+> Eso es una frontera de **confianza**, no criptográfica: la misma de una capa que ya
+> aceptamos por escrito para `duck-server`. Es mejor que lo de hoy —hay *row filters* y
+> *column masks*, que antes no existían— pero **no es aislamiento de dos capas**, y
+> venderlo como tal sería exactamente lo que este repo lleva corrigiendo desde el
+> principio.
+
+**Gate F4 — el control negativo de P1-P3, otra vez:** con el motor sirviendo a la
+organización A, un intento **explícito** contra una tabla de B debe fallar **en el
+motor**. Si falla sólo porque nadie construye esa referencia, se anota como el límite
+de una capa que ya conocemos — no se vende como más.
+
+---
+
+## 7 · F5 · Resiliencia y elasticidad
+
+```properties
+retry-policy=TASK
+exchange.base-directories=s3://lakehouse/_exchange   # [confirmar] bucket aparte mejor
+```
+
+⚠️ **El exchange NO va dentro del prefijo de un inquilino.** Son datos intermedios de
+todas las queries; meterlos bajo `warehouse/` los pondría al alcance de una credencial
+acuñada para una tabla.
+
+**Autoescalado por COLA, no por CPU** (KEDA sobre queries encoladas + presión de
+memoria). Escalar por CPU en un motor que se pasa la vida esperando a la red del storage
+mide lo que no es: verías CPU baja con la cola llena.
+
+**Gate F5:** matar un worker a mitad de una query larga y que **la query termine**.
+
+---
+
+## 8 · F6 · La flota — Trino Gateway
+
+Tres clusters por perfil (*interactivo* · *ETL* · *BI*), una sola URL delante. Reglas de
+enrutado: tabla grande → cluster pesado; `show catalogs` / `select version()` → cluster
+de un nodo; cabecera `X-Trino-Source` → cluster de BI.
+
+**Gate F6:** una regla de enrutado en producción **y** un upgrade blue/green sin
+downtime — que es la razón principal por la que el Gateway existe.
+
+---
+
+## 9 · F7 · El adaptador deja de ser inerte
+
+Poner `TRINO_URL` ⇒ `lib/compute/engines/trino.ts` pasa a `available: true`.
+
+**Gate BLOQUEANTE, y no se negocia:** el **tercer brazo de `equivalence.ts`**. Hoy son
+25 sondas y **dos** brazos; con tres motores divergen en silencio. `features` se puebla
+**midiendo**, nunca declarando (`junction.md` §9, principios 11 y 12).
+
+> Y aquí es donde el §0.4 de este runbook se hace operativo: el tercer brazo es un
+> instrumento de **transición**. Cuando la conformidad de Carbon SQL se mida por motor
+> —como se mide hoy contra DuckDB— la lista blanca cruzada deja de tener sentido y se
+> retira. Un instrumento que sobrevive a su propósito se convierte en deuda.
+
+---
+
+## 10 · F8 · Retirar el Trino de la VM de OpenMetadata
+
+Repuntar el `databaseService` de OM al cluster nuevo y apagar el `docker-compose`.
+
+**Gate F8:** el perfilado sigue dando números **y** `docker compose ps` no lista Trino.
+
+⚠️ **El FQN de OM es `<servicio>.<catálogo>.<namespace>.<tabla>` y los Pods anclan por
+FQN.** Si el catálogo del cluster nuevo no se llama **igual** que el de la VM
+(`lakehouse`), cada atributo de cada Pod queda apuntando a la nada — **y no avisa**.
+Ese nombre se congela aquí.
+
+---
+
+## 11 · Rollback, por fase
+
+Cada fase se deshace sola y en orden inverso. Lo importante es lo que **no** se
+deshace solo:
+
+| Fase | Rollback | Lo que hay que hacer a mano |
+|---|---|---|
+| F7 | quitar `TRINO_URL` | ninguno — el adaptador vuelve a inerte |
+| F6 | apuntar los clientes al cluster directo | — |
+| F4 | `access-control.name=read-only` | ⚠️ vuelves a **cero** row-filters |
+| F3 | quitar `authentication.type` | **revocar los clientes de Keycloak** |
+| F2 | borrar el `TrinoCatalog` | — |
+| F1 | borrar el `TrinoCluster` | — |
+| F0 | borrar el cluster GKE | **revocar las credenciales** que se hayan emitido |
+
+**Un rollback que deja las llaves vivas no es un rollback.**
+
+---
+
+## 12 · Lo que este runbook NO hace
+
+- **No decide GKE vs EKS vs gestionado.** Es coste y quién opera, no arquitectura.
+- **No dimensiona la flota.** El número de clusters y su tamaño salen de una prueba de
+  carga real, no de una tabla.
+- **No resuelve el aislamiento por credencial por usuario final.** Está bloqueado aguas
+  arriba (trino#27917) y §6 lo deja escrito como lo que es: una capa, no dos.
+- **No decide si Trino sustituye a DuckDB.** Hoy conviven, y DuckDB es imbatible en el
+  tramo interactivo pequeño. Eso se decide con el tercer brazo delante, no antes.
