@@ -793,6 +793,7 @@ def build_engine(settings: Settings) -> "DuckEngine":
         interrupt_grace_s=settings.duck_interrupt_grace_s,
         max_concurrency=settings.duck_max_concurrent_queries,
         storage_credential="read_only" if (_ro and not _ro_es_la_misma) else "shared_read_write",
+        warehouse=settings.lakehouse_rest_warehouse,
     )
 
 
@@ -842,9 +843,15 @@ class DuckEngine:
         interrupt_grace_s: float = 5.0,
         max_concurrency: int = 8,
         storage_credential: str = "unknown",
+        warehouse: str = "",
     ) -> None:
         self._con = con
         self._alias = alias
+        # ⭐ P2 · QUÉ warehouse Lakekeeper hay detrás del alias. Se guarda para poder
+        # RECHAZAR una petición dirigida a otro (409) en vez de servir éste sin
+        # decirlo, y para publicarlo en /health: un enrutado por inquilino que no se
+        # puede verificar desde fuera no es un enrutado, es una intención.
+        self._warehouse = warehouse
         self._query_timeout_s = query_timeout_s
         self._lock_timeout_s = lock_timeout_s
         self._interrupt_grace_s = interrupt_grace_s
@@ -900,6 +907,11 @@ class DuckEngine:
     @property
     def duckdb_version(self) -> str:
         return duckdb.__version__
+
+    @property
+    def warehouse(self) -> str:
+        """El warehouse Lakekeeper que sirve este proceso (P2)."""
+        return self._warehouse
 
     @property
     def storage_credential(self) -> str:

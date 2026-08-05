@@ -69,6 +69,15 @@ export interface DuckQueryOpts {
   sql: string;
   workspaceId: string;
   subject?: string;
+  /** ⭐ P2 — el warehouse Lakekeeper del inquilino. Ausente = el compartido (el que
+   *  duck-server lleva fijo por env), que es el comportamiento de siempre.
+   *
+   *  Lo resuelve el CALLER, no este cliente, y a propósito: los harnesses de
+   *  `scripts/duckdb/` pasan workspaceIds sintéticos («probe», «f3-harness») que no
+   *  son uuids, y resolver aquí les metería una consulta a `tenant_warehouses` que
+   *  falla en el parseo del uuid. El único caller gobernado —el adaptador de
+   *  Junction— sí tiene un workspace real y validado. */
+  warehouse?: string;
   maxRows?: number;
   /** `datasets.schema` para decodificar los 12 tipos complejos (JSON→objeto). */
   overlaySchema?: SchemaColumn[];
@@ -113,6 +122,7 @@ export async function duckQuery(opts: DuckQueryOpts): Promise<DuckQueryResult> {
       format: 'json',
       max_rows: opts.maxRows,
       allow_writes: opts.allowWrites ?? false,
+      ...(opts.warehouse ? { warehouse: opts.warehouse } : {}),
       ...(opts.ensureNamespace ? { ensure_namespace: opts.ensureNamespace } : {}),
       ...(opts.writeTarget ? { write_target: opts.writeTarget } : {}),
       ...(opts.catalogSlice && Object.keys(opts.catalogSlice).length

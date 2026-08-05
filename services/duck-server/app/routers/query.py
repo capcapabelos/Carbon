@@ -84,11 +84,54 @@ def _engine(request: Request):
     return engine
 
 
+def _exige_warehouse(engine, pedido: "str | None") -> None:
+    """⭐ P2 · Si piden un warehouse que este proceso no sirve, se RECHAZA.
+
+    La alternativa —ignorar el campo y servir el de siempre— es la peor de las tres
+    posibles: el cliente cree que su query fue al espacio del inquilino, la respuesta
+    llega con datos del compartido, y no hay ninguna señal de que se sustituyó nada.
+    Un 409 es ruidoso y reparable; una sustitución silenciosa es una fuga de tenencia
+    que sólo se descubre auditando.
+
+    Servirlo de verdad es F-B (un adjunto por warehouse), y NO cabe en este proceso
+    tal cual: `ATTACH` es de la INSTANCIA de DuckDB, no de la conexión —medido en el
+    pool de cursores de P1—, así que el alias `lake` no puede significar dos
+    warehouses a la vez. F-B necesita una instancia por inquilino, con su propio
+    pool y su propia evicción; es su propia fase, no una línea aquí.
+    """
+    if not pedido:
+        return
+    servido = engine.warehouse
+    if pedido != servido:
+        raise HTTPException(status_code=409, detail={
+            "error_type": "warehouse_no_servido",
+            "message": (
+                f"este proceso sirve el warehouse '{servido}'; se pidió '{pedido}'. "
+                "El enrutado por inquilino (un adjunto por warehouse) es F-B y todavía "
+                "no está: se rechaza en vez de servir el compartido, que sería una "
+                "sustitución silenciosa."
+            ),
+            "warehouse_servido": servido,
+            "warehouse_pedido": pedido,
+        })
+
+
 class QueryRequest(BaseModel):
     sql: str = Field(..., min_length=1)
     format: Literal["json", "arrow"] = "json"
     max_rows: int | None = Field(default=None, ge=1)
     allow_writes: bool = False
+    # ── ⭐ P2 · El warehouse del INQUILINO ───────────────────────────────────────
+    #
+    # Ausente = «el que este proceso sirve», que es el comportamiento de siempre.
+    # Presente y DISTINTO = 409, nunca una sustitución silenciosa (ver `_exige_warehouse`).
+    #
+    # Que el campo exista y se compruebe es la mitad de P2 que no puede esperar a
+    # F-B: sin él, el día que Node empiece a resolver el inquilino, duck-server
+    # ignoraría el dato —Pydantic descarta los campos que no conoce— y seguiría
+    # sirviendo el warehouse compartido. Node creería estar aislando y no lo
+    # estaría: una fuga de tenencia que no deja ni una línea de log.
+    warehouse: str | None = None
     # F4.1 — namespace destino a asegurar (parent-first) antes de un CTAS. Solo se
     # honra en el write-path (allow_writes=true). El caller gobernado lo deriva de
     # la coordenada del dataset destino.
@@ -135,6 +178,11 @@ async def post_query(
 ) -> Response:
     engine = _engine(request)
     settings = request.app.state.settings
+    # ⭐ P2 · Antes de mirar el SQL siquiera: si la petición es para otro inquilino,
+    # este proceso no es quien la sirve. Se comprueba lo PRIMERO para que ninguna
+    # ruta de salida —ni un error de parseo, ni el guard de escritura— pueda
+    # devolver algo leído del warehouse equivocado.
+    _exige_warehouse(engine, body.warehouse)
 
     sql = body.sql.strip().rstrip(";").strip()
     if ";" in sql:

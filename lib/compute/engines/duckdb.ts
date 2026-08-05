@@ -11,6 +11,7 @@
 // cualificado a FQN física y el `GovernanceContext` cerrado.
 
 import { duckQuery, DuckQueryError } from '@/lib/warehouse/query/duck-client';
+import { tenantWarehouseNameForWorkspace } from '@/lib/storage/tenant-warehouse';
 import type { SchemaColumn } from '@/lib/types/iceberg-decode';
 import type { QueryRequest, QueryResult, ItemSchemaColumn } from '../contract';
 import {
@@ -34,6 +35,18 @@ import {
  * expresiones regulares y mandaba el SQL ya cualificado; con la rebanada, el motor
  * resuelve sobre su propio AST y **lo que no esté aquí se delata** en vez de colarse.
  */
+/**
+ * ⭐ P2 · ¿Se enruta cada query al warehouse de su inquilino?
+ *
+ * Palanca, no constante, porque el gate no es de código: es que las tablas ya
+ * vivan en el espacio del inquilino (P5). Mientras no sea así, encenderlo es una
+ * caída, no una mejora — ver el comentario largo en `runQuery`.
+ */
+export function enrutadoPorInquilinoActivo(env: NodeJS.ProcessEnv = process.env): boolean {
+  const v = (env.DUCK_TENANT_WAREHOUSE_ROUTING ?? '').trim().toLowerCase();
+  return v === '1' || v === 'true' || v === 'on';
+}
+
 export function sliceDeCatalogo(
   entries: ReadonlyArray<{ token: string; fqn: string }>,
 ): Record<string, string> {
@@ -123,6 +136,28 @@ export const duckdbEngine: SqlEngineAdapter = {
       throw new EngineCapabilityError('duckdb', 'una query sin workspace (tenencia indeterminable)');
     }
 
+    // ── ⭐ P2 · El espacio de la organización viaja EN LA PETICIÓN ─────────────
+    //
+    // Espeja lo que `ingest-client.ts` y `read-client.ts` llevan haciendo con
+    // ml-runner desde P3: el inquilino lo resuelve Carbon —que es quien lo sabe— y
+    // no el motor, porque hacerlo allí exigiría una variable de entorno por
+    // organización, o sea un duck-server desplegado por cliente.
+    //
+    // 🔴 **APAGADO POR DEFECTO, y el motivo está MEDIDO (2026-08-05):** los ocho
+    // warehouses de inquilino existen y están `active`… y **vacíos**. P1 los creó;
+    // P5 —mover las tablas que ya existen— nunca ocurrió, y la cabecera de
+    // `tenant-warehouse.ts` lo dice desde el primer día. Medido contra Lakekeeper:
+    // el warehouse compartido tiene las tablas y `carbon-test-w-7b50…` —el del
+    // único workspace con datos, 112 datasets— tiene **cero namespaces**.
+    //
+    // Enrutar hoy no aislaría a nadie: dejaría al único inquilino con datos
+    // mirando un espacio vacío, o sea «tabla no encontrada» en todas. Por eso el
+    // camino se construye entero y se enciende con `DUCK_TENANT_WAREHOUSE_ROUTING`
+    // cuando P5 haya movido las tablas — no antes.
+    const warehouse = enrutadoPorInquilinoActivo()
+      ? await tenantWarehouseNameForWorkspace(workspaceId)
+      : null;
+
     const isWrite = req.op === 'write';
     const writeTarget = req.session.writeTarget;
     if (isWrite && !writeTarget) {
@@ -135,6 +170,7 @@ export const duckdbEngine: SqlEngineAdapter = {
     const result = await duckQuery({
       sql: req.sql,
       workspaceId,
+      ...(warehouse ? { warehouse } : {}),
       subject: req.session.principal.userId ?? undefined,
       maxRows: req.maxRows,
       overlaySchema: bindingOverlaySchema(req.catalog.entries) as SchemaColumn[],

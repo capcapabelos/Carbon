@@ -295,9 +295,11 @@ export async function provisionTenantWarehouse(
  * literalmente lo que va en la URL de destino.
  */
 const prefijoPorInquilino = new Map<string, { prefix: string | null; expiresAt: number }>();
+const nombrePorInquilino = new Map<string, { name: string | null; expiresAt: number }>();
 
 export function __resetTenantPrefixCache(): void {
   prefijoPorInquilino.clear();
+  nombrePorInquilino.clear();
 }
 
 /**
@@ -362,8 +364,42 @@ export async function tenantWarehouseNameForDataset(datasetId: string): Promise<
     .eq('id', datasetId)
     .maybeSingle();
   if (error || !data?.workspace_id) return null;
-  const wh = await loadTenantWarehouse(data.workspace_id as string);
-  return wh?.state === 'active' ? wh.warehouseName : null;
+  return tenantWarehouseNameForWorkspace(data.workspace_id as string);
+}
+
+/**
+ * ⭐ P2 · El **nombre** del warehouse de una organización, por `workspaceId`, o
+ * `null` si no tiene espacio propio.
+ *
+ * La variante por dataset no sirve al SQL Editor: allí no hay un dataset todavía
+ * —hay una sesión y un workspace— y una query puede tocar varias tablas o
+ * ninguna. El inquilino es del **workspace**, no de la tabla.
+ *
+ * Se cachea con la misma vida que el prefijo (5 min) y por el mismo motivo: esto
+ * entra en el camino de CADA query interactiva, y una consulta a PG por
+ * pulsación de Ejecutar es un peaje que no compra nada — el alta de una
+ * organización la hace una persona en una pantalla, no un motor en un bucle.
+ *
+ * ⚠️ **Los errores NO se tragan.** Devolver `null` ante un fallo de lectura
+ * mandaría al inquilino al warehouse compartido sin que nada lo dijera, que es
+ * exactamente la fuga silenciosa que este trabajo existe para cerrar. `null`
+ * significa «no tiene espacio propio»; un fallo significa fallo.
+ */
+export async function tenantWarehouseNameForWorkspace(
+  workspaceId: string,
+  ttlMs = 5 * 60_000,
+): Promise<string | null> {
+  const ahora = Date.now();
+  const cacheado = nombrePorInquilino.get(workspaceId);
+  if (cacheado && cacheado.expiresAt > ahora) return cacheado.name;
+
+  const wh = await loadTenantWarehouse(workspaceId);
+  // Sólo `active`. Servir un warehouse en `provisioning` o `failed` daría un 404
+  // de tabla inexistente — el peor error posible, porque parece del dato y es
+  // del alta.
+  const name = wh?.state === 'active' ? wh.warehouseName : null;
+  nombrePorInquilino.set(workspaceId, { name, expiresAt: ahora + ttlMs });
+  return name;
 }
 
 /** El espacio de una organización, si lo tiene. Sólo lectura. */

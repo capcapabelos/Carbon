@@ -125,6 +125,9 @@ async def health(request: Request):
         "engine": "duckdb",
         "duckdb_version": engine.duckdb_version,
         "catalog": engine.alias,
+        # ⭐ P2 · QUÉ warehouse hay detrás del alias. Una petición dirigida a otro se
+        # rechaza con 409; publicarlo aquí es lo que hace comprobable ese contrato.
+        "warehouse": engine.warehouse,
         "concurrencia": engine.concurrencia(),
         # Qué llave de R2 lleva el motor. Se publica porque «la variable está puesta»
         # no prueba nada: en prod la RO y la RW eran el mismo token.
