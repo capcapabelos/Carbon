@@ -76,6 +76,12 @@ export const QUEUE_NAMES = {
   // consultando la Management API del conector. La cola se crea localmente en
   // lib/workers/edc/sync-worker.ts (peer del worker), no vía getter aquí.
   DATASPACE_SYNC: 'dataspace-sync',
+  // Tenant provisioning (2026-08-05) — el webhook de Clerk encola aquí justo
+  // tras crear la fila en `workspaces`; el worker llama a provisionTenant()
+  // casi al instante en vez de esperar al barrido de 6h de
+  // tenant-bucket-scheduler.ts, que se queda como red de reparación para los
+  // casos en que este job agota sus reintentos. jobId = workspaceId (idempotente).
+  TENANT_PROVISIONING: 'tenant-provisioning',
 } as const;
 
 export enum JobPriority { CRITICAL = 1, HIGH = 2, NORMAL = 3, LOW = 4 }
@@ -132,10 +138,17 @@ const cdcSyncQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUEUE_NAMES.CDC
 // transient network errors; the execution row id is the jobId (idempotent).
 const restapiWebhooksQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUEUE_NAMES.RESTAPI_WEBHOOKS), defaultJobOptions: { ...getBaseQueueConfig(QUEUE_NAMES.RESTAPI_WEBHOOKS).defaultJobOptions, attempts: 2, backoff: { type: 'exponential', delay: 2000 }, priority: JobPriority.NORMAL, removeOnComplete: { age: 12 * 3600, count: 500 }, removeOnFail: { age: 7 * 24 * 3600, count: 500 } } };
 
+// Tenant provisioning — attempts:3 is safe because provisionTenant() is
+// idempotent end-to-end (reuses the warehouse if it exists, reconciles grants
+// by name), unlike the attempts:1 siblings above whose canonical state would
+// duplicate writes on replay. priority:HIGH — a stuck signup is the worst
+// possible first impression.
+const tenantProvisioningQueueConfig: QueueOptions = { ...getBaseQueueConfig(QUEUE_NAMES.TENANT_PROVISIONING), defaultJobOptions: { ...getBaseQueueConfig(QUEUE_NAMES.TENANT_PROVISIONING).defaultJobOptions, attempts: 3, backoff: { type: 'exponential', delay: 3000 }, priority: JobPriority.HIGH, removeOnComplete: { age: 24 * 3600, count: 500 }, removeOnFail: { age: 7 * 24 * 3600, count: 500 } } };
+
 // QUEUE SINGLETONS
 let outlookWebhooksQueue: Queue | null = null; let persistenceQueue: Queue | null = null; let dataIngestionQueue: Queue | null = null; let workflowExecutionQueue: Queue | null = null; let profileSyncQueue: Queue | null = null; let hubspotPollingQueue: Queue | null = null;
 // let positionIngestionQueue: Queue | null = null; // no borrar
-let neo4jSyncQueue: Queue | null = null; let digitalTwinQueue: Queue | null = null; let studioDigestQueue: Queue | null = null; let studioTrainingPairsQueue: Queue | null = null; let studioTrainingStatusQueue: Queue | null = null; let canvasWorkflowExecutionQueue: Queue | null = null; let graphImportQueue: Queue | null = null; let actionTypeExecutionQueue: Queue | null = null; let chainDispatchQueue: Queue | null = null; let mlTrainingQueue: Queue | null = null; let pipelineDeployQueue: Queue | null = null; let tableExportQueue: Queue | null = null; let scheduleRunQueue: Queue | null = null; let cdcSyncQueue: Queue | null = null; let restapiWebhooksQueue: Queue | null = null;
+let neo4jSyncQueue: Queue | null = null; let digitalTwinQueue: Queue | null = null; let studioDigestQueue: Queue | null = null; let studioTrainingPairsQueue: Queue | null = null; let studioTrainingStatusQueue: Queue | null = null; let canvasWorkflowExecutionQueue: Queue | null = null; let graphImportQueue: Queue | null = null; let actionTypeExecutionQueue: Queue | null = null; let chainDispatchQueue: Queue | null = null; let mlTrainingQueue: Queue | null = null; let pipelineDeployQueue: Queue | null = null; let tableExportQueue: Queue | null = null; let scheduleRunQueue: Queue | null = null; let cdcSyncQueue: Queue | null = null; let restapiWebhooksQueue: Queue | null = null; let tenantProvisioningQueue: Queue | null = null;
 
 // QUEUE GETTERS
 export const getProfileSyncQueue = (): Queue => { if (!profileSyncQueue) { profileSyncQueue = new Queue(QUEUE_NAMES.PROFILE_SYNC, profileSyncQueueConfig); profileSyncQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.PROFILE_SYNC }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.PROFILE_SYNC }, 'Queue initialized'); } return profileSyncQueue; };
@@ -163,6 +176,7 @@ export const getTableExportQueue = (): Queue => { if (!tableExportQueue) { table
 export const getScheduleRunQueue = (): Queue => { if (!scheduleRunQueue) { scheduleRunQueue = new Queue(QUEUE_NAMES.SCHEDULE_RUN, scheduleRunQueueConfig); scheduleRunQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.SCHEDULE_RUN }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.SCHEDULE_RUN }, 'Queue initialized (Schedule Run)'); } return scheduleRunQueue; };
 export const getCDCSyncQueue = (): Queue => { if (!cdcSyncQueue) { cdcSyncQueue = new Queue(QUEUE_NAMES.CDC_SYNC, cdcSyncQueueConfig); cdcSyncQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.CDC_SYNC }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.CDC_SYNC }, 'Queue initialized (CDC Sync)'); } return cdcSyncQueue; };
 export const getRestapiWebhooksQueue = (): Queue => { if (!restapiWebhooksQueue) { restapiWebhooksQueue = new Queue(QUEUE_NAMES.RESTAPI_WEBHOOKS, restapiWebhooksQueueConfig); restapiWebhooksQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.RESTAPI_WEBHOOKS }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.RESTAPI_WEBHOOKS }, 'Queue initialized (REST API Webhooks)'); } return restapiWebhooksQueue; };
+export const getTenantProvisioningQueue = (): Queue => { if (!tenantProvisioningQueue) { tenantProvisioningQueue = new Queue(QUEUE_NAMES.TENANT_PROVISIONING, tenantProvisioningQueueConfig); tenantProvisioningQueue.on('error', (e) => queueLogger.error({ error: e.message, queue: QUEUE_NAMES.TENANT_PROVISIONING }, 'Queue error')); queueLogger.info({ queue: QUEUE_NAMES.TENANT_PROVISIONING }, 'Queue initialized (Tenant Provisioning)'); } return tenantProvisioningQueue; };
 
 // AGGREGATE
 export const getAllQueues = (): Queue[] => [
@@ -180,6 +194,7 @@ export const getAllQueues = (): Queue[] => [
   getScheduleRunQueue(),
   getCDCSyncQueue(),
   getRestapiWebhooksQueue(),
+  getTenantProvisioningQueue(),
 ];
 
 export const closeAllQueues = async (): Promise<void> => {
@@ -192,7 +207,7 @@ export const closeAllQueues = async (): Promise<void> => {
     neo4jSyncQueue, digitalTwinQueue,
     studioDigestQueue, studioTrainingPairsQueue, studioTrainingStatusQueue,
     canvasWorkflowExecutionQueue, graphImportQueue, actionTypeExecutionQueue,
-    mlTrainingQueue, pipelineDeployQueue, tableExportQueue, scheduleRunQueue, cdcSyncQueue, restapiWebhooksQueue,
+    mlTrainingQueue, pipelineDeployQueue, tableExportQueue, scheduleRunQueue, cdcSyncQueue, restapiWebhooksQueue, tenantProvisioningQueue,
   ].filter((q): q is Queue => q !== null);
 
   queueLogger.info({ count: queues.length }, 'Closing queues...');
@@ -210,7 +225,7 @@ export const closeAllQueues = async (): Promise<void> => {
   studioDigestQueue = null; studioTrainingPairsQueue = null; studioTrainingStatusQueue = null;
   canvasWorkflowExecutionQueue = null; graphImportQueue = null;
   actionTypeExecutionQueue = null; mlTrainingQueue = null;
-  pipelineDeployQueue = null; tableExportQueue = null; scheduleRunQueue = null; cdcSyncQueue = null; restapiWebhooksQueue = null;
+  pipelineDeployQueue = null; tableExportQueue = null; scheduleRunQueue = null; cdcSyncQueue = null; restapiWebhooksQueue = null; tenantProvisioningQueue = null;
 };
 
 const getQueueMap = (): Record<string, () => Queue> => ({
@@ -236,6 +251,7 @@ const getQueueMap = (): Record<string, () => Queue> => ({
   [QUEUE_NAMES.SCHEDULE_RUN]: getScheduleRunQueue,
   [QUEUE_NAMES.CDC_SYNC]: getCDCSyncQueue,
   [QUEUE_NAMES.RESTAPI_WEBHOOKS]: getRestapiWebhooksQueue,
+  [QUEUE_NAMES.TENANT_PROVISIONING]: getTenantProvisioningQueue,
 });
 
 export const getQueueMetrics = async (queueName: string): Promise<Record<string, number>> => {

@@ -148,17 +148,35 @@ async function resolveWorkspaceSlug(data: ClerkOrgData): Promise<string> {
 async function handleOrgCreated(data: ClerkOrgData) {
   const finalSlug = await resolveWorkspaceSlug(data);
 
-  const { error } = await supabaseAdmin.from('workspaces').upsert(
-    {
-      clerk_org_id: data.id,
-      name: data.name,
-      slug: finalSlug,
-      owner_user_id: data.created_by,
-    },
-    { onConflict: 'clerk_org_id' },
-  );
+  const { data: workspace, error } = await supabaseAdmin
+    .from('workspaces')
+    .upsert(
+      {
+        clerk_org_id: data.id,
+        name: data.name,
+        slug: finalSlug,
+        owner_user_id: data.created_by,
+      },
+      { onConflict: 'clerk_org_id' },
+    )
+    .select('id')
+    .single();
   if (error) throw new Error(`workspaces upsert failed: ${error.message}`);
   apiLogger.info({ clerkOrgId: data.id, slug: finalSlug }, '[clerk-webhook] workspace created');
+
+  // Dispara el alta del inquilino (warehouse + permisos) casi al instante en
+  // vez de esperar al barrido de 6h — ver lib/workers/lakehouse/
+  // tenant-provisioning-worker.ts. No fatal: si Redis no responde, el barrido
+  // sigue siendo la red de seguridad que completa el alta más tarde.
+  try {
+    const { enqueueTenantProvisioning } = await import('@/lib/workers/lakehouse/tenant-provisioning-worker');
+    await enqueueTenantProvisioning({ workspaceId: workspace.id });
+  } catch (err) {
+    apiLogger.warn(
+      { err: err instanceof Error ? err.message : String(err), workspaceId: workspace.id },
+      '[clerk-webhook] no se pudo encolar el aprovisionamiento inmediato — lo completará el barrido de 6h',
+    );
+  }
 }
 
 async function handleOrgUpdated(data: ClerkOrgData) {

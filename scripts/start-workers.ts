@@ -161,6 +161,10 @@ import {
   startTenantBucketScheduler,
   stopTenantBucketScheduler,
 } from '../lib/workers/lakehouse/tenant-bucket-scheduler';
+import {
+  startTenantProvisioningWorker,
+  stopTenantProvisioningWorker,
+} from '../lib/workers/lakehouse/tenant-provisioning-worker';
 
 // ============================================================================
 // DATASPACE SYNC (Fase 3) — avanza dataspace_transfers vía la Management API EDC
@@ -358,6 +362,7 @@ let tableExportWorkerInstance: Worker | null = null;
 let scheduleRunWorkerInstance: Worker | null = null;
 let cdcSyncWorkerInstance: Worker | null = null;
 let edcSyncWorkerInstance: Worker | null = null;
+let tenantProvisioningWorkerInstance: Worker | null = null;
 let metricsCollectionCleanup: (() => void) | null = null;
 let statusIntervalId: NodeJS.Timeout | null = null;
 
@@ -664,6 +669,18 @@ async function startWorkers(): Promise<void> {
       } catch (err: any) {
         workerLogger.error({ error: err.message }, 'Failed to start tenant bucket reconcile');
       }
+
+      // El disparo INMEDIATO (segundos, no 6h) — el webhook de Clerk encola
+      // aquí justo tras crear la fila en `workspaces`. El cron de arriba se
+      // queda como reparador para los jobs que agoten sus reintentos. Mismo
+      // flag: son las dos mitades de la misma funcionalidad.
+      console.log('\nStarting tenant provisioning worker (immediate)...');
+      try {
+        tenantProvisioningWorkerInstance = startTenantProvisioningWorker();
+        workerLogger.info('tenant provisioning worker started');
+      } catch (err: any) {
+        workerLogger.error({ error: err.message }, 'Failed to start tenant provisioning worker');
+      }
     }
 
     // ── SYSTEM WORKERS ──
@@ -775,6 +792,14 @@ async function shutdown(): Promise<void> {
       await stopDeployWorker();
       pipelineDeployWorkerInstance = null;
       workerLogger.info('Pipeline Deploy Worker stopped');
+    }
+
+    // Tenant Provisioning Worker (immediate onboarding)
+    if (tenantProvisioningWorkerInstance) {
+      workerLogger.info('Shutting down Tenant Provisioning Worker...');
+      await stopTenantProvisioningWorker(tenantProvisioningWorkerInstance);
+      tenantProvisioningWorkerInstance = null;
+      workerLogger.info('Tenant Provisioning Worker stopped');
     }
 
     // Table Export Worker (execution engine)
