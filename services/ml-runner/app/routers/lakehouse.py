@@ -1048,6 +1048,8 @@ async def post_lakehouse_read(body: LakehouseReadRequest) -> Response:
 class LakehouseAggregateRequest(BaseModel):
     dataset_id: str
     namespace: str = "datasets"
+    # P4-bis · el espacio de la organizacion (ver LakehouseReadRequest).
+    warehouse: str | None = None
     column: str
     # Case-insensitive substring narrow (the typed `q` in the faceted UI). None =
     # all distinct values.
@@ -1065,7 +1067,8 @@ async def post_lakehouse_aggregate(body: LakehouseAggregateRequest) -> dict:
     """
     try:
         values = await aggregate_distinct_values(
-            body.namespace, body.dataset_id, body.column, body.contains, body.limit
+            body.namespace, body.dataset_id, body.column, body.contains, body.limit,
+            body.warehouse,
         )
     except Exception as err:  # noqa: BLE001 — surface a clean 500 to the caller
         logger.exception(

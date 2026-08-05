@@ -228,6 +228,7 @@ def _aggregate_distinct_values(
     column: str,
     contains: str | None,
     limit: int | None,
+    warehouse: str | None = None,
 ) -> list[dict[str, Any]]:
     """Distinct values + occurrence counts for ONE column — the Stage-1 faceted
     aggregation behind graph.explorer.values (the "pick a value" UI).
@@ -240,7 +241,7 @@ def _aggregate_distinct_values(
     is no substring index yet, so a `contains` narrow still scans the whole column
     (Karma territory). Raises on a missing column → the Node router falls back to PG.
     """
-    catalog = build_catalog(catalog_config_from_env())
+    catalog = build_catalog(catalog_config_from_env(warehouse))
     identifier = resolve_existing_identifier(catalog, namespace, dataset_id) or _table_identifier(namespace, dataset_id)
     table = catalog.load_table(identifier)
 
@@ -274,11 +275,12 @@ async def aggregate_distinct_values(
     column: str,
     contains: str | None = None,
     limit: int | None = None,
+    warehouse: str | None = None,
 ) -> list[dict[str, Any]]:
     """Run the distinct-values aggregation off the event loop (PyIceberg + S3 are
     blocking), mirroring read_dataset_arrow."""
     return await asyncio.to_thread(
-        _aggregate_distinct_values, namespace, dataset_id, column, contains, limit
+        _aggregate_distinct_values, namespace, dataset_id, column, contains, limit, warehouse
     )
 
 
