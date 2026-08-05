@@ -117,6 +117,10 @@ export async function POST(req: NextRequest) {
   return NextResponse.json({
     ...decision.credential,
     scopePrefix: decision.scopePrefix,
+    // ⚠️ Viaja al llamante A PROPÓSITO: `shared` significa «esta organización
+    // todavía no tiene espacio propio». Si no se dijera, el respaldo se vería
+    // igual que el camino bueno y nadie sabría cuándo dejó de serlo.
+    scopeKind: decision.scopeKind,
     bucket: body.bucket ?? process.env.LAKEHOUSE_S3_BUCKET ?? 'lakehouse',
   });
 }
