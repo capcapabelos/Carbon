@@ -37,7 +37,7 @@ import type { Engine, Substrate, QueryRequest, QueryResult } from './contract';
 
 /** Dialecto de la frontera de entrada del motor. `none` = el motor no acepta SQL de
  *  usuario (su superficie son ops estructuradas). */
-export type EngineDialect = 'duckdb' | 'substrait' | 'none';
+export type EngineDialect = 'duckdb' | 'substrait' | 'trino' | 'none';
 
 /**
  * Lo que un motor PUEDE hacer, declarado — no adivinado. Es lo que la capa-3

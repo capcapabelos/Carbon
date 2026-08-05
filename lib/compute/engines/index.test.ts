@@ -17,9 +17,11 @@ import {
 } from './index';
 import { namespaceOfFqn } from './duckdb';
 
-const ALL_ENGINES: Engine[] = ['duckdb', 'karma', 'mlrunner', 'pg'];
+const ALL_ENGINES: Engine[] = ['duckdb', 'karma', 'mlrunner', 'pg', 'trino'];
 
-const ENV_KEYS = ['DUCK_SERVER_URL', 'KARMA_SQL_URL', 'ML_RUNNER_URL', 'ML_RUNNER_TOKEN'] as const;
+const ENV_KEYS = [
+  'DUCK_SERVER_URL', 'KARMA_SQL_URL', 'ML_RUNNER_URL', 'ML_RUNNER_TOKEN', 'TRINO_URL',
+] as const;
 let saved: Partial<Record<(typeof ENV_KEYS)[number], string | undefined>> = {};
 
 beforeEach(() => {
@@ -49,7 +51,37 @@ describe('registry de motores (F2)', () => {
     expect(getEngineAdapter('duckdb').capabilities().substrate).toBe('iceberg');
     expect(getEngineAdapter('mlrunner').capabilities().substrate).toBe('iceberg');
     expect(getEngineAdapter('karma').capabilities().substrate).toBe('iceberg');
+    expect(getEngineAdapter('trino').capabilities().substrate).toBe('iceberg');
     expect(getEngineAdapter('pg').capabilities().substrate).toBe('pg');
+  });
+
+  // ── P3 · Trino, registrado e INERTE ─────────────────────────────────────────
+
+  it('trino nace INERTE — y dice por qué, sin fingir que no sabe SQL', () => {
+    delete process.env.TRINO_URL;
+    const caps = getEngineAdapter('trino').capabilities();
+    expect(caps.available).toBe(false);
+    expect(caps.sql).toBe(false);
+    // La distinción que importa: es un problema de DESPLIEGUE, no de capacidad.
+    // Trino no publica puerto todavía; el runbook de acceso externo está sin correr.
+    expect(caps.unavailableReason).toMatch(/TRINO_URL/);
+    expect(() => getSqlEngine('trino')).toThrow(EngineUnavailableError);
+    expect(availableSqlEngines().map((a) => a.engine)).not.toContain('trino');
+  });
+
+  it('trino NO se anuncia como escritor — el escritor del Warehouse es uno y sólo uno', () => {
+    process.env.TRINO_URL = 'https://trino.example/';
+    const caps = getEngineAdapter('trino').capabilities();
+    expect(caps.available).toBe(true);
+    expect(caps.write).toBe(false);
+    expect(caps.dialect).toBe('trino');
+  });
+
+  it('trino no declara features hasta que un diferencial las MIDA', () => {
+    process.env.TRINO_URL = 'https://trino.example/';
+    // El tercer brazo de `equivalence.ts` no existe: con tres motores y dos brazos
+    // divergen en silencio. Una lista blanca escrita a mano sería fe, no medición.
+    expect(getEngineAdapter('trino').capabilities().features).toEqual([]);
   });
 
   it('mlrunner y pg NO se anuncian como motores SQL (no lo son)', () => {

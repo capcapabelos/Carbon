@@ -453,10 +453,47 @@ Ver [duck-server-tenant-warehouse-routing.md §7](duck-server-tenant-warehouse-r
 > tenemos escrito: *un instrumento que mide una copia no mide el sistema*.
 
 ### **P3 · Promover Trino a motor de Carbon** — `lib/compute/engines/trino.ts`, detrás de Junction
-Como **brazo de escala**, no como sustitución.
-- **Gate (los dos, y ninguno se puede saltar):** (a) **una** query medida que DuckDB no
-  aguante — hoy no existe ninguna anotada; (b) el **tercer brazo** del comparador
-  `equivalence.ts`.
+
+> #### 🔄 EL GATE DE ESCALA NO SE CUMPLE — y el motivo para entrar es OTRO (2026-08-05)
+>
+> El gate original era *«una consulta MEDIDA que DuckDB no aguante»*. **No se cumple, y
+> probablemente no se cumpla en meses:** el warehouse entero mide **75,5 MB en 1.680
+> objetos**, la tabla mayor **13,9 MB**. A esa escala DuckDB gana a cualquier motor
+> distribuido, y sostener lo contrario sería el «capability-check por fe» que el
+> contrato prohíbe.
+>
+> Lo que sí apareció, midiendo P1 y P2, son **dos límites estructurales** que no se
+> arreglan esperando a tener más datos:
+>
+> | | El límite | Por qué Trino |
+> |---|---|---|
+> | ① **Tenencia** | `ATTACH` es de la **instancia** de DuckDB, no de la conexión (medido en la sonda del pool). El alias `lake` no puede significar dos warehouses a la vez ⇒ **un duck-server no puede servir a N inquilinos con warehouse propio** — justo a donde va el sustrato tras P2 | monta **N catálogos en un proceso**; es su modelo, no un apaño |
+> | ② **Gobernanza** | duck-server se ata a Lakekeeper y **se salta la cara** (`app/api/iceberg/v1`) | Trino ya apunta a `/api/iceberg` ⇒ hereda grants, `access_events` y políticas **sin configurar nada**. Se nota: con los grants actuales ve **91 tablas y no 112**, porque `main.test` se dejó sin conceder como control negativo |
+>
+> ⇒ **Trino es hoy el motor MÁS GOBERNADO que tenemos, no el más rápido.** Ése es el
+> argumento de sustrato; el de rendimiento vendrá o no vendrá.
+>
+> #### ✅ Registrado e INERTE (`lib/compute/engines/trino.ts`)
+>
+> Mismo criterio que Karma: `available` es un eje **separado** de `sql`/`read`, y un
+> motor no desplegado no puede mentir sobre sí mismo. Trino **no publica ningún
+> puerto** —hoy sólo le habla la ingesta de OpenMetadata por la red interna de Docker—
+> así que sin `TRINO_URL` declara `available: false` con el motivo, `getSqlEngine`
+> lanza `EngineUnavailableError` (despliegue, no capacidad) y `availableSqlEngines()`
+> no lo incluye. `write: false` a propósito: el escritor del Warehouse es uno y sólo
+> uno, y la ACL `read-only` es una de las tres capas que protegen esa invariante.
+>
+> #### 🔜 Los dos gates que SIGUEN vivos, y son los que quedan
+>
+> 1. **Alcanzarlo.** Las cuatro piezas de [`trino-acceso-externo.md`](../runbooks/trino-acceso-externo.md)
+>    —htpasswd, vhost TLS, las dos líneas de `config.properties`— **van las cuatro o
+>    ninguna**: tres de cuatro deja un motor SQL sin autenticar con lectura sobre todo
+>    el Warehouse. Y antes, repuntarlo a `/api/iceberg` (paso ④ de
+>    [`index-catalog-rest-face.md`](../runbooks/index-catalog-rest-face.md)), porque el
+>    orden inverso funciona igual el primer día y deja una puerta trasera para siempre.
+> 2. **El tercer brazo de `equivalence.ts`.** 25 sondas, dos brazos: con tres motores
+>    divergen en silencio. Por eso `features: []` — la lista blanca se puebla
+>    **midiendo**, no declarando.
 
 ### **P4 · Mover la gobernanza al camino, también para Trino**
 Bridge **OPA + OpenFGA** de Lakekeeper ⇒ *row filters* y *column masks* aplicados **por el

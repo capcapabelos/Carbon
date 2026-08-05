@@ -75,7 +75,7 @@ export type Substrate = 'pg' | 'iceberg';
  *  nativo) hablan la MISMA cintura (Lakekeeper + FQN física), así que añadir un motor
  *  es un adaptador, no tocar cada call-site. `pg` es el motor del substrato legacy
  *  (la query JSONB del caller). Contrato: `lib/compute/engine-adapter.ts`. */
-export type Engine = 'duckdb' | 'karma' | 'mlrunner' | 'pg';
+export type Engine = 'duckdb' | 'karma' | 'mlrunner' | 'pg' | 'trino';
 
 // ── Schema del item (SSOT = datasets.schema; compatible con NativeWriteColumns /
 //    DatasetColumn por tipado estructural) ─────────────────────────────────────

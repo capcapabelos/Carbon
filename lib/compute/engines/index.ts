@@ -21,6 +21,7 @@ import { duckdbEngine } from './duckdb';
 import { mlrunnerEngine } from './mlrunner';
 import { karmaEngine } from './karma';
 import { pgEngine } from './pg';
+import { trinoEngine } from './trino';
 
 /** Mapa TOTAL (`Record<Engine, …>`): añadir un valor a `Engine` sin registrar su
  *  adaptador rompe en tsc — el registry no puede quedarse corto en silencio. */
@@ -29,6 +30,7 @@ const REGISTRY: Record<Engine, EngineAdapter> = {
   mlrunner: mlrunnerEngine,
   karma: karmaEngine,
   pg: pgEngine,
+  trino: trinoEngine,
 };
 
 /** El adaptador de un motor. Total: nunca undefined. */
@@ -75,5 +77,5 @@ export function availableSqlEngines(): SqlEngineAdapter[] {
   );
 }
 
-export { duckdbEngine, mlrunnerEngine, karmaEngine, pgEngine };
+export { duckdbEngine, mlrunnerEngine, karmaEngine, pgEngine, trinoEngine };
 export type { EngineAdapter, SqlEngineAdapter };
