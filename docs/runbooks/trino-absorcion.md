@@ -65,12 +65,23 @@
 > su propio pool**, con máquinas mayores y **Spot** — donde el ahorro es real y la
 > preemption la absorbe FTE. `main-pool-2` se queda como sistema + coordinador.
 
-### ⚠️ `[confirmar]` ANTES de F1
+> ### ✅ RESUELTO · la versión de Trino es **470**, y no es una preferencia
 >
-> El operador **25.3.0 es de marzo de 2025** y el cluster corre **Kubernetes 1.35**.
-> Funciona (CRDs registrados, pods arriba), pero **no des por hecho que soporta Trino
-> 483**: comprueba qué `productVersion` admite esa versión del operador antes de
-> escribir el `TrinoCluster`, o F1 fallará por una razón que no se parece a la causa.
+> El `[confirmar]` estaba justificado: **el operador 25.3 NO soporta Trino 483.** Sus
+> tres versiones son **470**, 455 *(deprecated)* y 451 *(LTS)*.
+>
+> Y un segundo filtro decide sola la elección: nuestros namespaces son de **dos
+> niveles** (`main.default`), y **Trino sólo soporta namespaces anidados en el catálogo
+> REST desde la 463**. Con **451**, `iceberg.rest-catalog.nested-namespace-enabled` ni
+> siquiera existe ⇒ **el catálogo aparecería VACÍO, sin error** — exactamente el fallo
+> que [trino-openmetadata-warehouse.md §3.3](../architecture/trino-openmetadata-warehouse.md)
+> ya calificó de *«el más caro de la lista, porque parece un problema de permisos y no
+> lo es»*.
+>
+> ⇒ **470 es la única de las tres que puede ver nuestras tablas.**
+>
+> *(El Trino de la VM de OpenMetadata corre la 483. La diferencia es irrelevante: son
+> dos despliegues independientes, y F8 retira el de la VM.)*
 
 ---
 
@@ -271,7 +282,7 @@ apiVersion: trino.stackable.tech/v1alpha1
 kind: TrinoCluster
 metadata: { name: carbon-interactive }
 spec:
-  image: { productVersion: "483" }        # [confirmar] la que valides
+  image: { productVersion: "470" }        # ⚠️ NO 483 — ver abajo
   clusterConfig:
     catalogLabelSelector:
       matchLabels: { trino: carbon }
