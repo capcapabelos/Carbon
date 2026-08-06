@@ -287,27 +287,96 @@ reintentando igual.
 
 ## 3 · F1 · El primer cluster, con TLS desde el minuto uno
 
+> ### 🎯 El approach de F1 — qué prueba y qué NO toca
+>
+> **F1 responde a una sola pregunta: ¿funciona el MOTOR, cifrado, en nuestro cluster?**
+> Nada más. Y lo que deja fuera es tan importante como lo que mete:
+>
+> | F1 **NO** hace | Por qué | Dónde va |
+> |---|---|---|
+> | No expone Trino a internet — `listenerClass: cluster-internal` | La IP reservada y `trino.paladio.io` **esperan**. El gate de F1 es interno (`kubectl exec … curl`), así que exponer sólo añadiría superficie sin añadir prueba | F3 / F6 |
+> | No conecta con nuestro catálogo — usa **`tpch`** | `tpch` va **dentro** de Trino: cero dependencias externas. Si F1 falla, es del motor; no puede ser de Lakekeeper, ni de la cara, ni de R2 | F2 |
+> | No autentica usuarios | Sumar OIDC aquí mezclaría dos fallos distintos | F3 |
+>
+> ⭐ **La regla es una variable por fase.** Si F1 montara TLS + nuestro catálogo +
+> exposición + identidad a la vez, un fallo podría ser cualquiera de las cuatro — y
+> esta noche ya hemos visto lo que cuesta diagnosticar con varias causas candidatas
+> abiertas a la vez.
+>
+> #### ⚠️ El riesgo nº 1 de F1, identificado antes de empezar: **los recursos**
+>
+> El cluster tiene nodos `n2-standard-2` (~1,9 vCPU y ~6 GB **asignables**) y el sistema
+> ya ocupa **dos**. Si los defaults de Stackable para Trino piden más de lo que queda,
+> los pods se quedan en `Pending` — **el mismo síntoma del taint de gVisor, con otra
+> causa**, y sin saberlo de antemano se diagnostica dos veces.
+>
+> **Mitigación, antes de aplicar nada:**
+>
+> ```bash
+> gcloud container node-pools update main-pool-2 --cluster trino-compute-clone --region europe-west1 --enable-autoscaling --min-nodes 1 --max-nodes 4
+> ```
+>
+> y **declarar recursos explícitos y pequeños** en el CR (abajo), en vez de heredarlos.
+>
+> #### El plan, en cuatro pasos
+>
+> 1. `kubectl create namespace trino`
+> 2. subir el techo del autoescalador (arriba)
+> 3. aplicar `TrinoCatalog` (tpch) + `TrinoCluster` (470, 1 coordinador + 1 worker)
+> 4. los cuatro gates
+>
+> #### Los `[confirmar]` de esta fase
+>
+> La forma exacta del CR **cambia entre versiones del operador**, y el nuestro es el
+> **25.3**. Antes de aplicar, contrastar con `https://docs.stackable.tech/home/25.3/trino/`:
+> dónde vive `listenerClass`, la forma del conector `tpch`, y si el operador **exige**
+> al menos un catálogo para arrancar. `kubectl explain trinoclusters.spec --recursive`
+> es la fuente que no puede mentir, porque es el CRD instalado.
+
 **El orden importa: TLS primero.** OAuth 2.0 **exige** TLS en el coordinador; montar
 primero sin TLS y añadirlo después significa que existe una ventana en la que el motor
 sirve sin cifrar, y esa ventana siempre dura más de lo previsto.
 
 ```yaml
-# trino-cluster.yaml  [confirmar] apiVersion contra la versión del operador
+# f1-trino.yaml   ⚠️ [confirmar] cada campo contra `kubectl explain trinoclusters.spec
+#                    --recursive` ANTES de aplicar: la forma cambia entre versiones
+---
+apiVersion: trino.stackable.tech/v1alpha1
+kind: TrinoCatalog
+metadata:
+  name: tpch
+  namespace: trino
+  labels: { trino: carbon }        # ← lo que casa con catalogLabelSelector
+spec:
+  connector:
+    tpch: {}                       # va DENTRO de Trino: cero dependencias externas
+---
 apiVersion: trino.stackable.tech/v1alpha1
 kind: TrinoCluster
-metadata: { name: carbon-interactive }
+metadata:
+  name: carbon
+  namespace: trino
 spec:
-  image: { productVersion: "470" }        # ⚠️ NO 483 — ver abajo
+  image: { productVersion: "470" }        # ⚠️ NO 483 — el operador 25.3 no la tiene
   clusterConfig:
     catalogLabelSelector:
       matchLabels: { trino: carbon }
+    listenerClass: cluster-internal       # F1 NO expone; la IP y el DNS esperan a F3/F6
     tls:
-      serverSecretClass: tls              # TLS del coordinador
-      internalSecretClass: trino-internal # ⭐ y el de coordinador↔workers
+      serverSecretClass: tls               # TLS del coordinador
+      internalSecretClass: tls             # ⭐ y el de coordinador↔workers
   coordinators:
+    config:
+      resources:                           # explícitos: los nodos son de 2 vCPU / 8 GB
+        cpu:    { min: "300m", max: "1" }
+        memory: { limit: "2Gi" }
     roleGroups: { default: { replicas: 1 } }
   workers:
-    roleGroups: { default: { replicas: 3 } }
+    config:
+      resources:
+        cpu:    { min: "300m", max: "1" }
+        memory: { limit: "2Gi" }
+    roleGroups: { default: { replicas: 1 } }   # UNO en F1; la flota es F6
 ```
 
 > ⚠️ **`internalSecretClass` no es decorativo.** Es el
@@ -315,20 +384,35 @@ spec:
 > la red del cluster puede presentarse como worker** y recibir fragmentos de datos. Es
 > el equivalente de la llave compartida, y se olvida siempre porque nada falla sin ella.
 
-**Gate F1 — los tres, y el tercero es el que importa:**
+**Gate F1 — los CUATRO, y los dos últimos son los que valen:**
 
 ```bash
 # ① el coordinador responde por HTTPS
-kubectl exec -it <pod> -- curl -sk https://localhost:8443/v1/info | head -c 120
+kubectl exec -n trino <pod> -- curl -sk https://localhost:8443/v1/info | head -c 120
 
 # ② los workers están registrados
-kubectl exec -it <pod> -- curl -sk https://localhost:8443/v1/node | jq length
+kubectl exec -n trino <pod> -- curl -sk https://localhost:8443/v1/node | jq length
 
 # ③ ⭐ CONTROL NEGATIVO: en claro NO se sirve
-kubectl exec -it <pod> -- curl -s -o /dev/null -w '%{http_code}\n' http://localhost:8080/v1/info
+kubectl exec -n trino <pod> -- curl -s -o /dev/null -w '%{http_code}\n' http://localhost:8080/v1/info
 #   esperado: fallo de conexión o redirección. Un 200 aquí significa que el HTTP
 #   plano sigue abierto y todo lo que venga después se apoya en arena.
+
+# ④ ⭐⭐ Y UNA QUERY DE VERDAD, que es lo único que prueba que el motor EJECUTA
+kubectl exec -n trino <pod> -- trino --server https://localhost:8443 --insecure \
+  --execute 'SELECT count(*) FROM tpch.tiny.nation'
+#   esperado: 25
 ```
+
+> **④ no es adorno.** ①-③ pueden dar verde con un motor que no ejecuta nada: `/v1/info`
+> dice que el proceso vive y `/v1/node` que los workers se registraron. Es exactamente
+> la lección que este repo ya tiene escrita —*«un health-check dice que el proceso vive;
+> sólo un e2e que lea dice que el camino existe»*— y la misma trampa del `SELECT *` vs
+> `count(*)` de P1. `tpch.tiny.nation` tiene **25 filas** siempre: si salen 25, el
+> planificador, los workers y el intercambio funcionan.
+
+**Rollback de F1:** `kubectl delete trinocluster carbon -n trino`. No hay estado que
+compensar — es la propiedad que hace barato equivocarse aquí.
 
 ---
 
