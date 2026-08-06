@@ -11,6 +11,50 @@
 > ⚠️ **Convención heredada del resto de runbooks:** lo marcado **`[confirmar]`** cambia
 > entre versiones y se verifica **en el momento de ejecutar**, no se copia a ciegas.
 > Lo demás es alcance y decisión.
+>
+> ## ⚡ ESTADO AL 2026-08-06 — LEER PRIMERO
+>
+> | Fase | Estado |
+> |---|---|
+> | **F0** · cluster + operador | ✅ **HECHO** — CRDs `trinoclusters`/`trinocatalogs` registrados, 4 operadores `Running` |
+> | F1 · primer `TrinoCluster` con TLS | 🔜 siguiente |
+> | F2 · catálogo contra `/api/iceberg` | ⬜ |
+> | F3 · OIDC + JWT | ⬜ *(los dos clientes de Keycloak YA existen)* |
+> | F4 · OPA · F5 · FTE · F6 · Gateway · F7 · adaptador · F8 · retirar la VM | ⬜ |
+>
+> **Lo que existe y está verificado:**
+>
+> | | |
+> |---|---|
+> | Proyecto GCP | `trino-k8s` (nº `883735825877`) — dedicado |
+> | Cluster | `trino-compute-clone`, **regional** `europe-west1`, nodos sólo en `-b` |
+> | Node pool | `main-pool` · `n2-standard-2` · pd-balanced 100 GB · autoescalado 1→3 |
+> | Cifrado de Secrets | Cloud KMS `carbon-gke/gke-secrets` (SOFTWARE, `europe-west1`) |
+> | Salida a internet | Cloud NAT `carbon-nat` sobre `carbon-nat-router` |
+> | Operadores | Stackable **25.3.0** (la última estable) en ns `stackable-operators` |
+> | Keycloak (realm `lakehouse`) | `trino-users` (standard flow) · `trino-junction` (service account) |
+>
+> **⚠️ CABOS SUELTOS, por orden de importancia:**
+>
+> 1. **`main-pool` corre con la Compute Engine default SA (rol Editor).** La SA mínima
+>    `gke-node-carbon@` **existe y tiene sus 4 roles**, pero el pool no la usa: las
+>    banderas `--service-account`/`--scopes` se ejecutaron sueltas por error en vez de
+>    ir **en el comando de creación**. La SA de un pool **sólo se fija al crearlo** ⇒
+>    arreglarlo es recrear el pool (3 min, sin estado). **Hazlo antes de desplegar
+>    Trino**: después significa tirar el cluster abajo.
+> 2. **`trino.paladio.io` no existe** — bloquea F1/F3.
+> 3. **El NAT usa IPs auto-asignadas.** El día que Lakekeeper/Index/Keycloak deban
+>    aceptar sólo tráfico del cluster, harán falta **IPs de NAT estáticas**.
+> 4. **Cuenta GCP en trial** (87 días desde el 2026-08-05, ~$137-200/mes).
+> 5. **Secretos que pasaron por el chat** — los dos de Keycloak y el `client_secret` de
+>    `lakekeeper-duck-server`. Rotar antes de tener clientes reales.
+>
+> ### ⚠️ `[confirmar]` ANTES de F1
+>
+> El operador **25.3.0 es de marzo de 2025** y el cluster corre **Kubernetes 1.35**.
+> Funciona (CRDs registrados, pods arriba), pero **no des por hecho que soporta Trino
+> 483**: comprueba qué `productVersion` admite esa versión del operador antes de
+> escribir el `TrinoCluster`, o F1 fallará por una razón que no se parece a la causa.
 
 ---
 
@@ -106,8 +150,96 @@ pasa a ser **un recurso declarativo que se crea con el alta de la organización*
 > cubrirlos aparte: **no cubre autoscaling, ni secretos/TLS, ni exchange manager, ni
 > HA**. Para una plataforma, esos cuatro no son opcionales.
 
-**Gate F0:** los dos CRDs existen y el operador está `Running`. Nada más — todavía no
-hay Trino.
+Instalación real (Helm, que ya viene en Cloud Shell). **Los cuatro en el MISMO
+namespace** — `commons`, `secret` y `listener` son dependencias del de Trino:
+
+```bash
+helm repo add stackable-stable https://repo.stackable.tech/repository/helm-stable/ && helm repo update
+helm install --wait commons-operator  stackable-stable/commons-operator  -n stackable-operators --create-namespace
+helm install --wait secret-operator   stackable-stable/secret-operator   -n stackable-operators
+helm install --wait listener-operator stackable-stable/listener-operator -n stackable-operators
+helm install --wait trino-operator    stackable-stable/trino-operator    -n stackable-operators
+```
+
+> **`-n stackable-operators` desde el primer comando.** Sin él van a `default`, y
+> repartirlos entre dos namespaces es peor que tenerlos todos en el equivocado.
+> *(Rehacerlo es `helm uninstall` + `helm install`: Helm **no borra los CRDs** al
+> desinstalar, así que no se pierde nada mientras no haya un `TrinoCluster` encima.)*
+
+**Gate F0:** los dos CRDs existen y los operadores están `Running`. Nada más — todavía
+no hay Trino.
+
+```bash
+kubectl get crd | grep stackable        # → trinoclusters… y trinocatalogs…
+kubectl get pods -n stackable-operators
+helm list -A
+```
+
+---
+
+### 🔴 Las tres trampas de F0, que costaron una noche
+
+Ninguna se parece a su causa. Las tres son de nodos privados + configuración nueva.
+
+#### ① El taint de gVisor — «pods `Pending` para siempre», sin mencionar gVisor
+
+**Síntoma:** 13 pods de sistema en `Pending` durante 10 h, nodo `Ready`, recursos al
+26 % de CPU. El autoscaler repitiendo `no.scale.up.mig.failing.predicate` 3.541 veces.
+
+**Causa:** el node pool tenía **GKE Sandbox (gVisor)** activado, lo que le pone al nodo:
+
+```
+Taints: sandbox.gke.io/runtime=gvisor:NoSchedule
+```
+
+Sólo se programan pods que pidan explícitamente el runtime gVisor. Ningún componente de
+sistema lo tolera. **Y el mensaje del autoscaler no dice «gVisor» en ninguna parte.**
+
+**Diagnóstico** (el que da la respuesta, no otra hipótesis):
+
+```bash
+kubectl describe pod <uno-pendiente> -n kube-system | tail -20   # Events → la frase exacta
+kubectl describe node <nodo> | grep -A3 "Taints:"
+```
+
+**Arreglo:** GKE Sandbox **no se puede desactivar en un pool existente**. Crear un pool
+nuevo sin él, esperar a que su nodo esté `Ready`, y borrar el viejo. Sin estado, 3 min.
+
+⇒ **Y no lo enciendas nunca para Trino**: gVisor intercepta llamadas al sistema, así que
+además de esto le mete un impuesto de rendimiento a una JVM con mucha E/S.
+
+#### ② Cloud NAT — antes de nada, o nada descarga su imagen
+
+Nodos privados = sin IP pública = **sin salida a internet**. Sin NAT, los pods no bajan
+imágenes y el error (`ImagePullBackOff`, o pods que nunca arrancan) no menciona el NAT.
+
+```bash
+gcloud compute routers create carbon-nat-router --network default --region europe-west1
+gcloud compute routers nats create carbon-nat --router carbon-nat-router --region europe-west1 --auto-allocate-nat-external-ips --nat-all-subnet-ip-ranges
+```
+
+**`--nat-all-subnet-ip-ranges` no es opcional:** las IPs de los pods salen del rango
+**secundario** de la subred, no del primario.
+
+#### ③ `kubectl` desde Cloud Shell — `i/o timeout`, no «denegado»
+
+Con **authorized networks** puesto a tu IP de casa, Cloud Shell sale por otra IP y el
+paquete se descarta en el borde: **timeout**, que parece un cluster caído y no lo es.
+
+```bash
+gcloud container clusters get-credentials <cluster> --region europe-west1 --dns-endpoint
+```
+
+El endpoint DNS va por **IAM**, no por lista de IPs. `get-credentials` **sin la bandera
+configura el endpoint IPv4** — hay que pedirlo explícitamente. Es también tu vía de
+entrada el día que tu IP doméstica cambie.
+
+#### ④ Bonus: *stockout* de capacidad
+
+`Google Compute Engine does not have enough resources available to fulfill request` es
+**inventario, no configuración**. Se resuelve cambiando de **zona** o de **serie de
+máquina** (`n2d` es AMD y su inventario suele ser más fino que el de `n2`), no
+reintentando igual.
 
 ---
 
