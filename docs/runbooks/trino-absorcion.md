@@ -28,7 +28,7 @@
 > |---|---|
 > | Proyecto GCP | `trino-k8s` (nº `883735825877`) — dedicado |
 > | Cluster | `trino-compute-clone`, **regional** `europe-west1`, nodos sólo en `-b` |
-> | Node pool | `main-pool` · `n2-standard-2` · pd-balanced 100 GB · autoescalado 1→3 |
+> | Node pool | `main-pool-2` · `n2-standard-2` · pd-balanced 100 GB · autoescalado 1→3 · SA mínima `gke-node-carbon@` ✅ |
 > | Cifrado de Secrets | Cloud KMS `carbon-gke/gke-secrets` (SOFTWARE, `europe-west1`) |
 > | Salida a internet | Cloud NAT `carbon-nat` sobre `carbon-nat-router` |
 > | Operadores | Stackable **25.3.0** (la última estable) en ns `stackable-operators` |
@@ -36,12 +36,10 @@
 >
 > **⚠️ CABOS SUELTOS, por orden de importancia:**
 >
-> 1. **`main-pool` corre con la Compute Engine default SA (rol Editor).** La SA mínima
->    `gke-node-carbon@` **existe y tiene sus 4 roles**, pero el pool no la usa: las
->    banderas `--service-account`/`--scopes` se ejecutaron sueltas por error en vez de
->    ir **en el comando de creación**. La SA de un pool **sólo se fija al crearlo** ⇒
->    arreglarlo es recrear el pool (3 min, sin estado). **Hazlo antes de desplegar
->    Trino**: después significa tirar el cluster abajo.
+> 1. ✅ **RESUELTO** — el pool corre con la SA mínima `gke-node-carbon@`. *(Lección: la
+>    SA de un node pool **sólo se fija al crearlo**; `--service-account`/`--scopes` van
+>    DENTRO del `node-pools create`, no sueltas. Arreglarlo es recrear el pool: 3 min
+>    sin estado hoy, tirar el cluster abajo cuando Trino esté encima.)*
 > 2. **`trino.paladio.io` no existe** — bloquea F1/F3.
 > 3. **El NAT usa IPs auto-asignadas.** El día que Lakekeeper/Index/Keycloak deban
 >    aceptar sólo tráfico del cluster, harán falta **IPs de NAT estáticas**.
@@ -49,7 +47,25 @@
 > 5. **Secretos que pasaron por el chat** — los dos de Keycloak y el `client_secret` de
 >    `lakekeeper-duck-server`. Rotar antes de tener clientes reales.
 >
-> ### ⚠️ `[confirmar]` ANTES de F1
+> > ### 📊 Y un dato de dimensionamiento, medido al terminar F0
+>
+> El autoescalador subió **solo de 1 a 2 nodos**: los addons de GKE que activamos
+> —13 pods, con todo el stack de Managed Prometheus dentro— **no caben en un solo
+> `n2-standard-2`**. Consecuencias con número:
+>
+> - **coste real ~$201/mes** ($73 + 2 × $64), **todavía sin Trino**;
+> - con `max 3`, a Trino le queda **un nodo**.
+>
+> Y una ineficiencia de fondo: **dos nodos pequeños pagan el impuesto de sistema dos
+> veces** (~500m de CPU y ~1,8 GB reservados por nodo). Es justo lo que avisa el Helm
+> oficial — *«Trino works best with fewer pods each having more resources available»*.
+>
+> ⇒ Los límites del autoescalador **se actualizan en caliente** (no hace falta recrear):
+> `gcloud container node-pools update … --max-nodes 4`. Y **los workers de Trino van en
+> su propio pool**, con máquinas mayores y **Spot** — donde el ahorro es real y la
+> preemption la absorbe FTE. `main-pool-2` se queda como sistema + coordinador.
+
+### ⚠️ `[confirmar]` ANTES de F1
 >
 > El operador **25.3.0 es de marzo de 2025** y el cluster corre **Kubernetes 1.35**.
 > Funciona (CRDs registrados, pods arriba), pero **no des por hecho que soporta Trino
