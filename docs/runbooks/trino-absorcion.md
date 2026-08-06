@@ -12,27 +12,35 @@
 > entre versiones y se verifica **en el momento de ejecutar**, no se copia a ciegas.
 > Lo demás es alcance y decisión.
 >
-> ## ⚡ ESTADO AL 2026-08-06 — LEER PRIMERO
+> ## 🏁 ESTADO AL 2026-08-06 — LEER PRIMERO
 >
 > | Fase | Estado |
 > |---|---|
-> | **F0** · cluster + operador | ✅ **HECHO** — CRDs `trinoclusters`/`trinocatalogs` registrados, 4 operadores `Running` |
-> | F1 · primer `TrinoCluster` con TLS | 🔜 siguiente |
+> | **F0** · cluster + operador | 🏁 **COMPLETADO Y VERIFICADO** |
+> | F1 · primer `TrinoCluster` con TLS | 🔜 **siguiente** — sin bloqueantes conocidos |
 > | F2 · catálogo contra `/api/iceberg` | ⬜ |
 > | F3 · OIDC + JWT | ⬜ *(los dos clientes de Keycloak YA existen)* |
 > | F4 · OPA · F5 · FTE · F6 · Gateway · F7 · adaptador · F8 · retirar la VM | ⬜ |
 >
-> **Lo que existe y está verificado:**
+> ### F0 · el inventario exacto de lo que quedó montado
 >
-> | | |
-> |---|---|
-> | Proyecto GCP | `trino-k8s` (nº `883735825877`) — dedicado |
-> | Cluster | `trino-compute-clone`, **regional** `europe-west1`, nodos sólo en `-b` |
-> | Node pool | `main-pool-2` · `n2-standard-2` · pd-balanced 100 GB · autoescalado 1→3 · SA mínima `gke-node-carbon@` ✅ |
-> | Cifrado de Secrets | Cloud KMS `carbon-gke/gke-secrets` (SOFTWARE, `europe-west1`) |
-> | Salida a internet | Cloud NAT `carbon-nat` sobre `carbon-nat-router` |
-> | Operadores | Stackable **25.3.0** (la última estable) en ns `stackable-operators` |
-> | Keycloak (realm `lakehouse`) | `trino-users` (standard flow) · `trino-junction` (service account) |
+> | Pieza | Identidad | Verificado con |
+> |---|---|---|
+> | **Proyecto** | `trino-k8s` · nº `883735825877` — **dedicado** | — |
+> | **Cluster** | `trino-compute-clone` · **regional** `europe-west1` · nodos sólo en `-b` · K8s `1.35.6-gke.1250000` · canal *Regular* | `Status: Running` |
+> | **Node pool** | `main-pool-2` · `n2-standard-2` · **pd-balanced** 100 GB · autoescalado **1→3** · secure boot + integrity monitoring · `workload-metadata=GKE_METADATA` | `node-pools describe` |
+> | **SA de los nodos** | `gke-node-carbon@trino-k8s.iam.gserviceaccount.com` — **mínima**: `logging.logWriter` · `monitoring.metricWriter` · `monitoring.viewer` · `stackdriver.resourceMetadata.writer` | `describe … config.serviceAccount` |
+> | **Cifrado de Secrets** | Cloud KMS `carbon-gke/gke-secrets` · SOFTWARE · `europe-west1` · binding al agente `service-883735825877@container-engine-robot` | `kms keys get-iam-policy` |
+> | **Salida a internet** | Cloud NAT `carbon-nat` sobre `carbon-nat-router` · IPs **auto** · `ALL_SUBNETWORKS_ALL_IP_RANGES` | `routers nats describe` |
+> | **Plano de control** | endpoint **DNS** (IAM) + endpoint IPv4 `34.14.96.93` con red autorizada `87.219.91.53/32` | `kubectl` vía `--dns-endpoint` |
+> | **Red** | nodos **privados** · Dataplane V2 · Gateway API · NodeLocal DNSCache · pods `/17`, 110/nodo | — |
+> | **Operadores** | Stackable **25.3.0** (`commons`·`secret`·`listener`·`trino`) en ns `stackable-operators` — **la última estable**, confirmado con `helm search --versions` | `helm list -A` |
+> | **CRDs** | `trinoclusters.trino.stackable.tech` · `trinocatalogs.trino.stackable.tech` | `kubectl get crd` |
+> | **Keycloak** (realm `lakehouse`) | `trino-users` (*standard flow*) · `trino-junction` (*service account*) | — |
+> | **DNS** | `trino.paladio.io` → **`34.78.181.113`** (IP reservada, zona GoDaddy) | **resuelto desde `8.8.8.8` y `1.1.1.1`** ✅ |
+>
+> **Gate de F0 — los tres, cumplidos:** los dos CRDs existen · los cuatro operadores en
+> `Running` · ningún pod en `Pending` (`No resources found`).
 >
 > **⚠️ CABOS SUELTOS, por orden de importancia:**
 >
@@ -40,7 +48,14 @@
 >    SA de un node pool **sólo se fija al crearlo**; `--service-account`/`--scopes` van
 >    DENTRO del `node-pools create`, no sueltas. Arreglarlo es recrear el pool: 3 min
 >    sin estado hoy, tirar el cluster abajo cuando Trino esté encima.)*
-> 2. **`trino.paladio.io` no existe** — bloquea F1/F3.
+> 2. ✅ **RESUELTO** — `trino.paladio.io` → `34.78.181.113`, resolviendo ya en los
+>    resolvers públicos. Queda **el certificado**, que se emite en F1/F6 cuando exista
+>    el balanceador. *(Se reservó la IP **antes** del balanceador a propósito: si no,
+>    hay huevo-y-gallina — el registro DNS necesita una IP y la IP la crea el LB, y
+>    ACME exige que el DNS ya resuelva cuando pide el certificado.)*
+>    ⚠️ `[confirmar]` que `34.78.181.113` es una **dirección reservada** y no efímera:
+>    `gcloud compute addresses list --region europe-west1`. Si fuera efímera, cambiaría
+>    y el registro quedaría apuntando a la nada.
 > 3. **El NAT usa IPs auto-asignadas.** El día que Lakekeeper/Index/Keycloak deban
 >    aceptar sólo tráfico del cluster, harán falta **IPs de NAT estáticas**.
 > 4. **Cuenta GCP en trial** (87 días desde el 2026-08-05, ~$137-200/mes).
