@@ -1,5 +1,35 @@
 # La tesis de plataforma — qué construimos, qué tomamos prestado, y por qué
 
+> # ⛔ 2026-08-07 · EL PRIMITIVO «POD» QUEDA DEPRECADO Y SUPRIMIDO
+>
+> **Decisión del owner. No es un cambio de nombre: el concepto sale.** Donde este
+> documento dice *Pod*, léase lo que sigue:
+>
+> > ## **La unidad de valor es el GRAFO. El lakehouse es su soporte.**
+>
+> **No hay un objeto intermedio que fabricar.** Los *data assets* del catálogo
+> **promocionan a contexto** mediante una **proyección ontológica**:
+>
+> ```
+> catálogo  ──proyección ontológica──▶  grafo semántico
+> ```
+>
+> Sin Pods. El mecanismo está en
+> [ontology-projection.md](ontology-projection.md) — CQRS a nivel de datos: el
+> catálogo es *Source of Truth* (write) y el grafo un *Context Read-Model* que **se
+> proyecta**, no se importa ni se ensambla a mano.
+>
+> **Por qué el Pod era el error:** nombraba un artefacto que había que **construir,
+> materializar y mantener sincronizado**, y con él una fábrica entera («fabricar Pods
+> rápido»). La proyección no fabrica nada: **deriva**. Un objeto intermedio que se
+> materializa es un objeto que se queda rancio, y el propio repo tiene escrito que los
+> documentos rancios son la #1 fuente de confusión — con datos vale igual.
+>
+> El resto del documento —el reparto construir/prestar, el criterio de roadmap, el
+> caso de Karma, la posición *«integral pero abierto»*— **sigue vigente palabra por
+> palabra** sustituyendo la unidad. Se conserva el texto original como registro de
+> cómo se pensó, que es la disciplina de este repo; no se reescribe la historia.
+
 > **Sesión del owner, 2026-08-03.** *«Construir una plataforma como Snowflake desde el principio es overkill. Mi visión es orientarme a la rápida fabricación de data products listos para consumo en sistemas agénticos y de IA. Snowflake y watsonx.data tienen agentes, pero también un stack absolutamente integral de tratado del dato. Nosotros somos un equipo pequeño: el producto como plataforma tiene que reflejar nuestra propuesta de valor de forma clara y abierta.»*
 >
 > Este documento fija la tesis que decide el reparto **construir / tomar prestado / no hacer**, y con ella cierra la cuestión de OpenMetadata. No añade alcance: **quita**.
@@ -31,7 +61,7 @@ Y esa unidad ya está elegida en el norte, sólo que a veces la tapamos hablando
 | Snowflake · Databricks · watsonx.data | plataforma de datos **+ un agente encima** | la **tabla** (y la query) |
 | OpenMetadata · Collate | contexto **sobre** los datos de otros | la **entidad de metadata** |
 | Palantir Foundry | la ontología operativa | el **objeto** — cerrado, pesado, caro |
-| **Carbon** | **objetos de negocio gobernados e hidratados, listos para que un agente actúe** | **el Pod** |
+| **Carbon** | ~~objetos de negocio gobernados e hidratados~~ → **contexto gobernado, proyectado del catálogo, listo para que un agente actúe** | ⛔ ~~el Pod~~ → **el GRAFO** |
 
 **Nadie vende la unidad que nosotros vendemos.** Los grandes venden la tabla y ponen un agente delante; nosotros vendemos lo que el agente necesita realmente consumir. Ése es el nombre que se puede ganar.
 
@@ -50,7 +80,9 @@ No se sostiene con *«hace falta un lakehouse para ser una plataforma de datos»
 
 Un agente que actúa sobre un dato equivocado es peor que no tener agente. **Las garantías son el producto**, y las garantías exigen estar en el camino. Por eso poseemos el plano de datos: no por completismo, sino porque es **la condición mínima para poder prometer algo**.
 
-> **El lakehouse es infraestructura de soporte del Pod. Todo lo que no sirva a un Pod no está justificado por defecto.**
+> ⛔ ~~**El lakehouse es infraestructura de soporte del Pod. Todo lo que no sirva a un Pod no está justificado por defecto.**~~
+>
+> ### ⭐ **El lakehouse es infraestructura de soporte del GRAFO. Todo lo que no sirva a la proyección catálogo → grafo no está justificado por defecto.**
 
 ---
 
@@ -58,8 +90,16 @@ Un agente que actúa sobre un dato equivocado es peor que no tener agente. **Las
 
 De lo anterior sale un test de una línea, aplicable a cualquier pieza de infraestructura:
 
-> **¿Esto hace un Pod más RÁPIDO de fabricar, más FIABLE, o más CONSUMIBLE?**
+> ⛔ ~~*¿Esto hace un Pod más RÁPIDO de fabricar, más FIABLE, o más CONSUMIBLE?*~~
+>
+> ### ⭐ **¿Esto hace la proyección catálogo → grafo más FIEL, más FIABLE, o más CONSUMIBLE?**
 > Si no es ninguna de las tres, no se construye — se toma prestado, o no se hace.
+>
+> ⚠️ **El primer eje cambió, y no es cosmético.** Era *«más rápido de FABRICAR»*, porque
+> un Pod se fabricaba. Un grafo proyectado no se fabrica: **se deriva del catálogo**, así
+> que la pregunta deja de ser la velocidad de una fábrica y pasa a ser la **fidelidad de
+> una proyección** — que el grafo diga exactamente lo que el catálogo sabe, ni más ni
+> menos, y que herede su gobernanza en vez de copiarla.
 
 Aplicado a lo que tenemos ahora mismo:
 

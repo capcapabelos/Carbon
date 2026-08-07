@@ -1133,11 +1133,63 @@ downtime — que es la razón principal por la que el Gateway existe.
 
 ## 9 · F7 · El adaptador deja de ser inerte
 
+> ### 🏁 F7·a CERRADA 2026-08-07 — el tercer brazo existe, y **encontró divergencia a la primera**
+>
+> `scripts/duckdb/f3-equivalence-harness.ts` corre ahora el corpus de 25 sondas contra
+> **tres** motores y publica la divergencia como entregable:
+>
+> | | |
+> |---|---|
+> | **DuckDB** | **25 / 25** |
+> | **Trino** | **17 / 25** |
+> | sólo DuckDB | `qualify` · `distinct-on` · `regex` · `json-access` · `array-functions` · `struct-access` · `timestamp-arithmetic` · `limit-offset` |
+> | sólo Trino | **ninguna** |
+>
+> ⭐ **Siete de las ocho fallan ruidosas** (sintaxis o función no registrada) — baratas.
+> **La octava justifica el gate entero:**
+>
+> ```
+> timestamp-arithmetic →  Trino: "1 00:00:00.000"   ·   esperado: 1
+> ```
+>
+> **Sintaxis correcta, resultado DISTINTO.** Trino devuelve un `interval day to second`
+> donde DuckDB devuelve un entero de días: no lanza, no avisa, y la misma query da otro
+> valor con sólo cambiar el motor que elige Junction — decisión que el usuario ni ve.
+> Una lista blanca escrita a mano habría dicho *«Trino soporta aritmética de
+> timestamps»*, **porque es verdad y da exactamente igual**.
+>
+> *(`limit-offset` parece un fallo de Trino y no lo es: Trino exige `OFFSET n LIMIT m`,
+> no el `LIMIT … OFFSET …` de DuckDB/PG. Es divergencia de **dialecto**, y cuenta igual —
+> el SQL que escribe la superficie es el que es.)*
+>
+> **Piezas nuevas:** [`lib/warehouse/query/trino-client.ts`](../../lib/warehouse/query/trino-client.ts)
+> (protocolo REST completo — `nextUri`, `columns` que sólo llegan con la primera página
+> de datos, y errores que vienen con **HTTP 200**) · el tercer brazo en el harness · las
+> 17 features **medidas** en `lib/compute/engines/trino.ts` · y un test que impide que la
+> lista vuelva a ser fe (falla si alguien añade a mano cualquiera de las 8).
+>
+> #### ⚠️ Y qué NO significa encender `TRINO_URL`
+>
+> **No significa Trino en producción.** El `TrinoCluster` es `listenerClass:
+> cluster-internal` y **Vercel no lo alcanza**; ponerle `TRINO_URL` allí dejaría el
+> adaptador anunciando `available: true` sobre un motor inalcanzable — mentir, que es
+> justo lo que el eje `available` existe para impedir. Hoy se enciende donde la URL
+> resuelve de verdad:
+>
+> ```bash
+> kubectl port-forward -n trino svc/carbon-coordinator 18443:8443
+> ```
+>
+> **El endpoint público es F6/F3·b:** balanceador + la IP ya reservada
+> (`34.78.181.113`) + `trino.paladio.io` + certificado.
+
 Poner `TRINO_URL` ⇒ `lib/compute/engines/trino.ts` pasa a `available: true`.
 
-**Gate BLOQUEANTE, y no se negocia:** el **tercer brazo de `equivalence.ts`**. Hoy son
-25 sondas y **dos** brazos; con tres motores divergen en silencio. `features` se puebla
-**midiendo**, nunca declarando (`junction.md` §9, principios 11 y 12).
+~~**Gate BLOQUEANTE:** el **tercer brazo de `equivalence.ts`**~~ ✅ **hecho.** `features`
+se puebla **midiendo**, nunca declarando (`junction.md` §9, principios 11 y 12).
+
+**Lo que queda de F7:** que una superficie real del producto enrute por Trino. Hoy el
+adaptador está listo y **nadie lo llama** — cinco fases de sustrato con cero tráfico.
 
 > Y aquí es donde el §0.4 de este runbook se hace operativo: el tercer brazo es un
 > instrumento de **transición**. Cuando la conformidad de Carbon SQL se mida por motor

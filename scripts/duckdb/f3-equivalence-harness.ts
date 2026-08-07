@@ -33,6 +33,7 @@
  */
 import supabaseAdmin from '../../lib/db/client';
 import { duckQuery, DuckQueryError } from '../../lib/warehouse/query/duck-client';
+import { trinoQuery, TrinoQueryError } from '../../lib/warehouse/query/trino-client';
 import { datasetFqn } from '../../lib/warehouse/query/fqn';
 import { readDatasetPage } from '../../lib/lakehouse/read-client';
 import {
@@ -45,8 +46,16 @@ import { SQL_FEATURE_PROBES, type SqlFeature } from '../../lib/compute/feature-p
 const ROW_LIMIT = Number(process.env.F3_ROW_LIMIT ?? 200);
 
 let failures = 0;
-const supported: SqlFeature[] = [];
-const unsupported: Array<{ feature: SqlFeature; why: string }> = [];
+
+/** Una whitelist por MOTOR. Antes había una sola porque había un solo motor
+ *  sondado; con tres, una lista compartida mezclaría capacidades de motores
+ *  distintos — que es exactamente la divergencia silenciosa que este harness
+ *  existe para impedir. */
+interface Whitelist {
+  supported: SqlFeature[];
+  unsupported: Array<{ feature: SqlFeature; why: string }>;
+}
+const newWhitelist = (): Whitelist => ({ supported: [], unsupported: [] });
 /** Datasets que "coincidieron" con 0 filas en ambos motores — evidencia NULA. */
 const vacuous: string[] = [];
 
@@ -74,17 +83,30 @@ function describe(r: EquivalenceReport): string {
 
 // ── B · SONDAS DE FEATURES (deriva la whitelist) ──────────────────────────────
 
-async function runFeatureProbes(workspaceId: string): Promise<void> {
-  console.log(`\n▶ B · Sondas de features contra DuckDB (${SQL_FEATURE_PROBES.length})\n`);
+/** Ejecuta SQL autónomo en un motor. Es TODO lo que las sondas necesitan saber de
+ *  él — y por eso el corpus vale para los tres sin tocarse: `FeatureProbe.sql` es
+ *  SQL sin tablas (VALUES/literales), sin datos ni permisos previos. */
+type ProbeRunner = (sql: string) => Promise<TabularResult>;
+
+async function runFeatureProbes(
+  engineLabel: string,
+  run: ProbeRunner,
+  wl: Whitelist,
+): Promise<void> {
+  console.log(`\n▶ B · Sondas de features contra ${engineLabel} (${SQL_FEATURE_PROBES.length})\n`);
 
   for (const probe of SQL_FEATURE_PROBES) {
     let actual: TabularResult;
     try {
-      const r = await duckQuery({ sql: probe.sql, workspaceId, maxRows: 100 });
-      actual = { columns: r.columns, rows: r.rows };
+      actual = await run(probe.sql);
     } catch (err) {
-      const msg = err instanceof DuckQueryError ? err.info.message : String(err);
-      unsupported.push({ feature: probe.feature, why: `rechazada: ${msg.slice(0, 120)}` });
+      const msg =
+        err instanceof DuckQueryError
+          ? err.info.message
+          : err instanceof TrinoQueryError
+            ? `${err.errorName}: ${err.message}`
+            : String(err);
+      wl.unsupported.push({ feature: probe.feature, why: `rechazada: ${msg.slice(0, 120)}` });
       console.log(`  ✗ ${probe.feature} — no soportada (${msg.slice(0, 90)})`);
       continue; // una feature no soportada NO es un fallo del harness: es el dato.
     }
@@ -93,19 +115,19 @@ async function runFeatureProbes(workspaceId: string): Promise<void> {
     // así que el orden del resultado ES parte de lo que se comprueba cuando la
     // sonda trae ORDER BY; sin él, el comparador ordena canónicamente.
     const rep = compareResults(actual, probe.expected, {
-      labelA: 'duckdb',
+      labelA: engineLabel,
       labelB: 'esperado',
       orderSignificant: /\border\s+by\b/i.test(probe.sql),
     });
 
     if (rep.verdict === 'MATCH') {
-      supported.push(probe.feature);
+      wl.supported.push(probe.feature);
       console.log(`  ✓ ${probe.feature}`);
     } else {
       // Parsea pero computa distinto: el fallo MÁS caro, y por eso cuenta como
       // fallo del harness (a diferencia de "no soportada").
-      unsupported.push({ feature: probe.feature, why: `resultado distinto: ${describe(rep)}` });
-      line(false, `${probe.feature} — SINTAXIS OK pero RESULTADO DISTINTO`, describe(rep));
+      wl.unsupported.push({ feature: probe.feature, why: `resultado distinto: ${describe(rep)}` });
+      line(false, `${engineLabel}/${probe.feature} — SINTAXIS OK pero RESULTADO DISTINTO`, describe(rep));
     }
   }
 }
@@ -211,6 +233,49 @@ async function crossEngineDiff(nameOrId: string): Promise<void> {
     orderSignificant: ordered,
   });
 
+  // ── ⭐ EL TERCER BRAZO — Trino ────────────────────────────────────────────
+  //
+  // Gate BLOQUEANTE de F7 (docs/runbooks/trino-absorcion.md §9): *«hoy son 25
+  // sondas y DOS brazos; con tres motores divergen en silencio»*. Con dos brazos,
+  // que DuckDB y ml-runner coincidan no dice nada sobre lo que devuelve Trino.
+  //
+  // ⚠️ Y Trino no lee por el mismo sitio que los otros dos, lo cual es justo lo
+  // que lo hace valioso comparar: DuckDB y ml-runner van a **Lakekeeper**
+  // directamente; Trino entra por **`/api/iceberg`**, nuestra cara. Si los tres
+  // coinciden, la cara no deforma nada. Si Trino discrepa, el sospechoso nº 1 es
+  // la cara — no el motor.
+  //
+  // El catálogo es `carbon`, no `lake`: `datasetFqn` ya emite la forma citada
+  // (`carbon."main.default"."ds_x"`) que el namespace de dos niveles OBLIGA —
+  // sin comillas, Trino responde `Too many dots in table name`.
+  if (trinoIsWired()) {
+    const trinoFqn = datasetFqn('carbon', ds.iceberg_namespace, ds.id);
+    try {
+      const r = await trinoQuery({
+        sql: `SELECT ${projection} FROM ${trinoFqn} LIMIT ${ROW_LIMIT}`,
+        maxRows: ROW_LIMIT,
+      });
+      const trinoRes: TabularResult = { columns: r.columns, rows: r.rows };
+      const repT = compareResults(duckRes, trinoRes, {
+        labelA: 'duckdb',
+        labelB: 'trino',
+        orderSignificant: false,
+        rowCap: ROW_LIMIT,
+      });
+      if (repT.verdict === 'MATCH' && repT.rowsA === 0 && repT.rowsB === 0) {
+        console.log(`  ⚠ ${ds.name} [duckdb↔trino] — VACUO: 0 filas en ambos`);
+      } else {
+        line(repT.verdict === 'MATCH', `${ds.name} [duckdb↔trino]`, describe(repT));
+      }
+    } catch (err) {
+      const msg = err instanceof TrinoQueryError ? `${err.errorName}: ${err.message}` : String(err);
+      // No es un fallo del harness: un dataset sin grant para `lakekeeper-trino`
+      // debe fallar aquí, y eso es la gobernanza funcionando (F2 gate ⑥). Se
+      // anota y sigue.
+      console.log(`  ⚠ ${ds.name} [duckdb↔trino] — Trino no pudo leer: ${msg.slice(0, 110)}`);
+    }
+  }
+
   const label = `${ds.name} (${cols.length} cols${ordered ? '' : ', sin identidad → orden libre'})`;
 
   // MATCH VACUO: si AMBOS motores devuelven 0 filas, coincidir no prueba NADA sobre
@@ -229,12 +294,26 @@ async function crossEngineDiff(nameOrId: string): Promise<void> {
 
 // ── main ──────────────────────────────────────────────────────────────────────
 
+/** ⚠️ Trino es `listenerClass: cluster-internal` — NO publica puerto. Para correr
+ *  esto en local hace falta un túnel, y conviene decirlo aquí porque el síntoma
+ *  sin él es un `ECONNREFUSED` que parece que Trino está caído y no lo está:
+ *
+ *      kubectl port-forward -n trino svc/carbon-coordinator 18443:8443
+ *      TRINO_URL=https://localhost:18443 NODE_TLS_REJECT_UNAUTHORIZED=0 …
+ *
+ *  (el `NODE_TLS_REJECT_UNAUTHORIZED=0` es porque el certificado lo firma el
+ *  secret-operator de Stackable para el nombre INTERNO del servicio; contra
+ *  `localhost` nunca va a validar. Es aceptable en un túnel local y NO lo es el
+ *  día que exista endpoint público — eso es F6, con certificado de verdad.) */
+const trinoIsWired = (): boolean => Boolean(process.env.TRINO_URL);
+
 async function main(): Promise<void> {
   const names = process.argv.slice(2);
 
   console.log('═══ F3 · Equivalence harness (Junction) ═══');
   console.log(`duck-server: ${process.env.DUCK_SERVER_URL ?? '(sin configurar)'}`);
   console.log(`ml-runner:   ${process.env.ML_RUNNER_URL ?? '(sin configurar)'}`);
+  console.log(`trino:       ${process.env.TRINO_URL ?? '(sin configurar — 2 brazos, no 3)'}`);
 
   if (!process.env.DUCK_SERVER_URL) {
     console.error('\n✗ DUCK_SERVER_URL no configurada — el harness no puede correr.');
@@ -253,17 +332,55 @@ async function main(): Promise<void> {
   }
 
   // Las sondas no tocan el catálogo → cualquier workspace sirve para firmar el JWT.
-  await runFeatureProbes(process.env.F3_WORKSPACE_ID ?? 'f3-harness');
+  const workspaceId = process.env.F3_WORKSPACE_ID ?? 'f3-harness';
+  const duckWl = newWhitelist();
+  await runFeatureProbes('duckdb', async (sql) => {
+    const r = await duckQuery({ sql, workspaceId, maxRows: 100 });
+    return { columns: r.columns, rows: r.rows };
+  }, duckWl);
 
-  // ── El entregable: la whitelist DERIVADA ──
-  console.log('\n═══ WHITELIST DERIVADA (motor duckdb) ═══');
-  console.log(`soportadas: ${supported.length} · no soportadas: ${unsupported.length}`);
-  if (unsupported.length) {
-    console.log('\nno soportadas:');
-    for (const u of unsupported) console.log(`  · ${u.feature} — ${u.why}`);
+  const trinoWl = newWhitelist();
+  if (trinoIsWired()) {
+    await runFeatureProbes('trino', async (sql) => {
+      const r = await trinoQuery({ sql, maxRows: 100 });
+      return { columns: r.columns, rows: r.rows };
+    }, trinoWl);
+  } else {
+    console.log('\n▶ B · trino OMITIDO (TRINO_URL sin configurar) — la whitelist de Trino');
+    console.log('      se queda VACÍA, que es lo correcto: no se declara lo que no se midió.');
   }
-  console.log('\n→ Pegar en `capabilities().features` de lib/compute/engines/duckdb.ts:\n');
-  console.log(`    features: [${supported.map((f) => `'${f}'`).join(', ')}],`);
+
+  // ── El entregable: una whitelist DERIVADA por motor ──
+  const report = (label: string, file: string, wl: Whitelist): void => {
+    console.log(`\n═══ WHITELIST DERIVADA (motor ${label}) ═══`);
+    console.log(`soportadas: ${wl.supported.length} · no soportadas: ${wl.unsupported.length}`);
+    if (wl.unsupported.length) {
+      console.log('\nno soportadas:');
+      for (const u of wl.unsupported) console.log(`  · ${u.feature} — ${u.why}`);
+    }
+    console.log(`\n→ Pegar en \`capabilities().features\` de ${file}:\n`);
+    console.log(`    features: [${wl.supported.map((f) => `'${f}'`).join(', ')}],`);
+  };
+
+  report('duckdb', 'lib/compute/engines/duckdb.ts', duckWl);
+  if (trinoIsWired()) {
+    report('trino', 'lib/compute/engines/trino.ts', trinoWl);
+
+    // ⭐ LA DIFERENCIA ES EL ENTREGABLE, no cada lista por su lado. Un motor que
+    // soporta menos no es un problema; un motor que soporta ALGO QUE EL OTRO NO
+    // sí lo es, porque significa que una query escrita contra uno puede romper al
+    // cambiar de motor — y Junction elige el motor, no el usuario.
+    const only = (a: Whitelist, b: Whitelist) =>
+      a.supported.filter((f) => !b.supported.includes(f));
+    const soloDuck = only(duckWl, trinoWl);
+    const soloTrino = only(trinoWl, duckWl);
+    console.log('\n═══ ⭐ DIVERGENCIA duckdb ↔ trino ═══');
+    console.log(`  solo duckdb: ${soloDuck.length ? soloDuck.join(', ') : '(ninguna)'}`);
+    console.log(`  solo trino:  ${soloTrino.length ? soloTrino.join(', ') : '(ninguna)'}`);
+    if (!soloDuck.length && !soloTrino.length) {
+      console.log('  ⇒ los dos motores cubren EXACTAMENTE el mismo corpus.');
+    }
+  }
 
   if (vacuous.length) {
     console.log('\n⚠ MATCHES VACUOS (0 filas en ambos motores — NO son evidencia):');

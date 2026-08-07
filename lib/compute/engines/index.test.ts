@@ -8,6 +8,7 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 
 import type { Engine } from '../contract';
+import { SQL_FEATURE_PROBES } from '../feature-probes';
 import { isSqlEngine, EngineCapabilityError, EngineUnavailableError } from '../engine-adapter';
 import {
   getEngineAdapter,
@@ -77,11 +78,45 @@ describe('registry de motores (F2)', () => {
     expect(caps.dialect).toBe('trino');
   });
 
-  it('trino no declara features hasta que un diferencial las MIDA', () => {
-    process.env.TRINO_URL = 'https://trino.example/';
-    // El tercer brazo de `equivalence.ts` no existe: con tres motores y dos brazos
-    // divergen en silencio. Una lista blanca escrita a mano sería fe, no medición.
+  it('trino no declara NINGUNA feature mientras no esté cableado', () => {
+    delete process.env.TRINO_URL;
+    // Una lista de features sobre un motor que no responde es peor que una vacía:
+    // invita a enrutarle una query que nadie va a ejecutar.
     expect(getEngineAdapter('trino').capabilities().features).toEqual([]);
+  });
+
+  it('las features de trino son MEDIDAS: ninguna de las 8 que el diferencial descartó', () => {
+    process.env.TRINO_URL = 'https://trino.example/';
+    const features = getEngineAdapter('trino').capabilities().features;
+
+    // 🏁 F7 · el tercer brazo YA existe (`scripts/duckdb/f3-equivalence-harness.ts`)
+    // y midió 17/25 el 2026-08-07. Este test es lo que impide que la lista vuelva a
+    // ser fe: si alguien añade a mano una de las 8 que el harness descartó, salta.
+    expect(features.length).toBeGreaterThan(0);
+
+    // Las 8 divergencias MEDIDAS frente a DuckDB. Las 7 primeras fallan ruidosas
+    // (sintaxis o función no registrada); `timestamp-arithmetic` es la cara: Trino
+    // devuelve "1 00:00:00.000" donde DuckDB devuelve 1 — misma sintaxis, otro
+    // valor, sin error. Declarar cualquiera de estas rompería una query al cambiar
+    // de motor, y el usuario no elige el motor.
+    const divergenciasMedidas = [
+      'qualify',
+      'distinct-on',
+      'regex',
+      'json-access',
+      'array-functions',
+      'struct-access',
+      'timestamp-arithmetic',
+      'limit-offset',
+    ] as const;
+    for (const f of divergenciasMedidas) {
+      expect(features).not.toContain(f);
+    }
+
+    // Y ninguna inventada: toda feature declarada tiene que existir en el corpus,
+    // o no hay forma de haberla medido.
+    const corpus = new Set(SQL_FEATURE_PROBES.map((p) => p.feature));
+    for (const f of features) expect(corpus.has(f)).toBe(true);
   });
 
   it('mlrunner y pg NO se anuncian como motores SQL (no lo son)', () => {
