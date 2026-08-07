@@ -39,6 +39,28 @@ responder bien vive **repartido entre ellos**, con permisos distintos en cada un
   Snowflake · Mongo · …        ZERO-COPY                  política · metadata                                          contexto
 ```
 
+> ### 🏁 PROBADO EN VIVO — 2026-08-07
+>
+> No es un diagrama: es una query que corrió. **Tres fuentes en UNA sola sentencia:**
+>
+> | Fuente | Dónde vive | Filas |
+> |---|---|---|
+> | **Iceberg / R2** | el Warehouse gobernado, **por nuestra cara** (`/api/iceberg`) | 3 |
+> | **PostgreSQL / Neon** | `us-east-1` — una fuente **real** del Data Gateway | 5 |
+> | **tpch** | conector interno de Trino | 25 |
+>
+> Y un `JOIN` correlacionado Iceberg × Postgres devolvió `norte=6, sur=3` — correcto.
+> **Sin mover un byte.** El puente que lo hace posible —de una fuente del Data Gateway
+> a un catálogo de Trino— es
+> [`scripts/dataspaces/trino-connector-from-source.ts`](../../scripts/dataspaces/trino-connector-from-source.ts).
+>
+> ⚠️ **Y midiendo se cayó una premisa operativa:** de las **14 fuentes conectadas**,
+> **8 tienen conector de Trino y 6 no** (`excel`, `dynamodb`, `restapi`, `azure`
+> CosmosDB, `hubspot`, `hbase`). Peor: la Postgres que la UI daba por sana
+> —`discovery_complete`, **210 tablas**— tiene la **credencial ilegible** (no descifra
+> con la clave actual). **La metadata dice sano y el secreto dice que no**, y ningún
+> chequeo de salud que sólo mire metadata lo ve.
+
 Cuatro propiedades, y ninguna es retórica:
 
 1. **No hay migración.** Trino se enchufa donde el dato ya vive. El cliente no mueve un
