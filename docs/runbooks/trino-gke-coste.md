@@ -186,6 +186,29 @@ Sus dos formas:
 - **Borrar el cluster** entre sesiones — máximo ahorro (también el cargo de gestión), y
   reconstruir es un comando. Lo que hay que rehacer es el operador (`stackable-operators.sh`)
   y los CR.
+> ### 🔴 MEDIDO 2026-08-07 · el 76 % es de **borrar**, no de suspender — y el suelo NO es cero
+>
+> Con `infra/gke/trino-suspend.sh off` (F5·b1, `clusterOperation.stopped`), dos ciclos
+> completos:
+>
+> | | nodos | €/mes de tasa |
+> |---|---|---|
+> | trabajando | 3 (techo 4) | ≈ 297 (≈ 370) |
+> | **suspendido** | **2**, y en otro ciclo **1** | ≈ 224 (≈ 151) |
+>
+> ⇒ **la suspensión ahorra 73 €/mes (25 %), o 146 (49 %) si cae a un nodo.** A ritmo real
+> (~76 % de las horas suspendido) son **~55-111 €/mes**, no el 76 % del cómputo.
+>
+> ⭐ **Y el motivo principal no estaba escrito: el suelo oscila entre 1 y 2 nodos porque
+> `kube-dns` corre con 2 réplicas y anti-afinidad** — no pueden compartir nodo, así que
+> hay un `n2-standard-2` entero sosteniendo **un pod de DNS**. Es un lazo con histéresis
+> (bajó a 1 en un ciclo y se quedó en 2 en el siguiente), no un número fijo. A eso se
+> suman los 63 €/mes de gestión y el NAT+IP, que la suspensión no toca.
+>
+> ⇒ **Las dos formas de P3 no son «más ahorro / menos ahorro»: son dos palancas con dos
+> precios.** Suspender cuesta **330 s** de despertar y da el 25-49 %. Borrar da el 76 % y
+> cuesta rehacer operadores y CRs. Este epígrafe las tenía juntas.
+
 - **Escalar el pool a 0 nodos** — conserva el cluster y los CRDs, sigue pagando la
   gestión. Menos ahorro, cero reconstrucción:
   ```bash

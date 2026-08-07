@@ -446,6 +446,35 @@ dice *complete* sin rodar— y armarlo de forma permanente a cambio de mover wor
 | Despertar desde 1 nodo frío hasta query verde | **330 s** |
 | Tras el ciclo: `retry-policy=TASK`, `count(*)`→25, 2 workers activos | ✅ intacto |
 
+> ### 💰 Lo que ahorra DE VERDAD — medido, y es **bastante menos** de lo que promete P3
+>
+> P3 del doc de coste dice *«la parte de cómputo baja un 76 %»*. Con la suspensión sola,
+> **no**. Medido en dos ciclos completos:
+>
+> | | nodos | €/mes de tasa |
+> |---|---|---|
+> | Trabajando | 3 *(y llegó a rozar el techo de 4)* | **≈ 297** *(4 nodos: ≈ 370)* |
+> | **Suspendido** | **2** — y en otro ciclo bajó a **1** | **≈ 224** *(1 nodo: ≈ 151)* |
+>
+> ⇒ **La suspensión ahorra 73 €/mes (25 %), o 146 (49 %) si el suelo cae a un nodo.** Y
+> con el ritmo real —suspendido noches y fines de semana, ~76 % de las horas— el ahorro
+> mensual queda en **~55-111 €**, no en el 76 % del cómputo.
+>
+> **Las tres razones de la diferencia, y ninguna es corregible desde el CR:**
+>
+> 1. ⭐ **El suelo no es cero, y oscila entre 1 y 2 nodos.** `kube-dns` tiene **2 réplicas
+>    con anti-afinidad**, así que no pueden compartir nodo: mientras su autoescalador
+>    mantenga 2, hay un nodo entero sosteniendo **un solo pod de DNS**. En un ciclo bajó a
+>    1 y en el siguiente se quedó en 2 — es un lazo con histéresis, no un valor fijo.
+> 2. **Los 63 €/mes de gestión (cluster regional) no se tocan.** Sólo los quita **borrar**
+>    el cluster.
+> 3. **El NAT y la IP `trino-lb` reservada** siguen corriendo.
+>
+> ⇒ **El 76 % de P3 es de su OTRA forma: borrar el cluster** (`carbon-compute.sh`), no
+> suspenderlo. La suspensión compra **330 s de despertar**; el borrado compra el 76 % y
+> cuesta rehacer operadores y CRs. Son dos palancas distintas con dos precios distintos,
+> y el doc de coste las tenía bajo un mismo epígrafe.
+
 ⚠️ **Dos cosas que el `stopped` NO apaga**, y las dos cuestan dinero:
 
 1. **El `opa-bridge`** — es un Deployment *nuestro* (`f4-opa-bridge.yaml`), no lo gestiona
