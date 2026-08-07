@@ -115,6 +115,52 @@ batch, no BI interactivo — y es en BI interactivo donde Photon, el *liquid clu
 y la caché de Snowflake marcan la diferencia que no vamos a igualar y **no nos hace
 falta igualar**.
 
+## D·bis · 🔴 DECISIÓN 2026-08-07 — **Carbon SQL ES Trino SQL. DuckDB sale del mapa.**
+
+Del owner, y es coherente con todo lo anterior: al adoptar Trino como motor principal
+del warehouse, **DuckDB queda colapsado**. Sale de lectura **y de escritura**.
+
+**Consecuencia inmediata y limpia — las 8 divergencias se INVIERTEN.** Dejan de ser
+*«a Trino le faltan 8 cosas frente a DuckDB»* y pasan a ser *«nuestras superficies
+emiten dialecto DuckDB y tienen que emitir Trino»*. La lista blanca que hay que hacer
+cumplir es la de Trino, y las 5 marcadas `traducir` en
+[`dialect-divergence.ts`](../../lib/compute/dialect-divergence.ts) pasan de *«el shim
+traduce hacia Trino»* a *«la superficie deja de emitir dialecto DuckDB»*.
+
+> ### ⚠️ Y UN CHOQUE QUE HAY QUE RESOLVER ANTES DE EJECUTARLA, NO DESPUÉS
+>
+> **Retirar DuckDB de LECTURA es directo. De ESCRITURA choca con una invariante que
+> este repo declaró condición de parada.**
+>
+> Hoy, medido:
+>
+> | | |
+> |---|---|
+> | `trinoEngine.capabilities().write` | **`false`** — Trino entra en sólo lectura |
+> | Gate ⑨ de F2, en vivo | `INSERT` → **`Access Denied (Service: S3, 403)`**: la credencial acuñada para Trino **no puede escribir** |
+> | La invariante de F2 | *«Si `CREATE TABLE` crea una tabla, hay una **segunda ruta de escritura** sobre el Warehouse y la atomicidad del CAS del catálogo deja de estar garantizada. **Se para todo hasta arreglarlo**»* |
+>
+> Es decir: la razón de que Trino no escriba **no es un olvido, es un diseño** — «el
+> escritor del Warehouse es uno y sólo uno» (`warehouse-writer`), y hay **tres capas**
+> sosteniéndolo (el ACL del motor, la denegación de la cara y la credencial de sólo
+> lectura acuñada por tabla).
+>
+> ⇒ **«DuckDB fuera para escritura» exige antes decidir quién escribe.** Dos salidas,
+> y son distintas:
+>
+> 1. **Trino pasa a ser escritor** ⇒ hay que abrirle la credencial y **retirar
+>    conscientemente** la invariante del escritor único, sustituyéndola por otra cosa
+>    que garantice la atomicidad (el CAS del catálogo la da, pero la invariante se
+>    escribió porque *dos* escritores concurrentes por caminos distintos no estaban
+>    coordinados).
+> 2. **`warehouse-writer` sigue siendo el único escritor** y lo que sale de DuckDB es
+>    sólo el **DML interactivo del SQL Editor** ⇒ la retirada es mucho más pequeña y
+>    no toca ninguna invariante.
+>
+> **Hasta que eso esté decidido, la retirada se ejecuta sólo en el lado de LECTURA.**
+> No es una objeción a la decisión: es el orden que impide que una decisión correcta
+> se lleve por delante una garantía que costó tres capas construir.
+
 ## E · 🔴 Lo que esta sección ANULA en el repo
 
 Documentos escritos antes de afilar la visión, que hoy **confunden** porque persiguen
