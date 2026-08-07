@@ -57,6 +57,23 @@ export interface IntegrationDefinition {
   /** Renders under the "Protocol sources" section instead of the main grid. */
   isProtocol?: boolean;
   /**
+   * ⛔ LEGACY — no se ofrece para conexiones NUEVAS, pero la definición se
+   * conserva.
+   *
+   * Decisión del owner (2026-08-07): el catálogo se acota a lo que **Trino sabe
+   * federar nativamente**. Lo que no tiene conector de Trino no es que le falte
+   * configuración: **no existe el conector**, así que una fuente conectada por ahí
+   * jamás llegaría al catálogo gobernado ni a la proyección.
+   * Ver `docs/architecture/federated-catalog-wedge.md` §5·bis·A.
+   *
+   * ⚠️ **NO se borra la entrada, y el motivo es concreto:** `getById()` se usa en
+   * 9 sitios para resolver el nombre y el logo de las conexiones **que ya
+   * existen**. Borrarla dejaría a las 6 fuentes legacy ya conectadas sin ficha —
+   * romper lo que un cliente tiene conectado no es «suprimir legacy», es perder
+   * datos de su vista. Se retira de la OFERTA, no del registro.
+   */
+  deprecated?: boolean;
+  /**
    * Which Network Egress Policy types are realistic for THIS source, shown
    * as enabled options in Step 3's "Policies" card (the rest render
    * disabled — "próximamente"). Omit for the default: every source is at
@@ -163,6 +180,7 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     type: 'polling',
     credentialType: 'aws',
     connectPath: '/api/integrations/dynamodb/connect',
+    deprecated: true,
     queueName: 'dynamodb-polling',
     requiresSetup: true,
   },
@@ -181,6 +199,7 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     type: 'polling',
     credentialType: 'hubspotAppToken',
     connectPath: '/api/integrations/hubspot/connect',
+    deprecated: true,
     requiresSetup: true,
   },
 
@@ -198,6 +217,7 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     type: 'polling',
     credentialType: 'microsoftExcelOAuth2Api',
     connectPath: '/api/integrations/excel/connect',
+    deprecated: true,
     requiresSetup: true,
   },
 
@@ -211,6 +231,7 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     type: 'polling',
     credentialType: 'microsoftAzureCosmosDbSharedKeyApi',
     connectPath: '/api/integrations/azure/connect',
+    deprecated: true,
     requiresSetup: true,
   },
 
@@ -268,6 +289,7 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     type: 'polling',
     credentialType: 'hbase',
     connectPath: '/api/integrations/hbase/connect',
+    deprecated: true,
     requiresSetup: true,
     supportedEgressPolicyTypes: ['direct_connection', 'agent_proxy'],
   },
@@ -286,6 +308,7 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     type: 'polling',
     credentialType: 'jdbc',
     connectPath: '/api/integrations/jdbc/connect',
+    deprecated: true,
     queueName: 'jdbc-polling',
     requiresSetup: true,
     isProtocol: true,
@@ -302,9 +325,205 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     type: 'polling',
     credentialType: 'restApi',
     connectPath: '/api/integrations/restapi/connect',
+    deprecated: true,
     requiresSetup: true,
     isProtocol: true,
     supportedEgressPolicyTypes: ['direct_connection', 'agent_proxy'],
+  },
+
+  // =========================================================================
+  // 🆕 v7.0 — EL CATÁLOGO SE ACOTA A LO QUE TRINO FEDERA NATIVAMENTE
+  // =========================================================================
+  //
+  // Decisión del owner (2026-08-07). El criterio de esta lista deja de ser «qué
+  // sabemos sincronizar» y pasa a ser **«qué sabe federar Trino»**, porque una
+  // fuente sin conector de Trino no llega al catálogo gobernado ni, por tanto, a
+  // la proyección ontológica. Ver `docs/architecture/federated-catalog-wedge.md`.
+  //
+  // ⚠️ TODAS NACEN `isComingSoon` A PROPÓSITO. La tarjeta existe (el catálogo es
+  // lo que se está definiendo aquí) pero **no se puede pulsar**, porque su
+  // `credentialType` todavía no está en `CredentialRegistry` y el formulario de
+  // conexión saldría VACÍO — `getCredentialFields()` devuelve `[]` cuando no
+  // resuelve. Enseñar una tarjeta que lleva a un formulario en blanco es peor que
+  // no enseñarla. Cablear cada una es: definición de credencial + ruta
+  // `/api/integrations/<id>/connect` + quitar esta bandera (una línea).
+  //
+  // 🎨 Los logos apuntan a `/logos/<id>.svg` **y esos ficheros aún no existen**
+  // (el owner los aporta después). `next/image` con un src que 404 no rompe la
+  // página: deja el hueco. Es feo y no es un fallo.
+
+  // ── Bases de datos ────────────────────────────────────────────────────────
+  {
+    id: 'mongodb',
+    name: 'MongoDB',
+    description: 'Colecciones de MongoDB como tablas consultables.',
+    logo: '/logos/mongodb.svg',
+    category: 'database',
+    type: 'polling',
+    credentialType: 'mongodb',
+    connectPath: '/api/integrations/mongodb/connect',
+    requiresSetup: true,
+    isComingSoon: true,
+    // ⭐ Y es también la vía de Azure Cosmos DB, que expone API de MongoDB —
+    // por eso `azure` se deprecia sin perder la capacidad. `[confirmar]` midiéndolo.
+    supportedEgressPolicyTypes: ['direct_connection', 'agent_proxy'],
+  },
+  {
+    id: 'mariadb',
+    name: 'MariaDB',
+    description: 'Conecta tu base de datos MariaDB.',
+    logo: '/logos/mariadb.svg',
+    category: 'database',
+    type: 'polling',
+    credentialType: 'mariadb',
+    connectPath: '/api/integrations/mariadb/connect',
+    requiresSetup: true,
+    isComingSoon: true,
+    // Trino la trata como conector APARTE de MySQL, aunque hablen el mismo
+    // protocolo: sus pushdowns y tipos difieren.
+    supportedEgressPolicyTypes: ['direct_connection', 'agent_proxy'],
+  },
+  {
+    id: 'clickhouse',
+    name: 'ClickHouse',
+    description: 'Base de datos analítica columnar ClickHouse.',
+    logo: '/logos/clickhouse.svg',
+    category: 'database',
+    type: 'polling',
+    credentialType: 'clickhouse',
+    connectPath: '/api/integrations/clickhouse/connect',
+    requiresSetup: true,
+    isComingSoon: true,
+    supportedEgressPolicyTypes: ['direct_connection', 'agent_proxy'],
+  },
+  {
+    id: 'cassandra',
+    name: 'Apache Cassandra',
+    description: 'Almacén wide-column distribuido de Apache Cassandra.',
+    logo: '/logos/cassandra.svg',
+    category: 'database',
+    type: 'polling',
+    credentialType: 'cassandra',
+    connectPath: '/api/integrations/cassandra/connect',
+    requiresSetup: true,
+    isComingSoon: true,
+    supportedEgressPolicyTypes: ['direct_connection', 'agent_proxy'],
+  },
+  {
+    id: 'phoenix',
+    name: 'Apache Phoenix (HBase)',
+    description: 'Tablas de Apache HBase mediante SQL sobre Apache Phoenix.',
+    logo: '/logos/phoenix.svg',
+    category: 'database',
+    type: 'polling',
+    credentialType: 'phoenix',
+    connectPath: '/api/integrations/phoenix/connect',
+    requiresSetup: true,
+    isComingSoon: true,
+    // ⭐ Es la ÚNICA vía nativa de Trino a HBase, y por eso `hbase` se deprecia
+    // sin perder la capacidad: cambia el camino, no el destino.
+    supportedEgressPolicyTypes: ['direct_connection', 'agent_proxy'],
+  },
+
+  // ── Almacenes analíticos ──────────────────────────────────────────────────
+  {
+    id: 'bigquery',
+    name: 'Google BigQuery',
+    description: 'Consulta tu data warehouse de BigQuery sin moverlo.',
+    logo: '/logos/bigquery.svg',
+    category: 'database',
+    type: 'polling',
+    credentialType: 'googlebigquery',
+    connectPath: '/api/integrations/bigquery/connect',
+    requiresSetup: true,
+    isComingSoon: true,
+  },
+  {
+    id: 'redshift',
+    name: 'Amazon Redshift',
+    description: 'Consulta tu data warehouse de Redshift sin moverlo.',
+    logo: '/logos/redshift.svg',
+    category: 'database',
+    type: 'polling',
+    credentialType: 'redshift',
+    connectPath: '/api/integrations/redshift/connect',
+    requiresSetup: true,
+    isComingSoon: true,
+    supportedEgressPolicyTypes: ['direct_connection', 'agent_proxy'],
+  },
+
+  // ── Formatos de lakehouse ─────────────────────────────────────────────────
+  {
+    id: 'deltalake',
+    name: 'Delta Lake',
+    description: 'Tablas Delta Lake sobre S3, ADLS o GCS — incluidas las de Databricks.',
+    logo: '/logos/delta-lake.svg',
+    category: 'infrastructure',
+    type: 'polling',
+    credentialType: 'deltalake',
+    connectPath: '/api/integrations/deltalake/connect',
+    requiresSetup: true,
+    isComingSoon: true,
+    // ⭐ Estratégicamente el más importante de la lista: es cómo el catálogo
+    // gobierna el patrimonio que el cliente YA tiene en Databricks, sin migrarlo
+    // y sin pedirle permiso a Databricks. Es la cuña cross-estate, literal.
+  },
+  {
+    id: 'iceberg',
+    name: 'Apache Iceberg',
+    description: 'Tablas Iceberg de un catálogo REST, Glue o Hive externo.',
+    logo: '/logos/iceberg.svg',
+    category: 'infrastructure',
+    type: 'polling',
+    credentialType: 'icebergrest',
+    connectPath: '/api/integrations/iceberg/connect',
+    requiresSetup: true,
+    isComingSoon: true,
+    // ⚠️ Es el catálogo Iceberg de OTRO (Glue, Polaris, Unity, otro Lakekeeper).
+    // NO confundir con nuestro warehouse, que ya entra por `/api/iceberg`.
+  },
+  {
+    id: 'hive',
+    name: 'Apache Hive',
+    description: 'Tablas de un Hive Metastore sobre HDFS o almacén de objetos.',
+    logo: '/logos/hive.svg',
+    category: 'infrastructure',
+    type: 'polling',
+    credentialType: 'hivemetastore',
+    connectPath: '/api/integrations/hive/connect',
+    requiresSetup: true,
+    isComingSoon: true,
+    supportedEgressPolicyTypes: ['direct_connection', 'agent_proxy'],
+  },
+
+  // ── Búsqueda y hojas de cálculo ───────────────────────────────────────────
+  {
+    id: 'elasticsearch',
+    name: 'Elasticsearch',
+    description: 'Índices de Elasticsearch u OpenSearch como tablas.',
+    logo: '/logos/elasticsearch.svg',
+    category: 'infrastructure',
+    type: 'polling',
+    credentialType: 'elasticsearch',
+    connectPath: '/api/integrations/elasticsearch/connect',
+    requiresSetup: true,
+    isComingSoon: true,
+    supportedEgressPolicyTypes: ['direct_connection', 'agent_proxy'],
+  },
+  {
+    id: 'googlesheets',
+    name: 'Google Sheets',
+    description: 'Hojas de cálculo de Google como tablas consultables.',
+    logo: '/logos/google-sheets.svg',
+    category: 'spreadsheet',
+    type: 'polling',
+    credentialType: 'googlesheets',
+    connectPath: '/api/integrations/googlesheets/connect',
+    requiresSetup: true,
+    isComingSoon: true,
+    // ⚠️ Es la ÚNICA fuente ofimática con conector nativo de Trino. Excel/M365,
+    // Drive, Gmail y PDF **no lo tienen** — ésos necesitan la otra puerta (EL que
+    // los aterrice como tablas), que todavía no existe.
   },
 ];
 
@@ -327,6 +546,19 @@ class IntegrationRegistryClass {
 
   getAvailable(): IntegrationDefinition[] {
     return INTEGRATIONS.filter(i => !i.isComingSoon);
+  }
+
+  /**
+   * Lo que se OFRECE para conectar algo nuevo. Es lo que alimenta la rejilla de
+   * tarjetas de «nueva fuente».
+   *
+   * ⚠️ Distinto de `getAll()` a propósito, y la diferencia importa: `getAll()`
+   * sigue devolviéndolo TODO porque `getById()` tiene que poder resolver el nombre
+   * y el logo de las conexiones **que ya existen** — incluidas las de tipos
+   * retirados. Retirar de la oferta ≠ borrar del registro.
+   */
+  getOfferable(): IntegrationDefinition[] {
+    return INTEGRATIONS.filter(i => !i.deprecated);
   }
 
   getPollingIntegrations(): IntegrationDefinition[] {

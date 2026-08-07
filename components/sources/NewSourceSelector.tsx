@@ -86,7 +86,12 @@ export default function NewSourceSelector({
 }: NewSourceSelectorProps) {
   const [search, setSearch] = useState('');
 
-  const allIntegrations = useMemo(() => IntegrationRegistry.getAll(), []);
+  // `getOfferable()`, NO `getAll()`: esta rejilla es la OFERTA de fuentes nuevas, y
+  // el catálogo se acotó a lo que Trino sabe federar nativamente (decisión del
+  // owner 2026-08-07 — docs/architecture/federated-catalog-wedge.md §5·bis·A).
+  // Las retiradas siguen en el registro para que las conexiones YA EXISTENTES de
+  // esos tipos conserven su nombre y su logo; lo que no hacen es volver a ofrecerse.
+  const allIntegrations = useMemo(() => IntegrationRegistry.getOfferable(), []);
 
   const filtered = useMemo(() => {
     if (!search.trim()) return allIntegrations;
