@@ -1,0 +1,485 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# infra/gke/f1-trino.yaml
+#
+# F1 · El primer TrinoCluster, con TLS desde el minuto uno.
+# Runbook: docs/runbooks/trino-absorcion.md §3
+#
+# ── QUÉ PRUEBA ESTE FICHERO, Y QUÉ NO ─────────────────────────────────────────
+# Una sola pregunta: **¿funciona el MOTOR, cifrado, en nuestro cluster?**
+#
+#   · NO se expone a internet      → listenerClass: cluster-internal
+#   · NO usa nuestro catálogo      → tpch, que va DENTRO de Trino
+#   · NO autentica usuarios        → eso es F3
+#
+# La regla es **una variable por fase**: si F1 montara TLS + catálogo real +
+# exposición + identidad a la vez, un fallo podría ser cualquiera de las cuatro.
+#
+# ── VERIFICADO CONTRA EL CRD INSTALADO (2026-08-06) ───────────────────────────
+# Cada campo contrastado con `kubectl explain trinoclusters.spec --recursive`
+# sobre el operador 25.3 que hay puesto:
+#
+#   listenerClass          → vive en clusterConfig; enum de 3 valores        ✅
+#   catalogLabelSelector   → **-required-**: sin catálogo el operador no arranca ✅
+#   tls.serverSecretClass / internalSecretClass → los dos, con esos nombres   ✅
+#   resources.cpu.{min,max} + resources.memory.limit                          ✅
+#   connector.tpch         → objeto SIN campos ⇒ `tpch: {}`                   ✅
+#   imagen 470-stackable25.3.0 (amd64) confirmada en oci.stackable.tech       ✅
+#
+# ⚠️ La versión NO es una preferencia: el operador 25.3 sólo tiene 451, 455 y
+#    470. Y con 451 el flag `nested-namespace-enabled` ni existe, así que
+#    nuestro catálogo de namespaces de dos niveles aparecería VACÍO y sin error.
+#    470 es la única de las tres que puede ver nuestras tablas.
+#
+# ── USO ───────────────────────────────────────────────────────────────────────
+#     kubectl apply -f infra/gke/f1-trino.yaml
+#     kubectl delete -f infra/gke/f1-trino.yaml     # rollback: no hay estado
+# ═══════════════════════════════════════════════════════════════════════════════
+---
+apiVersion: trino.stackable.tech/v1alpha1
+kind: TrinoCatalog
+metadata:
+  name: tpch
+  namespace: trino
+  labels:
+    trino: carbon          # ← lo que casa con catalogLabelSelector de abajo
+spec:
+  connector:
+    tpch: {}               # va DENTRO de Trino: cero dependencias externas.
+                           # Si F1 falla, es del motor — no puede ser de
+                           # Lakekeeper, ni de la cara, ni de R2.
+---
+apiVersion: trino.stackable.tech/v1alpha1
+kind: TrinoCluster
+metadata:
+  name: carbon
+  namespace: trino
+spec:
+  image:
+    productVersion: "470"          # ⚠️ NO 483 — el operador 25.3 no la tiene
+  clusterConfig:
+    catalogLabelSelector:
+      matchLabels:
+        trino: carbon
+    listenerClass: cluster-internal  # F1 NO expone. La IP reservada
+                                     # (34.78.181.113) y trino.paladio.io
+                                     # esperan a F3/F6: el gate de F1 es interno,
+                                     # así que exponer sólo añadiría superficie
+                                     # sin añadir prueba.
+    # ── F4·3b · LA AUTORIZACIÓN BAJA AL MOTOR ────────────────────────────────
+    # Runbook: docs/runbooks/f4-3-bridge-opa.md
+    #
+    #   Trino ──▶ OPA ──▶ /management/v1/action/batch-check ──▶ OpenFGA
+    #
+    # ⭐ Lo que AÑADE no es «más seguridad» a secas: la cara ya deniega por schema
+    # (medido en F2). Lo nuevo es que se aplica la política del **USUARIO FINAL** —
+    # la cara sólo ve la identidad del MOTOR (`lakekeeper-trino`), nunca quién
+    # preguntó. Es el salto que trino#27917 no puede dar en el catálogo.
+    #
+    # 🔴 **VA AQUÍ Y NO EN `configOverrides`.** Medido: poner `access-control.name`
+    # en `config.properties` deja el coordinador en CrashLoopBackOff, porque
+    # Stackable copia sólo 5 ficheros fijos —`config.properties`, `jvm.config`,
+    # `log.properties`, `node.properties`, `security.properties`— y **el
+    # access-control es un fichero APARTE** que sólo genera este campo del CRD.
+    #
+    # ⚠️ `configMapName` NO es el nombre del Service: es un **ConfigMap de
+    # DESCUBRIMIENTO** al estilo Stackable, con la clave `OPA` = la URL base.
+    # Como el bridge no lo despliega su opa-operator, lo creamos nosotros
+    # (ver infra/gke/f4-opa-bridge.yaml).
+    #
+    # `package: trino` ⇒ Stackable compone `…/v1/data/trino/allow`, que es
+    # exactamente el endpoint que publican las políticas del bridge.
+    authorization:
+      opa:
+        configMapName: opa-bridge-discovery
+        package: trino
+    tls:
+      serverSecretClass: tls         # TLS de cara al cliente
+      internalSecretClass: tls       # ⭐ y el de coordinador ↔ workers
+      #
+      # `internalSecretClass` NO es decorativo: es el
+      # `internal-communication.shared-secret` de Trino. Sin él, **cualquier pod
+      # que alcance la red del cluster puede presentarse como worker** y recibir
+      # fragmentos de datos. Se olvida siempre porque nada falla sin él.
+
+  # ⭐ EL CIERRE DEL HTTP PLANO — lo que hace pasar el gate ③
+  #
+  # Medido en este cluster el 2026-08-06: con sólo `tls.serverSecretClass`,
+  # Trino escucha ADEMÁS en 8080 sin cifrar, y **un pod cualquiera del cluster
+  # ejecutó `SELECT count(*) FROM tpch.tiny.nation` en claro** identificándose
+  # como `intruso`. Con tpch da igual; en F2, con el catálogo real detrás, sería
+  # todo el Warehouse legible en claro por cualquier pod.
+  #
+  # La causa: `http-server.http.enabled` viene a **true** por defecto en Trino, y
+  # habilitar HTTPS **no** lo apaga. La propia doc de Stackable 25.3 lo dice:
+  #   «this enables the HTTPS port but not expose it.
+  #    Cluster access is only possible via HTTP»
+  # y sólo lo cierra sola cuando se añade AUTENTICACIÓN — que es F3.
+  #
+  # ⇒ Se cierra aquí a mano, porque el gate ③ es de F1 y no puede esperar a F3.
+  coordinators:
+    configOverrides:
+      config.properties:
+        http-server.http.enabled: "false"
+        internal-communication.https.required: "true"
+
+        # ── F3·a · IDENTIDAD DE MÁQUINA (JWT) ────────────────────────────────
+        # Approach: docs/architecture/f3-identidad-approach.md
+        #
+        # Va por configOverrides y NO por AuthenticationClass porque **Stackable
+        # 25.3 no tiene provider `jwt`**: sus proveedores son kerberos, ldap, oidc
+        # y static. La mitad OIDC (personas) sí usa AuthenticationClass, pero
+        # exige EXPONER Trino y un certificado público ⇒ va con F6.
+        http-server.authentication.type: "JWT"
+        # El JWKS del realm. Trino lo descarga y rota solo: no se transcriben claves.
+        http-server.authentication.jwt.key-file: "https://charming-consideration-production.up.railway.app/realms/lakehouse/protocol/openid-connect/certs"
+        # ⭐ `azp`, medido contra tokens reales: da el `client_id` limpio
+        # (`trino-junction`), que es EL MISMO principal_id que ya usan los grants
+        # de Index. `preferred_username` daría `service-account-trino-junction` y
+        # obligaría a traducir. El principal que sale de aquí es lo que verá OPA.
+        http-server.authentication.jwt.principal-field: "azp"
+        #
+        # ⚠️ SIN `required-audience` A PROPÓSITO: los tokens de service account de
+        # Keycloak traen `aud: account`. Activarlo sin un audience mapper haría que
+        # Trino rechazara TODOS los tokens con un 401 idéntico al de «no mandaste
+        # token» — el peor fallo, el que se diagnostica al revés. El emisor ya
+        # queda acotado por el JWKS del realm.
+
+        # ⚠️ El access-control NO va aquí. Ver `clusterConfig.authorization.opa`
+        # más arriba: Stackable genera `access-control.properties` como fichero
+        # aparte, y `config.properties` sólo se copia con las 5 claves fijas.
+        # ⭐ Que una query grande MATE LA QUERY, no el proceso.
+        #
+        # 🔴 CORREGIDO 2026-08-07 tras **132 OOMKilled** del coordinador.
+        # La primera versión puso `4GB` razonando «que el motor corte antes que
+        # el kernel» — el razonamiento era correcto y **el número estaba mal**:
+        # 4GB es el límite del CONTENEDOR, no del heap. Con
+        #
+        #     -Xmx3276m (heap)  +  512M (code cache)  =  3788 de 4096 MB
+        #
+        # el heap sólo tiene 3,2 GB ⇒ un techo de 4GB **nunca se alcanza**:
+        # Trino sigue reservando y el kernel mata el pod (exit 137) antes de que
+        # el motor considere siquiera que se pasó.
+        #
+        # ⇒ **LA REGLA: `query.max-memory` < HEAP, no < contenedor.**
+        # Y `-Xms` == `-Xmx` significa que el heap se reserva ENTERO al arrancar,
+        # así que el margen off-heap es lo que sobra y nada más.
+        query.max-memory: "2GB"
+        query.max-memory-per-node: "1GB"
+
+        # ── F5·a · FTE (FAULT-TOLERANT EXECUTION) ────────────────────────────
+        # Approach: docs/architecture/f5-fte-autoescalado-approach.md
+        #
+        # `TASK` reintenta la TAREA, no la query entera: es el modo que hace
+        # sobrevivible el desalojo de un worker — y por tanto el prerrequisito
+        # de Spot (P1 del doc de coste). Todo el shuffle pasa a spoolearse en el
+        # exchange en vez de vivir en memoria de los workers.
+        retry-policy: "TASK"
+        #
+        # 🔴 SIN ESTA LÍNEA, FTE NO COLOCA NI UNA TAREA — y el fallo no dice
+        # «memoria». `fault-tolerant-execution-task-memory` viene a **5GB** por
+        # defecto: es la estimación con la que el asignador hace bin-packing
+        # para decidir en qué nodo cabe cada tarea. Nuestro contenedor entero
+        # son 4Gi y el heap útil ~1,8 GB ⇒ con el default, NINGÚN nodo cabe
+        # nunca y las queries se quedan esperando un hueco que no existe.
+        # Se alinea con `query.max-memory-per-node`, que es el techo real.
+        fault-tolerant-execution-task-memory: "1GB"
+    # ⭐ EL MARGEN OFF-HEAP — la otra mitad del OOM.
+    #
+    # Stackable calcula el heap con `MaxRAMPercentage=80`, y con `-Xms == -Xmx`
+    # **lo reserva entero al arrancar**. Con 4Gi eso deja 308 MB para code cache
+    # (512M!), metaspace, thread stacks, direct buffers y el javaagent JMX —
+    # o sea, NEGATIVO antes de ejecutar nada.
+    #
+    # Bajar a 65 % da un heap de ~2,6 GB y ~1,4 GB de margen: suficiente para el
+    # code cache y el resto. Es preferible a subir el contenedor porque el nodo
+    # (`n2-standard-2`, ~5,9 GiB asignables) no da para más sin comprar máquina.
+    #
+    # ───────────────────────────────────────────────────────────────────────────
+    # 🔴 CORREGIDO 2026-08-07 (2ª vez) · **el `add` solo NO HACÍA NADA**
+    #
+    # El fix anterior añadía `-XX:MaxRAMPercentage=65` y se dio por bueno sin
+    # mirar el resultado. **El coordinador siguió muriendo con `OOMKilled`.**
+    # La causa, leída del `jvm.config` que GENERA Stackable:
+    #
+    #     -Xms3276m                      ← Stackable lo pone EXPLÍCITO
+    #     -Xmx3276m
+    #     -XX:MaxRAMPercentage=80
+    #     …
+    #     -XX:MaxRAMPercentage=65        ← nuestro `add`, al final
+    #
+    # ⭐ **HotSpot sólo consulta `MaxRAMPercentage` cuando `-Xmx` NO está.** Con
+    # `-Xmx` explícito el porcentaje es un flag muerto — se acepta, se imprime, y
+    # no cambia nada. Medido reproduciendo el orden exacto de flags del pod vivo:
+    #
+    #     java <flags del pod> -XX:+PrintFlagsFinal -version
+    #       → MaxHeapSize      = 3435134976   (= 3276 MiB)  {command line}
+    #       → MaxRAMPercentage = 65.000000                  {command line}
+    #
+    # O sea: el heap NUNCA bajó de 3276m, y la cuenta seguía siendo la imposible
+    # que este mismo comentario describe (3276 + 512 = 3788 de 4096).
+    #
+    # ⇒ **Hay que QUITAR `-Xms`/`-Xmx`, no tapar con un porcentaje.** Con ellos
+    # fuera, el `MaxRAMPercentage=65` de abajo pasa a ser el que manda (el último
+    # de los dos porcentajes gana) ⇒ heap ≈ 2662 MiB y ~1434 MiB de margen.
+    #
+    # Se prefiere el PORCENTAJE a un `-Xmx` absoluto a propósito: F5 mueve los
+    # workers a un pool con máquinas mayores, y un porcentaje escala con el
+    # límite del contenedor mientras que un número absoluto habría que recordar
+    # cambiarlo — y no avisa cuando se olvida.
+    #
+    # LA LECCIÓN, y es la de siempre en este repo: *no basta con que el comando
+    # no falle, hay que mirar el RESULTADO.* `kubectl apply` dio verde las dos
+    # veces. Lo que distingue el fix real del inerte es leer el `jvm.config`
+    # generado, no el YAML que se envió.
+    jvmArgumentOverrides:
+      removeRegex:
+        # ⚠️ EL REGEX CASA EL ARGUMENTO ENTERO, no un prefijo. `^-Xm[sx]` NO
+        # quita nada — y `kubectl apply` da verde igual. Medido: con `^-Xm[sx]`
+        # el `jvm.config` seguía trayendo `-Xms3276m`; con `-Xm[sx].*`
+        # desaparecen los dos. Sin esto, lo de abajo es decorativo.
+        - "-Xm[sx].*"
+      add:
+        - "-XX:MaxRAMPercentage=65"
+        - "-XX:InitialRAMPercentage=65"
+
+    # ═══ F5·a · CÓMO SE LE METE A TRINO UN FICHERO QUE STACKABLE NO CONOCE ═══
+    #
+    # 🔴 `exchange-manager.properties` NO SE PUEDE PONER POR `configOverrides`.
+    # Medido el 2026-08-07: el `kubectl patch` dice «patched», el operador
+    # reconcilia, y la clave **no aparece en el ConfigMap**. Stackable genera un
+    # juego FIJO de ficheros (config · jvm · log · node · security · y el
+    # access-control, que viene de su propio campo del CRD) y **descarta en
+    # silencio cualquier otro nombre**. Es la misma trampa que F4·3 documentó
+    # para el access-control, sólo que allí había un campo del CRD y aquí NO
+    # existe ninguno: `kubectl explain trinoclusters.spec --recursive` no tiene
+    # nada de `exchange`, `retry` ni `faultTolerant`.
+    #
+    # 🔴 Y LA VÍA OBVIA TAMPOCO VALE. Imitar lo que hace el propio operador con
+    # el catálogo —montar dentro de `/stackable/config`— revienta el contenedor:
+    #
+    #     error mounting … to rootfs at "/stackable/config/sonda.properties":
+    #     flags=MS_RDONLY|MS_BIND|MS_REC: not a directory
+    #
+    # Anidar un DIRECTORIO en un volumen de ConfigMap funciona (por eso el
+    # `catalog` va bien); anidar un FICHERO con `subPath` no, porque el
+    # bind-mount necesita que el destino exista y el ConfigMap es de sólo
+    # lectura. El worker quedó en CrashLoopBackOff hasta revertirlo.
+    #
+    # ⭐ LA VÍA QUE SÍ FUNCIONA sale de mirar cómo arranca Stackable:
+    #
+    #     cp -RL /stackable/config/* /stackable/rwconfig
+    #     bin/launcher run --etc-dir=/stackable/rwconfig
+    #
+    # `rwconfig` es un **emptyDir**, no un ConfigMap ⇒ es escribible. Un
+    # initContainer deja ahí el fichero ANTES, y el `cp` del arranque añade los
+    # otros seis encima sin borrarlo (nombres distintos). Trino encuentra
+    # `etc/exchange-manager.properties` donde lo busca.
+    #
+    # ⚠️ El fichero vive en un **Secret**, no en un ConfigMap: lleva dentro la
+    # clave HMAC. Y lleva HMAC porque para `gs://` Trino NO usa el filesystem
+    # GCS nativo (que sí soporta ADC/Workload Identity) sino el cliente S3 en
+    # modo compatibilidad GCP, que exige credenciales estáticas. Está medido en
+    # el código de la 470 y de la 483 — subir de versión no lo arregla.
+    # Se crea con: bash infra/gke/f5-exchange.sh
+    podOverrides:
+      spec:
+        volumes:
+          - name: exchange-manager
+            secret:
+              secretName: trino-exchange-manager
+        initContainers:
+          - name: exchange-manager-config
+            # La MISMA imagen del producto: no añade ningún pull.
+            image: oci.stackable.tech/sdp/trino:470-stackable25.3.0
+            command:
+              - sh
+              - -c
+              - |
+                cp /exchange-cfg/exchange-manager.properties /stackable/rwconfig/
+                # ⭐⭐ Y ESTO, QUE ES LO QUE HACE VIABLE SPOT — ver el bloque de abajo
+                rm -f /stackable/data/var/run/launcher.pid
+            volumeMounts:
+              - name: exchange-manager
+                mountPath: /exchange-cfg
+              - name: rwconfig
+                mountPath: /stackable/rwconfig
+              - name: data
+                mountPath: /stackable/data
+    config:
+      resources:
+        # Explícitos y pequeños, NO heredados. El nodo es un n2-standard-2
+        # (~1930m y ~6 GiB asignables) y el sistema ya ocupa la mayor parte.
+        # Heredar los defaults del operador dejaría los pods en `Pending` — el
+        # mismo síntoma del taint de gVisor de F0, con otra causa.
+        cpu:
+          min: "300m"
+          max: "1"
+        # ⚠️ 4Gi, NO 2Gi. Los 2Gi originales están condenados a OOM antes de
+        # ejecutar nada, y la cuenta lo dice — con `limit: 2Gi`, Stackable genera:
+        #
+        #     -Xmx1638m                        (heap: MaxRAMPercentage=80)
+        #     -XX:ReservedCodeCacheSize=512M   ← FUERA del heap
+        #     + metaspace + thread stacks + direct buffers + el javaagent JMX
+        #     ────────────────────────────────────────────────────────────────
+        #     ≈ 2,3-2,5 GB  >  2Gi
+        #
+        # El 20 % que `MaxRAMPercentage=80` deja para todo lo no-heap son 410 MB
+        # con 2Gi — y sólo el code cache ya pide 512 MB. **4Gi es el primer
+        # tamaño donde la cuenta cierra** (819 MB de resto cubren los 512 + el
+        # metaspace). Medido: con 2Gi el coordinador entró en CrashLoopBackOff
+        # con `OOMKilled / exit 137` en cuanto una query dejó de ser trivial.
+        memory:
+          limit: "4Gi"
+    roleGroups:
+      default:
+        replicas: 1
+
+  workers:
+    # Los workers también: el coordinador hacía su health check contra
+    # `http://carbon-worker-…:8080/v1/status` (visto en `/v1/node`), así que el
+    # puerto en claro estaba abierto en los DOS roles, no sólo en el coordinador.
+    configOverrides:
+      config.properties:
+        http-server.http.enabled: "false"
+        internal-communication.https.required: "true"
+        # ⭐ Que una query grande MATE LA QUERY, no el proceso.
+        #
+        # 🔴 CORREGIDO 2026-08-07 tras **132 OOMKilled** del coordinador.
+        # La primera versión puso `4GB` razonando «que el motor corte antes que
+        # el kernel» — el razonamiento era correcto y **el número estaba mal**:
+        # 4GB es el límite del CONTENEDOR, no del heap. Con
+        #
+        #     -Xmx3276m (heap)  +  512M (code cache)  =  3788 de 4096 MB
+        #
+        # el heap sólo tiene 3,2 GB ⇒ un techo de 4GB **nunca se alcanza**:
+        # Trino sigue reservando y el kernel mata el pod (exit 137) antes de que
+        # el motor considere siquiera que se pasó.
+        #
+        # ⇒ **LA REGLA: `query.max-memory` < HEAP, no < contenedor.**
+        # Y `-Xms` == `-Xmx` significa que el heap se reserva ENTERO al arrancar,
+        # así que el margen off-heap es lo que sobra y nada más.
+        query.max-memory: "2GB"
+        query.max-memory-per-node: "1GB"
+
+        # ── F5·a · FTE — y va en los DOS roles, como todo lo de este fichero.
+        # La doc de Trino lo dice del exchange manager («on the coordinator and
+        # all worker nodes») y el despliegue estándar reparte el MISMO
+        # config.properties a todos los nodos. Ver el bloque del coordinador
+        # para por qué `fault-tolerant-execution-task-memory` no es opcional.
+        retry-policy: "TASK"
+        fault-tolerant-execution-task-memory: "1GB"
+    # ⭐ Y EL MISMO MARGEN OFF-HEAP QUE EL COORDINADOR — que aquí NO ESTABA.
+    #
+    # 🔴 Hallado el 2026-08-07: el bloque de `jvmArgumentOverrides` se escribió
+    # sólo en `coordinators:`. El worker corría con el `-Xmx3276m` de fábrica y
+    # **ya llevaba 3 reinicios**, a 3279 MiB de un límite de 4096 — o sea, con el
+    # mismo defecto y sin ni siquiera el fix inerte.
+    #
+    # Es el mismo error de forma que el `http-server.http.enabled` de F1: se
+    # arregla el coordinador, se comprueba el coordinador, y **la mitad del
+    # problema sigue viva en el otro rol**. En Trino los dos roles son la misma
+    # JVM con el mismo dimensionado; lo que se le hace a uno va al otro, siempre.
+    jvmArgumentOverrides:
+      removeRegex:
+        - "-Xm[sx].*"                    # entero, no prefijo — ver el coordinador
+      add:
+        - "-XX:MaxRAMPercentage=65"
+        - "-XX:InitialRAMPercentage=65"
+
+    # ═══ F5·a · el mismo initContainer que el coordinador ═══
+    # El exchange manager va en TODOS los nodos, no sólo en el que planifica:
+    # los workers son quienes escriben y leen el shuffle spooleado. Ver el
+    # bloque del coordinador para las dos vías que NO funcionan y por qué.
+    #
+    # ⭐⭐ Y AQUÍ EL `rm` DEL PID PESA MÁS QUE EL `cp`, porque es lo que hace
+    # VIABLE el Spot que persigue todo F5. Medido el 2026-08-07 matando un worker
+    # con `--force --grace-period=0` (que es lo que hace un desalojo):
+    #
+    #     ERROR: already running as 12          → CrashLoopBackOff PERMANENTE
+    #
+    # `/stackable/data` es un **volumeClaimTemplate**, o sea un PVC que
+    # SOBREVIVE al pod. El launcher de Trino deja ahí `var/run/launcher.pid`, y
+    # una muerte súbita no lo limpia. El pod nuevo arranca, lee ese PID y mira
+    # si vive — **dentro de su propio namespace, donde los PIDs vuelven a
+    # empezar en 1**, así que casi siempre hay algo con ese número. Conclusión
+    # del launcher: «ya estoy corriendo». Y no arranca. Nunca. No se cura solo.
+    #
+    # ⇒ FTE hace que la QUERY sobreviva a la muerte del worker; sin este `rm`,
+    # **el WORKER no sobrevive**. Con Spot eso no es un incidente: es cada
+    # desalojo, y el cluster se iría vaciando de workers uno a uno mientras las
+    # queries siguen dando verde. Es invisible para el gate de FTE — la query
+    # pasó mientras el worker se moría del todo.
+    #
+    # Borrarlo aquí es seguro: cuando corre el initContainer no hay ningún Trino
+    # vivo en este pod, y cada réplica tiene su PVC (no se comparte).
+    podOverrides:
+      spec:
+        volumes:
+          - name: exchange-manager
+            secret:
+              secretName: trino-exchange-manager
+        initContainers:
+          - name: exchange-manager-config
+            image: oci.stackable.tech/sdp/trino:470-stackable25.3.0
+            command:
+              - sh
+              - -c
+              - |
+                cp /exchange-cfg/exchange-manager.properties /stackable/rwconfig/
+                # ⭐⭐ Y ESTO, QUE ES LO QUE HACE VIABLE SPOT — ver el bloque de abajo
+                rm -f /stackable/data/var/run/launcher.pid
+            volumeMounts:
+              - name: exchange-manager
+                mountPath: /exchange-cfg
+              - name: rwconfig
+                mountPath: /stackable/rwconfig
+              - name: data
+                mountPath: /stackable/data
+    config:
+      resources:
+        cpu:
+          min: "300m"
+          max: "1"
+        # ⚠️ 4Gi, NO 2Gi. Los 2Gi originales están condenados a OOM antes de
+        # ejecutar nada, y la cuenta lo dice — con `limit: 2Gi`, Stackable genera:
+        #
+        #     -Xmx1638m                        (heap: MaxRAMPercentage=80)
+        #     -XX:ReservedCodeCacheSize=512M   ← FUERA del heap
+        #     + metaspace + thread stacks + direct buffers + el javaagent JMX
+        #     ────────────────────────────────────────────────────────────────
+        #     ≈ 2,3-2,5 GB  >  2Gi
+        #
+        # El 20 % que `MaxRAMPercentage=80` deja para todo lo no-heap son 410 MB
+        # con 2Gi — y sólo el code cache ya pide 512 MB. **4Gi es el primer
+        # tamaño donde la cuenta cierra** (819 MB de resto cubren los 512 + el
+        # metaspace). Medido: con 2Gi el coordinador entró en CrashLoopBackOff
+        # con `OOMKilled / exit 137` en cuanto una query dejó de ser trivial.
+        memory:
+          limit: "4Gi"
+    roleGroups:
+      default:
+        # ⭐ DOS desde F5·a, y no es un capricho de capacidad: **con un solo
+        # worker el gate de FTE no se puede ejecutar**. El gate es «matar un
+        # worker a mitad de una query y que la query termine», y con uno solo
+        # matarlo deja el cluster sin nadie a quien reasignar la tarea — lo que
+        # se mediría no es tolerancia a fallo, es otra cosa.
+        #
+        # 🔴 Y la primera vez que se midió salió un FALSO VERDE por esto mismo:
+        # el 2º worker existía como pod pero **aún no se había anunciado al
+        # coordinador** cuando arrancó la query, así que la query corrió con uno
+        # y matar al otro no le quitó nada. El resultado fue idéntico y el
+        # tiempo también — y parecía que FTE funcionaba. ⇒ Antes de cada gate
+        # hay que comprobar `system.runtime.nodes`, no `kubectl get pods`.
+        #
+        # ⚠️ El 2º worker exige un 3er nodo, y eso sólo cabe desde que P5 bajó
+        # los discos a 50 GB: con 100 GB la cuota SSD (250 GB) se agotaba en dos
+        # nodos y el autoescalador respondía `GCE quota exceeded`.
+        replicas: 2        # la flota de verdad es F6.
+                           #
+                           # ⚠️ Con el cluster en 1 nodo tras el right-sizing de
+                           # los operadores, este worker se quedará `Pending`
+                           # 1-3 min mientras el autoescalador levanta el 2º
+                           # nodo. **Es lo esperado.** Compruébalo con
+                           #   kubectl describe pod <pending> -n trino | tail -20
+                           # `TriggeredScaleUp` = esperar.
+                           # `no.scale.up.mig.failing.predicate` = otra cosa.

@@ -12,15 +12,46 @@
 > entre versiones y se verifica **en el momento de ejecutar**, no se copia a ciegas.
 > Lo demás es alcance y decisión.
 >
+> ---
+>
+> # ⭐ ESTE RUNBOOK EJECUTA UN VIRAJE — **[trino-first-viraje.md](../architecture/trino-first-viraje.md)**
+>
+> **Cambio de rumbo oficial del 2026-08-06, tomado con F1 ya cerrada.** En una frase:
+>
+> > *Casi todo el sustrato se construyó sin saber que íbamos a adoptar un motor
+> > distribuido gobernado. Se adopta Trino como dicta el estándar de la industria, y lo
+> > que exista para suplir su ausencia se retira — no al revés.*
+>
+> Ese documento **manda sobre éste** donde discrepen. Lo que cambia aquí, en concreto:
+> **F2** apunta al warehouse **del inquilino** (ya hay 8 activos y vacíos), **F4 sube de
+> importancia** (es donde Index cobra su brazo ejecutor), **F6** incorpora *cluster por
+> inquilino*, y **F7** arrastra la retirada del comparador cross-engine.
+>
+> ---
+>
 > ## 🏁 ESTADO AL 2026-08-06 — LEER PRIMERO
 >
 > | Fase | Estado |
 > |---|---|
 > | **F0** · cluster + operador | 🏁 **COMPLETADO Y VERIFICADO** |
-> | F1 · primer `TrinoCluster` con TLS | 🔜 **siguiente** — sin bloqueantes conocidos |
-> | F2 · catálogo contra `/api/iceberg` | ⬜ |
-> | F3 · OIDC + JWT | ⬜ *(los dos clientes de Keycloak YA existen)* |
-> | F4 · OPA · F5 · FTE · F6 · Gateway · F7 · adaptador · F8 · retirar la VM | ⬜ |
+> | **F1** · primer `TrinoCluster` con TLS | 🏁 **COMPLETADO 2026-08-06 — los CUATRO gates verdes.** Trino **470** sirviendo por HTTPS, 1 worker registrado, **HTTP plano cerrado** y `SELECT count(*) FROM tpch.tiny.nation` → **25**. Manifiesto: [`infra/gke/f1-trino.yaml`](../../infra/gke/f1-trino.yaml). ⚠️ El gate ③ **falló a la primera** y su causa cambia el runbook — ver §3 |
+> | **F2** · catálogo contra `/api/iceberg` | 🏁 **COMPLETADA 2026-08-06 — los ONCE gates verdes.** Trino lee datos reales **por la cara**: `SELECT * → [[1,"norte",10.5],…]`, agregación distribuida, y los negativos deniegan (schema sin grant · `CREATE TABLE` · `INSERT`). **Sin migrar una sola tabla**: se creó un dataset canario que nace en el warehouse de su inquilino por construcción. Manifiesto [`infra/gke/f2-catalog.yaml`](../../infra/gke/f2-catalog.yaml) · canario `scripts/dataspaces/f2-canary.ts` · detalle: [f2-catalog-substrate-approach.md](../architecture/f2-catalog-substrate-approach.md) |
+> | **F3** · OIDC + JWT | 🟡 **F3·a (JWT) COMPLETADA 2026-08-06** — el motor **ya no ejecuta sin identidad**: `X-Trino-User` → **401**, token de `trino-junction` → query verde, y `SELECT current_user` → **`trino-junction`** (el mismo `principal_id` que los grants de Index). ⬜ **F3·b (OIDC de personas) va con F6**: su `redirectUri` es `https://trino.paladio.io/oauth2/callback` y exige **exponer Trino + certificado público**. Approach: [f3-identidad-approach.md](../architecture/f3-identidad-approach.md) |
+> | **F4** · OPA | 🏁 **COMPLETADA 2026-08-07 — LA AUTORIZACIÓN VIVE EN EL MOTOR.** OpenFGA desplegado · Lakekeeper autorizando (modelo v4.0, 398 tuplas, 9 warehouses al mínimo privilegio, `facade-smoke` VERDE) · **bridge OPA cableado a Trino**. ⭐ **El gate que lo prueba: revocar el grant ⇒ `Access Denied: Cannot access catalog carbon` — mensaje de TRINO, no de la cara ⇒ la query se corta EN EL MOTOR**; devolver el grant ⇒ `[[3]]`. Runbooks: [openfga-standup.md](openfga-standup.md) · [f4-1-poblar-openfga.md](f4-1-poblar-openfga.md) · [f4-3-bridge-opa.md](f4-3-bridge-opa.md) |
+> | **F5·0** · sitio (P5) | 🏁 **COMPLETADA 2026-08-07.** `main-pool-3` con discos de **50 GB** ⇒ cuota SSD **202/250 → 102/250**, y el techo pasa de **2 nodos a 5**. No era una propina de 9 €/mes: **era el bloqueante**, y el autoescalador lo decía con `GCE quota exceeded` |
+> | **F5·a** · FTE | 🏁 **COMPLETADA 2026-08-07 — con control negativo.** `retry-policy=TASK` + exchange en `gs://carbon-trino-exchange`. ⭐ El gate que lo prueba: matar un worker en seco con FTE ⇒ **9.999.832 en 242 s**; **el mismo golpe con `retry-policy=NONE` ⇒ `REMOTE_TASK_ERROR` en 55 s**. Approach y los 9 hallazgos: [f5-fte-autoescalado-approach.md](../architecture/f5-fte-autoescalado-approach.md) |
+> | **F5·b** · elasticidad | 🏁 **COMPLETADA 2026-08-07, y NO como estaba escrita.** ⛔ El *autoescalado por cola* **no es posible** con Stackable 25.3: `TrinoCluster` no tiene subrecurso `/scale` (KEDA no puede apuntarle) y **escalar el StatefulSet lo revierte el operador en 25 s**; la única vía sería `reconciliationPaused`, que apaga la reconciliación entera. ✅ En su lugar, **suspensión nativa** (`clusterOperation.stopped`) con [`infra/gke/trino-suspend.sh`](../../infra/gke/trino-suspend.sh): **4 nodos → 1 en ~14 min**, y despertar en **330 s**. ⭐ Y la razón de fondo: **no se puede autoescalar por cola un sistema cuya cola sólo existe mientras está encendido** — el disparador del scale-to-zero tiene que venir de fuera (hoy humano/cron; con F6, la primera petición) |
+> | **F5·c** · Spot (P1) | ⛔ **BLOQUEADA, y NO es técnica: `PREEMPTIBLE_CPUS = 0`.** La cuenta está en trial y Google no concede cuota de Spot a cuentas de prueba ⇒ **el 80 % del ahorro no lo desbloquea F5: lo desbloquea convertir la cuenta en de pago** |
+> | F6 · Gateway · F7 · adaptador · F8 · retirar la VM | ⬜ |
+>
+> > ### ⛔ CORREGIDO 2026-08-07 · «F5 desbloquea el 80 % del ahorro» era MEDIA VERDAD
+> >
+> > La dependencia lógica es correcta (Spot exige FTE, scale-to-zero exige el
+> > autoescalado). Lo que faltaba es que **la primera mitad de la llave no está pedida**:
+> > `PREEMPTIBLE_CPUS` está a **0/0**, medido. F5 se puede terminar entera y perfecta y
+> > Spot seguirá siendo imposible. **FTE vale por sí misma** —resiliencia real, medida
+> > arriba— pero justificarla por el ahorro era construir la segunda mitad de una llave
+> > cuya primera mitad es una decisión de facturación, no de ingeniería.
 >
 > ### F0 · el inventario exacto de lo que quedó montado
 >
@@ -53,20 +84,23 @@
 >    el balanceador. *(Se reservó la IP **antes** del balanceador a propósito: si no,
 >    hay huevo-y-gallina — el registro DNS necesita una IP y la IP la crea el LB, y
 >    ACME exige que el DNS ya resuelva cuando pide el certificado.)*
->    ⚠️ `[confirmar]` que `34.78.181.113` es una **dirección reservada** y no efímera:
->    `gcloud compute addresses list --region europe-west1`. Si fuera efímera, cambiaría
->    y el registro quedaría apuntando a la nada.
+>    ✅ `[confirmar]` **CERRADO (2026-08-06)**: `gcloud compute addresses list` la lista
+>    como `trino-lb` · **`RESERVED`**, no efímera. Y `trino.paladio.io` resuelve a esa
+>    IP desde `8.8.8.8` **y** `1.1.1.1`.
 > 3. **El NAT usa IPs auto-asignadas.** El día que Lakekeeper/Index/Keycloak deban
 >    aceptar sólo tráfico del cluster, harán falta **IPs de NAT estáticas**.
-> 4. **Cuenta GCP en trial** (87 días desde el 2026-08-05, ~$137-200/mes).
+> 4. **Cuenta GCP en trial** (87 días desde el 2026-08-05). 💰 La factura medida y las
+>    palancas para bajarla —hasta un **80 %**, y de dónde sale— están en
+>    [trino-gke-coste.md](trino-gke-coste.md). Dos que afectan a decisiones **ya
+>    tomadas**: el free tier de GKE **no cubre clusters regionales** (63 €/mes que un
+>    cluster zonal no paga) y **en Spot, N2 sale más barata que N2D** — al revés que en
+>    on-demand, que es la tabla que todo el mundo mira.
 > 5. **Secretos que pasaron por el chat** — los dos de Keycloak y el `client_secret` de
 >    `lakekeeper-duck-server`. Rotar antes de tener clientes reales.
 >
 > > ### 📊 Y un dato de dimensionamiento, medido al terminar F0
 >
-> El autoescalador subió **solo de 1 a 2 nodos**: los addons de GKE que activamos
-> —13 pods, con todo el stack de Managed Prometheus dentro— **no caben en un solo
-> `n2-standard-2`**. Consecuencias con número:
+> El autoescalador subió **solo de 1 a 2 nodos**. Consecuencias con número:
 >
 > - **coste real ~$201/mes** ($73 + 2 × $64), **todavía sin Trino**;
 > - con `max 3`, a Trino le queda **un nodo**.
@@ -79,6 +113,38 @@
 > `gcloud container node-pools update … --max-nodes 4`. Y **los workers de Trino van en
 > su propio pool**, con máquinas mayores y **Spot** — donde el ahorro es real y la
 > preemption la absorbe FTE. `main-pool-2` se queda como sistema + coordinador.
+>
+> > #### 🔴 CORREGIDO (2026-08-06): la culpa NO era de los addons de GKE
+> >
+> > Arriba se atribuyó el 2º nodo a *«los addons de GKE, con todo el stack de Managed
+> > Prometheus dentro»*. **Se midió, y es falso.** Managed Prometheus (`gmp-system`)
+> > pide **11m de CPU en total**. Quien no cabía eran **los propios operadores de
+> > Stackable**:
+> >
+> > | | CPU solicitada | CPU usada de verdad |
+> > |---|---|---|
+> > | `gmp-system` | 11m | ~1m |
+> > | **los 4 operadores Stackable** | **1500m** — el **39 %** del cluster entero | **7m** (1m por pod) |
+> >
+> > `secret-operator` pedía 300m **por nodo** y usaba 1m; `commons-operator` pedía
+> > **1024Mi** de memoria y usaba **5Mi**. Los nodos marcaban **7-8 % de CPU real** con
+> > los `requests` al 86 % y 81 % — y **el scheduler mira `requests`, no uso**.
+> >
+> > ⇒ *Se observó un síntoma (dos nodos) y se nombró un culpable plausible sin medirlo.*
+> > Es el mismo error que §3.1 de [trino-openmetadata-warehouse.md](../architecture/trino-openmetadata-warehouse.md)
+> > ya tiene escrito —*«se midió una implementación y se concluyó sobre una capacidad»*—
+> > sólo que aquí ni siquiera se midió.
+> >
+> > ✅ **RESUELTO** — los cuatro operadores están dimensionados en
+> > [`infra/gke/stackable-operators.sh`](../../infra/gke/stackable-operators.sh)
+> > (`requests` bajos, `limits` holgados: es un controlador, no un motor). Liberados
+> > **1010m**, y con eso **el coordinador y el worker de F1 caben en los dos nodos ya
+> > pagados** — el 3er nodo no se enciende (**−68 €/mes**).
+> >
+> > 💰 **El resto de palancas de coste, medidas contra el catálogo de facturación real,
+> > están en [trino-gke-coste.md](trino-gke-coste.md)** — incluido que el free tier de
+> > GKE **no cubre clusters regionales** (63 €/mes) y que **en Spot, N2 es más barata
+> > que N2D**, al revés que en on-demand.
 
 > ### ✅ RESUELTO · la versión de Trino es **470**, y no es una preferencia
 >
@@ -303,35 +369,87 @@ reintentando igual.
 > esta noche ya hemos visto lo que cuesta diagnosticar con varias causas candidatas
 > abiertas a la vez.
 >
-> #### ⚠️ El riesgo nº 1 de F1, identificado antes de empezar: **los recursos**
+> #### ✅ El riesgo nº 1 de F1 — **medido y RESUELTO** (2026-08-06)
 >
-> El cluster tiene nodos `n2-standard-2` (~1,9 vCPU y ~6 GB **asignables**) y el sistema
-> ya ocupa **dos**. Si los defaults de Stackable para Trino piden más de lo que queda,
-> los pods se quedan en `Pending` — **el mismo síntoma del taint de gVisor, con otra
+> Era éste: el cluster tiene nodos `n2-standard-2` (~1,9 vCPU y ~6 GB **asignables**) y
+> el sistema ya ocupa **dos**. Si los defaults de Stackable pedían más de lo que queda,
+> los pods se quedaban en `Pending` — **el mismo síntoma del taint de gVisor, con otra
 > causa**, y sin saberlo de antemano se diagnostica dos veces.
 >
-> **Mitigación, antes de aplicar nada:**
+> **No era hipotético.** Medido antes de aplicar nada:
 >
-> ```bash
-> gcloud container node-pools update main-pool-2 --cluster trino-compute-clone --region europe-west1 --enable-autoscaling --min-nodes 1 --max-nodes 4
-> ```
+> | | CPU libre ANTES |
+> |---|---|
+> | nodo A (`…-pzqm`) | **256m** ⇒ el coordinador (300m) **no cabía** |
+> | nodo B (`…-z7s4`) | **354m** ⇒ cabía uno, el worker **no** |
 >
-> y **declarar recursos explícitos y pequeños** en el CR (abajo), en vez de heredarlos.
+> La causa no era Trino: eran los **operadores**, reservando 1500m para usar 7m (ver el
+> bloque corregido de F0). Dimensionados con
+> [`infra/gke/stackable-operators.sh`](../../infra/gke/stackable-operators.sh) se
+> liberaron **1010m**.
 >
-> #### El plan, en cuatro pasos
+> > #### ⚠️ Y el efecto de SEGUNDO orden, que no estaba previsto: el cluster bajó a UN nodo
+> >
+> > Liberar 1010m dejó el nodo A al **26 % de utilización**, y el autoescalador hizo
+> > justo lo que debe: **retirarlo**.
+> >
+> > ```
+> > ScaleDown: removing node …-pzqm, utilization: {cpu 0.2615},
+> >            pods to reschedule: commons-operator, kube-dns, konnectivity-agent
+> > ```
+> >
+> > El nodo B **absorbió** esos pods y volvió a **1576m (81 %) — 354m libres**, que es
+> > donde estaba antes. *La CPU liberada no se quedó libre: se convirtió en un nodo
+> > menos.*
+> >
+> > **El ahorro es el mismo, y llega por otro camino:**
+> >
+> > | | nodos en reposo | nodos con F1 encima |
+> > |---|---|---|
+> > | antes | 2 | **3** (el worker no cabía en ninguno) |
+> > | ahora | **1** | **2** |
+> >
+> > ⇒ **−68 €/mes con Trino encima, y otros −68 €/mes mientras no lo esté.**
+> >
+> > 🔴 **La consecuencia operativa que hay que saber ANTES de aplicar F1:** con un solo
+> > nodo y 354m libres, el coordinador entra y **el worker se queda `Pending` hasta que
+> > el autoescalador levante el segundo nodo** (~1-3 min). **Eso es lo esperado, no un
+> > fallo** — y es el tercer `Pending` de este runbook con una causa distinta (gVisor ·
+> > recursos · espera del autoescalador). Antes de diagnosticar, mirar:
+> >
+> > ```bash
+> > kubectl get events -n trino --sort-by='.lastTimestamp' | grep -i scale
+> > kubectl describe pod <el-pending> -n trino | tail -20
+> > ```
+> >
+> > Si dice `TriggeredScaleUp`, sólo hay que esperar. Si dice
+> > `no.scale.up.mig.failing.predicate`, es otra cosa.
 >
-> 1. `kubectl create namespace trino`
-> 2. subir el techo del autoescalador (arriba)
+> ⇒ **F1 ya no dispara un 3er nodo.** El techo del autoescalador está en `max 4` y el
+> namespace `trino` creado, así que de los cuatro pasos del plan quedan **dos**.
+>
+> #### El plan, lo que queda
+>
+> 1. ~~`kubectl create namespace trino`~~ ✅ hecho
+> 2. ~~subir el techo del autoescalador~~ ✅ hecho (`max 4`, verificado)
 > 3. aplicar `TrinoCatalog` (tpch) + `TrinoCluster` (470, 1 coordinador + 1 worker)
 > 4. los cuatro gates
 >
-> #### Los `[confirmar]` de esta fase
+> #### ✅ Los `[confirmar]` de esta fase — verificados contra el CRD instalado
 >
-> La forma exacta del CR **cambia entre versiones del operador**, y el nuestro es el
-> **25.3**. Antes de aplicar, contrastar con `https://docs.stackable.tech/home/25.3/trino/`:
-> dónde vive `listenerClass`, la forma del conector `tpch`, y si el operador **exige**
-> al menos un catálogo para arrancar. `kubectl explain trinoclusters.spec --recursive`
-> es la fuente que no puede mentir, porque es el CRD instalado.
+> Contrastado con `kubectl explain trinoclusters.spec --recursive` —la fuente que no
+> puede mentir, porque es el CRD que hay puesto— el **2026-08-06**. **El CR de abajo es
+> correcto campo a campo:**
+>
+> | `[confirmar]` | Resultado |
+> |---|---|
+> | dónde vive `listenerClass` | en **`clusterConfig`**, como está escrito. Es un `enum`: `cluster-internal` · `external-unstable` · `external-stable` |
+> | la forma del conector `tpch` | **`tpch: {}`**, sin campos — correcto |
+> | ¿exige el operador un catálogo? | **SÍ.** `catalogLabelSelector` es `-required-` ⇒ el `TrinoCatalog` no es opcional en F1 |
+> | `tls.serverSecretClass` / `internalSecretClass` | los dos existen, con esos nombres exactos |
+> | `resources.cpu.{min,max}` + `memory.limit` | existen tal cual |
+> | ¿existe la imagen 470? | **`470-stackable25.3.0` (amd64) confirmada en el registry.** Las únicas tres son 451/455/470 — **483 no existe** para el operador 25.3 |
+> | `secretclass/tls` y `listenerclass/cluster-internal` | los dos presentes en el cluster |
 
 **El orden importa: TLS primero.** OAuth 2.0 **exige** TLS en el coordinador; montar
 primero sin TLS y añadirlo después significa que existe una ventana en la que el motor
@@ -365,19 +483,28 @@ spec:
     tls:
       serverSecretClass: tls               # TLS del coordinador
       internalSecretClass: tls             # ⭐ y el de coordinador↔workers
-  coordinators:
+  # ⭐ los DOS overrides que F1 demostró imprescindibles — ver los dos bloques rojos
+  coordinators:                            # (y lo mismo, literal, en workers:)
+    configOverrides:
+      config.properties:
+        http-server.http.enabled: "false"        # sin esto el gate ③ NO pasa
+        internal-communication.https.required: "true"
+        query.max-memory: "4GB"                  # que muera la QUERY, no el proceso
     config:
       resources:                           # explícitos: los nodos son de 2 vCPU / 8 GB
         cpu:    { min: "300m", max: "1" }
-        memory: { limit: "2Gi" }
+        memory: { limit: "4Gi" }           # ⚠️ 4Gi, NO 2Gi — ver «la trampa de los 2Gi»
     roleGroups: { default: { replicas: 1 } }
   workers:
     config:
       resources:
         cpu:    { min: "300m", max: "1" }
-        memory: { limit: "2Gi" }
+        memory: { limit: "4Gi" }
     roleGroups: { default: { replicas: 1 } }   # UNO en F1; la flota es F6
 ```
+
+> El manifiesto real, con los comentarios y ya aplicado, es
+> [`infra/gke/f1-trino.yaml`](../../infra/gke/f1-trino.yaml).
 
 > ⚠️ **`internalSecretClass` no es decorativo.** Es el
 > `internal-communication.shared-secret` de Trino: sin él, **cualquier pod que alcance
@@ -411,12 +538,238 @@ kubectl exec -n trino <pod> -- trino --server https://localhost:8443 --insecure 
 > `count(*)` de P1. `tpch.tiny.nation` tiene **25 filas** siempre: si salen 25, el
 > planificador, los workers y el intercambio funcionan.
 
-**Rollback de F1:** `kubectl delete trinocluster carbon -n trino`. No hay estado que
+### 🏁 F1 CERRADA — 2026-08-06 · `trino-compute-clone`
+
+| Gate | Resultado |
+|---|---|
+| ① HTTPS | `{"nodeVersion":{"version":"470"},"environment":"carbon","coordinator":true,"starting":false}` |
+| ② workers | **1**, `recentFailures: 0.0`, URI **`https://…:8443/v1/status`** |
+| ③ **control negativo** | `http 8080 → SIN CONEXIÓN` en coordinador **y** worker · `https 8443 → 200` |
+| ④ **la query** | `SELECT count(*) FROM tpch.tiny.nation` → **25** |
+| ⑤ ⭐ **la query que mueve datos** | JOIN distribuido sobre `tpch.sf1` (1,5 M ⋈ 150 K) → **303.959** — scan, join y agregación reales, no metadata. **Y es el gate que caza el OOM que ④ no ve** |
+
+**Dos gates fallaron a la primera, y ninguno se parecía a su causa:** el ③ (HTTP en claro
+abierto de par en par) y el ⑤ (`OOMKilled` con los 2Gi del propio runbook). Los dos están
+diseccionados abajo, y los dos corrigen el CR de arriba.
+
+> ### 🔴 El gate ③ FALLÓ a la primera, y su causa corrige este runbook
+>
+> Con el CR tal y como está escrito arriba —TLS y nada más— el control negativo dio
+> **200**. No era un artefacto de medirlo desde dentro del pod: **desde otro pod
+> cualquiera del cluster se ejecutó una query entera en claro**, identificándose como
+> `intruso`:
+>
+> ```
+> POST http://10.110.1.8:8080/v1/statement   X-Trino-User: intruso
+>   → SELECT count(*) FROM tpch.tiny.nation  →  25
+> ```
+>
+> Con `tpch` da igual. **En F2, con el catálogo real detrás, eso es todo el Warehouse
+> legible en claro por cualquier pod del cluster.**
+>
+> **Causa raíz:** `http-server.http.enabled` viene a **`true`** por defecto en Trino, y
+> **habilitar HTTPS no lo apaga**. Y la doc de Stackable 25.3 lo dice sin rodeos:
+>
+> > *«Since Trino has internal and external communications running over a single port,
+> > this enables the HTTPS port but not expose it. **Cluster access is only possible via
+> > HTTP**»*
+>
+> ⇒ **Stackable sólo cierra el puerto en claro cuando se añade AUTENTICACIÓN** — que
+> este runbook manda a F3. **Es decir: el gate ③ de F1, tal y como estaba escrito, no
+> podía pasar con el alcance que F1 se da a sí misma.** Una contradicción interna que
+> sólo aparece ejecutando.
+>
+> **La salida, sin romper *una variable por fase*:** cerrarlo a mano con
+> `configOverrides`, que no es autenticación ni adelanta F3 — es una línea de
+> `config.properties`:
+>
+> ```yaml
+> coordinators:            # y lo mismo en workers:
+>   configOverrides:
+>     config.properties:
+>       http-server.http.enabled: "false"
+>       internal-communication.https.required: "true"
+> ```
+>
+> ⚠️ **Y va en los DOS roles, no sólo en el coordinador.** El gate ② lo delató antes de
+> arreglarlo: el health check del worker se anunciaba como
+> `http://carbon-worker-…:8080/v1/status`. El puerto en claro estaba abierto en ambos, y
+> el propio Stackable lo estaba **usando** — de ahí que arreglarlo sólo en el coordinador
+> habría dejado la mitad del agujero y encima roto el registro de workers. Tras el
+> cambio, esa misma URI pasa a `https://…:8443/v1/status` sola.
+>
+> **La lección, y es la de siempre en este repo:** ①, ② y ④ daban **verde** con el motor
+> completamente abierto en claro. Un gate de seguridad no se deduce de que lo demás
+> funcione — **y el control negativo hay que hacerlo desde donde estaría el atacante, no
+> desde dentro del propio pod**, porque `curl localhost` habría dado 200 en los dos
+> mundos y no distingue nada.
+
+> ### 🔴 La trampa de los `2Gi` — el CR original estaba condenado a OOM, y la cuenta lo dice
+>
+> Este runbook pedía `memory: { limit: "2Gi" }`. **Con esa cifra el coordinador entra en
+> `CrashLoopBackOff` con `OOMKilled` / `exit 137`** en cuanto una query deja de ser
+> trivial. No es «justo»: es imposible, y se ve sumando lo que Stackable genera:
+>
+> ```
+> -Xmx1638m                        heap  = 80 % del límite (MaxRAMPercentage=80)
+> -XX:ReservedCodeCacheSize=512M   ← FUERA del heap
+> + metaspace + thread stacks + direct buffers + el javaagent JMX
+> ─────────────────────────────────────────────────────────────────
+> ≈ 2,3-2,5 GB   >   2Gi
+> ```
+>
+> El 20 % que `MaxRAMPercentage=80` deja para todo lo no-heap son **410 MB** con 2Gi, y
+> **sólo el code cache ya pide 512 MB**. La suma se pasa del límite **antes de ejecutar
+> nada**. ⇒ **4Gi es el primer tamaño donde la cuenta cierra** (819 MB de resto cubren
+> los 512 + el metaspace). Verificado: con 4Gi el heap sube a `-Xmx3276m` y el mismo JOIN
+> que lo mataba devuelve **303.959** sin despeinarse.
+>
+> **Y el número que lo cierra sin discusión** — `kubectl top pods` con el cluster
+> **en reposo**, sin ninguna query corriendo:
+>
+> | | uso real | límite viejo | límite nuevo |
+> |---|---|---|---|
+> | coordinador | **2.902 Mi** | 2.048 Mi ❌ | 4.096 Mi ✅ |
+> | worker | **2.728 Mi** | 2.048 Mi ❌ | 4.096 Mi ✅ |
+>
+> Trino **quieto** consume ya **1,4 ×** el límite que pedía este runbook. No hacía falta
+> ninguna query para matarlo: sólo tiempo.
+>
+> #### Y el segundo error, que es el que convierte un problema en una caída
+>
+> Stackable deja **`query.max-memory=50GB`** por defecto — un número sin ninguna relación
+> con un contenedor de 2 o 4 GB. Con él, **Trino nunca considera que se ha pasado**:
+> sigue reservando hasta que el *kernel* mata el pod y se lleva por delante **todas** las
+> queries en vuelo, no sólo la culpable. Con un techo realista (`query.max-memory: "4GB"`)
+> la query ofensiva falla sola con `EXCEEDED_GLOBAL_MEMORY_LIMIT` y el motor sigue en pie.
+>
+> **⇒ La regla: el límite de memoria del motor tiene que estar por DEBAJO del límite del
+> contenedor.** Si el primero es mayor, el que decide es el OOM killer — y ése no falla
+> queries, mata procesos.
+>
+> #### Cómo se descubrió, que también importa
+>
+> El gate ④ del runbook (`tpch.tiny.nation`, **25 filas**) **pasó con 2Gi**. El OOM sólo
+> apareció al lanzar, por curiosidad, un JOIN sobre `tpch.sf1` (1,5 M ⋈ 150 K). ⇒ **el
+> gate ④, tal y como está escrito, no distingue un motor sano de uno condenado**: 25
+> filas no mueven memoria. Se deja `tpch.tiny.nation` como gate de corrección —es
+> determinista, y para eso vale— pero **la estabilidad exige una query que mueva datos**,
+> y por eso se añade ⑤ a la lista de arriba.
+>
+> #### Lo que esto dice del dimensionamiento, y no es menor
+>
+> Con 4Gi por pod, los dos nodos quedan al **90 % y 99 % de memoria reservada** — un pod
+> de Trino por nodo y **no cabe nada más**. `n2-standard-2` está en su límite absoluto.
+> No es un problema de F1, pero confirma con número lo que el §F0 ya anticipaba: **los
+> workers necesitan su propio pool con máquinas mayores**, y el aviso del Helm oficial
+> —*«Trino works best with fewer pods each having more resources available»*— no era
+> retórico.
+
+> ### 🔴 Y EL OOM VOLVIÓ el 2026-08-07 — porque **el arreglo era un flag muerto**
+>
+> Tras los `4Gi`, el coordinador siguió muriendo con `OOMKilled` (exit 137) en
+> `CrashLoopBackOff`. El arreglo que se había aplicado —añadir
+> `-XX:MaxRAMPercentage=65` por `jvmArgumentOverrides.add`— **no había cambiado nada**, y
+> se dio por bueno sin mirar el resultado. Leído del `jvm.config` que **genera Stackable**:
+>
+> ```
+> -Xms3276m                      ← Stackable lo pone EXPLÍCITO
+> -Xmx3276m
+> -XX:MaxRAMPercentage=80
+> …
+> -XX:MaxRAMPercentage=65        ← nuestro `add`, al final
+> ```
+>
+> ⭐ **HotSpot sólo consulta `MaxRAMPercentage` cuando `-Xmx` NO está.** Con `-Xmx`
+> explícito el porcentaje se acepta, se imprime y **no hace nada**. Medido reproduciendo
+> el orden exacto de flags del pod vivo:
+>
+> ```
+> java <los flags del pod> -XX:+PrintFlagsFinal -version
+>   → MaxHeapSize      = 3435134976   (= 3276 MiB)   {command line}
+>   → MaxRAMPercentage = 65.000000                   {command line}
+> ```
+>
+> El heap **nunca bajó**, y la cuenta seguía siendo la imposible: 3276 + 512 = **3788 de
+> 4096 MiB**.
+>
+> **El arreglo real es QUITAR el `-Xmx`, no taparlo** — y ahí hay una segunda trampa:
+>
+> ```yaml
+> removeRegex:
+>   - "^-Xm[sx]"      # ❌ NO quita NADA, y `kubectl apply` da verde igual
+>   - "-Xm[sx].*"     # ✅ el regex casa el ARGUMENTO ENTERO, no un prefijo
+> ```
+>
+> Con ellos fuera manda el porcentaje ⇒ heap ≈ 2662 MiB y ~1434 MiB de margen. Medido
+> después: coordinador **2318 MiB de 4096** (antes 3279 y muriendo), y los gates ④ (**25**)
+> y ⑤ (**303.959**) verdes.
+>
+> ⚠️ **Y el bloque estaba SÓLO en `coordinators:`.** El worker corría con el `-Xmx3276m`
+> de fábrica, ya llevaba 3 reinicios y estaba a 3279 MiB de 4096 — con el mismo defecto y
+> sin ni siquiera el arreglo inerte. Es el mismo error de forma que el
+> `http-server.http.enabled` de F1: se arregla el coordinador, se comprueba el
+> coordinador, y **la mitad del problema sigue viva en el otro rol**.
+>
+> **La lección, y es la que este runbook lleva repitiendo:** *no basta con que el comando
+> no falle, hay que mirar el RESULTADO.* `kubectl apply` dio verde las dos veces. Lo que
+> distingue el arreglo real del inerte es leer el `jvm.config` **generado**, no el YAML
+> que se envió.
+
+**Rollback de F1:** `kubectl delete -f infra/gke/f1-trino.yaml`. No hay estado que
 compensar — es la propiedad que hace barato equivocarse aquí.
 
 ---
 
-## 4 · F2 · El catálogo — contra NUESTRA cara, nunca contra Lakekeeper
+## 4 · El catalogo — contra NUESTRA cara, nunca contra Lakekeeper
+
+> # ⛔ ALTO — este §4 tiene DOS errores medidos. Lee el approach antes de ejecutarlo.
+>
+> **[f2-catalog-substrate-approach.md](../architecture/f2-catalog-substrate-approach.md)**
+> — escrito el 2026-08-06 contra el código y el control-plane vivos.
+>
+> | | Lo que dice este §4 | Lo medido |
+> |---|---|---|
+> | **1** | `iceberg.rest-catalog.warehouse: "lakehouse"` | 🔴 **La cara exige `w_<workspace sin guiones>`.** Con `lakehouse`, `workspaceFromPrefix()` → `null` y la respuesta es **403 en TODA operación**: *«no se pudo determinar el inquilino»*. El runbook y la cara se escribieron con dos ideas distintas de qué es un *warehouse*, y nadie las cruzó hasta hoy |
+> | **2** | *«un `TrinoCatalog` por warehouse de inquilino, creado en el alta»* | 🔴 **No escala, y lo dice la doc de Trino.** Catálogos **dinámicos**: *«…connectors known not to release all resources when dropping a catalog… includes the **Iceberg connector**»* ⇒ fuga por alta/baja. Catálogos **estáticos** (el CRD): se leen **al arrancar** ⇒ **cada alta de organización reinicia el coordinador**. La industria (Starburst Galaxy) usa **catálogo compartido + políticas en tiempo de query**, o **cluster por inquilino** — no catálogo por inquilino |
+>
+> **Y tres cosas más que el approach mide y aquí no constaban:** la cara está **inerte**
+> (`ENABLE_INDEX_REST_CATALOG` ausente ⇒ **404**, no 403) · `listTables` **no filtra por
+> inquilino**, y el propio código lo admite por escrito · el filtro de `listNamespaces`
+> juzga por el **primer nivel**, así que un cliente de **producción ve `main.test`**.
+>
+> ⇒ El YAML de abajo sigue siendo correcto **en su forma** (`generic`, `valueFromSecret`,
+> el orden cara→Lakekeeper). Lo que cambia es **el valor de `warehouse`** y **cuántos
+> catálogos hay**.
+
+> ### 🔴 NO uses `spec.connector.iceberg` — es sólo Hive Metastore
+>
+> Medido contra el CRD instalado (2026-08-06):
+>
+> ```
+> spec.connector.iceberg:
+>   hdfs       <Object>
+>   metastore  <Object> -required-      ← configMap de un HIVE METASTORE
+>   s3         <Object>
+> ```
+>
+> **No hay opción `rest`.** El conector tipado del operador 25.3 está construido
+> alrededor de HMS, y `metastore` es obligatorio. Es una trampa de manual: lo natural
+> es escribir `connector.iceberg` para un catálogo Iceberg, y te estrellas contra un
+> campo que no puedes satisfacer porque **nosotros no tenemos HMS** — tenemos un
+> catálogo **Iceberg REST** (nuestra cara → Lakekeeper).
+>
+> ⇒ **La vía es `spec.connector.generic`**, que sí existe para esto:
+>
+> ```
+> connectorName  <string> -required-
+> properties     <map[string]Object>
+>   value | valueFromConfigMap | valueFromSecret
+> ```
+>
+> ⭐ Y `valueFromSecret` es justo lo que hace falta para
+> `iceberg.rest-catalog.oauth2.credential`: **la credencial sale de un Secret de
+> Kubernetes**, no del YAML. Ni en el CR, ni en git.
 
 ```yaml
 apiVersion: trino.stackable.tech/v1alpha1
@@ -462,6 +815,123 @@ spec: { connector: { generic: { properties:
 es **experimental** y **loguea la sentencia completa —credenciales incluidas— en la Web
 UI**. El CRD es declarativo, versionado y no filtra nada.
 
+> ### 🔴 Los namespaces: **dos choques silenciosos**, y el segundo es de nuestro stack exacto
+>
+> Investigado el 2026-08-06, antes de F2, a partir de una intuición que resultó correcta:
+> *«los namespaces nativos de Trino chocan silenciosamente con nuestros `main.default`»*.
+> Hay **dos** choques distintos, y sólo uno estaba anotado en este repo.
+>
+> #### ① La ambigüedad del punto — estructural, y no tiene arreglo
+>
+> Trino aplana un namespace Iceberg anidado a **un nombre de schema con punto**:
+> `main` › `default` se escribe `carbon_shared."main.default"`. Pero el separador real de
+> la Iceberg REST API **no es el punto**: es `%1F` (*unit separator*) — precisamente el
+> bug que se arregló en [trino#22916](https://github.com/trinodb/trino/issues/22916) para
+> la 463, porque Trino pedía `/namespaces/a.b` en vez de `/namespaces/a%1Fb`.
+>
+> ⇒ **Un namespace anidado `main`›`default` y un namespace LITERAL de un nivel llamado
+> `main.default` son indistinguibles desde SQL.** No hay sintaxis que los separe.
+>
+> **Hoy no nos afecta**, y está comprobado contra el catálogo, no supuesto: la raíz
+> devuelve `[datasets] [bench] [main] [test]` y los hijos de `main` son las **tuplas**
+> `["main","default"]` y `["main","test"]` — no un nombre con punto
+> ([trino-openmetadata-warehouse.md §3.3](../architecture/trino-openmetadata-warehouse.md)).
+> ⚠️ **Se convierte en un problema el día que algo cree un namespace con un punto en el
+> nombre.** Es una invariante que hay que defender en la cara (`/api/iceberg`), no en
+> Trino — porque en Trino ya no se puede distinguir.
+>
+> #### ② `system` — [trino#25829](https://github.com/trinodb/trino/issues/25829), **ABIERTO, y reportado contra Lakekeeper**
+>
+> Éste es el que importa, y no estaba escrito en ninguna parte:
+>
+> ```sql
+> SELECT * FROM <cat>.information_schema.tables                          -- ✅ funciona
+> SELECT * FROM <cat>.information_schema.tables WHERE table_catalog LIKE '<cat>'  -- ❌ FALLA
+> ```
+>
+> Al filtrar, Trino empuja el predicado y acaba pidiendo al catálogo REST un namespace
+> **`system`** que no existe:
+>
+> ```
+> GET /catalog/v1/<warehouse>/namespaces/system/tables
+> GET /catalog/v1/<warehouse>/namespaces/system/views
+> ```
+>
+> **Por qué nos importa más que el ①, con tres razones:**
+>
+> 1. El issue está reportado **contra Lakekeeper** — es nuestro catálogo, no un parecido.
+> 2. `information_schema` **con `WHERE`** es lo que hace **cualquier cliente JDBC/BI al
+>    conectar** para poblar su árbol de tablas — o sea, justo el tráfico que F6 y §0 de
+>    este runbook dicen que entrará por Trino sin pasar por Junction. Y también lo que
+>    hace nuestro propio SQL Editor.
+> 3. **Sigue ABIERTO.**
+>
+> ⚠️ `[confirmar]` **en F2, y es un gate propio:** el issue se reporta sobre la **475** y
+> nosotros vamos con la **470**. Hay que medir si la 470 está afectada — y **no se puede
+> subir de versión para esquivarlo**, porque el operador 25.3 sólo tiene 451/455/470.
+> Si la 470 lo tiene, la salida es la cara (`/api/iceberg`): que responda un `system`
+> vacío en vez de un error. Se mide con:
+>
+> ```sql
+> SELECT * FROM carbon_shared.information_schema.tables WHERE table_catalog LIKE 'carbon_shared';
+> ```
+>
+> ⇒ **Este es exactamente el tipo de fallo del que avisa §3.3**: *«parece un problema de
+> permisos y no lo es»*. Un `SHOW TABLES` a secas funcionará; el cliente BI de al lado
+> fallará, y nadie relacionará las dos cosas.
+
+### 🏁 F2 CERRADA — 2026-08-06 · Trino lee el Warehouse POR LA CARA
+
+**El camino completo, en vivo:** `Trino (GKE) → /api/iceberg (Vercel) → Lakekeeper (Railway) → R2`,
+con la credencial **acuñada por tabla**.
+
+| Gate | Resultado |
+|---|---|
+| ⓪ `SHOW CATALOGS` | `carbon` · `system` · `tpch` |
+| ① `SHOW SCHEMAS FROM carbon` | `information_schema` · `main` · **`main.default`** · **`main.my_first_project`** ⇒ los **anidados** salen |
+| ② `SHOW TABLES` | la tabla del canario |
+| ③ `SELECT count(*)` | **3** |
+| ④ ⭐⭐ `SELECT *` | **`[[1,"norte",10.5],[2,"sur",20.5],[3,"norte",30.5]]`** — **los BYTES desde R2** |
+| ⑤ agregación distribuida | `[["norte",2,41.0],["sur",1,20.5]]` |
+| ⑥ ⭐ schema **sin grant** | 🛑 `Forbidden: lakekeeper-trino no puede loadView — falta VIEW_READ_PROPERTIES` |
+| ⑦ ⭐ `CREATE TABLE` | 🛑 denegado — y `SHOW TABLES` confirma que **NO se creó** |
+| ⑧ ⭐ `information_schema … WHERE` | **`[[10]]`** ⇒ **la 470 NO sufre [trino#25829](https://github.com/trinodb/trino/issues/25829)** |
+| ⑨ ⭐ `INSERT` | 🛑 **`Access Denied (Service: S3, 403)`** — la **segunda capa**: la credencial acuñada es de sólo lectura |
+| ⑩ la lectura sigue viva tras los intentos | **3** |
+
+> **⑨ merece leerse dos veces.** La denegación no vino de la cara sino de **R2**: aunque
+> el motor intentara escribir, la credencial que se le acuñó **no puede**. Es el modelo de
+> tres capas de §6 de [trino-openmetadata-warehouse.md](../architecture/trino-openmetadata-warehouse.md)
+> funcionando de verdad, no en el papel.
+
+> ### 🔴 Los tres fallos de F2, y ninguno se parecía a su causa
+>
+> **① `fs.native-s3.enabled` viene DESACTIVADO** — y sin él `SHOW TABLES` funciona y
+> `SELECT` **no**:
+> ```
+> No factory for location: s3://lakehouse/test/w_7b50…/…snap-….avro
+> ```
+> Es *«listar es catálogo, leer es storage»* otra vez, con causa nueva: los gates ① y ②
+> dieron **verde con el acceso al dato completamente roto**.
+>
+> **② Con el filesystem encendido, Trino NO ARRANCA sin región y endpoint:**
+> ```
+> Unable to create injector … SdkClientException: Unable to load region
+> from any of the providers in the chain … at S3FileSystemFactory
+> ```
+> Y la razón es de **orden**: el `S3FileSystemFactory` se construye **al arrancar el
+> catálogo**, cuando no hay ninguna tabla ni por tanto ninguna credencial acuñada.
+> ⇒ **el vending resuelve QUIÉN puede leer qué; no resuelve DÓNDE está el almacén.**
+>
+> **③ C5, demostrado sin querer:** cambiar el `TrinoCatalog` actualizó el ConfigMap pero
+> **no el proceso** — hubo que `rollout restart`. *Los catálogos se leen al arrancar*, que
+> es exactamente el límite documentado por el que «un catálogo por inquilino» no escala
+> y por el que el Gateway (F6) deja de ser opcional.
+>
+> **Y una cuarta, de sintaxis:** `carbon.main.default.tabla` → **`Too many dots in table
+> name`**. El namespace de dos niveles **obliga** a `carbon."main.default".tabla`. Es C7
+> en vivo, y desaparece cuando H1 aplane el namespace.
+
 **Gate F2 — cuatro, en orden, y el 3 puede pasar con el 4 roto:**
 
 ```sql
@@ -487,6 +957,52 @@ atomicidad del CAS del catálogo deja de estar garantizada. Se para todo hasta a
 ---
 
 ## 5 · F3 · Identidad — OIDC para personas, JWT para Junction
+
+> ### 🔑 ¿Cuántas identidades necesita Trino? — el estándar, y cómo estamos
+>
+> Escrito el 2026-08-06 tras coger la equivocada en F2·a. **La cuenta correcta no es por
+> servicio: es por (DIRECCIÓN × PROPÓSITO).** Y con eso, los puestos son **cinco**, no
+> tres — uno de ellos vacío a propósito:
+>
+> | # | Dirección | Puesto | Mecanismo | Nuestro estado |
+> |---|---|---|---|---|
+> | **1** | **→ Trino** | **Personas** | OIDC *authorization code* | ✅ `trino-users` |
+> | **2** | **→ Trino** | **Cada aplicación** *(Junction, BI, Stardog, OpenMetadata…)* | *client credentials* / JWT — ⚠️ **UNA POR CLIENTE** | ⚠️ `trino-junction` es **la primera de N**, no la única |
+> | **3** | **Trino →** | **El catálogo** (Iceberg REST) | *client credentials* | ✅ `lakekeeper-trino` — **la que F2 necesita**, con sus 7 grants |
+> | **4** | **Trino →** | **El storage** (R2) | ⭐ **NINGUNA** — la puerta acuña por tabla y con caducidad | ✅ **hecho, y es un logro**: aquí la ausencia de identidad es el objetivo |
+> | **5** | **Trino →** | **El exchange de FTE** (GCS, F5) | ⭐ **Workload Identity de GKE** — sin secreto durable | ⬜ llega con F5 (por eso F0 activó `GKE_METADATA`) |
+>
+> **Las tres reglas que ordenan la tabla:**
+>
+> 1. **Una cuenta por CLIENTE, nunca una compartida.** Es la regla que este repo ya tiene
+>    escrita en [trino-acceso-externo.md](trino-acceso-externo.md): *«una cuenta por
+>    cliente —`stardog`, `bi`, …— porque revocar una sin tocar a las demás es la única
+>    forma de que la revocación llegue a hacerse»*. ⇒ el puesto 2 **crece con los
+>    clientes**; no es un número fijo.
+> 2. **Nunca la misma identidad para entrar y para salir.** Es el error que casi cometemos
+>    en F2·a: `trino-junction` (Junction **→** Trino) no es `lakekeeper-trino` (Trino **→**
+>    catálogo). Se parecen en el nombre y son ciclos de vida opuestos.
+> 3. **Cero secretos durables donde haya federación.** Es lo que hace que 4 y 5 no tengan
+>    credencial: vending por tabla y Workload Identity.
+>
+> #### ⚠️ Y el límite real, medido: el puesto 3 **NO puede usar Workload Identity hoy**
+>
+> Trino **exige credencial estática** para el catálogo REST —
+> `iceberg.rest-catalog.oauth2.credential` o `.token`— y no sabe leer un token proyectado
+> de Kubernetes. Es el único secreto durable que queda en pie, y hay tres issues **abiertos**
+> empujando justo ahí:
+> [trino#27197](https://github.com/trinodb/trino/issues/27197) (traer credenciales
+> acotadas en tiempo de query) · [trino#26320](https://github.com/trinodb/trino/issues/26320)
+> (incluir el usuario OAuth en la petición al catálogo) ·
+> [iceberg#12735](https://github.com/apache/iceberg/issues/12735) (AuthSession con JWT por
+> cabecera).
+>
+> ⇒ **Mientras sigan abiertos, el puesto 3 es un secreto rotable, no una federación** —
+> y es la misma raíz que [trino#27917](https://github.com/trinodb/trino/issues/27917):
+> Trino habla con el catálogo **como Trino**, no como el usuario final. *(Para GCS sí hay
+> federación: el cliente usa ADC, que soporta Workload Identity — de ahí el puesto 5.)*
+
+
 
 ```properties
 # config.properties  [confirmar] contra la versión
@@ -549,10 +1065,34 @@ de una capa que ya conocemos — no se vende como más.
 
 ## 7 · F5 · Resiliencia y elasticidad
 
+> # 🏁 F5·0 y F5·a EJECUTADAS — lee el approach antes que este §7
+>
+> **[f5-fte-autoescalado-approach.md](../architecture/f5-fte-autoescalado-approach.md)**
+> — escrito contra el cluster vivo y el código fuente de Trino 470. **Nueve hallazgos**,
+> y tres corrigen lo que dice esta sección:
+>
+> | | Lo que dice este §7 | Lo medido |
+> |---|---|---|
+> | **1** | *«esto es lo que hace NECESARIA la Workload Identity»* | 🔴 **Media verdad, y la mitad falsa es la que importa.** El filesystem GCS **nativo** sí cae a ADC (verificado en `GcsStorageFactory` de la 470 — la doc no lo dice). Pero el **exchange de FTE no lo usa**: para `gs://` va por el **cliente S3 en modo compatibilidad GCP** (`scheme.equals("gs") ? GCP : AWS`), y ése exige **claves HMAC estáticas**. Igual en la 483 ⇒ subir de versión no lo arregla. **F5 introduce una credencial durable, sí o sí** |
+> | **2** | los `.properties` de abajo, sin más | 🔴 **`exchange-manager.properties` NO se puede poner por `configOverrides`.** Stackable 25.3 genera un juego FIJO de ficheros y **descarta el resto en silencio** — `apply` da verde y la clave no aparece. Y el CRD no tiene **nada** de `exchange`/`retry`. La vía es un **initContainer** sobre el `emptyDir` de `rwconfig` |
+> | **3** | *«Gate F5: matar un worker … y que la query termine»* | 🔴 **Ese gate, tal cual, dio un FALSO VERDE** — y su control negativo también. El 2º worker estaba `Ready` en `kubectl` pero **sin anunciarse al motor**, así que la query corría con uno solo y el golpe no le quitaba nada. ⇒ **hay que verificar `system.runtime.nodes` y `system.runtime.tasks`, no `kubectl get pods`** |
+>
+> ⭐ **Y un cuarto que no estaba en ninguna parte y pesa más que los tres:** matar un
+> worker en seco lo deja en **`CrashLoopBackOff` permanente** (`already running as 12`),
+> porque `/stackable/data` es un **PVC que sobrevive al pod** y el `launcher.pid` rancio
+> se queda dentro. **FTE salva la query; el worker vuelve roto.** Con Spot eso no es un
+> incidente: es **cada desalojo**. Arreglado con un `rm` en el mismo initContainer.
+
 ```properties
 retry-policy=TASK
+fault-tolerant-execution-task-memory=1GB    # ⚠️ el default son 5GB — ver abajo
 exchange.base-directories=gs://carbon-trino-exchange   # GCS en europe-west1, NO R2
 ```
+
+> ⚠️ **`fault-tolerant-execution-task-memory` no es opcional a nuestra escala.** Viene a
+> **5GB**: es la estimación con la que el asignador hace *bin-packing* para decidir dónde
+> cabe cada tarea. Nuestro contenedor entero son 4Gi ⇒ con el default **ningún nodo cabe
+> nunca**, y el fallo no menciona la palabra memoria.
 
 > ### ⭐ El exchange va a GCS **en la misma región**, no a R2
 >
@@ -647,3 +1187,61 @@ deshace solo:
   arriba (trino#27917) y §6 lo deja escrito como lo que es: una capa, no dos.
 - **No decide si Trino sustituye a DuckDB.** Hoy conviven, y DuckDB es imbatible en el
   tramo interactivo pequeño. Eso se decide con el tercer brazo delante, no antes.
+
+---
+
+# 13 · 📚 EL CORPUS DE ESTA ABSORCIÓN — todo lo que se desprende de aquí
+
+> Este runbook es **el cómo**. Lo que sigue es el **por qué** y el **cuánto**, escrito
+> durante la ejecución de F0→F4 y **medido**, no previsto. Si sólo se lee una cosa, que
+> sea el viraje: cambia el criterio con el que se lee todo lo demás.
+
+### 🧭 La dirección — léelos en este orden
+
+| | Doc | Qué fija |
+|---|---|---|
+| **1** | ⭐ **[trino-first-viraje.md](../architecture/trino-first-viraje.md)** | **El cambio de rumbo oficial.** El punto de aplicación baja al catálogo; Index pasa de *aplicar* a ser **fuente de política**. Qué **sale**, qué se **refuerza**, qué se **rehace** — y los 2 riesgos del propio viraje |
+| **2** | ⭐ **[ontology-projection.md](../architecture/ontology-projection.md)** | **El modelo de producto: CQRS a nivel de datos.** El catálogo es *Source of Truth* (write) y el grafo un *Context Read-Model* que se **proyecta**, no se importa. **Retira el primitivo «Pod».** Y el punto difícil: hay que gobernar el **traversing**, no sólo el `resolve` |
+| **3** | ⭐ **[catalogo-como-origen-del-grafo.md](../architecture/catalogo-como-origen-del-grafo.md)** | **Por qué OpenFGA es la pieza y no un rodeo:** ReBAC = topología = la misma estructura que el grafo. La cuña frente a Stardog, medida. Corrige un descarte mal fundado de OpenFGA |
+| **4** | [trino-aislamiento-escalera.md](../architecture/trino-aislamiento-escalera.md) | **Aislamiento y precio son la misma escalera** (E1→E4). *«Cluster por inquilino» ≠ «coste por inquilino»*: N `TrinoCluster` caben en un cluster K8s y un cluster suspendido cuesta ~0 € |
+
+### 🔎 Los approaches por fase — el terreno medido antes de ejecutar
+
+| Fase | Doc | El hallazgo que lo justifica |
+|---|---|---|
+| **F2** | [f2-catalog-substrate-approach.md](../architecture/f2-catalog-substrate-approach.md) | **6 inconsistencias del sustrato, medidas.** El §4 de este runbook pedía `warehouse: "lakehouse"` ⇒ **403 en todo** |
+| — | [p5-mudanza-warehouse-inquilino.md](../architecture/p5-mudanza-warehouse-inquilino.md) | **Por qué P5 NO se hace** (y ya estaba retirada). Mover entre warehouses exige reescribir metadata: `rewrite_table_path` no existe en Trino |
+| **F3** | [f3-identidad-approach.md](../architecture/f3-identidad-approach.md) | Stackable **no tiene provider `jwt`** · OIDC exige exponer Trino ⇒ va con F6 · de dónde sale **`azp`** |
+| **F4** | [f4-opa-reconocimiento.md](../architecture/f4-opa-reconocimiento.md) | **La premisa del §6 era falsa**: `allowall`, OpenFGA sin desplegar, **Cedar imposible** (no está en el build OSS) |
+| **F5** | ⭐ [f5-fte-autoescalado-approach.md](../architecture/f5-fte-autoescalado-approach.md) | **9 hallazgos.** El 80 % del ahorro lo bloquea `PREEMPTIBLE_CPUS = 0`, no F5 · Workload Identity **no** cubre el exchange · Stackable descarta `exchange-manager.properties` **en silencio** · y matar un worker lo deja **roto para siempre** por un `launcher.pid` en un PVC |
+
+### 🛠️ Los runbooks de ejecución
+
+| Doc | Estado |
+|---|---|
+| 💰 [trino-gke-coste.md](trino-gke-coste.md) | Precios **medidos del catálogo de facturación**. El free tier **no cubre regionales**; en **Spot, N2 < N2D** (al revés que on-demand) |
+| [openfga-standup.md](openfga-standup.md) | F4·0 — OpenFGA desplegado. Las 3 trampas del despliegue |
+| [f4-1-poblar-openfga.md](f4-1-poblar-openfga.md) | F4·1/2 — el flip. **`modify` no otorga `can_create_table`** · el OOM de los `4GB` |
+| [f4-3-bridge-opa.md](f4-3-bridge-opa.md) | F4·3 — el bridge. **4 trampas**, incluida que `access-control` **no va en `configOverrides`** |
+| [trino-acceso-externo.md](trino-acceso-externo.md) | *(legacy)* abrir el Trino de la **VM** — lo retira F8 |
+
+### 📦 Artefactos ejecutables
+
+```
+infra/gke/carbon-compute.sh          el cluster GKE, como código
+infra/gke/stackable-operators.sh     los 4 operadores DIMENSIONADOS (−68 €/mes)
+infra/gke/f1-trino.yaml              el TrinoCluster · TLS · JWT · OPA · memoria
+infra/gke/f2-catalog.yaml            el catálogo contra la cara
+infra/gke/f4-opa-bridge.yaml         OPA + sus políticas + el ConfigMap de descubrimiento
+infra/gke/opa-bridge/*.rego          las 13 políticas del bridge (Apache-2.0)
+infra/gke/f5-exchange.sh             el bucket del exchange, su SA y sus HMAC — acotadas
+scripts/dataspaces/f2-canary.ts      el canario que nace en el warehouse de su inquilino
+```
+
+### 🔗 Y el contexto que ya existía
+
+[trino-substrate-approach.md](../architecture/trino-substrate-approach.md) (la topología) ·
+[warehouse-index.md](../architecture/warehouse-index.md) (qué es Index) ·
+[index-frontier.md](../architecture/index-frontier.md) (control / datos / hechos) ·
+[junction.md](../architecture/junction.md) ·
+[`infra/lakekeeper/policies/README.md`](../../infra/lakekeeper/policies/README.md) (Cedar, y por qué no)

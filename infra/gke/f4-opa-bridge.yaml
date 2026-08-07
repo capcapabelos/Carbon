@@ -1,0 +1,137 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# infra/gke/f4-opa-bridge.yaml
+#
+# F4·3 · EL BRIDGE OPA DE LAKEKEEPER — la autorización baja al MOTOR.
+# Approach: docs/architecture/catalogo-como-origen-del-grafo.md
+#
+# ── QUÉ ES, Y QUÉ NO ──────────────────────────────────────────────────────────
+# Es una instancia de **Open Policy Agent** cargando las políticas Rego que
+# publica Lakekeeper (`authz/opa-bridge`, Apache-2.0 — ≠ Cedar, que era del build
+# comercial). No escribimos política de negocio: el bridge **traduce**.
+#
+#   Trino ──(nativo)──▶ OPA ──(POST /management/v1/action/batch-check)──▶ Lakekeeper
+#                                                                          └▶ OpenFGA
+#
+# ⭐ **Por qué vive en GKE y no en Railway:** OPA está en el camino de CADA
+# decisión de autorización de CADA query. Un salto a otra nube por decisión
+# sería el peaje más caro del stack.
+#
+# ── ⚠️ INERTE HASTA QUE TRINO LO APUNTE ───────────────────────────────────────
+# Desplegar esto NO cambia nada. La autorización sólo entra en vigor cuando el
+# TrinoCluster reciba:
+#     access-control.name=opa
+#     opa.policy.uri=http://opa-bridge.trino.svc.cluster.local:8181/v1/data/trino/allow
+#     opa.policy.batched-uri=…/v1/data/trino/batch
+# Y eso NO se hace aquí a propósito — ver el gate bloqueante del runbook.
+#
+# ⚠️ El Secret NO va en git:
+#   kubectl create secret generic opa-lakekeeper -n trino \
+#     --from-literal=client-id=<...> --from-literal=client-secret=<...>
+# ═══════════════════════════════════════════════════════════════════════════════
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: opa-bridge
+  namespace: trino
+  labels: { app: opa-bridge }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: opa-bridge }
+  template:
+    metadata:
+      labels: { app: opa-bridge }
+    spec:
+      containers:
+        - name: opa
+          image: openpolicyagent/opa:1.4.2
+          # `--v1-compatible` es el modo que piden las políticas del bridge.
+          args:
+            - "run"
+            - "--server"
+            - "--v1-compatible"
+            - "--addr=0.0.0.0:8181"
+            - "--log-level=info"
+            # ⭐ SIN ESTO OPA NO ARRANCA — y el error no menciona Kubernetes.
+            # Un ConfigMap se monta con symlinks (`..data/`, `..2026_08_07_…/`)
+            # apuntando al mismo contenido. `opa run /policies` recorre el
+            # directorio **recursivamente** y carga cada política TRES veces:
+            #     rego_type_error: multiple default rules data.trino.allow found at
+            #       …/..2026_08_07_…/trino_main.rego:7, …/..data/trino_main.rego:7,
+            #       …/trino_main.rego:7
+            # Se lee como un fallo de las políticas y es del montaje.
+            - "--ignore=.*"
+            - "/policies"
+          env:
+            # ── A quién pregunta ──────────────────────────────────────────────
+            - name: LAKEKEEPER_URL
+              value: "https://heroic-victory-production-41dd.up.railway.app"
+            - name: LAKEKEEPER_TOKEN_ENDPOINT
+              value: "https://charming-consideration-production.up.railway.app/realms/lakehouse/protocol/openid-connect/token"
+            # ⚠️ El bridge habla con Lakekeeper con un usuario TÉCNICO POTENTE.
+            # La propia doc avisa: quien tenga root en OPA o en Trino tiene esas
+            # credenciales. Es la MISMA frontera de confianza que el runbook ya
+            # documenta (*compute enforces permissions*) — no una nueva.
+            - name: LAKEKEEPER_CLIENT_ID
+              valueFrom: { secretKeyRef: { name: opa-lakekeeper, key: client-id } }
+            - name: LAKEKEEPER_CLIENT_SECRET
+              valueFrom: { secretKeyRef: { name: opa-lakekeeper, key: client-secret } }
+            - name: LAKEKEEPER_SCOPE
+              value: "openid"
+            # ── El MAPEO catálogo Trino → warehouse Lakekeeper ────────────────
+            # ⭐ Y aquí hay una trampa de vocabulario que ya costó una tarde en F2:
+            # el bridge quiere el **nombre del warehouse en Lakekeeper**
+            # (`carbon-test-w-…`), NO el prefijo de inquilino que Trino configura
+            # contra la cara (`w_…`). Son dos espacios de direcciones distintos y
+            # la cara traduce entre ellos; el bridge NO pasa por la cara.
+            - name: TRINO_DEV_CATALOG_NAME
+              value: "carbon"
+            - name: LAKEKEEPER_DEV_WAREHOUSE
+              value: "carbon-test-w-7b500f4dcd7b44be8850f44eaae192d7"
+            # `tpch` y `system` no son de Lakekeeper: sin esto, el bridge los
+            # denegaría y `SHOW CATALOGS` dejaría de funcionar.
+            - name: TRINO_ALLOW_UNMANAGED_CATALOGS
+              value: "true"
+          ports:
+            - { name: http, containerPort: 8181 }
+          volumeMounts:
+            - { name: policies, mountPath: /policies }
+          resources:
+            # OPA es un evaluador en memoria: barato, pero está en el camino
+            # caliente. `requests` bajos y `limits` holgados — la misma regla que
+            # los operadores de Stackable (infra/gke/stackable-operators.sh).
+            requests: { cpu: "50m", memory: "128Mi" }
+            limits:   { cpu: "500m", memory: "512Mi" }
+          readinessProbe:
+            httpGet: { path: /health, port: 8181 }
+            initialDelaySeconds: 5
+          livenessProbe:
+            httpGet: { path: /health, port: 8181 }
+            initialDelaySeconds: 15
+      volumes:
+        - name: policies
+          configMap: { name: opa-bridge-policies }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: opa-bridge
+  namespace: trino
+spec:
+  selector: { app: opa-bridge }
+  ports:
+    - { name: http, port: 8181, targetPort: 8181 }
+---
+# ⭐ El ConfigMap de DESCUBRIMIENTO que espera `clusterConfig.authorization.opa`.
+# Stackable lo lee para saber dónde vive OPA; normalmente lo publica su
+# `opa-operator`, y como aquí OPA es nuestro, lo escribimos a mano.
+# La clave es `OPA` y el valor la URL BASE (sin `/v1/data/...`: eso lo compone
+# Stackable con el `package`).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: opa-bridge-discovery
+  namespace: trino
+data:
+  OPA: "http://opa-bridge.trino.svc.cluster.local:8181/"

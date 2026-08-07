@@ -1,0 +1,128 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# infra/gke/f2-catalog.yaml
+#
+# F2 · El catálogo de Carbon en Trino — contra NUESTRA CARA, nunca contra Lakekeeper.
+# Approach: docs/architecture/f2-catalog-substrate-approach.md
+#
+# ── LAS TRES COSAS QUE HAY QUE ENTENDER ANTES DE TOCARLO ──────────────────────
+#
+# ① **`connector.generic`, NO `connector.iceberg`.** El conector tipado del
+#    operador 25.3 exige `metastore.configMap` — *«Mandatory connection to a Hive
+#    Metastore»*, verificado contra el CRD instalado. **No admite catálogo REST.**
+#    Nosotros no tenemos HMS: tenemos una cara Iceberg REST.
+#
+# ② ⭐ **`warehouse` es `w_<workspace>`, NO `lakehouse`.** El runbook pedía
+#    `lakehouse` y eso daba **403 en TODA operación**: la cara usa el mecanismo
+#    `prefix` de la spec Iceberg REST para saber **en nombre de qué inquilino**
+#    habla el motor, y sin él responde
+#      «no se pudo determinar el inquilino».
+#    Medido en vivo el 2026-08-06 (C4 del approach). Son DOS `warehouse`
+#    distintos y confundirlos cuesta una tarde: el que se pone aquí es el
+#    **prefijo de inquilino de la cara**, no el nombre del warehouse de
+#    Lakekeeper (`carbon-test-w-…`) — la cara traduce del uno al otro.
+#
+# ③ **El orden cara→Lakekeeper no es una preferencia.**
+#      ❌ Trino → Lakekeeper      : entra por fuera de Index. Sin grants, sin
+#                                   registro en `access_events`, sin políticas.
+#      ✅ Trino → /api/iceberg    : hereda la gobernanza sin configurar nada.
+#    Funciona igual de bien el primer día por los dos caminos. Por eso se
+#    equivoca tanto.
+#
+# ── LO QUE ESTE CATÁLOGO PUEDE VER ────────────────────────────────────────────
+# `lakekeeper-trino` tiene, a propósito, **listar todo el workspace y LEER sólo el
+# schema `default`**. Un `SELECT` sobre otro schema devuelve 403 — eso NO es un
+# fallo de configuración, es el control negativo del diseño.
+#
+# ── USO ───────────────────────────────────────────────────────────────────────
+#   kubectl apply -f infra/gke/f2-catalog.yaml
+#   kubectl delete -f infra/gke/f2-catalog.yaml     # rollback: no hay estado
+#
+# ⚠️ El Secret NO va aquí. Se crea aparte y nunca entra en git:
+#   kubectl create secret generic carbon-catalog-oauth -n trino \
+#     --from-literal=credential="lakekeeper-trino:<secret de Keycloak>"
+# ═══════════════════════════════════════════════════════════════════════════════
+---
+apiVersion: trino.stackable.tech/v1alpha1
+kind: TrinoCatalog
+metadata:
+  name: carbon
+  namespace: trino
+  labels:
+    trino: carbon                # casa con el catalogLabelSelector del TrinoCluster
+spec:
+  connector:
+    generic:
+      connectorName: iceberg
+      properties:
+        iceberg.catalog.type:
+          value: "rest"
+
+        # ⭐ SIN ESTO, `SHOW TABLES` funciona y `SELECT` NO.
+        # Medido el 2026-08-06: el gate ④ devolvió
+        #     «No factory for location: s3://lakehouse/test/w_7b50…/…snap-….avro»
+        # Trino había resuelto la tabla y la ruta — lo que le faltaba era el
+        # **filesystem S3 nativo**, que en Trino 4xx viene DESACTIVADO por defecto.
+        #
+        # Es la trampa que este runbook ya tenía escrita, con otra causa:
+        # *listar es catálogo, leer es storage*. Los gates ① y ② dieron VERDE con
+        # el acceso al dato completamente roto.
+        fs.native-s3.enabled:
+          value: "true"
+
+        # ⭐ Y con el filesystem encendido hace falta REGIÓN + ENDPOINT, aunque la
+        # credencial la acuñe la puerta. Medido: sin esto Trino **no arranca**:
+        #     Unable to create injector … SdkClientException: Unable to load region
+        #     from any of the providers in the chain … at S3FileSystemFactory
+        #
+        # La razón es de orden, y es la que hace que sorprenda: el `S3FileSystemFactory`
+        # se construye **al arrancar el catálogo**, cuando todavía no hay ninguna tabla
+        # y por tanto ninguna credencial acuñada. El vending resuelve **quién** puede
+        # leer qué; no resuelve **dónde está** el almacén.
+        #
+        # `region: auto` y `path-style-access` son de R2 — calcados del
+        # `storage-profile` que Lakekeeper ya usa (`tenant-warehouse.ts`), no
+        # inventados: sin `path-style-access` R2 devuelve 400 opacos.
+        s3.region:
+          value: "auto"
+        s3.endpoint:
+          value: "https://c1da8061087ac0b495d524707109f78a.r2.cloudflarestorage.com"
+        s3.path-style-access:
+          value: "true"
+
+        # ⭐ LA CARA DE CARBON, no Lakekeeper (③)
+        iceberg.rest-catalog.uri:
+          value: "https://app.paladio.io/api/iceberg"
+
+        # ⭐ El PREFIJO DE INQUILINO (②). Con `lakehouse` aquí → 403 en todo.
+        iceberg.rest-catalog.warehouse:
+          value: "w_7b500f4dcd7b44be8850f44eaae192d7"
+
+        # Sin esto el catálogo aparece VACÍO **y sin error**: nuestros namespaces
+        # son de dos niveles (`main.default`) y Trino sólo los ve con el flag.
+        # Es el fallo más caro de la lista porque parece un problema de permisos.
+        # (Desaparece cuando H1 aplane el namespace — ver trino-first-viraje.md.)
+        iceberg.rest-catalog.nested-namespace-enabled:
+          value: "true"
+
+        # ⭐ La llave de R2 NO vive aquí: la ACUÑA LA PUERTA, por tabla y con
+        # caducidad, y sólo si el principal tiene TABLE_READ_DATA. Verificado: la
+        # respuesta trae `s3.session-token` ⇒ es temporal, no una llave estática.
+        iceberg.rest-catalog.vended-credentials-enabled:
+          value: "true"
+
+        # ── Identidad del MOTOR contra el catálogo ────────────────────────────
+        # Es el puesto 3 de las cinco identidades (runbook §5): Trino → catálogo.
+        # ⚠️ Y es el único secreto durable que queda en pie: Trino todavía no sabe
+        # leer un token proyectado de Kubernetes para el catálogo REST.
+        iceberg.rest-catalog.security:
+          value: "OAUTH2"
+        iceberg.rest-catalog.oauth2.credential:
+          valueFromSecret:
+            name: carbon-catalog-oauth
+            key: credential
+        # El emisor es KEYCLOAK, no la cara: la cara no emite identidad, sólo
+        # verifica la que ya existe (mismo token que acepta Lakekeeper).
+        iceberg.rest-catalog.oauth2.server-uri:
+          value: "https://charming-consideration-production.up.railway.app/realms/lakehouse/protocol/openid-connect/token"
+        iceberg.rest-catalog.oauth2.scope:
+          value: "openid"
