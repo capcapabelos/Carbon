@@ -30,6 +30,106 @@
 > palabra** sustituyendo la unidad. Se conserva el texto original como registro de
 > cómo se pensó, que es la disciplina de este repo; no se reescribe la historia.
 
+---
+
+# ⭐⭐ LA TESIS AFILADA — 2026-08-07 · LEER ESTO ANTES QUE NADA DE ABAJO
+
+> Escrito tras una crítica explícita del owner a la versión anterior. **Anula el
+> encuadre de varios documentos del repo** que se redactaron cuando la visión todavía
+> no estaba afilada — al final de esta sección está la lista.
+
+## A · Qué compra el cliente, y qué NO compra
+
+> **El cliente compra convertir sus datos disgregados en CONTEXTO para sus agentes,
+> LLMs y humanos.**
+>
+> **No compra velocidad. No compra infraestructura de datos.** Si quisiera eso, se
+> iría a Databricks o a Snowflake — y haría bien.
+
+⇒ **No pasa nada por no ser tan rápidos ni tan potentes que ellos en consulta
+analítica.** No es una concesión ni una deuda: es que **ése no es el producto**, y
+perseguirlo sería competir en el eje donde el rival lleva una década.
+
+**Consecuencia inmediata y con euros detrás:** el estándar de exigencia del catálogo
+**no es «rápido como Snowflake»**. Es **«completo, gobernado y PROYECTABLE»**. Son dos
+inversiones con un orden de magnitud de diferencia, y sólo la segunda está justificada.
+
+## B · No son dos productos: **es uno que no vive sin su otra mitad**
+
+La crítica que este documento recibió —*«describes dos productos: un lakehouse que
+compite con Databricks, y una capa de grafo donde no compite nadie»*— **está mal
+planteada**, y el error es tratarlos como separables.
+
+```
+   ┌──────────────────────────────┐        ┌──────────────────────────────┐
+   │  CATÁLOGO ENTERPRISE NATIVO  │  ────▶ │   GRAFO ONTOLÓGICO SEMÁNTICO │
+   │  estructurado + no estruct.  │  proy. │   (motor propio: Memgraph,   │
+   │  Trino · Iceberg · OPA/FGA   │  ont.  │    Neo4j o similar)          │
+   │  lineaje · permisos · polít. │        │                              │
+   └──────────────────────────────┘        └──────────────────────────────┘
+        el dato y su gobernanza                 aquí viven los AGENTES,
+        (nadie consulta aquí)                   los HUMANOS y los LLMs
+```
+
+**Los agentes NUNCA piden nada al warehouse.** Consumen del grafo, y el grafo tiene su
+propio motor. ⇒ ningún requisito de latencia agéntica recae sobre Trino, y ninguna
+comparación de velocidad analítica con Databricks decide nada.
+
+## C · ⭐ LA CUÑA, y es ESTRUCTURAL: **Stardog proyecta sobre el catálogo de OTRO**
+
+Aquí está la razón de fondo por la que la capa 1 no es opcional ni es un lujo:
+
+| | Stardog *(y toda capa semántica sobre catálogo ajeno)* | **Carbon** |
+|---|---|---|
+| De dónde sale el grafo | del catálogo de **Databricks / Snowflake / el que sea** | **del catálogo PROPIO** |
+| Cómo llega la metadata | **se IMPORTA** — ETL de metadatos, con job programado | **se PROYECTA** — deriva, y si se pierde se reproyecta |
+| Permisos y políticas | hay que **reimplementarlos o aproximarlos**: viven en el sistema de otro | **se HEREDAN por relación** — mismo securable, misma política |
+| Linaje | se **reconstruye** parseando SQL ajeno | se **emite desde la escritura** |
+| Frescura | no se puede garantizar: **no están en el camino del dato** | se garantiza: **sí estamos** |
+
+> ### ⇒ **Tener el catálogo enterprise de forma NATIVA es lo que nos permite proyectar
+> ontología, permisos, políticas, gobernanza, linaje y dato — nativamente.**
+>
+> Y eso **simplifica la ecuación enormemente** para una plataforma cloud: donde el
+> competidor necesita un integrador por cada almacén ajeno, un mapeo de permisos por
+> cada modelo de seguridad y un job de sincronización que siempre va tarde, nosotros
+> tenemos **una sola cadena de custodia** desde la ingesta hasta el nodo del grafo.
+>
+> **Ésa es la razón de poseer el catálogo. No la escala, ni la velocidad: la
+> PROYECTABILIDAD.**
+
+## D · Qué le pide esto a Trino — y le sobra
+
+Con el estándar corregido, el papel de Trino queda acotado y deja de estar en discusión:
+
+| | |
+|---|---|
+| ❌ **No** es «el motor rápido» | esa carrera no se corre |
+| ❌ **No** sirve a los agentes | los agentes viven en el grafo |
+| ✅ **Sí** es la superficie de ejecución **gobernada** del catálogo | entra por `/api/iceberg`, hereda grants y OPA |
+| ✅ **Sí** es el sustrato de **tenencia** | N catálogos en un proceso; DuckDB no puede |
+| ✅ **Sí** es quien **produce y mantiene** el dato proyectable | SQL, transformaciones, pipelines, limpieza, curación — perfil **batch/ELT** |
+
+**Trino está SOBRADO para eso, no justo.** El perfil que necesita la proyección es
+batch, no BI interactivo — y es en BI interactivo donde Photon, el *liquid clustering*
+y la caché de Snowflake marcan la diferencia que no vamos a igualar y **no nos hace
+falta igualar**.
+
+## E · 🔴 Lo que esta sección ANULA en el repo
+
+Documentos escritos antes de afilar la visión, que hoy **confunden** porque persiguen
+un objetivo que ya no es el objetivo:
+
+| Doc | Qué asume que ya no vale |
+|---|---|
+| [sql-parity-frontier.md](sql-parity-frontier.md) · [carbon-sql-milestones.md](carbon-sql-milestones.md) · [carbon-sql-m3-approach.md](carbon-sql-m3-approach.md) · [warehouse-sql-dialect-spec.md](warehouse-sql-dialect-spec.md) · `docs/warehouse-sql/*` | **«paridad SQL con Databricks»** como norte. La paridad sólo se justifica **hasta donde produzca dato proyectable**; más allá es paridad por la paridad |
+| [compute-integration.md](compute-integration.md) · [p1-pagination-of-the-result.md](p1-pagination-of-the-result.md) | rendimiento de consulta interactiva como criterio de diseño |
+| [pod-critique.md](pod-critique.md) · [context-layer-primitive.md](context-layer-primitive.md) · [value-wedge.md](value-wedge.md) | están escritos sobre el primitivo **Pod**, ya suprimido. Su análisis competitivo sigue siendo bueno; su unidad, no |
+| El disparador de **Karma** | era *«una consulta que DuckDB no aguante»*. Con este encuadre, un motor propio acelerado **no tiene caso**: la velocidad no es el producto |
+
+⚠️ **No se borran** — son el registro de cómo se pensó, que es disciplina de este repo.
+Se marcan. Lo que hay que dejar de hacer es **derivar roadmap de ellos**.
+
 > **Sesión del owner, 2026-08-03.** *«Construir una plataforma como Snowflake desde el principio es overkill. Mi visión es orientarme a la rápida fabricación de data products listos para consumo en sistemas agénticos y de IA. Snowflake y watsonx.data tienen agentes, pero también un stack absolutamente integral de tratado del dato. Nosotros somos un equipo pequeño: el producto como plataforma tiene que reflejar nuestra propuesta de valor de forma clara y abierta.»*
 >
 > Este documento fija la tesis que decide el reparto **construir / tomar prestado / no hacer**, y con ella cierra la cuestión de OpenMetadata. No añade alcance: **quita**.
