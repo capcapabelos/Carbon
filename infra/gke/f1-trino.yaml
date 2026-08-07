@@ -288,7 +288,26 @@ spec:
             secret:
               secretName: trino-exchange-manager
         initContainers:
+          # ⚠️ EL QoS SE CALCULA SOBRE **TODOS** LOS CONTENEDORES, INIT INCLUIDOS.
+          #
+          # Medido el 2026-08-07: con `cpu.min == cpu.max` y `memory` igualada, el
+          # contenedor `trino` ya era Guaranteed (`1`/`6Gi` en requests y limits) y
+          # **el pod seguía marcando `Burstable`**. Los culpables eran los dos
+          # initContainers: el `prepare` que genera Stackable pide 500m y limita a
+          # 2, y el nuestro no declaraba recursos en absoluto (`{}`).
+          #
+          # Un initContainer que ya terminó no consume nada — pero la CLASE de QoS
+          # se fija en la admisión, a partir del spec, y ahí sigue contando. ⇒ el
+          # pod quedaba en la cola de desalojo por debajo de un Guaranteed por dos
+          # contenedores que ni siquiera están vivos.
+          - name: prepare
+            resources:
+              requests: { cpu: "500m", memory: "4Gi" }
+              limits: { cpu: "500m", memory: "4Gi" }
           - name: exchange-manager-config
+            resources:
+              requests: { cpu: "100m", memory: "128Mi" }
+              limits: { cpu: "100m", memory: "128Mi" }
             # La MISMA imagen del producto: no añade ningún pull.
             image: oci.stackable.tech/sdp/trino:470-stackable25.3.0
             command:
@@ -307,12 +326,21 @@ spec:
                 mountPath: /stackable/data
     config:
       resources:
-        # Explícitos y pequeños, NO heredados. El nodo es un n2-standard-2
-        # (~1930m y ~6 GiB asignables) y el sistema ya ocupa la mayor parte.
-        # Heredar los defaults del operador dejaría los pods en `Pending` — el
-        # mismo síntoma del taint de gVisor de F0, con otra causa.
+        # ⭐ 2026-08-07 · `min` == `max` ⇒ QoS **Guaranteed**, y ahora CABE.
+        #
+        # El §P4 de trino-gke-coste.md lo tenía escrito desde el principio —*«un
+        # motor con requests != limits es Burstable y puede ser DESALOJADO bajo
+        # presión de memoria del nodo; para Trino, requests = limits»*— y estaba
+        # sin aplicar por una razón medida, no por olvido: en `n2-standard-2`
+        # quedaban **434m libres** en el nodo del coordinador, así que igualarlos
+        # habría capado el motor a 0,43 cores. Degradar el motor para ganar una
+        # etiqueta de QoS es peor que el riesgo que evita.
+        #
+        # Con `n2-standard-4` (3920m asignables, ~1400m de sistema) sobran ~2500m
+        # ⇒ un core entero por pod entra sin apretar. La etiqueta deja de ser
+        # gratis-imposible y pasa a ser gratis.
         cpu:
-          min: "300m"
+          min: "1"
           max: "1"
         # ⚠️ 4Gi, NO 2Gi. Los 2Gi originales están condenados a OOM antes de
         # ejecutar nada, y la cuenta lo dice — con `limit: 2Gi`, Stackable genera:
@@ -328,8 +356,18 @@ spec:
         # tamaño donde la cuenta cierra** (819 MB de resto cubren los 512 + el
         # metaspace). Medido: con 2Gi el coordinador entró en CrashLoopBackOff
         # con `OOMKilled / exit 137` en cuanto una query dejó de ser trivial.
+        #
+        # ⭐ 6Gi (no 4) DESDE 2026-08-07 — cierra el hallazgo ⑨ de F5.
+        # Con FTE puesto, el coordinador **volvió a morir de OOM** aun con el heap
+        # ya al 65 %: `retry-policy=TASK` le hace guardar los DESCRIPTORES DE
+        # TAREA para poder reintentarlas
+        # (`fault-tolerant-execution-task-descriptor-storage-max-memory` = heap ×
+        # 0,15) además de todo lo demás. FTE no es gratis en el coordinador, y
+        # 4Gi era su límite justo ANTES de añadirlo.
+        # En `n2-standard-2` no había de dónde sacarlo (el nodo entero eran 5,88
+        # GiB asignables); con `n2-standard-4` son 13,0 y sobra.
         memory:
-          limit: "4Gi"
+          limit: "6Gi"
     roleGroups:
       default:
         replicas: 1
@@ -419,7 +457,26 @@ spec:
             secret:
               secretName: trino-exchange-manager
         initContainers:
+          # ⚠️ EL QoS SE CALCULA SOBRE **TODOS** LOS CONTENEDORES, INIT INCLUIDOS.
+          #
+          # Medido el 2026-08-07: con `cpu.min == cpu.max` y `memory` igualada, el
+          # contenedor `trino` ya era Guaranteed (`1`/`6Gi` en requests y limits) y
+          # **el pod seguía marcando `Burstable`**. Los culpables eran los dos
+          # initContainers: el `prepare` que genera Stackable pide 500m y limita a
+          # 2, y el nuestro no declaraba recursos en absoluto (`{}`).
+          #
+          # Un initContainer que ya terminó no consume nada — pero la CLASE de QoS
+          # se fija en la admisión, a partir del spec, y ahí sigue contando. ⇒ el
+          # pod quedaba en la cola de desalojo por debajo de un Guaranteed por dos
+          # contenedores que ni siquiera están vivos.
+          - name: prepare
+            resources:
+              requests: { cpu: "500m", memory: "4Gi" }
+              limits: { cpu: "500m", memory: "4Gi" }
           - name: exchange-manager-config
+            resources:
+              requests: { cpu: "100m", memory: "128Mi" }
+              limits: { cpu: "100m", memory: "128Mi" }
             image: oci.stackable.tech/sdp/trino:470-stackable25.3.0
             command:
               - sh
@@ -437,8 +494,11 @@ spec:
                 mountPath: /stackable/data
     config:
       resources:
+        # QoS Guaranteed, igual que el coordinador — ver allí por qué hasta hoy
+        # no cabía. El worker no necesita los 6Gi: quien acumula descriptores de
+        # tarea para FTE es el que PLANIFICA, no el que ejecuta.
         cpu:
-          min: "300m"
+          min: "1"
           max: "1"
         # ⚠️ 4Gi, NO 2Gi. Los 2Gi originales están condenados a OOM antes de
         # ejecutar nada, y la cuenta lo dice — con `limit: 2Gi`, Stackable genera:
