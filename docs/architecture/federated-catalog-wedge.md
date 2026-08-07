@@ -205,6 +205,62 @@ con número para que la decisión se tome con el dato y no con la sensación.
 
 ---
 
+## 5·bis · 🔴 DECISIONES DEL OWNER — 2026-08-07
+
+### A · Las fuentes sin conector nativo de Trino quedan **DEPRECADAS y sin soporte**
+
+`excel` · `dynamodb` · `restapi` · `azure` (CosmosDB) · `hubspot` · `hbase`. **Por
+ahora.** No es que falte configurarlas: **no existe el conector**. Con esto el alcance
+del catálogo queda acotado a lo que Trino sabe hablar, y el hueco §5·① deja de ser una
+promesa a medias y pasa a ser un límite declarado.
+
+⚠️ Y con ello la **mitad no estructurada** de §0 sale del alcance inmediato: sin
+conector para Drive/Gmail/SharePoint/PDF, esa entrada necesita otro mecanismo que
+todavía no existe. Decir el límite es lo que permite venderlo sin mentir.
+
+### B · «Un catálogo por fuente conectada» es un error — pero el mecanismo no es el que parece
+
+**La intuición es correcta y el mecanismo hay que corregirlo**, porque cambia qué se
+hace:
+
+| | |
+|---|---|
+| En **Trino**, un catálogo **ES** una instancia de conector configurada | un catálogo `postgresql` apunta a **UN** servidor. **No existe** un catálogo de Trino que abarque varias fuentes heterogéneas — es su modelo, no una decisión nuestra |
+| **Unity Catalog hace LO MISMO** | Lakehouse Federation crea un `CONNECTION` y luego **un `FOREIGN CATALOG` por cada base externa**. Uno por fuente. Horizon, igual |
+
+⇒ **Lo que ellos tienen no es «muchas fuentes, un catálogo»: es que el catálogo de
+conector es un DETALLE DE IMPLEMENTACIÓN que el usuario nunca ve.** El usuario ve *una*
+jerarquía `catálogo.esquema.tabla` con un solo modelo de gobernanza.
+
+> ### ⭐ La consecuencia de diseño, y es la que importa
+>
+> **Los catálogos de Trino dejan de ser la superficie. La superficie es NUESTRO
+> catálogo (Index)**, que presenta todas las fuentes en una jerarquía y aplica una sola
+> gobernanza. Los catálogos de Trino pasan a ser fontanería que se crea y se destruye
+> con el alta y la baja de una fuente — y que nadie nombra en una query.
+>
+> Es, además, coherente con la cuña: si el usuario tuviera que saber en qué catálogo de
+> Trino vive cada tabla, **le habríamos trasladado la disgregación en vez de
+> resolverla**.
+
+### C · El techo real no era el número de catálogos: era **el REINICIO**
+
+Y sí tiene solución. Verificado en la doc de Trino 470:
+
+| `catalog.management=dynamic` | |
+|---|---|
+| `CREATE CATALOG` / `DROP CATALOG` **en caliente, sin reiniciar** | ✅ quita el techo |
+| Marcado **experimental** | *«the syntax might change and be backward incompatible»* |
+| ⚠️ **La sentencia completa se registra y se ve en la Web UI — credenciales incluidas** | riesgo real con credenciales de cliente |
+| Fuga de recursos al hacer `DROP` | ⭐ documentada **sólo** para Hive/Iceberg/Delta/Hudi (object storage). **NO para los conectores JDBC** — que son justo los de la cuña |
+
+⇒ **Corrige lo que el runbook daba por bloqueante:** para federar bases de cliente
+(postgres/mysql/sqlserver) la fuga **no aplica**. Lo que queda en pie es la exposición
+de credenciales en el texto de la sentencia, que **no se resuelve apagando la Web UI**
+(la sentencia sigue yendo al log de queries) y es una decisión de riesgo, no técnica.
+
+---
+
 ## 6 · Qué exige esto del roadmap, en orden
 
 Con la cuña así, el orden deja de ser el del runbook de absorción y pasa a ser éste:
