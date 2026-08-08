@@ -145,7 +145,29 @@ spec:
     # `trino.paladio.io` esperan a F6/F3·b, que es cuando el balanceador y el
     # certificado hacen que exponer añada prueba y no sólo superficie.
     roleConfig:
-      listenerClass: cluster-internal
+      # ═══ F6 · 2026-08-08 · EL COORDINADOR SALE A INTERNET ═══
+      #
+      # `cluster-internal` → `carbon-external` (infra/gke/f6-expose.yaml), que fija
+      # la IP reservada 34.78.181.113, a la que `trino.paladio.io` ya resuelve.
+      #
+      # **Por qué ahora:** el SQL Editor corre en Vercel y con `cluster-internal`
+      # **no puede alcanzar el motor**. Era el bloqueante nº 1 de F7·b, y ninguna
+      # configuración lo arregla — hay que exponer.
+      #
+      # **Por qué es defendible**, con las capas ya medidas:
+      #   · JWT (F3·a): sin token, **401**. El motor no ejecuta sin identidad.
+      #   · HTTP en claro CERRADO (gate ③ de F1). Sin eso, exponer sería servir el
+      #     Warehouse sin cifrar.
+      #   · OPA/OpenFGA (F4): revocar un grant corta la query EN EL MOTOR.
+      #   · La credencial acuñada es de **sólo lectura**: un INSERT da 403 en R2.
+      #
+      # ⚠️ **LO QUE SIGUE ABIERTO:** el certificado lo firma la CA interna del
+      # `secret-operator` para los nombres INTERNOS, así que contra
+      # `trino.paladio.io` **ningún cliente lo valida**. Protege al SERVIDOR
+      # (la autenticación sigue), **no al CLIENTE** (sin validar no hay defensa
+      # frente a un intermediario). Aceptable para cerrar el gate de
+      # alcanzabilidad; **NO como estado final**.
+      listenerClass: carbon-external
     configOverrides:
       config.properties:
         http-server.http.enabled: "false"
