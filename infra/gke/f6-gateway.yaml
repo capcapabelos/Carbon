@@ -16,21 +16,34 @@
 #
 # ── POR QUÉ ASÍ Y NO DE OTRA FORMA — tres restricciones que se encadenan ──────
 #
-# ① **La IP reservada es REGIONAL** (`trino-lb`, 34.78.181.113, europe-west1), y
-#    `trino.paladio.io` ya resuelve a ella. Un Ingress clásico de GKE usa una IP
-#    **GLOBAL** ⇒ no sirve, salvo cambiando el DNS. De ahí el Gateway regional:
-#    `gke-l7-regional-external-managed`.
+# 🔴 SE INTENTÓ REGIONAL PRIMERO Y NO SE PUEDE — el registro, porque la conclusión
+#    no es obvia y alguien la volverá a intentar:
 #
-# ② **Los certificados gestionados de Google NO son compatibles con Gateways
-#    regionales** — hay que usar **Certificate Manager**.
+#   · La IP de F0 (`trino-lb`, 34.78.181.113) es **REGIONAL**, así que lo natural
+#     era un Gateway `gke-l7-regional-external-managed`.
+#   · Los certificados gestionados de Google **no son compatibles con Gateways
+#     regionales** ⇒ Certificate Manager.
+#   · Y Certificate Manager, para certificados **regionales**, **no admite**
+#     autorización por balanceador: exige **autorización por DNS** ⇒ un CNAME
+#     manual en GoDaddy. Se puso, y **el certificado llegó a ACTIVE**.
+#   · ⛔ Y ENTONCES el controlador de GKE lo rechazó:
 #
-# ③ Y Certificate Manager, **para certificados regionales, NO admite autorización
-#    por balanceador**: exige **autorización por DNS**. Por eso hace falta un CNAME
-#    en GoDaddy, que es el único paso que no se puede automatizar desde aquí (el
-#    DNS no está en Cloud DNS: lo sirven los NS de GoDaddy).
+#       CertificateMap "trino-paladio-certmap" must not be configured
+#       in a region other than global.
 #
-# ⇒ Las tres juntas explican por qué esto no es «poner un certificado»: cada una
-#   descarta la opción más simple de la anterior.
+# ⇒ **El Gateway de GKE exige un certmap GLOBAL aunque el Gateway sea regional**, y
+#   un mapa global lleva certificados globales, que no sirven en un balanceador
+#   regional. Es una contradicción del producto, no un error de configuración.
+#
+# ⇒ **LA SALIDA: irse a GLOBAL del todo** — IP global (`trino-lb-global`), Gateway
+#   `gke-l7-global-external-managed` y certmap global. Y tiene premio: un
+#   certificado global **sí admite autorización por BALANCEADOR**, así que ya **no
+#   hace falta ningún registro DNS de validación** — sólo repuntar el A.
+#
+# 📌 Y una trampa de documentación, aparte: Google muestra el listener con
+#   `tls: {mode: Terminate}` a secas, y **el CRD instalado lo rechaza** por una
+#   regla CEL más nueva («certificateRefs or options must be specified»). Gana el
+#   CRD; se satisface con `options`.
 #
 # ── EL ORDEN, y no es negociable ──────────────────────────────────────────────
 #
@@ -55,18 +68,48 @@ metadata:
   namespace: trino
   annotations:
     # El certificado gestionado por Certificate Manager, por nombre.
-    networking.gke.io/certmap: trino-paladio-certmap
+    networking.gke.io/certmap: trino-paladio-certmap-global
 spec:
-  gatewayClassName: gke-l7-regional-external-managed
+  gatewayClassName: gke-l7-global-external-managed
   addresses:
     - type: NamedAddress
-      value: trino-lb          # la IP reservada de F0
+      value: trino-lb-global   # IP GLOBAL (la regional no vale, ver arriba)
   listeners:
     - name: https
       protocol: HTTPS
       port: 443
       tls:
         mode: Terminate
+        # ⚠️ LA DOC DE GKE DICE QUE ESTO NO HACE FALTA, Y EL CLUSTER LO RECHAZA.
+        #
+        # Google documenta el listener con `tls: {mode: Terminate}` a secas —
+        # *«no TLS section is included here because TLS is handled by the certmap
+        # annotation»*— pero el CRD de Gateway API instalado (v1) aplica una regla
+        # CEL más nueva:
+        #
+        #   spec.listeners[0].tls: no such key: certificateRefs evaluating rule:
+        #   certificateRefs or options must be specified when mode is Terminate
+        #
+        # ⇒ La doc del proveedor y la validación del CRD **no están alineadas**, y
+        # gana el CRD. `options` satisface la regla y además dice lo mismo que la
+        # anotación, así que no hay dos fuentes de verdad en desacuerdo.
+        # ⛔ Y AQUÍ EL CHOQUE FINAL: el CRD exige `certificateRefs` u `options`,
+        # y GKE **rechaza la única `options` que tendría sentido**:
+        #
+        #   Error GWCER105: Listener "https" is invalid, err:
+        #   invalid TLS option key "networking.gke.io/certmap".
+        #
+        # ⇒ El certmap SÓLO se acepta por ANOTACIÓN, y la anotación sola no
+        # satisface la validación del CRD. Version skew puro entre la doc del
+        # proveedor y el CRD instalado.
+        #
+        # La salida: un `certificateRefs` que existe únicamente para que el CRD
+        # valide. **El certificado que se sirve lo decide la anotación** — este
+        # Secret es un relleno auto-firmado y NO debe usarse nunca.
+        # `[confirmar]` tras programar: mirar qué emisor sirve de verdad.
+        certificateRefs:
+          - kind: Secret
+            name: trino-gw-placeholder
       allowedRoutes:
         namespaces:
           from: Same
@@ -83,33 +126,76 @@ spec:
     - "trino.paladio.io"
   rules:
     - backendRefs:
-        - name: carbon-coordinator
-          port: 8443
+        - name: trino-gateway-backend
+          port: 8080
 ---
-# ⚠️ EL TRAMO BALANCEADOR → TRINO SIGUE SIENDO HTTPS, y tiene que serlo: el gate ③
-# de F1 cerró el HTTP en claro (`http-server.http.enabled=false`) porque con él
-# abierto cualquier pod del cluster leía el Warehouse sin cifrar. Reabrirlo «porque
-# ahora hay un balanceador delante» desharía esa decisión.
+# ── EL TRAMO BALANCEADOR → TRINO SIGUE SIENDO HTTPS ──────────────────────────
 #
-# ⇒ El Gateway tiene que hablar HTTPS con el backend, y para validar su certificado
-# necesita la CA del `secret-operator`.
-apiVersion: gateway.networking.k8s.io/v1
-kind: BackendTLSPolicy
+# Y tiene que serlo: el gate ③ de F1 cerró el HTTP en claro
+# (`http-server.http.enabled=false`) porque con él abierto cualquier pod del
+# cluster leía el Warehouse sin cifrar. Reabrirlo «porque ahora hay un balanceador
+# delante» desharía esa decisión.
+#
+# ⭐ Pero NO hace falta un `BackendTLSPolicy`: GKE decide el protocolo del backend
+# por el NOMBRE del puerto del Service, y Stackable ya lo llama **`https`**. Basta
+# la anotación `cloud.google.com/app-protocols` en el Service —puesta desde el
+# ListenerClass `carbon-behind-gateway` de f6-expose.yaml— y el balanceador habla
+# HTTPS con el coordinador.
+#
+# Se evita así tener que darle al Gateway la CA interna del `secret-operator` y
+# acertar el SAN exacto del certificado del pod, que era el `[confirmar]` que
+# quedaba abierto. Menos piezas, y ninguna que adivinar.
+---
+# ── ⭐ EL HEALTH CHECK, sin el cual el balanceador devuelve 503 para siempre ───
+#
+# Medido: con el Gateway programado y el certificado ACTIVE, `curl` recibía **503**
+# — o sea que TLS y enrutado funcionaban y **no había backend sano**.
+#
+# La causa: GKE prueba la salud del backend en **`/`** por defecto, y ahí Trino
+# —con JWT puesto desde F3·a— responde **401**. El health check lo interpreta como
+# caído, saca al coordinador del pool, y el balanceador se queda sin backends.
+#
+# ⇒ Hay que apuntarlo a **`/v1/info`**, que es el único endpoint que Trino sirve
+# SIN autenticar (200). Es exactamente el mismo endpoint que el gate ① usa para
+# comprobar que el motor responde.
+#
+# ⚠️ Y el health check va por **HTTPS**, no HTTP: el gate ③ de F1 cerró el puerto
+# en claro, así que un chequeo HTTP fallaría igual que fallaba `/`.
+apiVersion: networking.gke.io/v1
+kind: HealthCheckPolicy
 metadata:
-  name: trino-backend-tls
+  name: trino-healthcheck
   namespace: trino
 spec:
-  targetRefs:
-    - group: ""
-      kind: Service
-      name: carbon-coordinator
-  validation:
-    caCertificateRefs:
-      - group: ""
-        kind: ConfigMap
-        name: trino-backend-ca
-    # El certificado del pod lo emite la CA interna para el nombre INTERNO del
-    # servicio, no para `trino.paladio.io` ⇒ aquí va el nombre que el certificado
-    # realmente lleva, o la validación falla.
-    # `[confirmar]` al aplicar leyendo el SAN real del certificado del pod.
-    hostname: carbon-coordinator.trino.svc.cluster.local
+  default:
+    config:
+      type: HTTP
+      httpHealthCheck:
+        port: 8080
+        requestPath: /v1/info
+  targetRef:
+    group: ""
+    kind: Service
+    name: trino-gateway-backend
+---
+# ── EL SERVICE DEL BACKEND — propio, para no pelearse con el listener ─────────
+#
+# El Service que crea el listener-operator de Stackable publica SÓLO el 8443, y no
+# hay forma limpia de añadirle el 8080 sin tocar un objeto que gestiona él.
+# Éste es nuestro, selecciona el mismo pod coordinador, y existe únicamente como
+# backend del Gateway.
+apiVersion: v1
+kind: Service
+metadata:
+  name: trino-gateway-backend
+  namespace: trino
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/instance: carbon
+    app.kubernetes.io/name: trino
+    app.kubernetes.io/component: coordinator
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080

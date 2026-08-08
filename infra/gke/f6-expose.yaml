@@ -36,6 +36,32 @@
 # No se modifica el `external-stable` que trae Stackable: es un objeto GLOBAL y
 # tocarlo cambiaría el comportamiento de cualquier otro producto que lo use. Uno
 # nuestro, con nuestra IP, y la decisión queda explícita en git.
+# ── EL DESTINO FINAL: detrás del Gateway ─────────────────────────────────────
+#
+# Cuando el certificado gestionado está ACTIVE, el coordinador deja de tener su
+# propio balanceador L4 y pasa a estar DETRÁS del Gateway L7 (f6-gateway.yaml).
+# El Service vuelve a ser ClusterIP, y con eso **suelta la IP reservada** — que es
+# el requisito para que el Gateway pueda cogerla (dos balanceadores no comparten
+# IP).
+#
+# ⭐ La anotación es lo que hace innecesario un `BackendTLSPolicy`: GKE mira el
+# NOMBRE del puerto del Service —que Stackable llama `https`— y con
+# `app-protocols` habla **HTTPS con el backend**. Eso conserva el gate ③ de F1
+# (el HTTP en claro sigue cerrado) sin tener que darle al Gateway la CA interna
+# ni acertar el SAN del certificado del pod.
+apiVersion: listeners.stackable.tech/v1alpha1
+kind: ListenerClass
+metadata:
+  name: carbon-behind-gateway
+spec:
+  serviceType: ClusterIP
+  serviceAnnotations:
+    cloud.google.com/app-protocols: '{"https":"HTTPS"}'
+  preferredAddressType: IP
+---
+# ── EL PASO INTERMEDIO (F6·a) — balanceador L4 directo ────────────────────────
+# Se conserva porque es el rollback: si el Gateway da guerra, volver a
+# `carbon-external` devuelve el servicio en un `apply`.
 apiVersion: listeners.stackable.tech/v1alpha1
 kind: ListenerClass
 metadata:

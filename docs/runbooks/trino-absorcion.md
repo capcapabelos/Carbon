@@ -1242,6 +1242,84 @@ hay que implementar esas reglas contra OpenFGA, no cambiar el `default`.
 
 ---
 
+## 8·ter · 🏁 F6 · TRINO EXPUESTO EN `trino.paladio.io` CON CERTIFICADO REAL (2026-08-08)
+
+**Cierra el bloqueante nº1 de F7·b:** el SQL Editor corre en Vercel y con
+`cluster-internal` no podía alcanzar el motor.
+
+| Gate, desde INTERNET | |
+|---|---|
+| `GET /v1/info` **sin `-k`** | **200** |
+| Certificado | `CN=trino.paladio.io` · **Google Trust Services** · vence 2026-11-06 |
+| ⭐ sin token / `X-Trino-User` / token basura | **401 · 401 · 401** |
+| `:80` y `:8080` desde fuera | **sin conexión** |
+| Queries reales, **con validación TLS activada en el cliente** | `version()` **481** · `current_user` **trino-junction** · tpch **25** · **los BYTES del Warehouse** · 2 workers |
+
+### 🔴 SEIS MUROS, y ninguno estaba en el plan
+
+1. **La IP de F0 es REGIONAL** ⇒ Gateway regional… y **los certificados gestionados de
+   Google no son compatibles con Gateways regionales** ⇒ Certificate Manager.
+2. Y Certificate Manager, **para certificados regionales, NO admite autorización por
+   balanceador**: exige **DNS**. Se puso el CNAME, **el certificado llegó a ACTIVE**…
+3. …y **el controlador de GKE lo rechazó**: *«CertificateMap must not be configured in a
+   region other than global»*. **Exige un certmap GLOBAL aunque el Gateway sea
+   regional**, y un mapa global lleva certificados globales, que no sirven en un
+   balanceador regional. **Es una contradicción del producto**, no un error de
+   configuración.
+   ⇒ **La salida fue irse a global del todo** — IP global + certmap global. Y tiene
+   premio: así **la autorización por balanceador SÍ vale**, y no hace falta ningún
+   registro DNS de validación.
+4. **Choque doc ↔ CRD:** Google documenta el listener con `tls: {mode: Terminate}` a
+   secas; el CRD instalado exige `certificateRefs` u `options`… y GKE **rechaza** la
+   única `options` sensata (`invalid TLS option key "networking.gke.io/certmap"`).
+   ⇒ un `certificateRefs` **de relleno** para que el CRD valide, mientras el certificado
+   real lo decide la anotación.
+5. **503 con todo verde:** GKE prueba la salud en `/`, y ahí Trino —con JWT— responde
+   **401** ⇒ sin backends sanos. Se arregla con un `HealthCheckPolicy` a **`/v1/info`**,
+   el único endpoint que Trino sirve sin autenticar.
+6. **502 con el endpoint HEALTHY:** el backend service de GCP se quedaba en
+   `protocol: HTTP` contra el 8443. `cloud.google.com/app-protocols` **es el mecanismo
+   de Ingress, no de Gateway API**; y `BackendTLSPolicy`, aunque el controlador lo
+   acepta (`Accepted=True`), **no cambió el protocolo**.
+
+### ⚠️ La decisión que hubo que tomar, y qué cambia de verdad
+
+Ante el ⑥ se optó por **reabrir el HTTP en claro SÓLO en el coordinador**, que es lo
+que el Gateway sabe consumir. Eso **revierte el gate ③ de F1**, y hay que ser preciso:
+
+> **El argumento con el que se cerró ya no es el mismo.** En F1 ese puerto abierto
+> significaba *«el Warehouse legible por cualquier pod del cluster»* — porque **no
+> había autenticación**. Con JWT obligatorio desde F3·a, una petición por 8080 **sigue
+> exigiendo token**. El riesgo pasa de *lectura libre* a **transporte sin cifrar dentro
+> de la VPC**, entre el balanceador de Google y el pod. Menor, real, y el patrón
+> estándar de GKE.
+
+Acotado: va **sólo en el coordinador** (los workers siguen cerrados),
+`internal-communication.https.required` mantiene cifrado el tráfico
+coordinador↔worker —que es por donde viajan los fragmentos de datos— y **ni el 80 ni el
+8080 son alcanzables desde internet**.
+
+### Y la última pieza: `http-server.process-forwarded`
+
+Con todo lo anterior en su sitio, Trino devolvía **406** a todo:
+
+```
+"Server configuration does not allow processing of the X-Forwarded-Proto header"
+```
+
+Trino **se niega por defecto a creerse un `X-Forwarded-*`**, y hace bien: fiarse de esa
+cabecera es cómo se falsifica un origen. Sólo se activa declarando que hay un proxy de
+confianza delante. Sin ella, además, el `nextUri` del protocolo de cliente saldría con
+esquema `http` y el cliente seguiría la cadena por un canal que el balanceador no sirve.
+
+### 🧹 Queda huérfano, y cuesta dinero
+
+La **IP regional `trino-lb` (34.78.181.113)** ya no la usa nadie: sigue `RESERVED` y se
+factura. Con ella, el **certificado regional**, su **mapa** y su **autorización DNS** —
+los tres inservibles por el muro ③.
+
+---
+
 ## 9 · F7 · El adaptador deja de ser inerte
 
 > ### 🏁 F7·a CERRADA 2026-08-07 — el tercer brazo existe, y **encontró divergencia a la primera**

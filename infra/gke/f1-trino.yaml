@@ -167,11 +167,51 @@ spec:
       # (la autenticación sigue), **no al CLIENTE** (sin validar no hay defensa
       # frente a un intermediario). Aceptable para cerrar el gate de
       # alcanzabilidad; **NO como estado final**.
-      listenerClass: carbon-external
+      listenerClass: carbon-behind-gateway
     configOverrides:
       config.properties:
-        http-server.http.enabled: "false"
+        # ═══ F6 · 2026-08-08 · HTTP REABIERTO **SÓLO EN EL COORDINADOR** ═══
+        #
+        # 🔴 Esto revierte el gate ③ de F1, y hay que decir exactamente qué cambia
+        # y qué no, porque el argumento con el que se cerró **ya no es el mismo**.
+        #
+        # **Por qué se cerró en F1:** con el puerto en claro abierto, cualquier pod
+        # del cluster ejecutaba queries identificándose como `intruso` — se midió.
+        # Pero eso era ANTES de F3·a: **no había autenticación**. El puerto abierto
+        # significaba literalmente «el Warehouse legible por quien pase».
+        #
+        # **Qué significa hoy:** con JWT obligatorio, una petición por 8080 **sigue
+        # exigiendo token** — sin él, 401. El riesgo ya no es lectura libre: es
+        # **transporte sin cifrar dentro de la VPC**, entre el balanceador de Google
+        # y el pod. Es un riesgo real y menor, y es el patrón estándar de GKE.
+        #
+        # **Por qué hace falta:** el Gateway de GKE se empeña en hablar HTTP al
+        # backend. Medido: con `cloud.google.com/app-protocols` (que es el mecanismo
+        # de **Ingress**, no de Gateway) y luego con `BackendTLSPolicy` —aceptado,
+        # `Accepted=True`— el backend service de GCP seguía en `protocol: HTTP`
+        # contra el 8443. Resultado: **502 con el endpoint HEALTHY**, que es de los
+        # síntomas más engañosos que hay.
+        #
+        # ⚠️ Va SÓLO en el coordinador. Los workers siguen con el puerto cerrado, y
+        # `internal-communication.https.required` mantiene cifrado el tráfico
+        # coordinador↔worker, que es donde viajan los fragmentos de datos.
+        http-server.http.enabled: "true"
         internal-communication.https.required: "true"
+        # ⭐ SIN ESTO, TRINO DEVUELVE 406 A TODO — y el mensaje es de los buenos:
+        #
+        #   "Server configuration does not allow processing of the
+        #    X-Forwarded-Proto header"
+        #
+        # El balanceador termina TLS y le habla HTTP al pod, así que le manda
+        # `X-Forwarded-Proto: https`. Trino, por defecto, **se niega a creerse esa
+        # cabecera** — y hace bien: fiarse de un `X-Forwarded-*` que llega de
+        # cualquiera es cómo se falsifica un origen. Sólo se activa cuando el
+        # operador declara que hay un proxy de confianza delante, que es aquí.
+        #
+        # ⚠️ Y no es cosmético: sin esto, el `nextUri` del protocolo de cliente
+        # saldría con esquema `http`, y el cliente seguiría la cadena por un canal
+        # que el balanceador no sirve.
+        http-server.process-forwarded: "true"
 
         # ── F3·a · IDENTIDAD DE MÁQUINA (JWT) ────────────────────────────────
         # Approach: docs/architecture/f3-identidad-approach.md
