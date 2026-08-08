@@ -1,0 +1,115 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# infra/gke/f6-gateway.yaml
+#
+# F6 · El balanceador L7 con certificado DE VERDAD para `trino.paladio.io`.
+#
+# ⛔ NO APLICAR TODAVÍA — ver «el orden» abajo. Este fichero se aplica cuando el
+#    certificado esté ACTIVE, y no antes.
+#
+# ── QUÉ ARREGLA ───────────────────────────────────────────────────────────────
+# `f6-expose.yaml` puso a Trino en internet con un LoadBalancer L4, y funciona:
+# alcanzable, 401 sin token, HTTP en claro cerrado. **Lo que NO arregla es el
+# certificado**: lo firma la CA interna del `secret-operator` para los nombres
+# internos del pod, así que contra `trino.paladio.io` ningún cliente lo valida y
+# hay que conectar saltándose la verificación. Eso protege al servidor y **no al
+# cliente**.
+#
+# ── POR QUÉ ASÍ Y NO DE OTRA FORMA — tres restricciones que se encadenan ──────
+#
+# ① **La IP reservada es REGIONAL** (`trino-lb`, 34.78.181.113, europe-west1), y
+#    `trino.paladio.io` ya resuelve a ella. Un Ingress clásico de GKE usa una IP
+#    **GLOBAL** ⇒ no sirve, salvo cambiando el DNS. De ahí el Gateway regional:
+#    `gke-l7-regional-external-managed`.
+#
+# ② **Los certificados gestionados de Google NO son compatibles con Gateways
+#    regionales** — hay que usar **Certificate Manager**.
+#
+# ③ Y Certificate Manager, **para certificados regionales, NO admite autorización
+#    por balanceador**: exige **autorización por DNS**. Por eso hace falta un CNAME
+#    en GoDaddy, que es el único paso que no se puede automatizar desde aquí (el
+#    DNS no está en Cloud DNS: lo sirven los NS de GoDaddy).
+#
+# ⇒ Las tres juntas explican por qué esto no es «poner un certificado»: cada una
+#   descarta la opción más simple de la anterior.
+#
+# ── EL ORDEN, y no es negociable ──────────────────────────────────────────────
+#
+#   1. CNAME en GoDaddy (manual)         ← el único paso humano
+#   2. el certificado pasa a ACTIVE       gcloud certificate-manager certificates \
+#                                           describe trino-paladio-cert \
+#                                           --location=europe-west1
+#   3. soltar la IP del LoadBalancer L4   (f1-trino.yaml → listenerClass:
+#                                          cluster-internal)
+#   4. aplicar ESTE fichero
+#   5. re-hacer los gates de f6-expose DESDE FUERA, ahora **sin** `-k`
+#
+# ⚠️ Invertir 3 y 4 no funciona: dos balanceadores no pueden compartir la misma IP.
+# Y hacer 3 antes de que el certificado esté ACTIVE deja Trino inalcanzable a
+# cambio de nada.
+# ═══════════════════════════════════════════════════════════════════════════════
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: trino-gateway
+  namespace: trino
+  annotations:
+    # El certificado gestionado por Certificate Manager, por nombre.
+    networking.gke.io/certmap: trino-paladio-certmap
+spec:
+  gatewayClassName: gke-l7-regional-external-managed
+  addresses:
+    - type: NamedAddress
+      value: trino-lb          # la IP reservada de F0
+  listeners:
+    - name: https
+      protocol: HTTPS
+      port: 443
+      tls:
+        mode: Terminate
+      allowedRoutes:
+        namespaces:
+          from: Same
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: trino-route
+  namespace: trino
+spec:
+  parentRefs:
+    - name: trino-gateway
+  hostnames:
+    - "trino.paladio.io"
+  rules:
+    - backendRefs:
+        - name: carbon-coordinator
+          port: 8443
+---
+# ⚠️ EL TRAMO BALANCEADOR → TRINO SIGUE SIENDO HTTPS, y tiene que serlo: el gate ③
+# de F1 cerró el HTTP en claro (`http-server.http.enabled=false`) porque con él
+# abierto cualquier pod del cluster leía el Warehouse sin cifrar. Reabrirlo «porque
+# ahora hay un balanceador delante» desharía esa decisión.
+#
+# ⇒ El Gateway tiene que hablar HTTPS con el backend, y para validar su certificado
+# necesita la CA del `secret-operator`.
+apiVersion: gateway.networking.k8s.io/v1
+kind: BackendTLSPolicy
+metadata:
+  name: trino-backend-tls
+  namespace: trino
+spec:
+  targetRefs:
+    - group: ""
+      kind: Service
+      name: carbon-coordinator
+  validation:
+    caCertificateRefs:
+      - group: ""
+        kind: ConfigMap
+        name: trino-backend-ca
+    # El certificado del pod lo emite la CA interna para el nombre INTERNO del
+    # servicio, no para `trino.paladio.io` ⇒ aquí va el nombre que el certificado
+    # realmente lleva, o la validación falla.
+    # `[confirmar]` al aplicar leyendo el SAN real del certificado del pod.
+    hostname: carbon-coordinator.trino.svc.cluster.local
