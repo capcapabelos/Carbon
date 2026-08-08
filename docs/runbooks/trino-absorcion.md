@@ -29,7 +29,40 @@
 >
 > ---
 >
-> ## 🏁 ESTADO AL 2026-08-06 — LEER PRIMERO
+> ## 🏁 ESTADO AL 2026-08-08 — LEER PRIMERO
+>
+> | Fase | Estado |
+> |---|---|
+> | **F0-F4** | 🏁 cluster · Trino con TLS · catálogo por la cara · JWT · OPA/OpenFGA |
+> | **F5·0 / F5·a / F5·b** | 🏁 sitio · **FTE con control negativo** · suspensión (`trino-suspend.sh`) |
+> | **F5·c · Spot** | ⛔ `PREEMPTIBLE_CPUS = 0` — es **facturación**, no ingeniería |
+> | **Operador** | 🏁 Stackable **26.7**, Trino **481** — cerró `GHSA-x27p-5f68-m644` (§8·bis) |
+> | **F6 · exposición** | 🏁 **`https://trino.paladio.io`** con certificado de **Google Trust Services**, Gateway L7 global (§8·ter) |
+> | **F7·a · 3er brazo** | 🏁 DuckDB 25/25 · Trino 17/25 · las 8 divergencias DECIDIDAS en `lib/compute/dialect-divergence.ts` |
+> | **F7·b · el SQL Editor por Trino** | ⬜ **SIGUIENTE** — approach en [f7b-trino-sql-editor-approach.md](../architecture/f7b-trino-sql-editor-approach.md) |
+> | F8 · retirar la VM | ⬜ |
+>
+> ### ⭐ Lo que hay que saber para retomar
+>
+> - **El motor está listo y NADIE lo llama.** `lib/compute/junction.ts:1534` tiene
+>   `getSqlEngine('duckdb')` **cableado a fuego**: el SQL Editor entra por la puerta
+>   (`runQuery`) pero siempre acaba en DuckDB, en lectura y en DML.
+> - **Decisión del owner: Carbon SQL ES Trino SQL, DuckDB sale.** Primero LECTURA;
+>   la escritura va después (ver `platform-thesis.md` §D-bis).
+> - **La cuña del producto** está en
+>   [federated-catalog-wedge.md](../architecture/federated-catalog-wedge.md), y el
+>   norte en [platform-thesis.md](../architecture/platform-thesis.md) — ojo: **«Pod»
+>   está SUPRIMIDO**; la unidad de valor es el **grafo**.
+> - **Cabo suelto de F5:** los workers reiniciaron 7 veces sin causa determinada. Al
+>   despertar, capturar `lastState` y `logs --previous` en cuanto suba el contador.
+> - El cluster **se suspende** con `bash infra/gke/trino-suspend.sh off` (~137 €/mes
+>   de ahorro mientras está abajo).
+>
+> ---
+>
+> <details><summary>Estado histórico al 2026-08-06 (se conserva como registro)</summary>
+>
+> ## ESTADO AL 2026-08-06
 >
 > | Fase | Estado |
 > |---|---|
@@ -165,6 +198,8 @@
 > dos despliegues independientes, y F8 retira el de la VM.)*
 
 ---
+
+</details>
 
 ## 0 · Antes de tocar nada: lo que este runbook CAMBIA en la arquitectura
 

@@ -1,54 +1,35 @@
 # ═══════════════════════════════════════════════════════════════════════════════
 # infra/gke/f6-expose.yaml
 #
-# F6 · Exponer el coordinador de Trino en `trino.paladio.io`.
-# Runbook: docs/runbooks/trino-absorcion.md · Approach: f7b-trino-sql-editor-approach.md
+# F6 · El ListenerClass del coordinador cuando vive DETRÁS del Gateway.
+# Runbook: docs/runbooks/trino-absorcion.md §8·ter
 #
-# ── POR QUÉ HACE FALTA, Y NO ES POR COMODIDAD ─────────────────────────────────
-# El SQL Editor corre en Vercel. Con `listenerClass: cluster-internal` **Vercel no
-# alcanza a Trino**, y no hay configuración que lo arregle: es el bloqueante nº 1
-# de F7·b. Sin esto, «Carbon SQL es Trino SQL» no se puede ni probar e2e.
+# El Service del coordinador es **ClusterIP**: quien tiene la IP pública y termina
+# TLS es el Gateway (`f6-gateway.yaml`), no el propio Trino.
 #
-# ── QUÉ PROTEGE ESTO EL SEGUNDO EN QUE LA IP RESPONDE ─────────────────────────
-# Exponer un motor de datos a internet sólo es defendible si las capas ya están
-# puestas, y en nuestro caso lo están y están MEDIDAS:
+# ── 🧹 LO QUE HUBO AQUÍ Y YA NO ───────────────────────────────────────────────
 #
-#   · **JWT (F3·a)** — `X-Trino-User` a secas devuelve **401**. El motor no
-#     ejecuta sin identidad.
-#   · **HTTP en claro CERRADO** (`http-server.http.enabled=false`, gate ③ de F1).
-#     Sin esto, exponer sería servir el Warehouse sin cifrar a quien pase.
-#   · **OPA/OpenFGA (F4)** — revocar un grant corta la query EN EL MOTOR.
-#   · **La credencial acuñada es de SÓLO LECTURA** — un `INSERT` da 403 desde R2.
+# Existió un `carbon-external` (LoadBalancer L4 con la IP regional 34.78.181.113)
+# como paso intermedio: sirvió para cerrar el gate de ALCANZABILIDAD antes de tener
+# certificado. **Se retiró** al pasar al Gateway, junto con su IP regional, el
+# certificado regional y su autorización DNS — todos inservibles porque el
+# controlador de GKE exige un certmap GLOBAL aunque el Gateway sea regional.
 #
-# ⚠️ **LO QUE NO ESTÁ RESUELTO, Y NO SE DISIMULA:** el certificado que sirve Trino
-# lo firma el `secret-operator` de Stackable con su **CA interna**, para los
-# nombres INTERNOS del servicio. Contra `trino.paladio.io` **ningún cliente lo va a
-# validar**, así que hoy hay que conectar saltándose la verificación.
+# ── ⚠️ Y LA ANOTACIÓN QUE PARECÍA LA SOLUCIÓN Y NO LO ERA ────────────────────
 #
-# ⇒ Eso protege al SERVIDOR (la autenticación sigue en pie) pero **no protege al
-# CLIENTE**: sin validar el certificado no hay defensa contra un intermediario. Es
-# aceptable para cerrar el gate de alcanzabilidad; **NO es aceptable como estado
-# final**, y por eso este fichero lleva su propio pendiente escrito abajo.
-# ═══════════════════════════════════════════════════════════════════════════════
+# `cloud.google.com/app-protocols` está aquí porque es lo correcto para un Service
+# cuyo puerto se llama `https`… **pero NO hace lo que promete con Gateway API**.
+# Medido: con ella puesta, el backend service de GCP seguía en `protocol: HTTP`
+# contra el 8443 ⇒ **502 con el endpoint HEALTHY**.
+#
+# ⭐ **`app-protocols` es el mecanismo de INGRESS, no de Gateway.** Y
+# `BackendTLSPolicy` —el equivalente de Gateway API— tampoco cambió el protocolo,
+# aunque el controlador lo aceptara (`Accepted=True`).
+#
+# ⇒ La solución final fue otra: el Gateway habla **HTTP** contra un Service propio
+# (`trino-gateway-backend`, en f6-gateway.yaml) apuntando al 8080 del coordinador.
+# Se deja la anotación porque no estorba y documenta el intento.
 ---
-# ── El ListenerClass PROPIO ───────────────────────────────────────────────────
-#
-# No se modifica el `external-stable` que trae Stackable: es un objeto GLOBAL y
-# tocarlo cambiaría el comportamiento de cualquier otro producto que lo use. Uno
-# nuestro, con nuestra IP, y la decisión queda explícita en git.
-# ── EL DESTINO FINAL: detrás del Gateway ─────────────────────────────────────
-#
-# Cuando el certificado gestionado está ACTIVE, el coordinador deja de tener su
-# propio balanceador L4 y pasa a estar DETRÁS del Gateway L7 (f6-gateway.yaml).
-# El Service vuelve a ser ClusterIP, y con eso **suelta la IP reservada** — que es
-# el requisito para que el Gateway pueda cogerla (dos balanceadores no comparten
-# IP).
-#
-# ⭐ La anotación es lo que hace innecesario un `BackendTLSPolicy`: GKE mira el
-# NOMBRE del puerto del Service —que Stackable llama `https`— y con
-# `app-protocols` habla **HTTPS con el backend**. Eso conserva el gate ③ de F1
-# (el HTTP en claro sigue cerrado) sin tener que darle al Gateway la CA interna
-# ni acertar el SAN del certificado del pod.
 apiVersion: listeners.stackable.tech/v1alpha1
 kind: ListenerClass
 metadata:
@@ -57,27 +38,4 @@ spec:
   serviceType: ClusterIP
   serviceAnnotations:
     cloud.google.com/app-protocols: '{"https":"HTTPS"}'
-  preferredAddressType: IP
----
-# ── EL PASO INTERMEDIO (F6·a) — balanceador L4 directo ────────────────────────
-# Se conserva porque es el rollback: si el Gateway da guerra, volver a
-# `carbon-external` devuelve el servicio en un `apply`.
-apiVersion: listeners.stackable.tech/v1alpha1
-kind: ListenerClass
-metadata:
-  name: carbon-external
-spec:
-  serviceType: LoadBalancer
-  # ⭐ La IP RESERVADA de F0 (`trino-lb`, 34.78.181.113), a la que
-  # `trino.paladio.io` ya resuelve desde 8.8.8.8 y 1.1.1.1.
-  #
-  # Se reservó ANTES del balanceador a propósito, y aquí se cobra: si el LB
-  # asignara una IP efímera, el DNS apuntaría a la nada hasta propagar el cambio —
-  # y ACME exige que el DNS ya resuelva cuando pide el certificado. Huevo y
-  # gallina, resuelto por orden.
-  serviceOverrides:
-    spec:
-      loadBalancerIP: "34.78.181.113"
-      # Sólo tráfico de fuera; el interno sigue por el Service headless.
-      externalTrafficPolicy: Local
   preferredAddressType: IP
