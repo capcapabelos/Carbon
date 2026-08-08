@@ -4,6 +4,9 @@
   "private": true,
   "scripts": {
     "dev": "cross-env NODE_OPTIONS=--max-old-space-size=8192 next dev",
+    "carbon:css": "sass --no-source-map --style=compressed --load-path=node_modules app/carbon.scss app/carbon.generated.css",
+    "predev": "npm run carbon:css",
+    "prebuild": "npm run carbon:css",
     "build": "next build --webpack",
     "vercel-build": "NODE_OPTIONS='--max-old-space-size=6144' next build --webpack",
     "start": "next start",
@@ -79,6 +82,8 @@
     "@aws-sdk/lib-dynamodb": "^3.980.0",
     "@bull-board/api": "^6.14.0",
     "@bull-board/express": "^6.14.0",
+    "@carbon/icons-react": "^11.85.0",
+    "@carbon/react": "^1.113.0",
     "@clerk/backend": "^2.0.0",
     "@clerk/nextjs": "^6.39.0",
     "@clerk/themes": "^2.4.57",

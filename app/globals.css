@@ -153,7 +153,11 @@ select:focus {
   --cta-highlight-color: var(--primary);
 
   /* Tipografía */
-  --font-family-base: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  /* IBM Plex Sans: la fuente base de la app pasó a ser la de Carbon al
+     adoptarlo íntegro. La variable la sirve `next/font` desde el <html>
+     (app/layout.tsx) — self-hosted, no el CDN de IBM, que la CSP bloquea.
+     Este token es el punto ÚNICO donde se cambia la fuente de toda la app. */
+  --font-family-base: var(--font-ibm-plex-sans), 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
   --font-size-base: 1rem;
   --line-height-base: 1.6;
   --font-size-hero: 3.5rem; /* Títulos grandes */

@@ -1,0 +1,945 @@
+'use client';
+
+// SQL Editor — el editor real de la app (montado por WorkspaceShell en
+// 'sql-editor'), sobre el shell visual de Carbon (@carbon/react +
+// @carbon/icons-react). Sustituye por completo al SqlEditorTab.tsx anterior
+// (retirado 2026-08-07) — mismo Monaco, mismo tema derivado de Carbon, mismo
+// endpoint de ejecución (/api/sql-editor/execute), mismo fetch de esquema
+// para autocompletado, misma persistencia en localStorage. El árbol de
+// catálogo (CatalogTree) habla con /api/dataspace/catalog.
+//
+// Lo que NO se portó, deliberadamente, por no tener nada real detrás:
+// modo Cypher / conexiones externas (el selector nunca se exponía en el
+// editor anterior), Save-a-snippets (era un `// TODO` sin implementar),
+// Share, historial de queries. Sus botones se conservan visualmente (a
+// pedido explícito) pero no hacen nada — ver el toolbar más abajo.
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import Editor, { type Monaco, type OnMount } from '@monaco-editor/react';
+import type { editor as MonacoEditor } from 'monaco-editor';
+import { useUser } from '@clerk/nextjs';
+import {
+  Dropdown,
+  Button,
+  IconButton,
+  Search,
+  Tabs,
+  TabList,
+  Tab,
+  OverflowMenu,
+  OverflowMenuItem,
+  DataTable,
+  Table,
+  TableContainer,
+  TableToolbar,
+  TableToolbarContent,
+  TableToolbarSearch,
+  TableHead,
+  TableRow,
+  TableHeader,
+  TableBody,
+  TableCell,
+  SkeletonText,
+} from '@carbon/react';
+import {
+  Home,
+  Add,
+  Query as QueryIcon,
+  Play,
+  ChevronDown,
+  AiGenerate,
+  Save,
+  Share as ShareIcon,
+  Restart,
+  Renew,
+  Copy,
+  Checkmark,
+  Table as TableIcon,
+  Column,
+  Document,
+} from '@carbon/icons-react';
+import { useDarkMode } from '@/context/DarkModeContext';
+import TypeBadge from '@/components/workspace/shared/TypeBadge';
+import CatalogTree from './CatalogTree';
+import styles from './CarbonSqlEditor.module.css';
+
+// ============================================================================
+// TEMA DE MONACO — derivado de la paleta de Carbon (IBM), portado verbatim.
+// Monaco no lee custom properties CSS, así que estos valores están escritos
+// en hex; si el tema de Carbon cambia, este es el bloque que resincronizar.
+// ============================================================================
+
+const SYNTAX_DARK = {
+  comment: '6f6f6f', keyword: 'be95ff', operator: '3ddbd9', string: '6fdc8c',
+  number: 'ff832b', predefined: '78a9ff', type: '33b1ff', identifier: 'f4f4f4',
+  delimiter: '8d8d8d', variable: 'ff7eb6',
+};
+const SYNTAX_LIGHT = {
+  comment: '6f6f6f', keyword: '8a3ffc', operator: '007d79', string: '198038',
+  number: 'ba4e00', predefined: '0f62fe', type: '00539a', identifier: '161616',
+  delimiter: '525252', variable: 'd02670',
+};
+
+function syntaxRules(c: typeof SYNTAX_DARK) {
+  return [
+    { token: '', foreground: c.identifier },
+    { token: 'comment', foreground: c.comment, fontStyle: 'italic' },
+    { token: 'keyword', foreground: c.keyword, fontStyle: 'bold' },
+    { token: 'operator.sql', foreground: c.operator },
+    { token: 'string', foreground: c.string },
+    { token: 'string.sql', foreground: c.string },
+    { token: 'number', foreground: c.number },
+    { token: 'predefined.sql', foreground: c.predefined },
+    { token: 'type', foreground: c.type },
+    { token: 'identifier', foreground: c.identifier },
+    { token: 'delimiter', foreground: c.delimiter },
+    { token: 'variable', foreground: c.variable },
+  ];
+}
+
+function defineThemes(monaco: Monaco) {
+  monaco.editor.defineTheme('carbon-dark', {
+    base: 'vs-dark',
+    inherit: true,
+    rules: syntaxRules(SYNTAX_DARK),
+    colors: {
+      'editor.background': '#161616',
+      'editor.foreground': '#f4f4f4',
+      'editorGutter.background': '#161616',
+      'editorLineNumber.foreground': '#6f6f6f',
+      'editorLineNumber.activeForeground': '#f4f4f4',
+      'editor.selectionBackground': '#393939',
+      'editor.lineHighlightBackground': '#262626',
+      'editorCursor.foreground': '#f4f4f4',
+      'editorWhitespace.foreground': '#393939',
+      'editorIndentGuide.background1': '#262626',
+      'editorIndentGuide.activeBackground1': '#525252',
+      'editor.selectionHighlightBackground': '#39393980',
+      'editorSuggestWidget.background': '#262626',
+      'editorSuggestWidget.border': '#525252',
+      'editorSuggestWidget.selectedBackground': '#393939',
+      'editorSuggestWidget.highlightForeground': '#78a9ff',
+      'editorHoverWidget.background': '#262626',
+      'editorHoverWidget.border': '#525252',
+      'input.background': '#262626',
+      'input.border': '#6f6f6f',
+      'input.foreground': '#f4f4f4',
+      focusBorder: '#ffffff',
+      'scrollbar.shadow': '#00000000',
+      'scrollbarSlider.background': '#52525280',
+      'scrollbarSlider.hoverBackground': '#6f6f6f80',
+      'scrollbarSlider.activeBackground': '#8d8d8d80',
+    },
+  });
+
+  monaco.editor.defineTheme('carbon-light', {
+    base: 'vs',
+    inherit: true,
+    rules: syntaxRules(SYNTAX_LIGHT),
+    colors: {
+      'editor.background': '#ffffff',
+      'editor.foreground': '#161616',
+      'editorGutter.background': '#ffffff',
+      'editorLineNumber.foreground': '#a8a8a8',
+      'editorLineNumber.activeForeground': '#161616',
+      'editor.selectionBackground': '#e0e0e0',
+      'editor.lineHighlightBackground': '#f4f4f4',
+      'editorCursor.foreground': '#161616',
+      'editorWhitespace.foreground': '#e0e0e0',
+      'editorIndentGuide.background1': '#e0e0e0',
+      'editorIndentGuide.activeBackground1': '#a8a8a8',
+      'editor.selectionHighlightBackground': '#e0e0e080',
+      'editorSuggestWidget.background': '#f4f4f4',
+      'editorSuggestWidget.border': '#e0e0e0',
+      'editorSuggestWidget.selectedBackground': '#e0e0e0',
+      'editorSuggestWidget.highlightForeground': '#0f62fe',
+      'editorHoverWidget.background': '#f4f4f4',
+      'editorHoverWidget.border': '#e0e0e0',
+      'input.background': '#f4f4f4',
+      'input.border': '#8d8d8d',
+      'input.foreground': '#161616',
+      focusBorder: '#0f62fe',
+      'scrollbar.shadow': '#00000000',
+      'scrollbarSlider.background': '#8d8d8d50',
+      'scrollbarSlider.hoverBackground': '#6f6f6f50',
+      'scrollbarSlider.activeBackground': '#52525250',
+    },
+  });
+}
+
+// ============================================================================
+// ESQUEMA PARA AUTOCOMPLETADO — portado verbatim de SqlEditorTab.
+// ============================================================================
+
+interface SchemaItem {
+  name: string;
+  columns: Array<{ name: string; type: string }>;
+  meta?: Record<string, any>;
+}
+interface SchemaGroup {
+  id: string;
+  label: string;
+  items: SchemaItem[];
+}
+
+function registerCompletionProvider(monaco: Monaco, catalogRef: React.MutableRefObject<SchemaGroup[]>) {
+  return monaco.languages.registerCompletionItemProvider('pgsql', {
+    triggerCharacters: ['.', '"', ' '],
+    provideCompletionItems: (model: MonacoEditor.ITextModel, position: { lineNumber: number; column: number }) => {
+      const word = model.getWordUntilPosition(position);
+      const range = {
+        startLineNumber: position.lineNumber,
+        endLineNumber: position.lineNumber,
+        startColumn: word.startColumn,
+        endColumn: word.endColumn,
+      };
+      const suggestions: any[] = [];
+      for (const group of catalogRef.current) {
+        for (const item of group.items) {
+          suggestions.push({
+            label: item.name,
+            kind: monaco.languages.CompletionItemKind.Struct,
+            insertText: `"${item.name}"`,
+            detail: `${group.label} · ${item.meta?.rowCount?.toLocaleString?.() || '?'} rows`,
+            documentation: item.columns.map((c) => `${c.name}: ${c.type}`).join('\n'),
+            range,
+          });
+          for (const col of item.columns) {
+            suggestions.push({
+              label: col.name,
+              kind: monaco.languages.CompletionItemKind.Field,
+              insertText: `"${col.name}"`,
+              detail: `${col.type} · ${item.name}`,
+              range,
+            });
+          }
+        }
+      }
+      const sqlKeywords = [
+        'SELECT', 'FROM', 'WHERE', 'AND', 'OR', 'NOT', 'IN', 'BETWEEN', 'LIKE', 'IS', 'NULL',
+        'ORDER BY', 'GROUP BY', 'HAVING', 'LIMIT', 'OFFSET', 'JOIN', 'LEFT JOIN', 'RIGHT JOIN',
+        'INNER JOIN', 'CROSS JOIN', 'ON', 'AS', 'DISTINCT', 'COUNT', 'SUM', 'AVG', 'MIN', 'MAX',
+        'CASE', 'WHEN', 'THEN', 'ELSE', 'END', 'CAST', 'COALESCE', 'NULLIF', 'EXISTS',
+        'UNION', 'UNION ALL', 'INTERSECT', 'EXCEPT', 'WITH', 'ASC', 'DESC',
+      ];
+      for (const kw of sqlKeywords) {
+        suggestions.push({ label: kw, kind: monaco.languages.CompletionItemKind.Keyword, insertText: kw, range });
+      }
+      return { suggestions };
+    },
+  });
+}
+
+// ============================================================================
+// RESULTADOS — helpers portados verbatim.
+// ============================================================================
+
+interface QueryResult {
+  columns: string[];
+  rows: Record<string, any>[];
+  rowCount: number;
+  executionTimeMs: number;
+  error?: string;
+  message?: string;
+}
+
+function inferColumnType(rows: Record<string, any>[], col: string): string {
+  for (const row of rows) {
+    const v = row[col];
+    if (v === null || v === undefined) continue;
+    if (typeof v === 'boolean') return 'boolean';
+    if (typeof v === 'number') return Number.isInteger(v) ? 'integer' : 'decimal';
+    if (typeof v === 'object') return 'json';
+    if (typeof v === 'string') {
+      if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(v)) return 'timestamp';
+      if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return 'date';
+      if (/^-?\d+$/.test(v)) return 'integer';
+      if (/^-?\d+\.\d+$/.test(v)) return 'decimal';
+    }
+    return 'string';
+  }
+  return 'string';
+}
+
+function renderResultCell(val: any) {
+  if (val === null || val === undefined) return <span className={styles.cellNull}>NULL</span>;
+  if (typeof val === 'boolean') return <span className={styles.cellBool}>{val ? 'true' : 'false'}</span>;
+  if (typeof val === 'number') return <span className={styles.cellNumber}>{val}</span>;
+  if (typeof val === 'object') return <span className={styles.cellJson}>{JSON.stringify(val)}</span>;
+  return <>{String(val)}</>;
+}
+
+// ============================================================================
+// PESTAÑAS DE QUERY — cliente-only (no hay backend de queries guardadas; el
+// original tampoco lo tiene, sólo persiste UN buffer en localStorage). Cada
+// pestaña es un buffer independiente; la activa es la que se persiste, la
+// que autocompleta y la que ejecuta ⌘+Enter.
+// ============================================================================
+
+type QueryTabState = { id: string; title: string; content: string };
+
+const QUERY_STORAGE_KEY = 'sql-editor:query';
+
+// Anchos variados para las celdas fantasma del "Executing…" — una grilla de
+// bloques de un único ancho lee como una barra de carga, no como una tabla
+// llenándose. Es el mismo loader de hueso nativo de Carbon (SkeletonText)
+// que ya usa CatalogTree, aplicado aquí a la zona de resultados.
+const SKELETON_CELL_WIDTHS = [82, 64, 90, 48, 70];
+
+let tabSeq = 1;
+function makeTab(content = ''): QueryTabState {
+  tabSeq += 1;
+  return { id: `query-${tabSeq}`, title: 'Untitled query', content };
+}
+
+// Pill de base de datos (sidebar + toolbar) y el resto de chrome de abajo
+// (Save/Share/SQL AI/History) son visuales — no hay selector de conexión ni
+// snippets guardados en el editor real; se conservan tal cual porque el
+// usuario pidió explícitamente dejar el componente igual a como se entregó.
+type DbItem = { id: string; text: string };
+const DATABASES: DbItem[] = [
+  { id: 'default', text: 'default' },
+  { id: 'analytics', text: 'analytics' },
+  { id: 'staging', text: 'staging' },
+  { id: 'raw', text: 'raw' },
+];
+
+type CarbonSqlEditorProps = {
+  /** Se dispara una vez al montar — para que quien lo integre (WorkspaceShell) pueda registrar el "recent" real. Opcional: el componente funciona standalone sin esto (ver /dev-sql-editor-carbon-preview). */
+  onMountTrackRecent?: () => void;
+};
+
+export default function CarbonSqlEditor({ onMountTrackRecent }: CarbonSqlEditorProps) {
+  const { darkMode } = useDarkMode();
+  const { user } = useUser();
+  const userId = user?.id || '';
+
+  useEffect(() => {
+    onMountTrackRecent?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // ── Monaco refs ──
+  const editorRef = useRef<MonacoEditor.IStandaloneCodeEditor | null>(null);
+  const monacoRef = useRef<Monaco | null>(null);
+  const completionDisposableRef = useRef<any>(null);
+  const catalogRef = useRef<SchemaGroup[]>([]);
+  const executeQueryRef = useRef<() => void>(() => {});
+
+  // ── Query tabs ──
+  const initialContent = (() => {
+    if (typeof window === 'undefined') return '';
+    try { return localStorage.getItem(QUERY_STORAGE_KEY) || ''; } catch { return ''; }
+  })();
+  const [tabs, setTabs] = useState<QueryTabState[]>([{ id: 'query-1', title: 'Untitled query', content: initialContent }]);
+  const [activeTabId, setActiveTabId] = useState('query-1');
+  const activeIndex = Math.max(0, tabs.findIndex((t) => t.id === activeTabId));
+  const activeTab = tabs[activeIndex];
+  const query = activeTab.content;
+
+  const updateActiveTab = useCallback((patch: Partial<QueryTabState>) => {
+    setTabs((prev) => prev.map((t) => (t.id === activeTab.id ? { ...t, ...patch } : t)));
+  }, [activeTab.id]);
+
+  const handleAddTab = () => {
+    const next = makeTab();
+    setTabs((prev) => [...prev, next]);
+    setActiveTabId(next.id);
+    setDirty(true);
+  };
+  const handleCloseTab = (index: number) => {
+    setTabs((prev) => {
+      if (prev.length === 1) return prev;
+      const closedId = prev[index].id;
+      const next = prev.filter((_, i) => i !== index);
+      if (closedId === activeTabId) setActiveTabId(next[Math.max(0, index - 1)].id);
+      return next;
+    });
+  };
+
+  const handleContentChange = (value: string | undefined) => {
+    const v = value || '';
+    updateActiveTab({ content: v });
+    setDirty(true);
+    // Sólo la pestaña activa persiste — igual que el original, un único buffer.
+    try { localStorage.setItem(QUERY_STORAGE_KEY, v); } catch { /* storage lleno / bloqueado */ }
+  };
+
+  // ── Base de datos (sidebar + toolbar), sección del sidebar, y el
+  // indicador de "sin guardar" — visuales, ver nota junto a DATABASES. ──
+  const [database, setDatabase] = useState(DATABASES[0].id);
+  const [sidebarSection, setSidebarSection] = useState(0); // 0 = Tables, 1 = Queries
+  const [dirty, setDirty] = useState(true);
+  const [justSaved, setJustSaved] = useState(false);
+  const selectedDb = useMemo(() => DATABASES.find((d) => d.id === database) ?? DATABASES[0], [database]);
+  const dbItemToString = (item: DbItem | null) => (item ? item.text : '');
+  const handleSave = () => {
+    setDirty(false);
+    setJustSaved(true);
+    window.setTimeout(() => setJustSaved(false), 1600);
+  };
+
+  // ── Estado de ejecución / resultados ──
+  // El orden y el filtro los lleva el propio DataTable (ver más abajo,
+  // `sortRow`/`filterRows`) — aquí sólo lo que Carbon no gestiona: qué
+  // columnas están ocultas y el pulso de "copiado".
+  const [isRunning, setIsRunning] = useState(false);
+  const [result, setResult] = useState<QueryResult | null>(null);
+  const [resultTab, setResultTab] = useState<0 | 1>(0); // 0 = data, 1 = schema
+  const [hiddenCols, setHiddenCols] = useState<Set<string>>(new Set());
+  const [copied, setCopied] = useState(false);
+  const [catalogSearch, setCatalogSearch] = useState('');
+
+  // ── Resize del panel del editor ──
+  const [editorHeight, setEditorHeight] = useState<number | null>(null);
+  const resizeRef = useRef<{ startY: number; startH: number } | null>(null);
+
+  useEffect(() => {
+    const handleMove = (e: globalThis.MouseEvent) => {
+      if (!resizeRef.current) return;
+      setEditorHeight(Math.max(120, resizeRef.current.startH + (e.clientY - resizeRef.current.startY)));
+    };
+    const handleUp = () => { resizeRef.current = null; };
+    document.addEventListener('mousemove', handleMove);
+    document.addEventListener('mouseup', handleUp);
+    return () => { document.removeEventListener('mousemove', handleMove); document.removeEventListener('mouseup', handleUp); };
+  }, []);
+  const handleResizeStart = (e: ReactMouseEvent) => {
+    const el = (e.currentTarget as HTMLElement).previousElementSibling as HTMLElement;
+    if (el) resizeRef.current = { startY: e.clientY, startH: el.offsetHeight };
+  };
+
+  // ── Tema de Monaco al cambiar claro/oscuro ──
+  useEffect(() => {
+    if (monacoRef.current) monacoRef.current.editor.setTheme(darkMode ? 'carbon-dark' : 'carbon-light');
+  }, [darkMode]);
+
+  const handleEditorMount: OnMount = useCallback((editor, monaco) => {
+    editorRef.current = editor;
+    monacoRef.current = monaco;
+    defineThemes(monaco);
+    monaco.editor.setTheme(darkMode ? 'carbon-dark' : 'carbon-light');
+    completionDisposableRef.current = registerCompletionProvider(monaco, catalogRef);
+
+    editor.addAction({
+      id: 'run-query',
+      label: 'Run Query',
+      keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter],
+      contextMenuGroupId: 'operation',
+      contextMenuOrder: 0,
+      run: () => executeQueryRef.current(),
+    });
+
+    const model = editor.getModel();
+    if (model) monaco.editor.setModelMarkers(model, 'sql-error', []);
+    editor.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // ── Esquema para autocompletado (datasets + object types) ──
+  const fetchSchema = useCallback(async () => {
+    try {
+      const dsResp = await fetch('/api/datasets?limit=200');
+      const dsData = dsResp.ok ? await dsResp.json() : { datasets: [] };
+      const datasetItems: SchemaItem[] = (dsData.datasets || []).map((ds: any) => ({
+        name: ds.display_name || ds.name,
+        columns: (ds.schema || []).map((col: any) => ({ name: col.name, type: col.type })),
+        meta: { id: ds.id, rowCount: ds.row_count, service: ds.service },
+      }));
+
+      const otResp = await fetch('/api/model?action=list');
+      const otData = otResp.ok ? await otResp.json() : { objectTypes: [] };
+      const objectItems: SchemaItem[] = (otData.objectTypes || []).map((ot: any) => ({
+        name: ot.name || ot.display_name,
+        columns: [],
+        meta: { id: ot.id, objectCount: ot.object_count },
+      }));
+
+      catalogRef.current = [
+        { id: 'datasets', label: 'Datasets', items: datasetItems },
+        { id: 'objects', label: 'Object Types', items: objectItems },
+      ];
+    } catch (err) {
+      console.error('[CarbonSqlEditor] Schema fetch error:', err);
+    }
+  }, []);
+  useEffect(() => { if (userId) fetchSchema(); }, [fetchSchema, userId]);
+
+  // ── Ejecutar query ──
+  const setErrorMarkers = (errorMsg: string) => {
+    if (!editorRef.current || !monacoRef.current) return;
+    const model = editorRef.current.getModel();
+    if (!model) return;
+    const lineMatch = errorMsg.match(/line (\d+)/i);
+    const line = lineMatch ? parseInt(lineMatch[1], 10) : 1;
+    monacoRef.current.editor.setModelMarkers(model, 'sql-error', [{
+      severity: monacoRef.current.MarkerSeverity.Error,
+      message: errorMsg,
+      startLineNumber: line,
+      startColumn: 1,
+      endLineNumber: line,
+      endColumn: model.getLineMaxColumn(line),
+    }]);
+  };
+
+  const executeQuery = useCallback(async () => {
+    if (!query.trim() || isRunning) return;
+    setIsRunning(true);
+    setResult(null);
+    setResultTab(0);
+    setHiddenCols(new Set());
+
+    if (editorRef.current && monacoRef.current) {
+      const model = editorRef.current.getModel();
+      if (model) monacoRef.current.editor.setModelMarkers(model, 'sql-error', []);
+    }
+
+    const start = Date.now();
+    try {
+      const resp = await fetch('/api/sql-editor/execute', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId, query: query.trim(), mode: 'internal' }),
+      });
+      const data = await resp.json();
+      const execTime = Date.now() - start;
+
+      if (!resp.ok || !data.success) {
+        setErrorMarkers(data.error || 'Query failed');
+        setResult({ columns: [], rows: [], rowCount: 0, executionTimeMs: execTime, error: data.error });
+        return;
+      }
+
+      const rows = data.data || [];
+      const cols = rows.length > 0 ? Object.keys(rows[0]) : [];
+      setResult({
+        columns: cols, rows, rowCount: data.totalRows || rows.length, executionTimeMs: execTime,
+        message: rows.length === 0 ? 'OK — 0 rows returned.' : undefined,
+      });
+
+      if (data.ddl) {
+        try { window.dispatchEvent(new CustomEvent('warehouse:changed')); } catch { /* SSR */ }
+      }
+    } catch (err: any) {
+      setResult({ columns: [], rows: [], rowCount: 0, executionTimeMs: Date.now() - start, error: err.message });
+    } finally {
+      setIsRunning(false);
+    }
+  }, [query, userId, isRunning]);
+
+  useEffect(() => { executeQueryRef.current = executeQuery; }, [executeQuery]);
+
+  // ── Insertar en el editor (doble clic en el catálogo) ──
+  const insertAtCursor = (text: string) => {
+    if (!editorRef.current) return;
+    const editor = editorRef.current;
+    const selection = editor.getSelection();
+    if (selection) editor.executeEdits('insert', [{ range: selection, text, forceMoveMarkers: true }]);
+    editor.focus();
+  };
+
+  // ── Resultados → DataTable ──
+  // El orden y el filtro los resuelve DataTable con estos dos hooks (mismo
+  // criterio que tenía la versión a mano: numérico si ambas celdas son
+  // number, si no localeCompare; nulls siempre al final; substring
+  // case-insensitive sobre todas las celdas de la fila, no sólo la columna
+  // ordenada). Las columnas ocultas se resuelven ANTES de llegar a
+  // DataTable — un header que no está en `headers` no genera celda.
+  const toggleCol = (col: string) => setHiddenCols((prev) => {
+    const next = new Set(prev);
+    if (next.has(col)) next.delete(col); else next.add(col);
+    return next;
+  });
+
+  const dataTableHeaders = useMemo(
+    () => (result?.columns ?? [])
+      .filter((c) => !hiddenCols.has(c))
+      .map((c) => ({ key: c, header: c, isSortable: true })),
+    [result, hiddenCols],
+  );
+
+  const dataTableRows = useMemo(
+    () => (result?.rows ?? []).map((r, i) => ({ id: String(i), ...r })),
+    [result],
+  );
+
+  const sortRowCompare = useCallback((cellA: any, cellB: any, { sortDirection }: { sortDirection: string }) => {
+    if (cellA == null && cellB == null) return 0;
+    if (cellA == null) return 1;
+    if (cellB == null) return -1;
+    if (typeof cellA === 'number' && typeof cellB === 'number') {
+      return sortDirection === 'DESC' ? cellB - cellA : cellA - cellB;
+    }
+    const cmp = String(cellA).localeCompare(String(cellB));
+    return sortDirection === 'DESC' ? -cmp : cmp;
+  }, []);
+
+  const filterTableRows = useCallback(
+    ({ rowIds, headers, cellsById, inputValue, getCellId }: {
+      rowIds: string[]; headers: { key: string }[]; cellsById: Record<string, { value: any }>;
+      inputValue: string; getCellId: (rowId: string, key: string) => string;
+    }) => {
+      const q = inputValue.trim().toLowerCase();
+      if (!q) return rowIds;
+      return rowIds.filter((rowId) =>
+        headers.some((h) => {
+          const v = cellsById[getCellId(rowId, h.key)]?.value;
+          return v != null && String(v).toLowerCase().includes(q);
+        }),
+      );
+    },
+    [],
+  );
+
+  const copyOutput = useCallback(async (visibleRows: { cells: { value: any }[] }[], visibleHeaders: { key: string }[]) => {
+    if (visibleRows.length === 0) return;
+    const header = visibleHeaders.map((h) => h.key).join('\t');
+    const body = visibleRows.map((r) => r.cells.map((c) => (c.value == null ? '' : String(c.value))).join('\t')).join('\n');
+    try {
+      await navigator.clipboard.writeText(`${header}\n${body}`);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch { /* clipboard bloqueado */ }
+  }, []);
+
+  const hasQuery = query.trim().length > 0;
+
+  return (
+    <div className={styles.root}>
+      {/* ── Sidebar: catálogo real del Warehouse ─────────────────────── */}
+      <aside className={styles.sidebar}>
+        <div className={styles.sidebarTopBar}>
+          <Dropdown
+            id="carbon-sql-editor-db"
+            size="sm"
+            titleText="Database"
+            hideLabel
+            label={selectedDb.text}
+            items={DATABASES}
+            itemToString={dbItemToString}
+            selectedItem={selectedDb}
+            onChange={({ selectedItem }) => selectedItem && setDatabase(selectedItem.id)}
+            className={styles.dbDropdown}
+          />
+          <OverflowMenu size="sm" aria-label="Más opciones de la base de datos" flipped>
+            <OverflowMenuItem itemText="Refresh catalog" />
+            <OverflowMenuItem itemText="Copy connection string" />
+            <OverflowMenuItem itemText="Disconnect" hasDivider isDelete />
+          </OverflowMenu>
+        </div>
+
+        <Tabs selectedIndex={sidebarSection} onChange={({ selectedIndex }) => setSidebarSection(selectedIndex)}>
+          <TabList aria-label="Secciones del panel lateral" className={styles.sidebarTabs}>
+            <Tab>Tables</Tab>
+            <Tab>Queries</Tab>
+          </TabList>
+        </Tabs>
+
+        <div className={styles.sidebarBody}>
+          <Button kind="primary" size="md" renderIcon={Add} className={styles.newTableBtn}>
+            New table
+          </Button>
+
+          <Search
+            size="sm"
+            labelText="Search resources"
+            placeholder="Search resources"
+            value={catalogSearch}
+            onChange={(e) => setCatalogSearch(e.target.value)}
+            className={styles.search}
+          />
+
+          {sidebarSection === 0 ? (
+            <CatalogTree
+              searchTerm={catalogSearch}
+              onPickObject={(fqn) => { insertAtCursor(`"${fqn}"`); setDirty(true); }}
+            />
+          ) : (
+            <p className={styles.emptyState}>No saved queries yet.</p>
+          )}
+        </div>
+      </aside>
+
+      {/* ── Panel principal: pestañas de query + editor + resultados ──── */}
+      <section className={styles.main}>
+        <div className={styles.tabBar}>
+          <IconButton kind="ghost" size="sm" label="Home">
+            <Home size={16} />
+          </IconButton>
+
+          <Tabs
+            selectedIndex={activeIndex}
+            onChange={({ selectedIndex }) => setActiveTabId(tabs[selectedIndex].id)}
+            dismissable
+            onTabCloseRequest={handleCloseTab}
+          >
+            <TabList aria-label="Open queries" contained className={styles.queryTabs}>
+              {tabs.map((t) => (
+                <Tab key={t.id} renderIcon={Document}>
+                  {t.title}
+                </Tab>
+              ))}
+            </TabList>
+          </Tabs>
+
+          <IconButton kind="ghost" size="sm" label="New query" onClick={handleAddTab}>
+            <Add size={16} />
+          </IconButton>
+
+          <div className={styles.tabBarSpacer} />
+
+          <Button kind="ghost" size="sm" renderIcon={QueryIcon}>
+            Queries
+          </Button>
+        </div>
+
+        <div className={styles.editorHeader}>
+          <input
+            className={styles.titleInput}
+            value={activeTab.title}
+            onChange={(e) => updateActiveTab({ title: e.target.value })}
+            onBlur={(e) => { if (!e.target.value.trim()) updateActiveTab({ title: 'Untitled query' }); }}
+            aria-label="Query title"
+          />
+          <div className={styles.toolbar}>
+            <Dropdown
+              id="carbon-sql-editor-db-toolbar"
+              size="sm"
+              type="inline"
+              titleText="Database"
+              hideLabel
+              label={selectedDb.text}
+              items={DATABASES}
+              itemToString={dbItemToString}
+              selectedItem={selectedDb}
+              onChange={({ selectedItem }) => selectedItem && setDatabase(selectedItem.id)}
+              className={styles.dbDropdownToolbar}
+            />
+
+            <div className={styles.splitButton}>
+              <Button kind="secondary" size="sm" renderIcon={Play} disabled={!hasQuery || isRunning} onClick={executeQuery}>
+                {isRunning ? 'Running…' : 'Run'}
+              </Button>
+              <OverflowMenu
+                size="sm"
+                renderIcon={ChevronDown}
+                aria-label="Run options"
+                iconDescription="Run options"
+                disabled={!hasQuery}
+                className={styles.splitButtonMenu}
+              >
+                <OverflowMenuItem itemText="Run selection" />
+                <OverflowMenuItem itemText="Run to cursor" />
+                <OverflowMenuItem itemText="Explain plan" />
+              </OverflowMenu>
+            </div>
+
+            <div className={styles.splitButton}>
+              <Button kind="tertiary" size="sm" renderIcon={AiGenerate}>
+                SQL AI
+              </Button>
+              <OverflowMenu
+                size="sm"
+                renderIcon={ChevronDown}
+                aria-label="SQL AI options"
+                iconDescription="SQL AI options"
+                className={styles.splitButtonMenu}
+              >
+                <OverflowMenuItem itemText="Generate from prompt" />
+                <OverflowMenuItem itemText="Explain this query" />
+                <OverflowMenuItem itemText="Optimize query" />
+              </OverflowMenu>
+            </div>
+
+            <Button
+              kind="primary"
+              size="sm"
+              renderIcon={justSaved ? Checkmark : Save}
+              onClick={handleSave}
+              disabled={!dirty && !justSaved}
+              className={`${styles.saveBtn} ${dirty ? styles.saveBtnDirty : ''}`}
+            >
+              {justSaved ? 'Saved' : 'Save'}
+            </Button>
+
+            <Button kind="ghost" size="sm" renderIcon={ShareIcon} disabled={dirty}>
+              Share
+            </Button>
+
+            <IconButton kind="ghost" size="sm" label="Query history">
+              <Restart size={16} />
+            </IconButton>
+          </div>
+        </div>
+
+        <div className={styles.editorPanel} style={editorHeight ? { flex: 'none', height: editorHeight } : undefined}>
+          <Editor
+            theme={darkMode ? 'carbon-dark' : 'carbon-light'}
+            defaultLanguage="pgsql"
+            value={query}
+            onChange={handleContentChange}
+            onMount={handleEditorMount}
+            beforeMount={(monaco) => defineThemes(monaco)}
+            loading={<div className={styles.editorLoading}>Loading editor…</div>}
+            options={{
+              tabSize: 2,
+              fontSize: 14,
+              fontFamily: "var(--font-ibm-plex-mono), 'IBM Plex Mono', monospace",
+              lineHeight: 20,
+              minimap: { enabled: false },
+              wordWrap: 'on',
+              lineDecorationsWidth: 0,
+              padding: { top: 8 },
+              scrollBeyondLastLine: false,
+              automaticLayout: true,
+              suggest: { showKeywords: true, showSnippets: true, showFunctions: true, showFields: true, showStructs: true },
+              quickSuggestions: { other: true, comments: false, strings: false },
+            }}
+          />
+        </div>
+
+        <div className={styles.resizeHandle} onMouseDown={handleResizeStart} />
+
+        <div className={styles.resultsPanel} style={editorHeight ? { flex: 1 } : { height: '40%' }}>
+          {!result && !isRunning && (
+            <div className={styles.resultsEmpty}>
+              <div className={styles.resultsEmptyTitle}>Write a SQL query</div>
+              <div className={styles.resultsEmptyDesc}>Query your Warehouse by table name. Press ⌘+Enter to run.</div>
+            </div>
+          )}
+          {isRunning && !result && (
+            <div className={styles.resultsSkeleton}>
+              <div className={styles.resultsSkeletonToolbar}>
+                <SkeletonText className={styles.resultsSkeletonPill} width="140px" />
+                <div className={styles.resultsSkeletonSpacer} />
+                <SkeletonText className={styles.resultsSkeletonPill} width="200px" />
+              </div>
+              <div className={styles.resultsSkeletonHeadRow}>
+                {[...Array(5)].map((_, i) => (
+                  <SkeletonText key={i} className={styles.resultsSkeletonCell} width={`${60 - i * 6}%`} />
+                ))}
+              </div>
+              {[...Array(6)].map((_, r) => (
+                <div key={r} className={styles.resultsSkeletonRow}>
+                  {[...Array(5)].map((_, c) => (
+                    <SkeletonText
+                      key={c}
+                      className={styles.resultsSkeletonCell}
+                      width={`${SKELETON_CELL_WIDTHS[(r + c) % SKELETON_CELL_WIDTHS.length]}%`}
+                    />
+                  ))}
+                </div>
+              ))}
+            </div>
+          )}
+          {result?.error && <div className={styles.resultsError}>{result.error}</div>}
+          {result && !result.error && result.rows.length === 0 && result.message && (
+            <div className={styles.resultsSuccess}>{result.message}</div>
+          )}
+
+          {result && !result.error && result.rows.length > 0 && (
+          <div className={styles.resultsTabsWrap}>
+            <Tabs selectedIndex={resultTab} onChange={({ selectedIndex }) => setResultTab(selectedIndex as 0 | 1)}>
+              <TabList aria-label="Result view" className={styles.resultsTabs}>
+                <Tab renderIcon={TableIcon}>Result Table</Tab>
+                <Tab renderIcon={Column}>Schema</Tab>
+              </TabList>
+
+              {resultTab === 0 && (
+                <DataTable
+                  rows={dataTableRows}
+                  headers={dataTableHeaders}
+                  isSortable
+                  sortRow={sortRowCompare}
+                  filterRows={filterTableRows}
+                  size="sm"
+                  useZebraStyles
+                >
+                  {({ rows, headers, getHeaderProps, getRowProps, getTableProps, getToolbarProps, onInputChange }) => (
+                    <TableContainer className={styles.tableContainer}>
+                      <TableToolbar {...getToolbarProps()} className={styles.resultsToolbar}>
+                        <TableToolbarContent>
+                          <TableToolbarSearch persistent onChange={onInputChange} placeholder="Filter all rows…" />
+                          <OverflowMenu size="sm" renderIcon={Column} aria-label="Toggle columns" iconDescription="Columns" flipped>
+                            {(result.columns ?? []).map((col) => (
+                              <OverflowMenuItem
+                                key={col}
+                                itemText={`${hiddenCols.has(col) ? '' : '✓ '}${col}`}
+                                onClick={() => toggleCol(col)}
+                              />
+                            ))}
+                          </OverflowMenu>
+                          <IconButton kind="ghost" size="sm" label="Refresh" onClick={executeQuery} align="bottom">
+                            <Renew size={16} className={isRunning ? styles.spin : undefined} />
+                          </IconButton>
+                          <IconButton
+                            kind="ghost"
+                            size="sm"
+                            label={copied ? 'Copied' : 'Copy (TSV)'}
+                            align="bottom"
+                            onClick={() => copyOutput(rows as any, headers)}
+                          >
+                            {copied ? <Checkmark size={16} /> : <Copy size={16} />}
+                          </IconButton>
+                        </TableToolbarContent>
+                      </TableToolbar>
+
+                      <div className={styles.tableScroll}>
+                        <Table {...getTableProps()} className={styles.resultsTable}>
+                          <TableHead>
+                            <TableRow>
+                              <TableHeader className={styles.rownumHeader}>#</TableHeader>
+                              {headers.map((header) => (
+                                <TableHeader {...getHeaderProps({ header })} key={header.key}>
+                                  <span className={styles.headerLabel}>
+                                    {header.header}
+                                    <TypeBadge type={inferColumnType(result.rows, header.key)} />
+                                  </span>
+                                </TableHeader>
+                              ))}
+                            </TableRow>
+                          </TableHead>
+                          <TableBody>
+                            {rows.map((row, i) => (
+                              <TableRow {...getRowProps({ row })} key={row.id}>
+                                <TableCell className={styles.rownumCell}>{i + 1}</TableCell>
+                                {row.cells.map((cell) => (
+                                  <TableCell key={cell.id} title={cell.value != null ? String(cell.value) : ''}>
+                                    {renderResultCell(cell.value)}
+                                  </TableCell>
+                                ))}
+                              </TableRow>
+                            ))}
+                          </TableBody>
+                        </Table>
+                      </div>
+
+                      <div className={styles.resultsFooter}>
+                        <span>{rows.length === result.rowCount ? `${result.rowCount.toLocaleString()} rows` : `${rows.length.toLocaleString()} of ${result.rowCount.toLocaleString()} rows`}</span>
+                        <span>{result.columns.length} cols</span>
+                        <span>{result.executionTimeMs} ms</span>
+                      </div>
+                    </TableContainer>
+                  )}
+                </DataTable>
+              )}
+
+              {resultTab === 1 && (
+                <div className={styles.schemaView}>
+                  <div className={styles.schemaTitle}>Query result</div>
+                  <div className={styles.schemaSubtitle}>{result.columns.length} columns · {result.rowCount.toLocaleString()} rows</div>
+                  {result.columns.map((col) => (
+                    <div key={col} className={styles.schemaRow}>
+                      <span className={styles.schemaColName}>{col}</span>
+                      <TypeBadge type={inferColumnType(result.rows, col)} compact={false} />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </Tabs>
+          </div>
+          )}
+        </div>
+      </section>
+    </div>
+  );
+}

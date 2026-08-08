@@ -1,0 +1,146 @@
+/*
+ * Réplica visual del spec de @carbon/styles/scss/components/treeview
+ * (fila 32px, toggle 24×24, iconos $icon-secondary → $icon-primary al
+ * hover/selección, barra de acento de 4px en el seleccionado) — implementado
+ * a mano porque la carga diferida por nodo no encaja con el modo
+ * "controllable" (experimental) del TreeView empaquetado.
+ */
+
+.tree {
+  display: flex;
+  flex-direction: column;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  padding-inline-end: var(--cds-spacing-05);
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-body-compact-01-font-size);
+  line-height: var(--cds-body-compact-01-line-height);
+  cursor: pointer;
+}
+
+.row:hover {
+  background: var(--cds-layer-hover-01);
+  color: var(--cds-text-primary);
+}
+
+.row:focus-visible {
+  outline: 2px solid var(--cds-focus);
+  outline-offset: -2px;
+}
+
+.rowSelected {
+  position: relative;
+  background: var(--cds-layer-selected-01);
+  color: var(--cds-text-primary);
+}
+
+.rowSelected:hover {
+  background: var(--cds-layer-selected-hover-01);
+}
+
+.rowSelected::before {
+  content: '';
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  block-size: 100%;
+  inline-size: 4px;
+  background: var(--cds-interactive);
+}
+
+.toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+}
+
+.toggleSpacer {
+  display: inline-block;
+  width: 24px;
+  flex-shrink: 0;
+}
+
+.chevron {
+  fill: var(--cds-icon-secondary);
+  transition: transform 110ms cubic-bezier(0.2, 0, 0.38, 0.9);
+}
+
+.chevronExpanded {
+  transform: rotate(90deg);
+}
+
+.row:hover .chevron,
+.rowSelected .chevron {
+  fill: var(--cds-icon-primary);
+}
+
+.icon {
+  fill: var(--cds-icon-secondary);
+  margin-inline-end: var(--cds-spacing-03);
+  flex-shrink: 0;
+}
+
+.row:hover .icon,
+.rowSelected .icon {
+  fill: var(--cds-icon-primary);
+}
+
+.label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.highlight {
+  background: none;
+  color: inherit;
+  font-weight: 600;
+}
+
+.loadingRow {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  padding-inline-end: var(--cds-spacing-05);
+}
+
+.loadingSkeleton {
+  margin: 0 !important;
+}
+
+.emptyState {
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-body-compact-01-font-size);
+  line-height: var(--cds-body-compact-01-line-height);
+  padding: var(--cds-spacing-03) var(--cds-spacing-02);
+  margin: 0;
+}
+
+.emptyStateNested {
+  color: var(--cds-text-placeholder);
+  font-size: var(--cds-body-compact-01-font-size);
+  font-style: italic;
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+  margin: 0;
+}
+
+.tierDot {
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  margin-inline-start: var(--cds-spacing-02);
+}

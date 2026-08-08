@@ -17,20 +17,22 @@ import { toast } from 'sonner';
 import { useSearchParams, useRouter } from 'next/navigation';
 import Image from 'next/image';
 import styles from './integrations.module.css';
+import topbarStyles from './topbar.module.css';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { useUser, useAuth } from '@clerk/nextjs';
 import { useIntegrationStatus } from '@/hooks/useIntegrationStatus';
+import { Button, IconButton } from '@carbon/react';
+import { Add, ArrowLeft } from '@carbon/icons-react';
 
 import { IntegrationRegistry, IntegrationDefinition } from './lib/registry';
-import ConnectionOverview from '@/components/sources/ConnectionOverview';
-import type { ConnectedSource } from '@/components/sources/ConnectionOverview';
-import SourcesList from '@/components/sources/SourcesList';
-import NewSourceSelector, { getProtocolLabel } from '@/components/sources/NewSourceSelector';
-import { PlusIcon } from '@/components/sources/Icons';
-import SourceSetupWizard from '@/components/sources/newsource/SourceSetupWizard';
-import type { SourceConfig } from '@/components/sources/newsource/SourceSetupWizard';
-import SourceDetailView from '@/components/sources/explore/SourceDetailView';
-import AppTopBar from '@/components/workspace/shared/AppTopBar';
+import ConnectionOverview from '@/components/sources-carbon/ConnectionOverview';
+import type { ConnectedSource } from '@/components/sources-carbon/ConnectionOverview';
+import SourcesList from '@/components/sources-carbon/SourcesList';
+import NewSourceSelector, { getProtocolLabel } from '@/components/sources-carbon/NewSourceSelector';
+import SourceSetupWizard from '@/components/sources-carbon/newsource/SourceSetupWizard';
+import type { SourceConfig } from '@/components/sources-carbon/newsource/SourceSetupWizard';
+import SourceDetailView from '@/components/sources-carbon/explore/SourceDetailView';
+import AppTopBar from '@/components/workspace-carbon/shared/AppTopBar';
 
 // ============================================================================
 // TYPES
@@ -59,7 +61,7 @@ interface IntegracionesClientProps {
 }
 
 const MAIN_TABS: { id: ActiveView; label: string }[] = [
-  { id: 'overview', label: 'Data Gateway' },
+  { id: 'overview', label: 'Ingestion Pipeline' },
   { id: 'sources', label: 'Sources' },
 ];
 
@@ -528,16 +530,16 @@ export default function IntegracionesClient({
   const navSegments: { label: string; logo?: string; onClick?: () => void }[] = [];
 
   if (activeView === 'overview' || activeView === 'sources') {
-    navSegments.push({ label: 'Data Gateway' });
+    navSegments.push({ label: 'Ingestion Pipeline' });
   } else if (activeView === 'new-source') {
-    navSegments.push({ label: 'Data Gateway', onClick: () => setActiveView('overview') });
+    navSegments.push({ label: 'Ingestion Pipeline', onClick: () => setActiveView('overview') });
     navSegments.push({ label: 'New Source' });
   } else if (activeView === 'setup-source' && selectedIntegration) {
-    navSegments.push({ label: 'Data Gateway', onClick: () => setActiveView('overview') });
+    navSegments.push({ label: 'Ingestion Pipeline', onClick: () => setActiveView('overview') });
     navSegments.push({ label: 'New Source', onClick: handleBackFromSetup });
     navSegments.push({ label: wizardSourceName || selectedIntegration.name, logo: selectedIntegration.logo });
   } else if (activeView === 'source-detail' && selectedIntegration) {
-    navSegments.push({ label: 'Data Gateway', onClick: handleBackFromDetail });
+    navSegments.push({ label: 'Ingestion Pipeline', onClick: handleBackFromDetail });
     navSegments.push({
       label: sourceConfig?.sourceName || selectedIntegration.name,
       logo: selectedIntegration.logo,
@@ -556,28 +558,34 @@ export default function IntegracionesClient({
         content={
           <>
             {activeView !== 'overview' && activeView !== 'sources' && (
-              <button className={styles.navBackBtn} onClick={handleNavBack} aria-label="Back">
-                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"><path d="M10 3L5 8l5 5" /></svg>
-              </button>
+              <IconButton kind="ghost" size="sm" label="Back" onClick={handleNavBack} className={topbarStyles.backBtn}>
+                <ArrowLeft size={16} />
+              </IconButton>
             )}
             {(activeView === 'overview' || activeView === 'sources') ? (
-              <nav className={styles.navTabs}>
+              <nav className={topbarStyles.tabs}>
                 {MAIN_TABS.map(tab => (
-                  <button key={tab.id} className={`${styles.navTab} ${activeView === tab.id ? styles.navTabActive : ''}`} onClick={() => setActiveView(tab.id)}>{tab.label}</button>
+                  <button
+                    key={tab.id}
+                    className={`${topbarStyles.tab} ${activeView === tab.id ? topbarStyles.tabActive : ''}`}
+                    onClick={() => setActiveView(tab.id)}
+                  >
+                    {tab.label}
+                  </button>
                 ))}
               </nav>
             ) : (
-              <nav className={styles.navBreadcrumb}>
+              <nav className={topbarStyles.breadcrumb}>
                 {navSegments.map((seg, i) => {
                   const isLast = i === navSegments.length - 1;
                   return (
                     <React.Fragment key={i}>
-                      {i > 0 && <span className={styles.navBreadcrumbSep}>›</span>}
-                      {seg.logo && <span className={styles.navBreadcrumbLogo}><Image src={seg.logo} alt="" width={26} height={26} style={{ objectFit: 'contain' }} /></span>}
+                      {i > 0 && <span className={topbarStyles.breadcrumbSep}>›</span>}
+                      {seg.logo && <span className={topbarStyles.breadcrumbLogo}><Image src={seg.logo} alt="" fill style={{ objectFit: 'contain' }} /></span>}
                       {isLast ? (
-                        <span className={styles.navBreadcrumbCurrent}>{seg.label}</span>
+                        <span className={topbarStyles.breadcrumbCurrent}>{seg.label}</span>
                       ) : (
-                        <button className={styles.navBreadcrumbLink} onClick={seg.onClick}>{seg.label}</button>
+                        <button className={topbarStyles.breadcrumbLink} onClick={seg.onClick}>{seg.label}</button>
                       )}
                     </React.Fragment>
                   );
@@ -589,10 +597,10 @@ export default function IntegracionesClient({
         right={
           <>
             {(activeView === 'overview' || activeView === 'sources') && (
-              <button className={styles.newSourceBtn} onClick={handleNewSource}><PlusIcon size={13} />New source</button>
+              <Button kind="primary" size="sm" renderIcon={Add} onClick={handleNewSource}>New source</Button>
             )}
             {(activeView === 'new-source' || activeView === 'setup-source') && (
-              <button className={styles.navCancelBtn} onClick={() => setActiveView('overview')}>Cancelar</button>
+              <Button kind="ghost" size="sm" onClick={() => setActiveView('overview')}>Cancelar</Button>
             )}
           </>
         }

@@ -1,0 +1,73 @@
+// ─────────────────────────────────────────────────────────────────────────────
+// Carbon Design System — capa de estilos ÍNTEGRA
+//
+// OJO con el choque de nombres: `@carbon/*` es el design system de IBM. No
+// tiene nada que ver con Carbon, la plataforma de este repo. Este fichero es
+// lo único que emite CSS de IBM; si algún día se retira, se borra entero y se
+// quita su import de `app/layout.tsx`.
+//
+// `@use '@carbon/react'` es la entrada TOTAL: reset, tipografía, rejilla,
+// tema y los estilos de TODOS los componentes. No hay tree-shaking — el CSS
+// resultante entra completo en el bundle. Es lo pedido explícitamente
+// («absolutamente todos los estilos de manera íntegra»).
+//
+// ⚠️ Este fichero NO lo compila Next: lo compila `npm run carbon:css` a
+// `app/carbon.generated.css`, que es lo que importa `app/layout.tsx`. El
+// motivo es que las dos toolchains del proyecto NO se comportan igual —
+// `next dev` va con Turbopack y `next build --webpack` con webpack, y
+// Turbopack no resuelve los `@forward 'scss/config'` internos de
+// `@carbon/styles` (falla con «Can't find stylesheet to import», y
+// `sassOptions.includePaths` no lo arregla). Precompilar da el MISMO CSS en
+// dev y en producción, y ahorra los ~14 s de Sass en cada arranque.
+//
+// Si tocas la configuración de abajo, corre `npm run carbon:css` (o
+// simplemente `npm run dev`, que lo dispara vía `predev`).
+//
+// Y el `.generated.css` VA COMMITEADO, aunque sea un artefacto: el watcher de
+// Turbopack respeta `.gitignore`, así que un fichero ignorado se le
+// desaparece del grafo de módulos a media sesión («Module not found» tras un
+// recargado, sirviendo CSS rancio mientras tanto). Ignorarlo lo rompe.
+//
+// $css--font-face: false — Carbon emitiría por defecto los `@font-face` de
+// IBM Plex apuntando al CDN de IBM (1.www.s81c.com). La CSP de
+// `next.config.ts` sólo admite `font-src 'self' https://cdn.jsdelivr.net`,
+// así que ese CDN está bloqueado y el tipo caería al fallback del sistema.
+// Plex se sirve desde `next/font/google` en `app/layout.tsx` (self-hosted,
+// mismo mecanismo que Inter) y se ata aquí abajo vía `$font-families`.
+// ─────────────────────────────────────────────────────────────────────────────
+
+@use '@carbon/react' with (
+  $css--font-face: false,
+  $font-families: (
+    'mono': var(--font-ibm-plex-mono, 'IBM Plex Mono', monospace),
+    'sans': var(--font-ibm-plex-sans, 'IBM Plex Sans', system-ui, sans-serif),
+    'serif': var(--font-ibm-plex-serif, 'IBM Plex Serif', serif)
+  )
+);
+@use '@carbon/react/scss/theme';
+@use '@carbon/react/scss/themes';
+
+// ─── El tema activo ──────────────────────────────────────────────────────────
+// Sin esto, Carbon NO tiene tema: la entrada íntegra emite los temas SÓLO como
+// clases (`.cds--white`, `.cds--g10`, `.cds--g90`, `.cds--g100`), así que sin
+// una de ellas montada cada componente cae al valor de reserva de sus
+// `var(--cds-…, fallback)`. Se ve casi bien por casualidad, pero no hay
+// tokens: cambiar de tema no haría nada y cualquier `$theme` que se lea desde
+// JS devuelve vacío.
+//
+// Se montan en `:root`, NO poniendo `.cds--white` en el `<body>`: esa clase
+// además REPINTA `background-color` y `color` del body con los tokens de IBM
+// y, por especificidad (clase 0-1-0 contra el `html, body` de `globals.css`,
+// 0-0-1), le ganaría al fondo propio de la app. En `:root` los tokens quedan
+// disponibles para todo componente de Carbon sin tocar el lienzo de la app.
+:root {
+  @include theme.theme(themes.$white);
+}
+
+// Modo oscuro: Carbon usa g100 como el oscuro fuerte. Se engancha al MISMO
+// interruptor que ya usa la app —`body[data-theme='dark']`, ver
+// `app/globals.css`— para que no haya dos verdades sobre si estamos en oscuro.
+// Si algún día ese interruptor cambia, este selector cambia con él.
+body[data-theme='dark'] {
+  @include theme.theme(themes.$g100);
+}

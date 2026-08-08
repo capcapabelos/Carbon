@@ -348,8 +348,8 @@ export default function NameLocationStep({
             </div>
             <h5 className={styles.wizOutputEmptyTitle}>Carpeta del Source</h5>
             <p className={styles.wizOutputEmptyDesc}>
-              Elige dónde se almacenará este Source en Project & Files.
-              Solo se guardará aquí el item del Source (su metadata y los punteros de sync).
+              Choose where this Source will be stored in Files. Anyone with Editor or Owner access will be able to read from or write to the data source.
+              
             </p>
             <div className={styles.ofInitActions}>
               <button className={styles.ofCreateNewBtn} onClick={startCreateFlow}>

@@ -1,0 +1,315 @@
+/*
+ * BuildView (Carbon) — Build summary · Jobs · Logs.
+ */
+
+.wrap {
+  max-width: 880px;
+  width: 100%;
+  margin: 0 auto;
+  padding: var(--cds-spacing-07) var(--cds-spacing-06);
+  display: flex;
+  flex-direction: column;
+  gap: var(--cds-spacing-05);
+}
+
+.emptyState {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: var(--cds-spacing-03);
+  padding: var(--cds-spacing-09) var(--cds-spacing-06);
+  max-width: 420px;
+  margin: var(--cds-spacing-09) auto 0;
+}
+
+.emptyStateIcon {
+  color: var(--cds-icon-secondary);
+  margin-block-end: var(--cds-spacing-02);
+}
+
+.emptyStateTitle {
+  font-size: var(--cds-body-compact-01-font-size);
+  font-weight: 600;
+  color: var(--cds-text-primary);
+  margin: 0;
+}
+
+.emptyStateDesc {
+  font-size: var(--cds-body-compact-01-font-size);
+  color: var(--cds-text-secondary);
+  margin: 0;
+}
+
+.card {
+  border: 1px solid var(--cds-border-subtle-01);
+  background: var(--cds-layer-01);
+  padding: 0;
+}
+
+.cardHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--cds-spacing-04);
+  padding: var(--cds-spacing-04) var(--cds-spacing-05);
+  border-block-end: 1px solid var(--cds-border-subtle-01);
+  flex-wrap: wrap;
+}
+
+.cardHeadTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--cds-spacing-03);
+  font-size: var(--cds-body-compact-01-font-size);
+  font-weight: 600;
+  color: var(--cds-text-primary);
+}
+
+.cardHeadBadge {
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  font-weight: 700;
+  padding: 1px var(--cds-spacing-03);
+  border-radius: 8px;
+  background: var(--cds-layer-02);
+  color: var(--cds-text-secondary);
+}
+
+/* ── Summary grid ── */
+
+.summaryGrid {
+  padding: var(--cds-spacing-05);
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  row-gap: var(--cds-spacing-04);
+  column-gap: var(--cds-spacing-04);
+  font-size: var(--cds-body-compact-01-font-size);
+  align-items: center;
+}
+
+.summaryLabel {
+  color: var(--cds-text-secondary);
+}
+
+.summaryValue {
+  color: var(--cds-text-primary);
+}
+
+.buildIdTag {
+  font-family: var(--cds-code-01-font-family, var(--font-ibm-plex-mono));
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  padding: 3px var(--cds-spacing-03);
+  border-radius: 3px;
+  border: 1px solid var(--cds-border-subtle-01);
+  background: var(--cds-layer-02);
+  color: var(--cds-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+  display: inline-block;
+}
+
+/* ── Jobs legend ── */
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--cds-spacing-04);
+}
+
+.legendItem {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--cds-spacing-02);
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  color: var(--cds-text-secondary);
+}
+
+.legendDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+/* ── Jobs table ── */
+
+.jobRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1.7fr) minmax(96px, 1fr) 96px 78px 110px 48px;
+  gap: var(--cds-spacing-04);
+  padding: var(--cds-spacing-04) var(--cds-spacing-05);
+  align-items: center;
+  font-size: var(--cds-body-compact-01-font-size);
+  border-block-end: 1px solid var(--cds-border-subtle-01);
+}
+
+.jobRow:last-child {
+  border-block-end: none;
+}
+
+.jobRowHead {
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--cds-text-secondary);
+  background: var(--cds-layer-02);
+}
+
+.datasetCell {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.datasetName {
+  font-weight: 500;
+  color: var(--cds-link-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.datasetPath {
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  color: var(--cds-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.datasetPathRoute {
+  font-family: var(--cds-code-01-font-family, var(--font-ibm-plex-mono));
+}
+
+.statusCell {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--cds-spacing-02);
+}
+
+.statusDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.actionsCell {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* ── Logs ── */
+
+.logsBody {
+  padding: var(--cds-spacing-05);
+  display: flex;
+  flex-direction: column;
+  gap: var(--cds-spacing-04);
+}
+
+.errorHeadRow {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-03);
+  margin-block-end: var(--cds-spacing-03);
+}
+
+.errorHeadline {
+  font-size: var(--cds-body-compact-01-font-size);
+  font-weight: 600;
+  color: var(--cds-support-error);
+}
+
+/* ── Claude explain panel — Anthropic brand accent, not a Carbon token ── */
+
+.claudeBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--cds-spacing-02);
+  border: 1px solid rgba(217, 119, 87, 0.35);
+  border-radius: 6px;
+  padding: 5px var(--cds-spacing-04);
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  font-weight: 600;
+  font-family: inherit;
+  color: #d97757;
+  background: rgba(217, 119, 87, 0.08);
+  cursor: pointer;
+}
+
+.claudePanel {
+  border: 1px solid rgba(217, 119, 87, 0.2);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.claudePanelHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--cds-spacing-03);
+  padding: var(--cds-spacing-03) var(--cds-spacing-04);
+  background: rgba(217, 119, 87, 0.08);
+  border-block-end: 1px solid rgba(217, 119, 87, 0.15);
+}
+
+.claudePanelTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--cds-spacing-03);
+  font-size: var(--cds-body-compact-01-font-size);
+  font-weight: 600;
+  color: var(--cds-text-primary);
+}
+
+.claudePanelBody {
+  padding: var(--cds-spacing-04);
+}
+
+.claudePanelText {
+  font-size: var(--cds-body-compact-01-font-size);
+  color: var(--cds-text-primary);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.claudePanelFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--cds-spacing-03);
+  padding: var(--cds-spacing-03) var(--cds-spacing-04);
+  border-block-start: 1px solid rgba(217, 119, 87, 0.15);
+}
+
+.claudeLinkBtn {
+  border: none;
+  background: none;
+  padding: 0;
+  font-family: inherit;
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  font-weight: 500;
+  color: var(--cds-link-primary);
+  cursor: pointer;
+}
+
+.claudeRegenBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--cds-spacing-02);
+  border: none;
+  background: none;
+  padding: 0;
+  font-family: inherit;
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  font-weight: 600;
+  color: #d97757;
+  cursor: pointer;
+}

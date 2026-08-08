@@ -1,0 +1,330 @@
+/*
+ * Layout compartido por ConnectionOverview / SourcesList / NewSourceSelector
+ * (Data Gateway, fase 1 de la migración a Carbon). El aspecto de cada
+ * control (Tile, Tag, DataTable, Search, Button) sale de @carbon/react —
+ * este módulo sólo posiciona y usa tokens `--cds-*` para lo que no es un
+ * componente de Carbon (celda de logo+nombre, grilla de tarjetas).
+ */
+
+/* ── Overview ────────────────────────────────────────────────────────── */
+
+.overviewContainer {
+  width: 100%;
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: var(--cds-spacing-07) var(--cds-spacing-06);
+  box-sizing: border-box;
+}
+
+.overviewHeader {
+  margin-block-end: var(--cds-spacing-07);
+}
+
+.overviewTitle {
+  color: var(--cds-text-primary);
+  font-size: var(--cds-heading-04-font-size, 1.75rem);
+  font-weight: var(--cds-heading-04-font-weight, 400);
+  margin: 0 0 var(--cds-spacing-03);
+}
+
+.overviewSubtitle {
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-body-01-font-size);
+  margin: 0;
+}
+
+.sectionLabel {
+  display: block;
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.32px;
+  margin-block-end: var(--cds-spacing-04);
+}
+
+.setupSection {
+  margin-block-end: var(--cds-spacing-08);
+}
+
+.setupCards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: var(--cds-spacing-04);
+}
+
+.setupCard {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--cds-spacing-03);
+  min-height: 160px;
+}
+
+.setupCardTitleRow {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-03);
+  flex-wrap: wrap;
+}
+
+.setupCardTitle {
+  color: var(--cds-text-primary);
+  font-size: var(--cds-heading-compact-01-font-size);
+  font-weight: 600;
+}
+
+.setupCardDesc {
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-body-compact-01-font-size);
+  line-height: var(--cds-body-compact-01-line-height);
+  margin: 0;
+}
+
+.recentSection {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cds-spacing-04);
+}
+
+.recentHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+/* ── Estados vacíos ──────────────────────────────────────────────────── */
+
+.emptyState {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--cds-spacing-04);
+  padding: var(--cds-spacing-06);
+  background: var(--cds-layer-01);
+  border: 1px solid var(--cds-border-subtle-01);
+}
+
+.emptyStateDesc {
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-body-compact-01-font-size);
+  margin: 0;
+}
+
+.emptyStateFull {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--cds-spacing-03);
+  text-align: center;
+  padding: var(--cds-spacing-09) var(--cds-spacing-06);
+}
+
+.emptyStateIcon {
+  fill: var(--cds-icon-disabled);
+}
+
+.emptyStateTitle {
+  color: var(--cds-text-primary);
+  font-size: var(--cds-heading-compact-01-font-size);
+  font-weight: 600;
+  margin: 0;
+}
+
+.noResults {
+  padding: var(--cds-spacing-05);
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-body-compact-01-font-size);
+  text-align: center;
+}
+
+/* ── Celda "logo + nombre + tipo" (compartida overview/list) ───────────── */
+
+.sourceCell {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-03);
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+  text-align: start;
+  font-family: inherit;
+}
+
+.sourceCellLogo {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+}
+
+.sourceCellInfo {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.sourceCellName {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-02);
+  color: var(--cds-text-primary);
+  font-size: var(--cds-body-compact-01-font-size);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sourceCellType {
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+}
+
+.clickableRow {
+  cursor: pointer;
+}
+
+/* ── Sources list ────────────────────────────────────────────────────── */
+
+.sourcesContainer {
+  padding: var(--cds-spacing-06);
+}
+
+.sourcesLayout {
+  display: flex;
+  gap: var(--cds-spacing-07);
+  align-items: flex-start;
+}
+
+.sourcesSidebar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cds-spacing-04);
+  width: 220px;
+  flex-shrink: 0;
+}
+
+.filterSearch {
+  width: 100%;
+}
+
+.sourcesTableWrap {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ── New source selector ────────────────────────────────────────────── */
+
+.selectorContainer {
+  width: 100%;
+  max-width: 1100px;
+  margin: 0 auto;
+  box-sizing: border-box;
+}
+
+.selectorHeader {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-03);
+  padding: var(--cds-spacing-04) var(--cds-spacing-05);
+  border-block-end: 1px solid var(--cds-border-subtle-01);
+}
+
+.selectorBreadcrumb {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-02);
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-body-compact-01-font-size);
+}
+
+.selectorBreadcrumbParent {
+  color: var(--cds-text-secondary);
+}
+
+.selectorBreadcrumbSep {
+  color: var(--cds-text-placeholder);
+}
+
+.selectorBody {
+  padding: var(--cds-spacing-06);
+}
+
+.selectorSearch {
+  max-width: 480px;
+  margin-block: var(--cds-spacing-05) var(--cds-spacing-06);
+}
+
+.sourceGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: var(--cds-spacing-04);
+}
+
+.sourceCard {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--cds-spacing-03);
+  min-height: 140px;
+}
+
+.sourceCardHeader {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--cds-spacing-02) var(--cds-spacing-03);
+  flex-wrap: wrap;
+  width: 100%;
+}
+
+.sourceCardLogo {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+}
+
+.sourceCardNameLine {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--cds-spacing-02);
+  flex: 1 1 auto;
+  min-width: 120px;
+}
+
+.sourceCardName {
+  color: var(--cds-text-primary);
+  font-size: var(--cds-body-compact-01-font-size);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.sourceCardProtocol {
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  flex-shrink: 0;
+}
+
+.sourceCardDesc {
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-body-compact-01-font-size);
+  line-height: var(--cds-body-compact-01-line-height);
+  margin: 0;
+}
+
+.sourceCardOps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--cds-spacing-02);
+  margin-block-start: auto;
+}
+
+.protocolSection {
+  margin-block-start: var(--cds-spacing-08);
+}

@@ -11,6 +11,9 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { requirePermission } from '@/lib/graphs/auth';
+import { testCredentials } from '@/lib/nodes/credentials/testers';
+import { buildConnectionConfig as buildMySqlConnectionConfig } from '@/lib/services/mysql/schema';
+import { buildConnectionConfig as buildMsSqlConnectionConfig } from '@/lib/services/microsoftSql/schema';
 
 // ============================================================================
 // TEST FUNCTIONS
@@ -19,25 +22,16 @@ import { requirePermission } from '@/lib/graphs/auth';
 type TestFn = (credentials: Record<string, any>) => Promise<{ success: boolean; error?: string }>;
 
 const TEST_FUNCTIONS: Record<string, TestFn> = {
+  // Delegates to the canonical postgresTester (lib/nodes/credentials/testers)
+  // instead of reimplementing the pg connection here — that tester already
+  // handles `connectionString`, the 5 SSL modes and mTLS certs via
+  // `buildConnectionConfig`. A prior inline version here built a bare
+  // `Pool({host,port,user,password,database})` with no SSL support, so any
+  // host requiring SSL (Neon, Supabase, RDS, etc.) failed even with fully
+  // valid credentials.
   async postgresql(creds) {
-    try {
-      const { Pool } = await import('pg');
-      const pool = new Pool({
-        host: creds.host,
-        port: parseInt(creds.port) || 5432,
-        user: creds.user,
-        password: creds.password,
-        database: creds.database,
-        connectionTimeoutMillis: 5000,
-      });
-      const client = await pool.connect();
-      await client.query('SELECT 1');
-      client.release();
-      await pool.end();
-      return { success: true };
-    } catch (e: any) {
-      return { success: false, error: e.message };
-    }
+    const result = await testCredentials('postgresql', 'postgresql', creds);
+    return { success: result.success, error: result.error };
   },
 
   async supabase(creds) {
@@ -57,17 +51,15 @@ const TEST_FUNCTIONS: Record<string, TestFn> = {
     }
   },
 
+  // Config built via the shared `buildConnectionConfig` (lib/services/mysql/schema)
+  // instead of a bare {host,port,user,password,database} literal — that literal
+  // dropped `creds.ssl`, so any MySQL host requiring TLS (PlanetScale, most
+  // managed MySQL) failed here even with fully valid credentials (same class of
+  // bug fixed for postgresql above).
   async mysql(creds) {
     try {
       const mysql = await import('mysql2/promise');
-      const conn = await mysql.createConnection({
-        host: creds.host,
-        port: parseInt(creds.port) || 3306,
-        user: creds.user,
-        password: creds.password,
-        database: creds.database,
-        connectTimeout: 5000,
-      });
+      const conn = await mysql.createConnection({ ...buildMySqlConnectionConfig(creds, undefined), connectTimeout: 5000 });
       await conn.execute('SELECT 1');
       await conn.end();
       return { success: true };
@@ -76,32 +68,13 @@ const TEST_FUNCTIONS: Record<string, TestFn> = {
     }
   },
 
+  // Delegates to the canonical oracleTester (lib/nodes/credentials/testers) —
+  // it builds the connect string via `buildConnectionString` (which handles
+  // TNS/easy-connect fallback + wallet mTLS) instead of the plain
+  // `host:port/serviceName` string this used to hand-roll here.
   async oracle(creds) {
-    try {
-      const oracledb = await import('oracledb');
-      // Build the connection string from host/port/serviceName/sid when the
-      // user didn't provide an explicit one (mirrors the preview route).
-      let connStr = creds.connectionString;
-      if (!connStr) {
-        const host = creds.host || 'localhost';
-        const port = creds.port || 1521;
-        if (creds.serviceName) connStr = `${host}:${port}/${creds.serviceName}`;
-        else if (creds.sid) connStr = `(DESCRIPTION=(ADDRESS=(PROTOCOL=TCP)(HOST=${host})(PORT=${port}))(CONNECT_DATA=(SID=${creds.sid})))`;
-        else connStr = `${host}:${port}`;
-      }
-      const conn = await oracledb.default.getConnection({
-        connectionString: connStr,
-        user: creds.user,
-        password: creds.password,
-      });
-      await conn.execute('SELECT 1 FROM DUAL');
-      await conn.close();
-      return { success: true };
-    } catch (e: any) {
-      // Driver not installed → can't verify; don't block (matches connect).
-      if (e?.code === 'MODULE_NOT_FOUND') return { success: true };
-      return { success: false, error: e.message };
-    }
+    const result = await testCredentials('oracle', 'oracle', creds);
+    return { success: result.success, error: result.error };
   },
 
   // Generic JDBC — the driver runs in a JVM that isn't available in this Node
@@ -210,18 +183,14 @@ const TEST_FUNCTIONS: Record<string, TestFn> = {
     }
   },
 
+  // Config built via the shared `buildConnectionConfig` (lib/services/microsoftSql/schema)
+  // instead of hardcoding `encrypt: true` — a server configured for `tls: false`
+  // (no-TLS local/dev SQL Server) would reject the encrypted handshake this
+  // used to force, failing the test despite correct credentials.
   async sqlserver(creds) {
     try {
       const mssql = await import('mssql');
-      const pool = await mssql.default.connect({
-        server: creds.server || creds.host,
-        port: parseInt(creds.port) || 1433,
-        user: creds.user,
-        password: creds.password,
-        database: creds.database,
-        options: { encrypt: true, trustServerCertificate: true },
-        connectionTimeout: 5000,
-      });
+      const pool = await mssql.default.connect({ ...buildMsSqlConnectionConfig(creds, undefined), connectionTimeout: 5000 } as any);
       await pool.request().query('SELECT 1');
       await pool.close();
       return { success: true };

@@ -1,0 +1,59 @@
+/* components/workspace-carbon/shared/AppTopBar.module.css
+   Versión Carbon de components/workspace/shared/AppTopBar.module.css —
+   mismo contrato visual (bar 50px, icon band, título, acciones a la
+   derecha) sobre tokens --cds-*. La banda de icono conserva su color
+   custom por app (iconColor/iconBg) — es identidad visual de cada
+   aplicación del workspace, no algo que Carbon estandarice. */
+
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 var(--cds-spacing-05) 0 0;
+  height: 50px;
+  min-height: 50px;
+  flex-shrink: 0;
+  border-block-end: 1px solid var(--cds-border-subtle-01);
+  background: var(--cds-layer-01);
+}
+
+.barFlush { border-block-end: none; }
+
+.barStrong { border-block-end-color: var(--cds-border-strong-01); }
+
+.barMultiRow { height: auto; align-items: stretch; padding: 0; }
+.barMultiRow .left { gap: 0; }
+.contentColumn { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+
+.left { display: flex; align-items: center; align-self: stretch; gap: var(--cds-spacing-05); flex: 1; min-width: 0; }
+.title { font-size: var(--cds-heading-compact-01-font-size); font-weight: 600; color: var(--cds-text-primary); }
+.right { display: flex; align-items: center; gap: var(--cds-spacing-03); }
+
+.iconBlock {
+  align-self: stretch;
+  width: 56px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  padding: 0;
+  border: 0;
+  border-inline-end: 1px solid var(--cds-border-subtle-01);
+}
+
+.iconBlockBtn {
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+  transition: filter 0.15s ease;
+}
+.iconBlockBtn:hover { filter: brightness(0.96); }
+
+.content {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  gap: var(--cds-spacing-02);
+  align-self: stretch;
+}

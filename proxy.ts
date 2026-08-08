@@ -81,6 +81,27 @@ const isPublicRoute = createRouteMatcher([
   // P4-bis · la máquina de acuñar credenciales de almacenamiento. Mismo caso:
   // la llama `warehouse-writer` con su token de Keycloak, no un navegador.
   '/api/storage/credential',
+  // ⚠️ TEMPORAL — QA visual del SQL Editor (Carbon), ahora el editor real de
+  // la app (WorkspaceShell ya lo monta en 'sql-editor'). Se retira junto con
+  // `app/dev-sql-editor-carbon-preview/` en cuanto estén hechas las capturas.
+  '/dev-sql-editor-carbon-preview',
+  // ⚠️ TEMPORAL — QA visual del sidebar principal de la plataforma (Carbon
+  // UI Shell). Se retira junto con `app/dev-platform-sidebar-preview/` en
+  // cuanto estén hechas las capturas.
+  '/dev-platform-sidebar-preview',
+  // ⚠️ TEMPORAL — QA visual de la fase 1 de Data Gateway en Carbon
+  // (ConnectionOverview/SourcesList/NewSourceSelector). Se retira junto con
+  // `app/dev-data-gateway-carbon-preview/` en cuanto estén hechas las capturas.
+  '/dev-data-gateway-carbon-preview',
+  // ⚠️ TEMPORAL — QA visual del contenedor + tab Overview de SourceDetailView
+  // en Carbon. Vive bajo [slug] para que useWorkspaceSlug() resuelva. Se
+  // retira junto con `app/dev-source-detail-carbon-preview/` en cuanto estén
+  // hechas las capturas.
+  '/dev-source-detail-carbon-preview(.*)',
+  // ⚠️ TEMPORAL — QA visual de la vista nueva de Files (Carbon), construida
+  // desde cero. Se retira junto con `app/dev-files-carbon-preview/` en
+  // cuanto estén hechas las capturas.
+  '/dev-files-carbon-preview',
 ]);
 
 // ── Host classification ──────────────────────────────────────────────

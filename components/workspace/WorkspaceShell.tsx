@@ -89,20 +89,24 @@ import { getAppRootUrl } from '@/lib/workspace/url';
 import { renderDatasetIcon, DATASET_COLOR } from '@/lib/icons/dataset';
 import { BI_COLOR, BI_ICON, BI_LABEL } from '@/lib/icons/bi';
 import dynamic from 'next/dynamic';
+import PlatformSidebar, {
+  PLATFORM_SIDEBAR_WIDTH,
+  PLATFORM_SIDEBAR_WIDTH_COLLAPSED,
+} from '@/components/platform-shell/PlatformSidebar';
 
 const ObjectTab         = dynamic(() => import('./tabs/ObjectTab'),                  { loading: () => <ViewLoader />, ssr: false });
 const ExplorerTab       = dynamic(() => import('./tabs/ExplorerTab'),                { loading: () => <ViewLoader />, ssr: false });
 const WorkflowsTab      = dynamic(() => import('./tabs/canvas/WorkflowsTab'),              { loading: () => <ViewLoader />, ssr: false });
 const IntegrationsTab   = dynamic(() => import('./tabs/IntegrationsTab'),            { loading: () => <ViewLoader />, ssr: false });
 const SettingsTab       = dynamic(() => import('./tabs/SettingsTab'),                { loading: () => <ViewLoader />, ssr: false });
-const FilesTab          = dynamic(() => import('./tabs/projects/FilesTab'),          { loading: () => <ViewLoader />, ssr: false });
+const FilesTab          = dynamic(() => import('@/components/workspace-carbon/files/FilesTab'), { loading: () => <ViewLoader />, ssr: false });
 const ModelTab          = dynamic(() => import('./tabs/modelmanager/ModelTab'),      { loading: () => <ViewLoader />, ssr: false });
 const LineageTab        = dynamic(() => import('./tabs/lineage/LineageTab'),          { loading: () => <ViewLoader />, ssr: false });
 const GraphsTab         = dynamic(() => import('./tabs/graphs/GraphTab'),            { loading: () => <ViewLoader />, ssr: false });
 const StudioTab         = dynamic(() => import('./tabs/studio/StudioTab'),           { loading: () => <ViewLoader />, ssr: false });
 const JupyterTab        = dynamic(() => import('./tabs/jupyter/JupyterTab'),         { loading: () => <ViewLoader />, ssr: false });
 const DashboardTab      = dynamic(() => import('./tabs/dashboards/DashboardTab'),    { loading: () => <ViewLoader />, ssr: false });
-const SqlEditorTab      = dynamic(() => import('./tabs/editor/SqlEditorTab'),         { loading: () => <ViewLoader />, ssr: false });
+const CarbonSqlEditor   = dynamic(() => import('./tabs/editor-carbon/CarbonSqlEditor'), { loading: () => <ViewLoader />, ssr: false });
 const PageTab           = dynamic(() => import('./tabs/pages/PageTab'),               { loading: () => <ViewLoader />, ssr: false });
 const DatasetTab        = dynamic(() => import('./tabs/datasets/DatasetTab'),         { loading: () => <ViewLoader />, ssr: false });
 const PipelinesTab      = dynamic(() => import('./tabs/pipelines/PipelinesTab'),      { loading: () => <ViewLoader />, ssr: false });
@@ -317,7 +321,7 @@ interface WorkspaceContextType {
 // CONTEXT
 // ============================================================================
 
-const WorkspaceContext = createContext<WorkspaceContextType | null>(null);
+export const WorkspaceContext = createContext<WorkspaceContextType | null>(null);
 
 export function useWorkspace() {
   const ctx = useContext(WorkspaceContext);
@@ -1013,6 +1017,26 @@ function NotificationsPanel({ darkMode }: { darkMode: boolean }) {
 
 const HOME_VIEW: WorkspaceTab = { id: 'home', type: 'home', label: 'Home', pinned: true, closeable: false };
 
+// PlatformSidebar (Carbon UI Shell) reemplaza a ToolRail (2026-08-07) con una
+// superficie recortada a sólo cinco destinos reales — el resto de TabType no
+// tiene entrada en el nuevo sidebar todavía. Este par de funciones es la
+// única traducción entre los dos vocabularios: el id de nav de Carbon
+// ("catalog.warehouse-explorer") y el TabType/callback de WorkspaceContext.
+// 'organization' no es una hoja de SECTIONS — es la fila fija del pie
+// (organización activa, ver PlatformSidebar.tsx) — pero comparte el mismo
+// vocabulario de ids, así que entra en el mismo mapeo.
+function mapViewTypeToPlatformNavId(type: TabType): string | undefined {
+  switch (type) {
+    case 'home': return 'home';
+    case 'warehouse': return 'catalog.warehouse-explorer';
+    case 'sql-editor': return 'sql.sql-editor';
+    case 'integrations': return 'data.ingestion';
+    case 'organization': return 'organization';
+    case 'files': return 'projects.files';
+    default: return undefined;
+  }
+}
+
 export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   const { darkMode, toggleDarkMode } = useDarkMode();
   const { user: clerkUser } = useUser();
@@ -1034,7 +1058,10 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   const [showAppsModal, setShowAppsModal] = useState(false);
   const [favorites, setFavorites] = useState<string[]>([]);
 
-  const railW = railExpanded ? RAIL_EXPANDED : RAIL_COLLAPSED;
+  // Ancho real de PlatformSidebar (Carbon), no el de ToolRail — RAIL_EXPANDED/
+  // RAIL_COLLAPSED siguen vivos sólo para RecentsFlyout, que ya no se puede
+  // abrir sin el botón de ToolRail (ver nota junto al JSX de abajo).
+  const railW = railExpanded ? PLATFORM_SIDEBAR_WIDTH : PLATFORM_SIDEBAR_WIDTH_COLLAPSED;
 
   // ── Recents persistence: DB (source of truth) + localStorage (instant cache) ──
   // Scoped PER-WORKSPACE. Each workspace the caller belongs to keeps its
@@ -1401,7 +1428,27 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
     <WorkspaceContext.Provider value={value}>
       <style>{`@keyframes wsFadeIn{from{opacity:0}to{opacity:1}}@keyframes wsSlideIn{from{transform:translateX(16px);opacity:0}to{transform:translateX(0);opacity:1}}@keyframes wsRecentsIn{from{opacity:0;transform:translateX(-6px) scale(0.97)}to{opacity:1;transform:translateX(0) scale(1)}}`}</style>
       <div style={{ display: 'flex', height: '100vh', overflow: 'hidden', background: 'var(--ws-bg)', color: 'var(--ws-text)', fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, sans-serif' }}>
-        <ToolRail darkMode={darkMode} activePanel={activePanel} expanded={railExpanded} currentView={currentView} showRecents={showRecents} favorites={favorites} appDefinitions={appDefinitions} onToggleExpanded={() => setRailExpanded(p => !p)} onTogglePanel={togglePanel} onToggleDarkMode={toggleDarkMode} onOpenFiles={openFiles} onOpenModel={openModel} onOpenHome={openHome} onOpenGraph={openGraph} onOpenWorkflows={openWorkflows} onOpenIntegrations={openIntegrations} onOpenTwin={openTwin} onOpenStudio={openStudio} onOpenDashboards={openDashboards} onOpenPages={openPages} onOpenDatasets={openDatasets} onOpenOrganization={openOrganization} onOpenJupyter={openJupyter} onOpenPipelines={openPipelines} onOpenMap={openMap} onOpenObjectExplorer={openObjectExplorer} onOpenWarehouse={openWarehouse} onOpenOpenMetadata={openOpenMetadata} onOpenSqlEditor={openSqlEditor} onOpenBI={openBI} onOpenVSCode={openVSCode} onToggleRecents={toggleRecents} onOpenGlobalSearch={() => setShowGlobalSearch(true)} onOpenAskCiro={openAskCiro} onOpenAppsModal={() => setShowAppsModal(true)} onOpenApp={handleOpenApp} onToggleFavorite={toggleFavorite} />
+        {/* PlatformSidebar (Carbon UI Shell) sustituye a ToolRail — sólo cubre
+            Home, Catalog>Warehouse Explorer, SQL>SQL Editor y Data>Ingestion
+            (=Data Gateway/integrations). Decisión explícita: el resto de
+            ToolRail (búsqueda, notificaciones, Recents, Ciro, Applications,
+            cuenta, dark mode y los ~20 TabType restantes) deja de ser
+            alcanzable desde el nav. `ToolRail` y sus piezas (RecentsFlyout,
+            AppSidebarEntry, NotificationsPanel…) quedan sin usar en este
+            fichero — no se borraron por si se retoman más adelante. */}
+        <PlatformSidebar
+          activeId={mapViewTypeToPlatformNavId(currentView.type)}
+          expanded={railExpanded}
+          onExpandedChange={setRailExpanded}
+          onNavigate={(id) => {
+            if (id === 'home') openHome();
+            else if (id === 'catalog.warehouse-explorer') openWarehouse();
+            else if (id === 'sql.sql-editor') openSqlEditor();
+            else if (id === 'data.ingestion') openIntegrations();
+            else if (id === 'organization') openOrganization();
+            else if (id === 'projects.files') openFiles();
+          }}
+        />
         <div style={{ marginLeft: railW, flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', height: '100vh', transition: `margin-left 0.25s ${EASE}, margin-right 0.25s ${EASE}`, marginRight: hasPanel ? panelW : 0 }}>
           <div style={{ flex: 1, overflow: (currentView.type === 'graph' || currentView.type === 'twin' || currentView.type === 'pages' || currentView.type === 'datasets' || currentView.type === 'map' || currentView.type === 'object-explorer' || currentView.type === 'media-set' || currentView.type === 'code-file' || currentView.type === 'warehouse' || currentView.type === 'semantic-graph' || currentView.type === 'openmetadata' || currentView.type === 'observability') ? 'hidden' : 'auto', position: 'relative' }}>
             {currentView.type === 'home'         && <div style={{ height: '100%' }}>{children}</div>}
@@ -1416,7 +1463,15 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
             {currentView.type === 'twin'         && <GraphsTab deepState={currentView.deepState} />}
             {currentView.type === 'studio'       && <StudioTab key={currentView.id} deepState={currentView.deepState} />}
             {currentView.type === 'dashboards'   && <DashboardTab />}
-            {currentView.type === 'sql-editor'   && <SqlEditorTab />}
+            {currentView.type === 'sql-editor'   && (
+              <CarbonSqlEditor
+                onMountTrackRecent={() => trackRecent({
+                  key: 'sql-editor', iconType: 'search', label: 'SQL Editor',
+                  path: 'SQL Editor', color: '#a6e3a1',
+                  nav: { viewType: 'sql-editor', viewLabel: 'SQL Editor' },
+                })}
+              />
+            )}
             {currentView.type === 'pages'        && <PageTab />}
             {currentView.type === 'datasets'     && <DatasetTab deepState={currentView.deepState} />}
             {currentView.type === 'organization' && <OrganizationTab deepState={currentView.deepState} />}

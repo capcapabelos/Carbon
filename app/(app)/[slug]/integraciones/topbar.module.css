@@ -1,0 +1,96 @@
+/*
+ * Contenido propio del AppTopBar de Integraciones (nav tabs + breadcrumb),
+ * sobre tokens --cds-*. AppTopBar en sí (bar/icon band) ya vive en
+ * components/workspace-carbon/shared/AppTopBar — este módulo sólo cubre lo
+ * que IntegracionesClient inyecta en sus slots `content`/`right`.
+ */
+
+.backBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  align-self: stretch;
+  width: 32px;
+  flex-shrink: 0;
+  border: none;
+  background: transparent;
+  color: var(--cds-icon-secondary);
+  cursor: pointer;
+}
+
+.backBtn:hover {
+  background: var(--cds-layer-hover-01);
+  color: var(--cds-icon-primary);
+}
+
+.tabs {
+  display: flex;
+  align-items: stretch;
+  align-self: stretch;
+  gap: var(--cds-spacing-02);
+}
+
+.tab {
+  display: flex;
+  align-items: center;
+  padding: 0 var(--cds-spacing-03);
+  border: none;
+  border-block-end: 2px solid transparent;
+  background: transparent;
+  color: var(--cds-text-secondary);
+  font-family: inherit;
+  font-size: var(--cds-body-compact-01-font-size);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.tab:hover {
+  color: var(--cds-text-primary);
+}
+
+.tabActive {
+  color: var(--cds-text-primary);
+  border-block-end-color: var(--cds-border-interactive);
+}
+
+.breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-02);
+  min-width: 0;
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-body-compact-01-font-size);
+}
+
+.breadcrumbSep {
+  color: var(--cds-text-placeholder);
+  flex-shrink: 0;
+}
+
+.breadcrumbLogo {
+  position: relative;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+}
+
+.breadcrumbCurrent {
+  color: var(--cds-text-primary);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.breadcrumbLink {
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: var(--cds-link-primary);
+  font-family: inherit;
+  font-size: inherit;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

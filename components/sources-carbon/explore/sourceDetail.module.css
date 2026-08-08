@@ -1,0 +1,357 @@
+/*
+ * Contenedor + tab Overview de SourceDetailView (fase 1 de su migracion a
+ * Carbon). El resto de los tabs (Connection settings, Edit syncs, Explore
+ * source, Builds, Webhooks, CDC syncs) siguen sin migrar y usan
+ * integrations.module.css / sus propios componentes tal cual.
+ */
+
+.container {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--cds-background);
+  color: var(--cds-text-primary);
+}
+
+.topBar {
+  display: flex;
+  align-items: center;
+  padding: var(--cds-spacing-04) var(--cds-spacing-05);
+  border-block-end: 1px solid var(--cds-border-subtle-01);
+  flex-shrink: 0;
+}
+
+.breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-02);
+  font-size: var(--cds-body-compact-01-font-size);
+}
+
+.breadcrumbLink {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--cds-link-primary);
+  font-family: inherit;
+  font-size: inherit;
+  cursor: pointer;
+}
+
+.breadcrumbSep {
+  color: var(--cds-text-placeholder);
+}
+
+.breadcrumbCurrent {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-03);
+  color: var(--cds-text-primary);
+  font-weight: 600;
+}
+
+.sourceLogo {
+  position: relative;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+}
+
+.tabBarWrap {
+  flex-shrink: 0;
+  border-block-end: 1px solid var(--cds-border-subtle-01);
+}
+
+.content {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--cds-spacing-06);
+}
+
+/* ── Overview ────────────────────────────────────────────────────────── */
+
+.overviewWrap {
+  display: flex;
+  flex-direction: column;
+  max-width: 1100px;
+  margin: 0 auto;
+  width: 100%;
+}
+
+.section {
+  margin-block-end: var(--cds-spacing-08);
+}
+
+.sectionHeaderRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--cds-spacing-04);
+  margin-block-end: var(--cds-spacing-02);
+}
+
+.sectionTitle {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-03);
+  font-size: var(--cds-heading-compact-02-font-size, 1rem);
+  font-weight: 600;
+  color: var(--cds-text-primary);
+  margin: 0;
+}
+
+.sectionDesc {
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-body-compact-01-font-size);
+  margin: 0 0 var(--cds-spacing-04);
+}
+
+.tableWrap {
+  border: 1px solid var(--cds-border-subtle-01);
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.emptyRow {
+  padding: var(--cds-spacing-06) var(--cds-spacing-05);
+  text-align: center;
+  color: var(--cds-text-placeholder);
+  font-size: var(--cds-body-compact-01-font-size);
+}
+
+.tableFooter {
+  padding: var(--cds-spacing-03) var(--cds-spacing-05);
+  color: var(--cds-text-placeholder);
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  border-block-start: 1px solid var(--cds-border-subtle-01);
+}
+
+.cellName {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-03);
+  overflow: hidden;
+}
+
+.cellNameText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.linkBtn {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--cds-link-primary);
+  font-family: inherit;
+  font-size: inherit;
+  cursor: pointer;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.statusCell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.statusRow {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-02);
+}
+
+.statusSucceeded { color: var(--cds-support-success); font-weight: 500; }
+.statusRunning { color: var(--cds-support-info); font-weight: 500; }
+.statusFailed { color: var(--cds-support-error); font-weight: 500; }
+.statusNeverRan { color: var(--cds-support-error); font-weight: 500; }
+.statusPending { color: var(--cds-text-secondary); }
+
+.statusMeta {
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  color: var(--cds-text-placeholder);
+}
+
+.nextRunTag {
+  display: inline-flex;
+  align-items: center;
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  font-weight: 500;
+  padding: 2px var(--cds-spacing-03);
+  background: var(--cds-layer-02);
+  color: var(--cds-text-secondary);
+  border: 1px solid var(--cds-border-subtle-01);
+  width: fit-content;
+}
+
+.nextRunTagAccent {
+  background: var(--cds-blue-10, rgba(69, 137, 255, 0.1));
+  color: var(--cds-link-primary);
+  border-color: var(--cds-link-primary);
+}
+
+.deleteBtn {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--cds-support-error);
+  font-family: inherit;
+  font-size: var(--cds-body-compact-01-font-size);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+/* ── Capability cards (empty state) ─────────────────────────────────── */
+
+.capabilityCard {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--cds-spacing-05);
+  margin-block-end: var(--cds-spacing-03);
+}
+
+.capabilityIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  flex-shrink: 0;
+  background: var(--cds-layer-02);
+}
+
+.capabilityBody {
+  flex: 1;
+  min-width: 0;
+}
+
+.capabilityTitleRow {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-02);
+  margin-block-end: 2px;
+}
+
+.capabilityTitle {
+  font-weight: 600;
+  font-size: var(--cds-body-compact-01-font-size);
+  color: var(--cds-text-primary);
+}
+
+.capabilityDesc {
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-body-compact-01-font-size);
+  line-height: var(--cds-body-compact-01-line-height);
+  margin: 0;
+}
+
+.capabilityAction {
+  flex-shrink: 0;
+}
+
+/* ── Connection settings ─────────────────────────────────────────────── */
+
+/* Cancels the parent tab content's padding (.content above) and gives this
+   row a definite height, so `TabsVertical`'s `height="100%"` and the
+   ResourceTreeSidebar's own flex column actually have something to fill —
+   same bleed trick as exploreSource.module.css's .bleed. */
+.connLayout {
+  display: flex;
+  min-height: 0;
+  margin: calc(var(--cds-spacing-06) * -1);
+  height: calc(100% + var(--cds-spacing-06) * 2);
+}
+
+/* Fixed left padding, NOT centered — centering (`justify-content: center`)
+   would shift the content block horizontally depending on whether the
+   "Previewing source" sidebar is showing (it only appears on Connection
+   details), so every other sub-section would sit at a different X than
+   Connection details. Anchoring to the left keeps it in the same place
+   across all five sub-sections regardless of the sidebar. */
+.connMain {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: var(--cds-spacing-06) var(--cds-spacing-07);
+}
+
+.connSectionBody {
+  max-width: 680px;
+  width: 100%;
+}
+
+.connHeadingRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--cds-spacing-04);
+  margin-block-end: var(--cds-spacing-05);
+}
+
+.connCompute {
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+}
+
+.connTile {
+  margin-block-end: var(--cds-spacing-05);
+}
+
+.connTileHeading {
+  font-size: var(--cds-heading-compact-01-font-size, 0.875rem);
+  font-weight: 600;
+  color: var(--cds-text-primary);
+  margin: 0 0 var(--cds-spacing-05);
+}
+
+.connFieldGrid {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cds-spacing-05);
+}
+
+.connFolderTile {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-04);
+  width: 100%;
+}
+
+.connFolderTileInfo {
+  flex: 1;
+  min-width: 0;
+}
+
+.connFolderTileName {
+  font-size: var(--cds-body-compact-01-font-size);
+  font-weight: 600;
+  color: var(--cds-text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.connFolderTilePath {
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  color: var(--cds-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.connEmptyTile {
+  text-align: center;
+  padding: var(--cds-spacing-08) var(--cds-spacing-06);
+}
+
+.connEmptyTileText {
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-body-compact-01-font-size);
+  margin: 0;
+}
