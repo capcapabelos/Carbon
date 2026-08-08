@@ -55,16 +55,36 @@ metadata:
   namespace: trino
 spec:
   image:
-    productVersion: "470"          # ⚠️ NO 483 — el operador 25.3 no la tiene
+    # ⭐ 481 DESDE 2026-08-08 (era 470) — y NO es una mejora opcional, es un CVE.
+    #
+    # 🔴 GHSA-x27p-5f68-m644: las credenciales de storage —estáticas **y VENDED**—
+    # se serializan en el JSON de la query, accesible por la UI y la API. El
+    # privilegio que hace falta para explotarlo es **escritura a nivel SQL**, o sea
+    # exactamente lo que F7·b quiere habilitar en el SQL Editor.
+    #   · afecta:      439 → 479
+    #   · corregido:   480
+    #   · corríamos:   470  ⚠️
+    #
+    # El operador 25.3 sólo tenía 451/455/470, así que cerrar el CVE OBLIGABA a
+    # subir el operador (25.3 → 26.7). Se hizo con el motor todavía en sólo
+    # lectura, que es la ventana barata: parchear ANTES de que exista un solo
+    # permiso de escritura.
+    #
+    # 481 también sigue por encima de 463, así que conserva
+    # `nested-namespace-enabled` — sin eso nuestro `main.default` no se vería.
+    # Imagen verificada en el registry antes de aplicar: `481-stackable26.7.0`
+    # responde 200 (con token de Harbor; anónimo da 401 hasta para la que ya
+    # usábamos, así que un 401 NO significa que no exista).
+    productVersion: "481"
   clusterConfig:
     catalogLabelSelector:
       matchLabels:
         trino: carbon
-    listenerClass: cluster-internal  # F1 NO expone. La IP reservada
-                                     # (34.78.181.113) y trino.paladio.io
-                                     # esperan a F3/F6: el gate de F1 es interno,
-                                     # así que exponer sólo añadiría superficie
-                                     # sin añadir prueba.
+    # ⚠️ `listenerClass` YA NO VIVE AQUÍ. En 26.7 se movió a
+    # `coordinators.roleConfig.listenerClass` — ver abajo. Dejarlo en
+    # `clusterConfig` hace que el CR sea RECHAZADO por el CRD nuevo.
+    # Es el mismo aviso que F1 se dio a sí misma: *la forma cambia entre
+    # versiones, y se verifica con `kubectl explain` ANTES de aplicar*.
     # ── F4·3b · LA AUTORIZACIÓN BAJA AL MOTOR ────────────────────────────────
     # Runbook: docs/runbooks/f4-3-bridge-opa.md
     #
@@ -117,6 +137,15 @@ spec:
   #
   # ⇒ Se cierra aquí a mano, porque el gate ③ es de F1 y no puede esperar a F3.
   coordinators:
+    # ⭐ AQUÍ desde 26.7 (antes en `clusterConfig`). Y tiene sentido que sea por
+    # ROL: el que se expone es el coordinador — `workers.roleConfig` ni siquiera
+    # tiene este campo, comprobado con `kubectl explain`.
+    #
+    # Sigue `cluster-internal`: F1 no expone. La IP reservada (34.78.181.113) y
+    # `trino.paladio.io` esperan a F6/F3·b, que es cuando el balanceador y el
+    # certificado hacen que exponer añada prueba y no sólo superficie.
+    roleConfig:
+      listenerClass: cluster-internal
     configOverrides:
       config.properties:
         http-server.http.enabled: "false"
@@ -322,8 +351,20 @@ spec:
                 mountPath: /exchange-cfg
               - name: rwconfig
                 mountPath: /stackable/rwconfig
-              - name: data
-                mountPath: /stackable/data
+              # ⚠️ EL VOLUMEN `data` YA NO EXISTE EN 26.7.
+              #
+              # En 25.3 era un `volumeClaimTemplate` — un PVC que sobrevivía al pod,
+              # y por eso el `launcher.pid` rancio dejaba el worker muerto para
+              # siempre tras cada muerte súbita. En 26.7 el operador ya no lo
+              # genera, y montarlo aquí hacía que el StatefulSet ni se creara:
+              #
+              #   spec.template.spec.initContainers[1].volumeMounts[2].name:
+              #     Not found: "data"
+              #
+              # ⇒ `[confirmar]` tras el arranque: si el estado del launcher ya no
+              # vive en un PVC, el hallazgo del PID rancio queda RESUELTO POR LA
+              # VERSIÓN y el `rm` de abajo sobra. Se deja porque es inocuo (`-f`
+              # sobre una ruta que no existe no hace nada) hasta comprobarlo.
     config:
       resources:
         # ⭐ 2026-08-07 · `min` == `max` ⇒ QoS **Guaranteed**, y ahora CABE.
@@ -490,8 +531,20 @@ spec:
                 mountPath: /exchange-cfg
               - name: rwconfig
                 mountPath: /stackable/rwconfig
-              - name: data
-                mountPath: /stackable/data
+              # ⚠️ EL VOLUMEN `data` YA NO EXISTE EN 26.7.
+              #
+              # En 25.3 era un `volumeClaimTemplate` — un PVC que sobrevivía al pod,
+              # y por eso el `launcher.pid` rancio dejaba el worker muerto para
+              # siempre tras cada muerte súbita. En 26.7 el operador ya no lo
+              # genera, y montarlo aquí hacía que el StatefulSet ni se creara:
+              #
+              #   spec.template.spec.initContainers[1].volumeMounts[2].name:
+              #     Not found: "data"
+              #
+              # ⇒ `[confirmar]` tras el arranque: si el estado del launcher ya no
+              # vive en un PVC, el hallazgo del PID rancio queda RESUELTO POR LA
+              # VERSIÓN y el `rm` de abajo sobra. Se deja porque es inocuo (`-f`
+              # sobre una ruta que no existe no hace nada) hasta comprobarlo.
     config:
       resources:
         # QoS Guaranteed, igual que el coordinador — ver allí por qué hasta hoy

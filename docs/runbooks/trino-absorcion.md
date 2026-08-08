@@ -1131,6 +1131,117 @@ downtime — que es la razón principal por la que el Gateway existe.
 
 ---
 
+## 8·bis · 🏁 ACTUALIZACIÓN DEL OPERADOR 25.3 → 26.7 · Trino 470 → **481** (2026-08-08)
+
+> **No fue una mejora opcional: fue cerrar un CVE.**
+> [GHSA-x27p-5f68-m644](https://github.com/trinodb/trino/security/advisories/GHSA-x27p-5f68-m644)
+> expone las credenciales de storage (**vended incluidas**) en el JSON de la query, y el
+> privilegio que hace falta para explotarlo es **escritura a nivel SQL** — justo lo que
+> F7·b quiere habilitar. Afecta **439→479**; corregido en **480**. Corríamos **470**.
+>
+> El operador 25.3 sólo tenía 451/455/470 ⇒ **cerrar el CVE obligaba a subir el
+> operador**. Se hizo con el motor aún en sólo lectura, que es la ventana barata.
+
+**Gates tras el salto, todos verdes:** `version()` → `481-stackable26.7.0` · `current_user`
+→ **`trino-junction`** · tpch → **25** · JOIN sf1 → **303.959** · schemas anidados del
+Warehouse · los **BYTES desde R2** · 2 workers activos · y el control negativo
+(`CREATE TABLE` → **denegado**).
+
+### 🔴 LAS CINCO TRAMPAS DEL SALTO, y ninguna se parece a su causa
+
+Es un salto de **cuatro releases** (25.3 → 25.7 → 25.11 → 26.3 → 26.7) y **Stackable
+sólo documenta 26.3 → 26.7**. Todo esto apareció ejecutando:
+
+#### ① `CSIDriver`: campo inmutable ⇒ el `helm upgrade` no puede
+
+```
+cannot patch "secrets.stackable.tech" with kind CSIDriver:
+spec.volumeLifecycleModes: Invalid value: ["Persistent"]: field is immutable
+```
+
+26.7 estrecha los modos y Kubernetes no deja mutarlos. Hay que **borrar el CSIDriver** y
+dejar que el upgrade lo recree. Sólo es seguro con **Trino suspendido** — si hay pods
+montando secretos, se quedan sin driver.
+
+#### ② ⭐ El `secret-operator` se BLOQUEA A SÍ MISMO al arrancar
+
+```
+failed to get SecretClass tls: conversion webhook … no endpoints available
+for service "secret-operator"
+```
+
+26.7 mueve los CRDs a *«el operador mantiene los suyos»* con **conversion webhook**. Y
+en el primer arranque: registra un webhook **que apunta a su propio Service** → intenta
+leer la `SecretClass` → el API server llama al webhook → **su Service no tiene endpoints
+porque este mismo pod aún no está Ready** → 500 → el operador sale con error → **nunca
+hay endpoints**. Deadlock perfecto.
+
+**Se rompe quitándole la conversión al CRD** (`strategy: None`, `webhook: null`),
+reiniciando el operador — y él **vuelve a registrarla solo** cuando ya está sano.
+
+#### ③ El CSI no se re-registra ⇒ `no available topology found`
+
+Consecuencia de ①: al recrear el `CSIDriver`, el nodo **no vuelve a registrarse** y los
+PVC se quedan `Pending` con un mensaje que habla de topología. Se arregla reiniciando el
+**daemonset** `secret-operator-csi-node-driver`; se verifica en `kubectl get csinode`,
+donde `secrets.stackable.tech` tiene que volver a aparecer.
+
+#### ④ ⚠️ El upgrade fallido BORRÓ la `SecretClass tls` y no la repuso
+
+Y la copia de seguridad que se hizo **no la incluía** (sólo `trinoclusters` y
+`trinocatalogs`). La recrea el propio `secret-operator` al reiniciarlo. **La CA
+(`secret-provisioner-tls-ca`) sobrevivió**, así que los certificados siguen encadenando
+contra la misma raíz.
+⇒ **Lección: la copia previa a un salto de operador tiene que incluir TODOS los CR de
+todos los operadores, no sólo los del producto.**
+
+#### ⑤ Dos campos del CR se movieron o murieron
+
+| | 25.3 | 26.7 |
+|---|---|---|
+| `listenerClass` | `clusterConfig.listenerClass` | ⭐ **`coordinators.roleConfig.listenerClass`** — por ROL (y `workers.roleConfig` ni lo tiene: el que se expone es el coordinador) |
+| volumen `data` | `volumeClaimTemplate` (**un PVC que sobrevivía al pod**) | **ya no se genera** ⇒ el StatefulSet ni se creaba: `initContainers[1].volumeMounts[2].name: Not found: "data"` |
+
+⭐ **Y lo segundo tiene un efecto colateral bueno:** el hallazgo de F5 —*un `launcher.pid`
+en un PVC deja el worker muerto para siempre tras cada desalojo*— **puede quedar resuelto
+por la versión**, porque ese PVC ya no existe. `[confirmar]` matando un worker.
+
+> ⚠️ **Y una sexta, de Kubernetes y no de Stackable:** los StatefulSets viejos tenían
+> campos **inmutables** cambiados (`volumeClaimTemplates`), así que el operador no podía
+> parchearlos —*«updates to statefulset spec for fields other than replicas… are
+> forbidden»*— y se quedaban a 0/0 en silencio. Hay que **borrarlos**
+> (`--cascade=orphan`, con 0 réplicas) para que el operador los recree.
+
+### 🔴 Y la que rompía TODAS las queries: el contrato de OPA cambió
+
+Con 481 arriba y sano, **cada query fallaba**:
+
+```
+Failed to deserialize OPA policy response
+OPA response for .../v1/data/trino/batchColumnMasks status 200 could not be deserialized
+Unable to create [OpaBatchColumnMaskQueryResult] from JSON response: [{}]
+```
+
+**La cadena:** el operador 26.7 genera en `access-control.properties` **cuatro** URIs
+derivadas de `package: trino` — entre ellas `batch-column-masking-uri` y
+`row-filters-uri`. **El bridge de Lakekeeper implementa `allow` y `batch`, pero ninguna
+de esas dos.** OPA contesta **200** con un cuerpo que Trino no sabe convertir, y Trino
+**no degrada: falla la query entera**.
+
+⇒ El peor de los mundos: un **200** que rompe todo, y un mensaje sobre *enmascarado de
+columnas* cuando lo que falla es un `SELECT count(*)`.
+
+**Y no se puede arreglar por configuración** — F4·3 ya midió que `access-control` **no
+admite `configOverrides`**. Lo único bajo nuestro control es que el bridge sepa
+responder: [`infra/gke/opa-bridge/trino_masking_stubs.rego`](../../infra/gke/opa-bridge/trino_masking_stubs.rego)
+declara `rowFilters := []` y `batchColumnMasks := []`.
+
+⚠️ **Eso NO añade ni quita permisos**: dice en el formato correcto lo que ya era cierto
+(el bridge nunca enmascaró nada). **Y no es row-level security** — el día que se quiera,
+hay que implementar esas reglas contra OpenFGA, no cambiar el `default`.
+
+---
+
 ## 9 · F7 · El adaptador deja de ser inerte
 
 > ### 🏁 F7·a CERRADA 2026-08-07 — el tercer brazo existe, y **encontró divergencia a la primera**
