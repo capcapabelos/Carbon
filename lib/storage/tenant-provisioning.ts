@@ -31,12 +31,18 @@
 
 import supabaseAdmin from '@/lib/db/client';
 import { seedTenantGrants, type SeedResult } from '@/lib/governance/tenant-template';
-import { provisionTenantWarehouse } from './tenant-warehouse';
+import {
+  ensureTenantRecord,
+  needsDedicatedStorage,
+  provisionTenantWarehouse,
+} from './tenant-warehouse';
 
 export interface TenantProvisionResult {
   workspaceId: string;
-  warehouseId?: string;
-  keyPrefix?: string;
+  /** `null` = alta completa **sobre el almacenamiento compartido**, que desde
+   *  `20261274` es el caso normal. Ausente ≠ fallido: eso lo dice `state`. */
+  warehouseId?: string | null;
+  keyPrefix?: string | null;
   grants?: SeedResult;
   state: 'active' | 'failed';
   error?: string;
@@ -60,13 +66,36 @@ export async function provisionTenant(
   createdBy = 'tenant-provisioning',
 ): Promise<TenantProvisionResult> {
   try {
-    // ① el espacio. Deja la fila y el warehouse, o falla ruidoso.
-    const wh = await provisionTenantWarehouse(workspaceId, { createdBy });
+    // ① el ALTA — la fila. Siempre, y sin tocar nada remoto.
+    const registro = await ensureTenantRecord(workspaceId, createdBy);
 
-    // ② los permisos, desde la plantilla.
+    // ② el ESPACIO PROPIO — sólo si le corresponde.
+    //
+    // ⭐ Hasta `20261274` esto era incondicional, y salió caro: **9 warehouses en
+    // Lakekeeper, 6 completamente vacíos**, cada uno con una credencial de
+    // escritura incrustada que no protegía nada. El patrón de la industria es
+    // *pool* (un bucket, un prefijo por inquilino), no *silo*: el espacio propio
+    // se gana con un motivo —residencia legal o petición del cliente— y hoy no
+    // lo tiene ninguno.
+    //
+    // ⚠️ Y no es sólo coste: enrutar a un warehouse propio VACÍO fue lo que dejó
+    // al único inquilino con datos sin ver 143 de sus 146 tablas (sustrato-01 §7),
+    // porque sus bytes viven en el compartido y mudarlos es COPIARLOS
+    // (`p5-register-table-probe.ts`, veredicto 🔴).
+    const wh = needsDedicatedStorage(registro)
+      ? await provisionTenantWarehouse(workspaceId, { createdBy })
+      : registro;
+
+    // ③ los permisos, desde la plantilla.
+    //
+    // ⚠️ Esta es la parte IMPRESCINDIBLE y por eso no está detrás de ninguna
+    // condición: los grants se conceden sobre `workspace`/`catalog`/`schema`, no
+    // sobre un warehouse, así que un inquilino sobre el almacenamiento compartido
+    // los necesita exactamente igual. Sin ellos el escritor recibe
+    // `no-privilege: TABLE_WRITE_DATA` — medido el 2026-08-05.
     const grants = await seedTenantGrants(workspaceId, createdBy);
 
-    // ③ el sello. `active` sólo cuando están los DOS artefactos.
+    // ④ el sello. `active` sólo cuando están los artefactos que le TOCAN.
     const { error } = await supabaseAdmin
       .from('tenant_warehouses')
       .update({ grants_seeded_at: new Date().toISOString(), state: 'active', last_error: null })

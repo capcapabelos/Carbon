@@ -1,0 +1,125 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# infra/gke/s4-authz.yaml
+#
+# S4 · ⭐ **¿LA AUTORIZACIÓN VIVE EN EL CATÁLOGO?**
+# Sustrato: docs/architecture/sustrato-02.md §5·bis
+#
+# ── QUÉ PRUEBA, Y POR QUÉ NO ES EL MISMO GATE QUE S2 ─────────────────────────
+# S2 probó que Spark PUEDE leer. Esto prueba que **deja de poder cuando se le
+# revoca el permiso** — que es lo único que demuestra que la puerta existe. Un
+# sistema que siempre dice que sí pasa todos los gates de S2.
+#
+# ⚠️ **NO se prueba con `SHOW NAMESPACES`.** Con el grant revocado la cara
+# devuelve una **lista vacía** (filtra por pertenencia), no un 403. Vacío es
+# ambiguo: puede ser «no tienes permiso» o «no hay nada». El gate va **directo a
+# la tabla**, que es donde la puerta dice que no con un código.
+#
+# ── EL CONTRASTE ES EL RESULTADO ─────────────────────────────────────────────
+# Este job se corre DOS veces con el mismo manifiesto:
+#
+#   con grant     → LECTURA OK (n filas)
+#   sin grant     → DENEGADO
+#
+# Si las dos dan lo mismo, no hay puerta. Lo orquesta
+# `scripts/governance/s4-authz-gate.ts`, que revoca y **restaura en `finally`**.
+# ═══════════════════════════════════════════════════════════════════════════════
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: s4-script
+  namespace: spark
+data:
+  s4.py: |
+    import os, sys, traceback
+    from pyspark.sql import SparkSession
+
+    CAT = "carbon"
+    b = SparkSession.builder.appName("s4-authz")
+    for k, v in {
+        "spark.sql.extensions": "org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions",
+        f"spark.sql.catalog.{CAT}": "org.apache.iceberg.spark.SparkCatalog",
+        f"spark.sql.catalog.{CAT}.type": "rest",
+        f"spark.sql.catalog.{CAT}.uri": os.environ["CATALOG_URI"],
+        f"spark.sql.catalog.{CAT}.warehouse": os.environ["CATALOG_WAREHOUSE"],
+        f"spark.sql.catalog.{CAT}.oauth2-server-uri": os.environ["CATALOG_OAUTH_URI"],
+        f"spark.sql.catalog.{CAT}.scope": "openid",
+        f"spark.sql.catalog.{CAT}.credential": os.environ["CATALOG_CREDENTIAL"],
+        f"spark.sql.catalog.{CAT}.header.X-Iceberg-Access-Delegation": "vended-credentials",
+        f"spark.sql.catalog.{CAT}.io-impl": "org.apache.iceberg.aws.s3.S3FileIO",
+        # El reporter de métricas publica en cada escaneo y la cara aun no gobierna
+        # esa ruta: apagarlo quita un 404 ruidoso que no es el que se esta midiendo.
+        f"spark.sql.catalog.{CAT}.metrics-reporter-impl": "org.apache.iceberg.metrics.LoggingMetricsReporter",
+    }.items():
+        b = b.config(k, v)
+    spark = b.getOrCreate()
+    spark.sparkContext.setLogLevel("WARN")
+
+    fqn = os.environ["TABLA_FQN"]
+    try:
+        n = spark.sql(f"SELECT count(*) AS n FROM {fqn}").collect()[0]["n"]
+        print(f"S4RESULT: LECTURA_OK filas={n}", flush=True)
+    except Exception as e:
+        # Se busca la señal de DENEGACION en la cadena de causas: un 403 de la cara
+        # llega envuelto en Py4J, y quedarse con el tipo de la excepcion externa
+        # confundiria «denegado» con «se cayo la red».
+        txt = (str(e) + "\n" + traceback.format_exc()).lower()
+        if "403" in txt or "forbidden" in txt or "notauthorized" in txt or "no autorizado" in txt or "denied" in txt:
+            print("S4RESULT: DENEGADO", flush=True)
+        elif "404" in txt or "nosuchtable" in txt or "not found" in txt:
+            # La cara puede esconder lo no autorizado como inexistente. Es una
+            # defensa legitima (no filtrar la existencia) y cuenta como denegacion,
+            # pero se DISTINGUE para no confundirla con una tabla que se borro.
+            print("S4RESULT: DENEGADO_COMO_INEXISTENTE", flush=True)
+        else:
+            print(f"S4RESULT: ERROR_OTRO {str(e)[:200]}", flush=True)
+    spark.stop()
+---
+apiVersion: spark.stackable.tech/v1alpha1
+kind: SparkApplication
+metadata:
+  name: s4-authz
+  namespace: spark
+spec:
+  mode: cluster
+  sparkImage:
+    productVersion: 4.1.2
+  mainApplicationFile: local:///stackable/scripts/s4.py
+  deps:
+    packages:
+      - org.apache.iceberg:iceberg-spark-runtime-4.1_2.13:1.11.0
+  env:
+    - name: CATALOG_URI
+      value: "https://app.paladio.io/api/iceberg"
+    - name: CATALOG_WAREHOUSE
+      value: "w_7b500f4dcd7b44be8850f44eaae192d7"
+    - name: CATALOG_OAUTH_URI
+      value: "https://charming-consideration-production.up.railway.app/realms/lakehouse/protocol/openid-connect/token"
+    - name: TABLA_FQN
+      value: "carbon.main.my_first_project.`ds_a4f04e500a6f49e9bffd6c2c7cc66469`"
+    - name: CATALOG_CREDENTIAL
+      valueFrom:
+        secretKeyRef:
+          name: carbon-catalog-oauth
+          key: credential
+  volumes:
+    - name: script
+      configMap:
+        name: s4-script
+  driver:
+    config:
+      volumeMounts:
+        - name: script
+          mountPath: /stackable/scripts
+      resources:
+        cpu: { min: "400m", max: "1500m" }
+        memory: { limit: "2Gi" }
+  executor:
+    replicas: 1
+    config:
+      volumeMounts:
+        - name: script
+          mountPath: /stackable/scripts
+      resources:
+        cpu: { min: "300m", max: "1" }
+        memory: { limit: "1500Mi" }

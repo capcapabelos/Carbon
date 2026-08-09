@@ -287,7 +287,14 @@ async function handle(req: NextRequest, path: string[]): Promise<NextResponse> {
             principal: auth.principal,
             workspaceId,
             datasetId: dsId,
-            mode: 'read',
+            // ⭐ `auto`: el modo lo decide el PRIVILEGIO del que pregunta, no la
+            // operación. `loadTable` es la ÚNICA vía por la que un escritor puede
+            // recibir credencial —la spec de Iceberg REST no tiene forma de
+            // declarar intención de escritura— así que pedir `read` aquí, como se
+            // hacía, dejaba a todos los motores sin poder escribir por la puerta:
+            // un `INSERT` moría con 403 al cerrar el Parquet, DESPUÉS de que la
+            // puerta hubiera autorizado. Ver `VendMode` en credential-vending.ts.
+            mode: 'auto',
             location,
             engine: req.headers.get('user-agent'),
             requestId: req.headers.get('x-request-id'),

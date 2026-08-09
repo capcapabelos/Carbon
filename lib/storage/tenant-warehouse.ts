@@ -113,7 +113,13 @@ export function storageProfileFor(keyPrefix: string, env: NodeJS.ProcessEnv = pr
     bucket,
     'key-prefix': keyPrefix,
     endpoint,
-    region: env.LAKEHOUSE_S3_REGION ?? 'us-east-1',
+    // ⚠️ El respaldo es `auto`, NO `us-east-1`. **La firma SigV4 incluye la
+    // región**, y R2 la quiere en `auto`: con `us-east-1` devuelve
+    // `S3 write failed: Authorization`, que se lee como un problema de PERMISOS
+    // y no lo es. El warehouse compartido llevaba así desde el 4-5 de agosto y
+    // costó media sesión, porque el síntoma manda a mirar la credencial.
+    // Medido y reparado el 2026-08-08 — docs/architecture/sustrato-01.md §8.
+    region: env.LAKEHOUSE_S3_REGION ?? 'auto',
     'path-style-access': true,
     flavor: 's3-compat',
     'sts-enabled': false,
@@ -125,13 +131,26 @@ export function storageProfileFor(keyPrefix: string, env: NodeJS.ProcessEnv = pr
 
 // ── La provisión ───────────────────────────────────────────────────
 
+/**
+ * La fila de alta de un inquilino.
+ *
+ * ⚠️ **Desde `20261274` las cuatro señas del warehouse son opcionales.** La fila
+ * dice «esta organización está dada de alta»; el warehouse dice «y además tiene
+ * espacio PROPIO». Son dos hechos, y fundirlos era lo que hacía imposible
+ * expresar el estado normal: alta completa sobre el almacenamiento compartido.
+ */
 export interface TenantWarehouse {
   workspaceId: string;
-  warehouseId: string;
-  warehouseName: string;
-  bucket: string;
-  keyPrefix: string;
+  /** `null` = sin espacio propio; usa el compartido. */
+  warehouseId: string | null;
+  warehouseName: string | null;
+  bucket: string | null;
+  keyPrefix: string | null;
   state: 'provisioning' | 'active' | 'failed';
+  /** Residencia comprometida. `default` = sin exigencia LEGAL de aislamiento. */
+  jurisdiction: 'default' | 'eu' | 'fedramp';
+  /** Excepción COMERCIAL: lo pidió. Ver `isDedicated`. */
+  dedicatedStorage: boolean;
 }
 
 function managementBase(env: NodeJS.ProcessEnv): string {
@@ -165,6 +184,53 @@ async function findWarehouse(name: string, jwt: string, env: NodeJS.ProcessEnv):
  * Un fallo en ② deja la fila en `provisioning` con su error, que es un estado
  * que se puede ver, contar y reparar — no un silencio.
  */
+/**
+ * ⭐ **El alta de un inquilino SIN espacio propio** — que desde `20261274` es el
+ * caso normal, no la excepción.
+ *
+ * Deja la fila (el registro durable de que esta organización está dada de alta)
+ * y **no toca Lakekeeper ni R2**. Es lo que permite que `provisionTenant` siembre
+ * los grants —que es la parte imprescindible— sin crear un warehouse vacío ni
+ * incrustar en él una credencial con permiso de escritura que no protege nada.
+ *
+ * Idempotente: repetir es gratis, y sobre una organización que YA tiene espacio
+ * propio no lo pisa (el `upsert` no toca las columnas del warehouse).
+ */
+export async function ensureTenantRecord(
+  workspaceId: string,
+  createdBy?: string,
+): Promise<TenantWarehouse> {
+  const existente = await loadTenantWarehouse(workspaceId);
+  if (existente) return existente;
+
+  const { error } = await supabaseAdmin.from('tenant_warehouses').upsert(
+    {
+      workspace_id: workspaceId,
+      warehouse_id: null,
+      warehouse_name: null,
+      bucket: null,
+      key_prefix: null,
+      state: 'active', // el alta de la FILA está completa: no hay nada remoto que esperar
+      created_by: createdBy ?? null,
+    },
+    { onConflict: 'workspace_id', ignoreDuplicates: true },
+  );
+  if (error && !/duplicate|conflict/i.test(error.message)) {
+    throw new TenantWarehouseError(`no se pudo registrar el alta: ${error.message}`);
+  }
+
+  const recien = await loadTenantWarehouse(workspaceId);
+  if (!recien) throw new TenantWarehouseError('el alta no dejó fila — inconsistencia');
+  return recien;
+}
+
+/** ¿A esta organización le CORRESPONDE espacio propio? Es la pregunta del alta,
+ *  y es distinta de `isDedicated`, que pregunta si además ya lo tiene. */
+export function needsDedicatedStorage(wh: TenantWarehouse | null): boolean {
+  if (!wh) return false;
+  return wh.dedicatedStorage || wh.jurisdiction !== 'default';
+}
+
 export async function provisionTenantWarehouse(
   workspaceId: string,
   opts: { createdBy?: string; env?: NodeJS.ProcessEnv } = {},
@@ -175,10 +241,15 @@ export async function provisionTenantWarehouse(
   const profile = storageProfileFor(keyPrefix, env);
 
   // ① el «voy a», antes de tocar nada remoto.
+  //
+  // ⚠️ `warehouse_id` va a NULL y NO al uuid cero que iba antes: la columna es
+  // UNIQUE, así que el marcador hacía colisionar a dos organizaciones que se
+  // provisionaran a la vez. En Postgres los NULL no colisionan en un UNIQUE.
+  // (Arreglado de paso en `20261274`, que es la que hace la columna nullable.)
   const { error: upErr } = await supabaseAdmin.from('tenant_warehouses').upsert(
     {
       workspace_id: workspaceId,
-      warehouse_id: '00000000-0000-0000-0000-000000000000',
+      warehouse_id: null,
       warehouse_name: name,
       bucket: profile.bucket,
       key_prefix: keyPrefix,
@@ -194,7 +265,7 @@ export async function provisionTenantWarehouse(
   // Si ya está activo, no se toca nada. Repetir tiene que ser gratis.
   const { data: existente } = await supabaseAdmin
     .from('tenant_warehouses')
-    .select('workspace_id, warehouse_id, warehouse_name, bucket, key_prefix, state')
+    .select('workspace_id, warehouse_id, warehouse_name, bucket, key_prefix, state, jurisdiction, dedicated_storage')
     .eq('workspace_id', workspaceId)
     .maybeSingle();
   if (existente?.state === 'active') {
@@ -205,6 +276,8 @@ export async function provisionTenantWarehouse(
       bucket: existente.bucket as string,
       keyPrefix: existente.key_prefix as string,
       state: 'active',
+      jurisdiction: (existente.jurisdiction as TenantWarehouse['jurisdiction']) ?? 'default',
+      dedicatedStorage: Boolean(existente.dedicated_storage),
     };
   }
 
@@ -274,7 +347,16 @@ export async function provisionTenantWarehouse(
       .eq('workspace_id', workspaceId);
     if (error) throw new TenantWarehouseError(`no se pudo sellar el alta: ${error.message}`);
 
-    return { workspaceId, warehouseId, warehouseName: name, bucket: profile.bucket, keyPrefix, state: 'active' };
+    return {
+      workspaceId,
+      warehouseId,
+      warehouseName: name,
+      bucket: profile.bucket,
+      keyPrefix,
+      state: 'active',
+      jurisdiction: (existente?.jurisdiction as TenantWarehouse['jurisdiction']) ?? 'default',
+      dedicatedStorage: Boolean(existente?.dedicated_storage),
+    };
   } catch (e) {
     // El error se GUARDA. Un alta fallida que no deja rastro es indistinguible
     // de una organización que nunca lo intentó.
@@ -323,10 +405,10 @@ export async function tenantUpstreamPrefix(
   if (cacheado && cacheado.expiresAt > ahora) return cacheado.prefix;
 
   const wh = await loadTenantWarehouse(workspaceId);
-  // Sólo `active` cuenta. Un warehouse en `provisioning` o `failed` no se puede
-  // servir: apuntar la cara a un espacio a medias daría 404 de tabla inexistente
-  // —el peor error posible, porque parece del dato y es del alta.
-  const prefix = wh?.state === 'active' ? wh.warehouseId : null;
+  // `isDedicated` exige `active` Y un motivo. Un warehouse en `provisioning` o
+  // `failed` no se puede servir (404 de tabla inexistente, que parece del dato y
+  // es del alta), y uno sin motivo no se DEBE servir (ver el bloque de arriba).
+  const prefix = isDedicated(wh) ? (wh?.warehouseId ?? null) : null;
   prefijoPorInquilino.set(workspaceId, { prefix, expiresAt: ahora + ttlMs });
   return prefix;
 }
@@ -344,7 +426,7 @@ export async function tenantUpstreamPrefix(
  */
 export async function tenantStoragePrefix(workspaceId: string): Promise<string | null> {
   const wh = await loadTenantWarehouse(workspaceId);
-  return wh?.state === 'active' ? wh.keyPrefix : null;
+  return isDedicated(wh) ? (wh?.keyPrefix ?? null) : null;
 }
 
 /**
@@ -394,10 +476,10 @@ export async function tenantWarehouseNameForWorkspace(
   if (cacheado && cacheado.expiresAt > ahora) return cacheado.name;
 
   const wh = await loadTenantWarehouse(workspaceId);
-  // Sólo `active`. Servir un warehouse en `provisioning` o `failed` daría un 404
-  // de tabla inexistente — el peor error posible, porque parece del dato y es
-  // del alta.
-  const name = wh?.state === 'active' ? wh.warehouseName : null;
+  // `isDedicated` exige `active` Y un motivo — ver el bloque sobre los dos ejes.
+  // Este es el accesor del camino de ESCRITURA (`ingest-client`): sin la puerta,
+  // cada tabla nueva nacería en el espacio propio y la brecha crecería sola.
+  const name = isDedicated(wh) ? (wh?.warehouseName ?? null) : null;
   nombrePorInquilino.set(workspaceId, { name, expiresAt: ahora + ttlMs });
   return name;
 }
@@ -406,17 +488,76 @@ export async function tenantWarehouseNameForWorkspace(
 export async function loadTenantWarehouse(workspaceId: string): Promise<TenantWarehouse | null> {
   const { data, error } = await supabaseAdmin
     .from('tenant_warehouses')
-    .select('workspace_id, warehouse_id, warehouse_name, bucket, key_prefix, state')
+    .select(
+      'workspace_id, warehouse_id, warehouse_name, bucket, key_prefix, state, jurisdiction, dedicated_storage',
+    )
     .eq('workspace_id', workspaceId)
     .maybeSingle();
   if (error) throw new TenantWarehouseError(`tenant_warehouses: ${error.message}`);
   if (!data) return null;
   return {
     workspaceId: data.workspace_id as string,
-    warehouseId: data.warehouse_id as string,
-    warehouseName: data.warehouse_name as string,
-    bucket: data.bucket as string,
-    keyPrefix: data.key_prefix as string,
+    warehouseId: (data.warehouse_id as string | null) ?? null,
+    warehouseName: (data.warehouse_name as string | null) ?? null,
+    bucket: (data.bucket as string | null) ?? null,
+    keyPrefix: (data.key_prefix as string | null) ?? null,
     state: data.state as TenantWarehouse['state'],
+    jurisdiction: (data.jurisdiction as TenantWarehouse['jurisdiction']) ?? 'default',
+    dedicatedStorage: Boolean(data.dedicated_storage),
   };
+}
+
+// ── ⭐ EL EJE QUE FALTABA: ESPACIO PROPIO ≠ DIRECCIONADO A ÉL ──────
+//
+// Sustrato-01 §7 · medido el 2026-08-08. El alta creaba un warehouse por
+// organización Y enrutaba a él, como si fueran la misma decisión. No lo son, y
+// fundirlas costó caro:
+//
+//   · 9 warehouses en Lakekeeper, **6 completamente vacíos**;
+//   · el único inquilino con datos dejó de ver **143 de sus 146 tablas** el día
+//     que el enrutado entró (P2, 2026-08-06), porque sus bytes viven en el
+//     compartido y nadie los movió — y **no se pueden mover barato**: Lakekeeper
+//     valida el `key-prefix` ANTES de leer la metadata, así que `register_table`
+//     no adopta cross-warehouse y mudarse es COPIAR BYTES
+//     (`scripts/storage/p5-register-table-probe.ts`).
+//
+// ⇒ Se separan los dos ejes:
+//
+//   `loadTenantWarehouse`  dice la VERDAD de la fila (tiene espacio o no)
+//   `isDedicated`          decide si se le DIRIGE el tráfico
+//
+// **El patrón de la industria es *pool*, no *silo*.** Un espacio propio se gana
+// con un motivo que la plataforma reconoce; no se reparte por defecto. Con N·1
+// las ubicaciones ya segregan por inquilino DENTRO del compartido
+// (`{env}.w_{workspace}`) y el vending acota por tabla, así que el aislamiento
+// efectivo en lectura es el mismo — lo que el silo añade es credencial y bucket
+// distintos, que es exactamente la excepción de `tenant-bucket.ts` §5.
+//
+// ⚠️ Esto NO retira la capacidad: la fila, el warehouse y el prefijo siguen ahí.
+// Lo que cambia es que hay que PEDIRLOS.
+
+/**
+ * ⭐ ¿Se le dirige el tráfico al espacio propio de esta organización?
+ *
+ * Dos motivos, y **sólo** dos —separados porque no son de la misma naturaleza:
+ *   ① **legal** — `jurisdiction <> 'default'`. Una residencia comprometida no se
+ *      cumple compartiendo bucket, así que aquí no hay decisión de producto.
+ *   ② **comercial** — `dedicated_storage`. Alguien lo pidió, y se puede revocar.
+ *
+ * Todo lo demás va al compartido: es el patrón *pool*, y el caso del 100 % de
+ * los inquilinos de hoy.
+ *
+ * Tres condiciones más, y las tres han mordido:
+ *   · `state === 'active'` — dirigir a un espacio a medias da un 404 de tabla
+ *     inexistente, el peor error posible porque parece del dato y es del alta;
+ *   · `warehouseId` presente — desde `20261274` la columna es NULLABLE, así que
+ *     «tiene derecho» y «lo tiene» son cosas distintas;
+ *   · el criterio vive en la BD, **no en el entorno** — `tenant_provisioning_gaps`
+ *     tiene que poder leerlo o el barrido reintentaría para siempre a quien no
+ *     necesita nada. Un criterio que la BD no ve no es un criterio: es un bucle.
+ */
+export function isDedicated(wh: TenantWarehouse | null): boolean {
+  if (!wh || wh.state !== 'active') return false;
+  if (!wh.dedicatedStorage && wh.jurisdiction === 'default') return false;
+  return Boolean(wh.warehouseId);
 }

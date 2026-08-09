@@ -1,0 +1,61 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# infra/gke/s1-spark-hello.yaml
+#
+# S1 · El gate más barato que existe: **¿arranca Spark en este cluster?**
+# Sustrato: docs/architecture/sustrato-02.md §5
+#
+# ── POR QUÉ UN "HOLA MUNDO" MERECE UN MANIFIESTO ──────────────────────────────
+# Porque separa DOS fallos que se confunden siempre y cuestan una tarde cada vez:
+#
+#   · «Spark no arranca»              → imagen, RBAC, recursos, scheduler
+#   · «Spark no lee nuestro catálogo» → jars de Iceberg, OAuth2, vending, grants
+#
+# S2 mete las dos cosas a la vez. Si falla, sin S1 no se sabe cuál de las dos es.
+# Éste no toca red externa, ni catálogo, ni credenciales: si falla, el problema
+# es del cluster y de nada más.
+#
+# ⚠️ `SparkPi` viene DENTRO de la imagen (`local://`), a propósito: descargar un
+# jar metería la red y el registro en un gate que existe para no medirlos.
+#
+# ── DIMENSIONADO ──────────────────────────────────────────────────────────────
+# El cluster está en UN nodo `n2-standard-4` tras retirar Trino. Los `requests`
+# van ajustados para que quepan driver + 2 executors sin disparar un nodo nuevo:
+# el autoescalador mira `requests`, no uso, y encender un nodo por un hola-mundo
+# es exactamente el error que F0 documentó.
+#
+#   kubectl apply -f infra/gke/s1-spark-hello.yaml
+#   kubectl get sparkapplication -n spark -w
+#   kubectl logs -n spark -l spark-role=driver --tail=20 | grep "Pi is roughly"
+# ═══════════════════════════════════════════════════════════════════════════════
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: spark
+---
+apiVersion: spark.stackable.tech/v1alpha1
+kind: SparkApplication
+metadata:
+  name: s1-hello
+  namespace: spark
+spec:
+  # `cluster`: el driver corre en un pod propio, como correrá en producción.
+  # `client` metería el driver en el pod de submit y probaría otra cosa.
+  mode: cluster
+  sparkImage:
+    productVersion: 4.1.2
+  mainClass: org.apache.spark.examples.SparkPi
+  mainApplicationFile: local:///stackable/spark/examples/jars/spark-examples.jar
+  args:
+    - "20"
+  driver:
+    config:
+      resources:
+        cpu: { min: "300m", max: "1" }
+        memory: { limit: "1Gi" }
+  executor:
+    replicas: 2
+    config:
+      resources:
+        cpu: { min: "300m", max: "1" }
+        memory: { limit: "1Gi" }

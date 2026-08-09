@@ -161,7 +161,16 @@ async function main() {
   console.log(`  tabla             = ${tabla}`);
 
   const tok = await tokenCatalogo();
-  const enInquilino = await existeEn(wh!.warehouseId, ns, tabla, tok);
+  // ⚠️ Desde `20261274` un inquilino puede estar de alta SIN warehouse propio
+  // (es el caso normal). Este canario existe para probar el camino dedicado, así
+  // que si no lo hay, lo dice en vez de reventar con un `null` disfrazado.
+  if (!wh?.warehouseId) {
+    throw new Error(
+      `el workspace ${WORKSPACE} no tiene warehouse propio (dedicated_storage=false). ` +
+        'Este canario prueba el camino DEDICADO: márcalo primero o usa el compartido.',
+    );
+  }
+  const enInquilino = await existeEn(wh.warehouseId, ns, tabla, tok);
   assert(enInquilino, `⭐ la tabla ESTÁ en el warehouse DEL INQUILINO (${wh!.warehouseName})`);
 
   step('4 · ⭐ CONTROL NEGATIVO — NO está en el compartido');

@@ -132,9 +132,17 @@ async function main() {
   // entorno: eso es P3/P4, y decirlo aquí evita dar por probado lo que no está.
   console.log('\n⑥ ⭐ P2 · el destino se resuelve por inquilino');
   const conEspacio = await tenantUpstreamPrefix(cobaya.id);
-  conEspacio === r.warehouseId
+  // ⚠️ Desde `20261274` esto devuelve `null` salvo que la cobaya esté marcada
+  // `dedicated_storage` (o tenga jurisdicción). Un `null` aquí NO es una avería
+  // del enrutado: es el patrón *pool* haciendo su trabajo.
+  conEspacio && conEspacio === r.warehouseId
     ? ok('la organización con espacio propio va a SU warehouse', conEspacio.slice(0, 8) + '…')
-    : ko('no resolvió al warehouse propio', String(conEspacio));
+    : ko(
+        conEspacio === null
+          ? 'la cobaya no está marcada como dedicada (dedicated_storage=false) — el gate P2 exige marcarla'
+          : 'no resolvió al warehouse propio',
+        String(conEspacio),
+      );
 
   const otra = await (async () => {
     const c2 = new Client({ connectionString: conn, ssl: { rejectUnauthorized: false } });

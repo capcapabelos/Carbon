@@ -46,7 +46,29 @@ import { locationWithinTenant, type TableLocation } from './storage-vending';
 import { tenantStoragePrefix } from '@/lib/storage/tenant-warehouse';
 import type { PrincipalRef, Privilege } from './privilege';
 
-export type VendMode = 'read' | 'write';
+/**
+ * `auto` = **el modo lo decide el PRIVILEGIO del que pregunta, no la operación.**
+ *
+ * ── POR QUÉ EXISTE ────────────────────────────────────────────────────────
+ * La spec de Iceberg REST **no tiene forma de declarar intención de escritura**:
+ * un escritor pide `loadTable` igual que un lector, escribe sus ficheros con la
+ * credencial que reciba, y sólo DESPUÉS commitea con `updateTable`. Si la
+ * credencial se acuña mirando la operación, `loadTable` es siempre lectura y
+ * **ningún motor puede escribir jamás por la puerta**.
+ *
+ * Eso es literalmente lo que pasaba: la cara pedía `mode: 'read'` cableado, y un
+ * `INSERT` de Spark moría con `Access Denied (403)` **al cerrar el Parquet** —
+ * después de que la puerta hubiera dicho que sí. El único escritor que
+ * funcionaba, `warehouse-writer`, lo lograba **saltándose la cara**.
+ *
+ * ── POR QUÉ NO AFLOJA NADA ────────────────────────────────────────────────
+ * Es lo que hace Lakekeeper y lo que dice la práctica de la industria: acotar
+ * **por tabla, por operación y por expiración**, donde *la operación sale del
+ * permiso*. Un principal con sólo `TABLE_READ_DATA` sigue recibiendo
+ * `object-read-only`; sólo quien ya podía escribir recibe `object-read-write`.
+ * El mínimo privilegio no se relaja: **se calcula bien**.
+ */
+export type VendMode = 'read' | 'write' | 'auto';
 
 export interface VendRequest {
   principal: PrincipalRef;
@@ -82,7 +104,9 @@ export interface VendDecision {
   scopeKind?: 'table' | 'tenant' | 'shared';
 }
 
-const PRIVILEGIO: Record<VendMode, Privilege> = {
+/** Sólo los modos RESUELTOS tienen privilegio: `auto` no es un modo, es una
+ *  pregunta. */
+const PRIVILEGIO: Record<'read' | 'write', Privilege> = {
   read: 'TABLE_READ_DATA',
   write: 'TABLE_WRITE_DATA',
 };
@@ -96,7 +120,26 @@ const PRIVILEGIO: Record<VendMode, Privilege> = {
  * `access_events` es la única atribución que existe.
  */
 export async function vendCredential(req: VendRequest): Promise<VendDecision> {
-  const privilegio = PRIVILEGIO[req.mode];
+  // ── ⓪ RESOLVER EL MODO, antes de nada ────────────────────────────────────
+  //
+  // Con `auto` se pregunta primero por la escritura y se cae a lectura. El sondeo
+  // es **silencioso a propósito**: que un lector no tenga `TABLE_WRITE_DATA` no
+  // es un intento denegado —es su forma normal de ser— y anotarlo llenaría
+  // `access_events` de negativas que no significan nada. Lo que se anota es el
+  // modo RESUELTO, que es el que describe la llave que se entregó.
+  let modo: 'read' | 'write';
+  if (req.mode === 'auto') {
+    const puedeEscribir = await canOnDataset(
+      req.principal,
+      req.workspaceId,
+      req.datasetId,
+      'TABLE_WRITE_DATA',
+    );
+    modo = puedeEscribir.allowed ? 'write' : 'read';
+  } else {
+    modo = req.mode;
+  }
+  const privilegio = PRIVILEGIO[modo];
 
   const anotar = (d: VendDecision) => {
     recordAccessEvent({
@@ -104,7 +147,7 @@ export async function vendCredential(req: VendRequest): Promise<VendDecision> {
       actorKind: req.principal.kind,
       actorId: req.principal.id,
       securable: { kind: 'dataset', id: req.datasetId },
-      operation: req.mode === 'write' ? 'write' : 'read',
+      operation: modo === 'write' ? 'write' : 'read',
       surface: 'storage-vending',
       engine: req.engine ?? null,
       outcome: d.allowed ? 'ok' : 'denied',
@@ -163,7 +206,7 @@ export async function vendCredential(req: VendRequest): Promise<VendDecision> {
   const credential = signR2Credential({
     bucket,
     prefixes: [scopePrefix],
-    scope: req.mode === 'write' ? 'object-read-write' : 'object-read-only',
+    scope: modo === 'write' ? 'object-read-write' : 'object-read-only',
   });
 
   return anotar({ allowed: true, credential, scopePrefix, scopeKind });

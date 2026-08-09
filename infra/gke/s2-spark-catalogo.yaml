@@ -1,0 +1,198 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# infra/gke/s2-spark-catalogo.yaml
+#
+# S2 · ⭐ **SPARK LEE EL WAREHOUSE POR NUESTRA CARA, CON CREDENCIAL VENDIDA.**
+# Sustrato: docs/architecture/sustrato-02.md §5 y §6
+#
+# ── QUÉ PRUEBA, Y POR QUÉ ES LA FASE QUE IMPORTA ─────────────────────────────
+# S1 probó que Spark arranca. Esto prueba la CADENA ENTERA, que es donde vive el
+# valor del sustrato:
+#
+#     Spark → /api/iceberg (Index) → autoriza → Lakekeeper → STS → R2
+#
+# Cuatro eslabones, y **ninguno se puede saltar**: si el token de Keycloak falla,
+# si Index no autoriza, si Lakekeeper no acuña, o si R2 rechaza la credencial
+# acotada, este job falla. Un `SELECT count(*)` que devuelve un número prueba los
+# cuatro a la vez.
+#
+# ⚠️ Y prueba lo que el `sts-gate` NO puede probar: que un motor real, con su
+# propio cliente de Iceberg, **usa** la credencial vendida para leer bytes. El
+# gate midió que el catálogo la entrega; esto mide que sirve.
+#
+# ── EL SECRETO NO VIVE EN ESTE FICHERO ───────────────────────────────────────
+# `sparkConf` no sabe leer Secrets de Kubernetes, así que la credencial OAuth2
+# entraría en claro en el manifiesto — y este fichero va al repo. Por eso el
+# script la lee de una **variable de entorno** inyectada desde un `Secret`:
+#
+#   kubectl create secret generic carbon-catalog-oauth -n spark \
+#     --from-literal=credential="$LAKEHOUSE_CATALOG_CREDENTIAL"
+#
+# ── ⚠️ LA VERSIÓN DEL RUNTIME NO SE ADIVINA ──────────────────────────────────
+# Stackable 26.7 trae **Spark 4.1.2**, y la imagen **no incluye Iceberg** (sólo
+# `hadoop-aws` y el SDK de AWS — comprobado con `ls /stackable/spark/jars`).
+# Iceberg publica su integración bajo `/spark/v4.0`, así que lo natural sería
+# asumir que hay que usar el runtime de 4.0 sobre Spark 4.1. **No hace falta:**
+# `iceberg-spark-runtime-4.1_2.13:1.11.0` existe (verificado contra Maven Central,
+# es la ÚNICA versión publicada para 4.1). Emparejar mal esto da
+# `NoSuchMethodError` en tiempo de ejecución, no un error de resolución.
+#
+#   kubectl apply -f infra/gke/s2-spark-catalogo.yaml
+#   kubectl logs -n spark -l spark-role=driver -f | grep GATE
+# ═══════════════════════════════════════════════════════════════════════════════
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: s2-script
+  namespace: spark
+data:
+  s2.py: |
+    # S2 · la cadena entera, con sus gates y su control negativo.
+    import os, sys
+    from pyspark.sql import SparkSession
+
+    CAT = "carbon"
+    b = SparkSession.builder.appName("s2-catalogo")
+    for k, v in {
+        "spark.sql.extensions": "org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions",
+        f"spark.sql.catalog.{CAT}": "org.apache.iceberg.spark.SparkCatalog",
+        f"spark.sql.catalog.{CAT}.type": "rest",
+        f"spark.sql.catalog.{CAT}.uri": os.environ["CATALOG_URI"],
+        f"spark.sql.catalog.{CAT}.warehouse": os.environ["CATALOG_WAREHOUSE"],
+        f"spark.sql.catalog.{CAT}.oauth2-server-uri": os.environ["CATALOG_OAUTH_URI"],
+        f"spark.sql.catalog.{CAT}.scope": "openid",
+        # ⭐ La credencial sale del ENTORNO (Secret de k8s), nunca del manifiesto.
+        f"spark.sql.catalog.{CAT}.credential": os.environ["CATALOG_CREDENTIAL"],
+        # ⭐ Esta cabecera es la que PIDE vending. Sin ella el motor tendría que
+        #    traer su propia llave de R2 — que es justo lo que §6 vino a quitar.
+        f"spark.sql.catalog.{CAT}.header.X-Iceberg-Access-Delegation": "vended-credentials",
+        f"spark.sql.catalog.{CAT}.io-impl": "org.apache.iceberg.aws.s3.S3FileIO",
+    }.items():
+        b = b.config(k, v)
+    spark = b.getOrCreate()
+    spark.sparkContext.setLogLevel("WARN")
+
+    def gate(n, txt):
+        print(f"GATE {n}: {txt}", flush=True)
+
+    # ① ¿contesta la cara? `SHOW NAMESPACES` es la operación que NO lleva
+    #    namespace, así que sólo funciona si el prefijo de inquilino viajó bien.
+    ns = [r[0] for r in spark.sql(f"SHOW NAMESPACES IN {CAT}").collect()]
+    gate(1, f"namespaces = {ns}")
+    if not ns:
+        gate(1, "SIN NAMESPACES - la cara no devolvio nada. Se detiene.")
+        sys.exit(1)
+
+    # ② ¿lista tablas? Se recorre hasta encontrar una: los namespaces anidados
+    #    (main.test) se listan por niveles.
+    encontrada = None
+    porVer = list(ns)
+    vistos = set()
+    while porVer and not encontrada:
+        n = porVer.pop(0)
+        if n in vistos:
+            continue
+        vistos.add(n)
+        try:
+            tablas = [r[1] for r in spark.sql(f"SHOW TABLES IN {CAT}.{n}").collect()]
+        except Exception as e:
+            gate(2, f"{n} -> error listando: {str(e)[:120]}")
+            continue
+        gate(2, f"{n} -> {len(tablas)} tablas")
+        if tablas:
+            encontrada = (n, tablas[0])
+            break
+        # ⚠️ `SHOW NAMESPACES IN carbon.main` devuelve la RUTA COMPLETA
+        # (`main.default`), no la hoja. Volver a prefijar da `main.main.default`
+        # y un `NoSuchNamespaceException` que parece del catálogo y es del
+        # cliente. Se normaliza en vez de asumir una de las dos formas.
+        try:
+            for r in spark.sql(f"SHOW NAMESPACES IN {CAT}.{n}").collect():
+                hijo = r[0]
+                if not hijo.startswith(n + "."):
+                    hijo = f"{n}.{hijo}"
+                if hijo != n:
+                    porVer.append(hijo)
+        except Exception:
+            pass
+
+    if not encontrada:
+        gate(2, "NINGUNA TABLA VISIBLE - no se puede probar la lectura. Se detiene.")
+        sys.exit(1)
+
+    n, t = encontrada
+    fqn = f"{CAT}.{n}.`{t}`"
+    gate(2, f"tabla elegida = {fqn}")
+
+    # ③ ⭐ EL QUE DECIDE: leer BYTES. Aquí es donde la credencial vendida tiene
+    #    que funcionar de verdad contra R2. Los dos gates anteriores sólo tocan
+    #    metadata del catálogo.
+    n_filas = spark.sql(f"SELECT count(*) AS n FROM {fqn}").collect()[0]["n"]
+    gate(3, f"count(*) = {n_filas}  <- LEYO BYTES con credencial vendida")
+
+    # ④ Y que las columnas lleguen: un count puede resolverse por metadata del
+    #    snapshot sin abrir un solo Parquet. Esto obliga a abrirlo.
+    filas = spark.sql(f"SELECT * FROM {fqn} LIMIT 3").collect()
+    gate(4, f"columnas = {spark.table(fqn).columns}")
+    gate(4, f"primera fila = {filas[0] if filas else '(vacia)'}")
+
+    # ⑤ Control negativo: un namespace que no existe debe FALLAR. Sin esto, un
+    #    catálogo que contestara que sí a todo pasaría los cuatro gates.
+    try:
+        spark.sql(f"SELECT 1 FROM {CAT}.no_existe_jamas.tabla_fantasma").collect()
+        gate(5, "FALLO: leyo de un namespace inexistente")
+        sys.exit(1)
+    except Exception as e:
+        gate(5, f"negativo OK - {type(e).__name__}")
+
+    gate("FINAL", "VERDE: Spark lee el warehouse por la cara con credencial vendida.")
+    spark.stop()
+---
+apiVersion: spark.stackable.tech/v1alpha1
+kind: SparkApplication
+metadata:
+  name: s2-catalogo
+  namespace: spark
+spec:
+  mode: cluster
+  sparkImage:
+    productVersion: 4.1.2
+  mainApplicationFile: local:///stackable/scripts/s2.py
+  deps:
+    packages:
+      # ⚠️ 4.1, no 4.0 — ver la cabecera. Es la única versión publicada.
+      - org.apache.iceberg:iceberg-spark-runtime-4.1_2.13:1.11.0
+  env:
+    - name: CATALOG_URI
+      value: "https://app.paladio.io/api/iceberg"
+    - name: CATALOG_WAREHOUSE
+      # El prefijo de inquilino que la cara espera: `w_<workspace sin guiones>`.
+      value: "w_7b500f4dcd7b44be8850f44eaae192d7"
+    - name: CATALOG_OAUTH_URI
+      value: "https://charming-consideration-production.up.railway.app/realms/lakehouse/protocol/openid-connect/token"
+    - name: CATALOG_CREDENTIAL
+      valueFrom:
+        secretKeyRef:
+          name: carbon-catalog-oauth
+          key: credential
+  volumes:
+    - name: script
+      configMap:
+        name: s2-script
+  driver:
+    config:
+      volumeMounts:
+        - name: script
+          mountPath: /stackable/scripts
+      resources:
+        cpu: { min: "400m", max: "1500m" }
+        memory: { limit: "2Gi" }
+  executor:
+    replicas: 2
+    config:
+      volumeMounts:
+        - name: script
+          mountPath: /stackable/scripts
+      resources:
+        cpu: { min: "300m", max: "1" }
+        memory: { limit: "1500Mi" }

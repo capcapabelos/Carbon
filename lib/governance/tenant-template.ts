@@ -95,6 +95,56 @@ export const ROLES_DE_CATALOGO: readonly RolDeCatalogo[] = [
     ],
   },
   {
+    nombre: 'maintenance',
+    descripcion: 'Compactar, expirar snapshots y limpiar. NO crea ni suelta tablas.',
+    //
+    // ── ⚠️ LA VERDAD INCÓMODA DE ESTE ROL ──────────────────────────────────
+    //
+    // **No existe un privilegio que signifique «reescribir ficheros sin cambiar
+    // el dato lógico».** El más pequeño que sirve para compactar es
+    // `TABLE_WRITE_DATA`, que es exactamente el mismo que necesita un
+    // `DELETE FROM`. Y no es una carencia de nuestro vocabulario: **ni Iceberg ni
+    // Lakekeeper lo distinguen**, porque mecánicamente compactar y reescribir
+    // datos SON la misma capacidad — se escriben ficheros nuevos y se commitea un
+    // snapshot que reemplaza a los viejos.
+    //
+    // Inventar aquí un `TABLE_MAINTAIN` que declaramos nosotros y **no aplica
+    // nadie** sería una capa hueca: el permiso se leería como una frontera y no
+    // lo sería. Así que se declara lo que de verdad hace falta, y la limitación
+    // se dice en voz alta en vez de disfrazarse.
+    //
+    // ── LO QUE SÍ SE GANA, Y NO ES POCO ────────────────────────────────────
+    //
+    // Este rol es **genuinamente más pequeño que `writer`**: `writer` lleva
+    // `CATALOG_MANAGE_CONTENT`, que implica `TABLE_CREATE` y `TABLE_DROP`. El
+    // mantenimiento **no crea ni suelta tablas jamás**, así que no los lleva.
+    //
+    //   writer       → puede SOLTAR una tabla
+    //   maintenance  → no puede. Puede vaciarla, que es malo, pero deja el objeto
+    //                  y su historial de snapshots — o sea, deja rastro y deja
+    //                  algo que recuperar.
+    //
+    // ⇒ La frontera real del mantenimiento **no vive en el privilegio: vive en la
+    // IDENTIDAD** (`lakekeeper-spark-maintenance`, auditable por separado), en el
+    // tipo de asiento del ledger, y en las `snapshot_properties` que marcan la
+    // operación. Tres capas que sí existen, en vez de una que no.
+    grants: [
+      // Navegar: hay que encontrar las tablas que mantener.
+      { privilegio: 'SCHEMA_LIST', sobre: { en: 'workspace' } },
+      { privilegio: 'SCHEMA_READ_PROPERTIES', sobre: { en: 'workspace' } },
+      { privilegio: 'TABLE_LIST', sobre: { en: 'workspace' } },
+      // Leer: `rewrite_data_files` lee los ficheros pequeños para reescribirlos.
+      { privilegio: 'TABLE_READ_PROPERTIES', sobre: { en: 'workspace' } },
+      { privilegio: 'TABLE_READ_DATA', sobre: { en: 'workspace' } },
+      // Escribir: los ficheros compactados y el snapshot que los publica.
+      { privilegio: 'TABLE_WRITE_DATA', sobre: { en: 'workspace' } },
+      // Y las propiedades del snapshot — que es DONDE se firma la operación, y
+      // por tanto lo que hace verificable el asiento del ledger (`ratify`).
+      { privilegio: 'TABLE_WRITE_PROPERTIES', sobre: { en: 'workspace' } },
+      // ⛔ NO lleva `TABLE_CREATE` ni `TABLE_DROP` ni `SCHEMA_*` de escritura.
+    ],
+  },
+  {
     nombre: 'operator',
     descripcion: 'Administrar el warehouse Y los permisos. Humanos y scripts.',
     grants: [
@@ -121,8 +171,39 @@ export const ROLES_DE_PRINCIPAL: readonly RolDePrincipal[] = [
   {
     nombre: 'query-engines',
     descripcion: 'Los motores que sirven producto: leen todo, no escriben nada.',
-    principals: ['lakekeeper-duck-server'],
+    //
+    // ⭐ **Cada motor con SU identidad, y no es burocracia.** `catalog-principal.ts`
+    // lo dice sin rodeos: *«el `client_id` de Keycloak ES el `principal_id`»*. Así
+    // que la credencial que se le da a un motor **decide quién es** para el
+    // catálogo — y prestarle la de otro no es un atajo, es falsificar la
+    // auditoría. Darle a Spark la del `warehouse-writer` le regalaría escritura
+    // que no necesita; darle la de `lakekeeper-operator` (la que lleva la cara)
+    // le regalaría `MANAGE_ACCESS`.
+    //
+    // ⚠️ `lakekeeper-duck-server` sigue aquí porque DuckDB **todavía sirve el SQL
+    // Editor**. Sale de esta lista el día que se suprima, no antes: quitarlo hoy
+    // deja el editor sin `TABLE_READ` y el fallo aparece en producto.
+    principals: ['lakekeeper-duck-server', 'lakekeeper-spark'],
     roles: ['reader'],
+  },
+  {
+    nombre: 'etl-engines',
+    descripcion: 'Los motores que PRODUCEN dato: pipelines, transformaciones, ML.',
+    // Separado de `query-engines` porque leer y escribir son riesgos distintos, y
+    // separado de `warehouse-writer` porque la ingesta y el ETL fallan distinto:
+    // cuando algo escriba mal, el registro tiene que decir CUÁL de los dos fue.
+    principals: ['lakekeeper-spark-etl'],
+    roles: ['writer'],
+  },
+  {
+    nombre: 'maintenance',
+    descripcion: 'El mantenimiento del lakehouse: compactar, expirar, limpiar.',
+    // ⭐ Identidad propia, y ésa es la frontera de verdad: el privilegio no puede
+    // distinguir compactar de borrar (ver el rol `maintenance`), pero la
+    // IDENTIDAD sí — un `access_event` de este principal es mantenimiento por
+    // construcción, y cualquier otra cosa que haga destaca.
+    principals: ['lakekeeper-spark-maintenance'],
+    roles: ['maintenance'],
   },
   {
     nombre: 'catalog-profilers',

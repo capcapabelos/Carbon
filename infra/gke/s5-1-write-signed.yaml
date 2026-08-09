@@ -1,0 +1,171 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# infra/gke/s5-1-write-signed.yaml
+#
+# S5·1 · ⭐⭐ **LA ESCRITURA QUE FIRMA LO QUE ESCRIBE.**
+# Approach: docs/architecture/s5-write-maintenance-approach.md §1
+#
+# ── QUÉ CIERRA ───────────────────────────────────────────────────────────────
+# `ratify.ts` tiene cuatro veredictos y uno existe por una limitación del
+# escritor:
+#
+#     unverifiable → el motor no pudo marcar la operación
+#                    (los merges de pyiceberg no aceptan `snapshot_properties`)
+#
+# Y `withDmlControlPlane` estampa `attributable: false` con este comentario:
+# *«el motor NO puede marcar el snapshot — medido, no supuesto»*.
+#
+# ⇒ Hoy el ledger abre una transacción, el motor commitea, y **unir las dos cosas
+# es una inferencia, no un hecho**.
+#
+# **Spark sí sabe firmar.** La integración de Iceberg acepta opciones de escritura
+# con el prefijo `snapshot-property.`, y lo que se escribe ahí viaja **dentro del
+# MISMO commit** que los datos — así que el dato y su marca de procedencia no se
+# pueden desincronizar. Es exactamente el mecanismo que `attribution-client.ts`
+# lleva esperando: busca el snapshot cuyo summary lleve `carbon.operation-id`.
+#
+# ── EL NEGATIVO ES PARTE DEL GATE ────────────────────────────────────────────
+# Se escriben DOS veces:
+#
+#   ① CON  `snapshot-property.carbon.operation-id`  → el summary la lleva
+#   ② SIN  la propiedad                             → el summary NO la lleva
+#
+# Sin ②, un ① verde sólo probaría que «apareció un snapshot», que es justo la
+# inferencia que este gate viene a sustituir por un hecho.
+#
+# ⚠️ Escribe con `lakekeeper-spark-etl` (rol `writer`), NO con `lakekeeper-spark`
+# (rol `reader`) — que S5·0 verificó que no puede escribir.
+# ═══════════════════════════════════════════════════════════════════════════════
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: s5-1-script
+  namespace: spark
+data:
+  s5_1.py: |
+    import os, sys, traceback
+    from pyspark.sql import SparkSession
+
+    CAT = "carbon"
+    b = SparkSession.builder.appName("s5-1-write-signed")
+    for k, v in {
+        "spark.sql.extensions": "org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions",
+        f"spark.sql.catalog.{CAT}": "org.apache.iceberg.spark.SparkCatalog",
+        f"spark.sql.catalog.{CAT}.type": "rest",
+        f"spark.sql.catalog.{CAT}.uri": os.environ["CATALOG_URI"],
+        f"spark.sql.catalog.{CAT}.warehouse": os.environ["CATALOG_WAREHOUSE"],
+        f"spark.sql.catalog.{CAT}.oauth2-server-uri": os.environ["CATALOG_OAUTH_URI"],
+        f"spark.sql.catalog.{CAT}.scope": "openid",
+        f"spark.sql.catalog.{CAT}.credential": os.environ["CATALOG_CREDENTIAL"],
+        f"spark.sql.catalog.{CAT}.header.X-Iceberg-Access-Delegation": "vended-credentials",
+        f"spark.sql.catalog.{CAT}.io-impl": "org.apache.iceberg.aws.s3.S3FileIO",
+        f"spark.sql.catalog.{CAT}.metrics-reporter-impl": "org.apache.iceberg.metrics.LoggingMetricsReporter",
+    }.items():
+        b = b.config(k, v)
+    spark = b.getOrCreate()
+    spark.sparkContext.setLogLevel("WARN")
+
+    fqn = os.environ["TABLA_FQN"]
+    op  = os.environ["OPERATION_ID"]
+
+    def out(msg):
+        print(f"S51RESULT: {msg}", flush=True)
+
+    try:
+        antes = spark.sql(f"SELECT count(*) AS n FROM {fqn}").collect()[0]["n"]
+        out(f"filas_antes={antes}")
+
+        # Una fila con la MISMA forma que la tabla, generada desde ella: asi el
+        # gate no depende de conocer el esquema y sirve para cualquier canario.
+        cols = spark.table(fqn).columns
+        una = spark.sql(f"SELECT * FROM {fqn} LIMIT 1")
+        if una.count() == 0:
+            out("ERROR tabla vacia: no hay fila de la que copiar la forma")
+            sys.exit(1)
+
+        # ① CON FIRMA ─────────────────────────────────────────────────────────
+        # `snapshot-property.<clave>` es el mecanismo de Iceberg: lo que se pone
+        # ahi acaba en el summary del snapshot, DENTRO del mismo commit.
+        (una.writeTo(fqn)
+            .option(f"snapshot-property.carbon.operation-id", op)
+            .append())
+        out(f"escritura_firmada=ok op={op}")
+
+        # ② SIN FIRMA (control negativo) ───────────────────────────────────────
+        una.writeTo(fqn).append()
+        out("escritura_sin_firma=ok")
+
+        despues = spark.sql(f"SELECT count(*) AS n FROM {fqn}").collect()[0]["n"]
+        out(f"filas_despues={despues}")
+
+        # Lo que el gate lee: los summaries de los dos ultimos snapshots. La
+        # verificacion de verdad la hace Node contra el catalogo; esto es la
+        # observacion del propio escritor, util para diagnosticar si divergen.
+        hist = spark.sql(f"SELECT snapshot_id, summary FROM {fqn}.snapshots ORDER BY committed_at DESC LIMIT 3").collect()
+        for r in hist:
+            tiene = "carbon.operation-id" in (r["summary"] or {})
+            val = (r["summary"] or {}).get("carbon.operation-id", "-")
+            out(f"snapshot {r['snapshot_id']} firma={'SI' if tiene else 'no'} op={val}")
+        out("FIN")
+    except Exception as e:
+        txt = (str(e) + "\n" + traceback.format_exc())
+        out(f"ERROR {txt[:400]}")
+        sys.exit(1)
+    spark.stop()
+---
+apiVersion: spark.stackable.tech/v1alpha1
+kind: SparkApplication
+metadata:
+  name: s5-1-write
+  namespace: spark
+spec:
+  mode: cluster
+  sparkImage:
+    productVersion: 4.1.2
+  mainApplicationFile: local:///stackable/scripts/s5_1.py
+  deps:
+    packages:
+      - org.apache.iceberg:iceberg-spark-runtime-4.1_2.13:1.11.0
+  env:
+    - name: CATALOG_URI
+      value: "https://app.paladio.io/api/iceberg"
+    - name: CATALOG_WAREHOUSE
+      value: "w_7b500f4dcd7b44be8850f44eaae192d7"
+    - name: CATALOG_OAUTH_URI
+      value: "https://charming-consideration-production.up.railway.app/realms/lakehouse/protocol/openid-connect/token"
+    - name: TABLA_FQN
+      value: "carbon.main.my_first_project.`ds_a4f04e500a6f49e9bffd6c2c7cc66469`"
+    - name: OPERATION_ID
+      valueFrom:
+        configMapKeyRef:
+          name: s5-1-operation
+          key: operationId
+    # ⭐ El de ESCRITURA, no el de lectura. S5·0 verificó que
+    #    `lakekeeper-spark` (reader) no puede escribir — usarlo aquí daría un
+    #    403 que parecería un fallo del gate y sería la puerta funcionando.
+    - name: CATALOG_CREDENTIAL
+      valueFrom:
+        secretKeyRef:
+          name: carbon-catalog-oauth-etl
+          key: credential
+  volumes:
+    - name: script
+      configMap:
+        name: s5-1-script
+  driver:
+    config:
+      volumeMounts:
+        - name: script
+          mountPath: /stackable/scripts
+      resources:
+        cpu: { min: "400m", max: "1500m" }
+        memory: { limit: "2Gi" }
+  executor:
+    replicas: 1
+    config:
+      volumeMounts:
+        - name: script
+          mountPath: /stackable/scripts
+      resources:
+        cpu: { min: "300m", max: "1" }
+        memory: { limit: "1500Mi" }
