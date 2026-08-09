@@ -134,7 +134,7 @@ spec:
     - name: CATALOG_OAUTH_URI
       value: "https://charming-consideration-production.up.railway.app/realms/lakehouse/protocol/openid-connect/token"
     - name: TABLA_FQN
-      value: "carbon.main.my_first_project.`ds_a4f04e500a6f49e9bffd6c2c7cc66469`"
+      value: "carbon.main.test.`ds_bc8cb76a57af453ea0123ef236d39ce6`"
     - name: OPERATION_ID
       valueFrom:
         configMapKeyRef:

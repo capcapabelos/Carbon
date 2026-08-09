@@ -33,10 +33,13 @@ import { spawnSync } from 'node:child_process';
 import supabaseAdmin from '../../lib/db/client';
 import { upstreamToken } from '../../lib/governance/catalog-upstream';
 
-const DATASET = 'a4f04e50-0a6f-49e9-bffd-6c2c7cc66469'; // el canario de F2
-const TABLA = 'ds_a4f04e500a6f49e9bffd6c2c7cc66469';
-const NS = ['main', 'my_first_project'];
-const WH_INQUILINO = 'bbf1a17c-909c-11f1-bb36-0f11f25ffcc4';
+const DATASET = 'bc8cb76a-57af-453e-a012-3ef236d39ce6'; // `detalles_pedido`, en el COMPARTIDO
+const TABLA = 'ds_bc8cb76a57af453ea0123ef236d39ce6';
+const NS = ['main', 'test'];
+// ⚠️ El COMPARTIDO: tras desplegar la costura, la cara enruta a este inquilino
+// aquí (dedicated_storage=false). El canario de F2 vive en el del inquilino y
+// dejó de verse — apuntar ahí daría un 404 que parece del gate y es del enrutado.
+const WH_COMPARTIDO = '4fb824d4-7474-11f1-a803-a76bc6277e3c';
 const US = String.fromCharCode(31); // separador de namespace, NUNCA literal
 
 const base = (process.env.LAKEHOUSE_REST_URI ?? '').replace(/\/catalog$/, '').replace(/\/$/, '');
@@ -65,7 +68,7 @@ function driversDeS51(): string[] {
 async function snapshots() {
   const H = { authorization: `Bearer ${await upstreamToken()}` };
   const r = await fetch(
-    `${base}/catalog/v1/${WH_INQUILINO}/namespaces/${encodeURIComponent(NS.join(US))}/tables/${TABLA}`,
+    `${base}/catalog/v1/${WH_COMPARTIDO}/namespaces/${encodeURIComponent(NS.join(US))}/tables/${TABLA}`,
     { headers: H },
   );
   if (!r.ok) throw new Error(`loadTable → ${r.status}`);

@@ -167,7 +167,9 @@ absorbido.
 | **S3** | identidad propia | `lakekeeper-spark` con grants + cliente Keycloak | 🟡 mitad Index hecha |
 | **S4** | **autorización** | ① `LECTURA_OK` · ② `DENEGADO` · ③ `LECTURA_OK` | 🏁 |
 | **S5·0** | principals de escritura y mantenimiento | 3 principals · `maintenance` sin `TABLE_DROP` · cobertura 8/8 | 🏁 |
-| **S5·1-5** | escritura firmada + mantenimiento | approach: [`s5-write-maintenance-approach.md`](s5-write-maintenance-approach.md) | ⬜ |
+| **S5·1** | la escritura que firma | ⛔ **BLOQUEADA en `can_commit`** — ver §5·ter | 🔴 |
+| **S5·2-5** | mantenimiento | approach: [`s5-write-maintenance-approach.md`](s5-write-maintenance-approach.md) | ⬜ |
+| **S6** | `SparkConnectServer` | approach: [`s6-spark-connect-approach.md`](s6-spark-connect-approach.md) | ⬜ **SIGUIENTE** |
 | **S6** | `SparkConnectServer` | sesión de larga vida por el Gateway | ⬜ |
 | **S7** | dialecto | re-medir las 25 sondas contra Spark SQL | ⬜ |
 | **S8** | retirar la VM | pero **OpenMetadata perfila vía Trino** | ⬜ |
@@ -316,6 +318,60 @@ Y dos corolarios que también costaron:
   en Node, que además permite mirar el pod concreto en vez de un selector de
   etiqueta que casa con el driver de la corrida anterior — otra lectura rancia
   esperando a ocurrir.
+
+### ⭐⭐ S5·1 · el camino gobernado de ESCRITURA no existía
+
+Tres bloqueantes **apilados**, y ninguno era de Spark. Los tres se presentaban
+como *«el motor no puede escribir»*:
+
+| | Capa | Síntoma | Estado |
+|---|---|---|---|
+| 1 | región `us-east-1` en el perfil del warehouse | `S3 write failed: Authorization` | 🏁 arreglado (§8 de sustrato-01) |
+| 2 | `mode: 'read'` **cableado** en la cara | `403 Access Denied` al **cerrar** el Parquet | 🏁 `VendMode: 'auto'`, desplegado |
+| 3 | la cara sin autorización en Lakekeeper | `can_commit forbidden` al **commitear** | 🔴 abierto |
+
+⇒ **Nadie había intentado nunca escribir por la puerta.** El único escritor de la
+plataforma —`warehouse-writer`— la esquivaba, así que los tres fallos eran
+invisibles. Existía el permiso, existía el ledger y existía `ratify` esperando
+una firma; **no había forma de que un byte llegara al catálogo por ahí**.
+
+#### ⚠️ Corrige el §1: hay DOS capas de autorización
+
+| Camino | Quién aplica |
+|---|---|
+| **por la cara** (Spark, DuckDB, motores) | **Index** — S4 lo probó con control negativo |
+| **directo a Lakekeeper** (`warehouse-writer`) | **OpenFGA** |
+
+El §1 dice *«el punto de aplicación baja al catálogo»*. Más preciso: **dos
+caminos, dos aplicadores**. La cara reenvía **con su propia credencial**, así que
+OpenFGA comprueba a *la cara*, no a quien preguntó.
+
+**Decisión del owner (2026-08-09): A · la cara es un proxy de confianza.** Index
+es la autoridad para lo que entra por la puerta; Lakekeeper confía en ella. Se
+descartó *identity passthrough* porque obliga a **duplicar la política en dos
+almacenes** sincronizados a mano.
+
+#### 🔴 Lo que NO ha bastado, medido
+
+```
+warehouse ×9        describe · create · modify   -> can_commit DENEGADO
+namespace main.test modify                       -> can_commit DENEGADO
+```
+
+Y la documentación de Lakekeeper dice que **`modify` propaga hacia abajo**: *«si
+un usuario tiene `modify` en una entidad superior, puede modificar todas las
+hijas»*. **Lo medido contradice al manual.**
+
+Hipótesis vivas, sin decidir: caché de decisiones en OpenFGA/Lakekeeper, o que
+`commit` exija **ownership** del tabular — el escritor commitea porque **creó**
+las tablas, y *«quien crea un objeto se convierte en su dueño»*.
+
+Acciones válidas sobre tabla (del 422 del endpoint de check): `drop`,
+`write_data`, `read_data`, `get_metadata`, **`commit`**, `rename`,
+`change_ownership`, `set_protection`…
+
+⇒ **`change_ownership` es la pista que queda sin explorar**, y la que haría el
+proxy de confianza expresable sin privilegio de administrador.
 
 ### ⭐ S3 · la identidad no se presta
 
