@@ -169,7 +169,10 @@ absorbido.
 | **S5·0** | principals de escritura y mantenimiento | 3 principals · `maintenance` sin `TABLE_DROP` · cobertura 8/8 | 🏁 |
 | **S5·1** | la escritura que firma | ⛔ **BLOQUEADA en `can_commit`** — ver §5·ter | 🔴 |
 | **S5·2-5** | mantenimiento | approach: [`s5-write-maintenance-approach.md`](s5-write-maintenance-approach.md) | ⬜ |
-| **S6** | `SparkConnectServer` | approach: [`s6-spark-connect-approach.md`](s6-spark-connect-approach.md) | ⬜ **SIGUIENTE** |
+| **S6·0** | `SparkConnectServer` arriba | pod `1/1` + 2 executors | 🏁 |
+| **S6·1** | conectividad gRPC | ✅ dentro del cluster · ⬜ por el Gateway | 🟡 |
+| **S6·2-5** | latencia y concurrencia | ⛔ **RETIRADAS** — ver §5·quater | ❌ |
+| **R0-R5** | **absorción de StarRocks** | handoff: [`handoff-2026-08-09.md`](handoff-2026-08-09.md) | ⬜ **SIGUIENTE** |
 | **S6** | `SparkConnectServer` | sesión de larga vida por el Gateway | ⬜ |
 | **S7** | dialecto | re-medir las 25 sondas contra Spark SQL | ⬜ |
 | **S8** | retirar la VM | pero **OpenMetadata perfila vía Trino** | ⬜ |
@@ -372,6 +375,59 @@ Acciones válidas sobre tabla (del 422 del endpoint de check): `drop`,
 
 ⇒ **`change_ownership` es la pista que queda sin explorar**, y la que haría el
 proxy de confianza expresable sin privilegio de administrador.
+
+### ⭐⭐ S6 · el reparto de motores queda DECIDIDO
+
+**Decisión del owner, 2026-08-09, al cierre de la sesión:**
+
+> *Spark se usa en TODA la aplicación —ingesta, flujos de datos, ETL, notebooks,
+> transformaciones, ML—. **El SQL Editor no.** Para consultas interactivas entra
+> **StarRocks**, que encaja mejor.*
+
+**No es una decisión de velocidad, y por eso las fases S6·2-5 se retiran sin
+ejecutarse**: el comparativo de latencia dejó de ser lo que decide.
+
+#### ⛔ Lo que la volcó: no hay cliente Node para Spark Connect
+
+| Lenguaje | Cliente de Spark Connect |
+|---|---|
+| Python · Scala/JVM | oficiales, completos |
+| Go · Rust · Swift | comunidad |
+| **Node / TypeScript** | **no existe** |
+
+El SQL Editor es **Next.js sobre Vercel**. Spark Connect habla gRPC con protocolo
+propio (`spark.connect.*`), no SQL sobre un cable estándar ⇒ usarlo desde el
+editor exigiría **un sidecar en Python/JVM/Go** que traduzca HTTP → gRPC:
+desplegarlo, exponerlo, autenticarlo y mantenerlo.
+
+**StarRocks habla el protocolo de cable de MySQL**, para el que Node tiene
+drivers maduros. Se enchufa al editor **sin intermediario**.
+
+⇒ **Ningún benchmark arregla eso.** El coste de Spark Connect en el editor no es
+latencia: es una pieza de infraestructura que no existe. *(Kyuubi resuelve la
+forma del problema exponiendo JDBC/ODBC — y tampoco tiene driver Node.)*
+
+#### Y dos razones más, que ya estaban medidas
+
+1. **`identity passthrough`.** Con Spark Connect, Lakekeeper seguiría viendo a
+   `lakekeeper-spark`, no al usuario. **StarRocks 4.0 lo hace por JWT** — y es
+   exactamente la carencia que causó el bloqueo de S5·1: la cara suplantando a
+   todos.
+2. **Vended credentials desde StarRocks 4.0**, que encaja con el STS que se
+   encendió hoy (§6).
+
+#### ⚠️ Lo que S6 sí dejó, y hay que conservar
+
+- `SparkConnectServer` **funciona** y queda desplegado: sigue valiendo para
+  notebooks y para lo que no sea el editor.
+- ⚠️ **`memory: "2G"`, NUNCA `2Gi` ni `1500Mi`.** El operador copia la cantidad de
+  Kubernetes **verbatim** a `spark.executor.memory` y Spark no entiende sufijos
+  binarios: CrashLoopBackOff con `Executor memory must be a positive number`, un
+  mensaje que no nombra ni el campo ni la unidad. **En `SparkApplication` el mismo
+  `1500Mi` SÍ funciona** — la traducción no es igual en los dos CRDs, así que
+  copiar el bloque de recursos de un job a un servidor es cómo se cae aquí.
+- El cliente de la imagen: `bin/spark-shell --remote sc://…` (JVM, sin `grpcio`).
+  La imagen **no trae `grpcio`**, así que el cliente Python de Connect no va.
 
 ### ⭐ S3 · la identidad no se presta
 

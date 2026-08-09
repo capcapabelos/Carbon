@@ -97,6 +97,33 @@ velocidad**, y hay que decirlo.
 
 ---
 
+## 3·bis · ⛔ EL HALLAZGO QUE PUEDE DECIDIRLO SIN MEDIR LATENCIA
+
+**No existe cliente oficial de Spark Connect para Node/TypeScript.**
+
+| Lenguaje | Estado |
+|---|---|
+| Python · Scala/JVM | **oficiales, completos** |
+| Go · Rust · Swift | comunidad |
+| **Node / TypeScript** | **no existe** |
+
+⚠️ **El SQL Editor es Next.js sobre Vercel — o sea, Node.** Spark Connect habla
+gRPC con un protocolo propio (`spark.connect.*`), no SQL sobre un cable estándar.
+
+⇒ Para que el editor use Spark Connect harían falta **piezas nuevas**:
+- un *sidecar* en Python/JVM/Go que traduzca HTTP → Spark Connect, y que habría
+  que desplegar, exponer, autenticar y mantener; **o**
+- sacar el camino de query del editor fuera de Vercel.
+
+**Y el contraste con StarRocks es estructural, no de rendimiento:** StarRocks
+habla el **protocolo de cable de MySQL**, para el que Node tiene drivers maduros
+(`mysql2`). Se enchufa al editor sin intermediario.
+
+⇒ **Esto no lo arregla ningún benchmark.** El coste de Spark Connect para nuestro
+editor no es latencia: es **una pieza de infraestructura que hoy no existe**. Y es
+exactamente la misma forma del problema que Kyuubi resuelve —Kyuubi expone
+**JDBC/ODBC**, no gRPC propietario— sólo que Kyuubi tampoco tiene driver Node.
+
 ## 4 · Lo que S6 NO resuelve
 
 - **La tenencia del editor.** `SparkConnectServer` es **una** sesión con **una**
@@ -130,8 +157,8 @@ para saber si hace falta subir un escalón.
 
 | | Fase | Gate |
 |---|---|---|
-| **S6·0** | el `SparkConnectServer` arriba | pod `Running`, catálogo montado |
-| **S6·1** | conectividad por el Gateway | `SELECT 1` desde fuera, gRPC sobre TLS |
+| **S6·0** | 🏁 el `SparkConnectServer` arriba | pod `1/1 Running` + 2 executors |
+| **S6·1** | 🟡 conectividad | ✅ gRPC probado DENTRO (`Spark connect server version 4.1.2`); ⬜ por el Gateway |
 | **S6·2** | paridad con S2 | `count(*)` y `SELECT *` sobre tabla real |
 | **S6·3** | ⭐ latencia caliente | p50/p95, y **la segunda pasada** |
 | **S6·4** | ⭐ concurrencia | 1 / 5 / 20 sesiones, y dónde se cae |

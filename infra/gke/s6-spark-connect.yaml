@@ -1,0 +1,67 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# infra/gke/s6-spark-connect.yaml
+#
+# S6·0 · **LA SESIÓN DE SPARK QUE NO MUERE.**
+# Approach: docs/architecture/s6-spark-connect-approach.md
+#
+# ── QUÉ ES, Y QUÉ NO ─────────────────────────────────────────────────────────
+# Una sesión de Spark de larga vida con endpoint gRPC: el cliente manda el plan
+# lógico y el servidor lo ejecuta. **Quita el arranque de sesión** —que es lo que
+# hace a `spark-submit` inservible para un editor— pero **NO quita la
+# planificación por stages**. Ningún acelerador (Gluten, Comet) lo hace tampoco:
+# aceleran la ejecución, no el arranque.
+#
+# ── POR QUÉ SIN CATÁLOGO TODAVÍA ─────────────────────────────────────────────
+# S6·0 y S6·1 miden DOS cosas y sólo dos: que el servidor viva, y que gRPC llegue
+# por el Gateway con TLS. Montar aquí el catálogo Iceberg metería en el mismo
+# gate el token de Keycloak, el vending y los grants — y un fallo no diría cuál
+# de las cinco cosas es. El catálogo entra en **S6·2**, que es paridad con S2.
+#
+# Es la misma disciplina que separó S1 («¿arranca Spark?») de S2 («¿lee?»), y que
+# ya ahorró un diagnóstico a ciegas.
+#
+# ── LA SUSPENSIÓN, QUE AQUÍ ES ARGUMENTO DE COSTE ────────────────────────────
+# El CRD lleva `clusterOperation.stopped`, igual que `TrinoCluster`. Y es una
+# diferencia real frente a una capa de *serving* como StarRocks: **un servidor de
+# sesiones se puede apagar; un motor de serving con caché local, no** — su valor
+# depende de estar caliente.
+#
+#   kubectl apply -f infra/gke/s6-spark-connect.yaml
+#   kubectl get sparkconnectserver,pods -n spark
+# ═══════════════════════════════════════════════════════════════════════════════
+---
+apiVersion: spark.stackable.tech/v1alpha1
+kind: SparkConnectServer
+metadata:
+  name: carbon-connect
+  namespace: spark
+spec:
+  image:
+    productVersion: 4.1.2
+  server:
+    # `cluster-internal`: la exposición al exterior la hace el Gateway L7 que se
+    # conservó de F6, con su certificado. Publicar aquí un LB propio duplicaría
+    # la superficie y desperdiciaría el certificado que ya existe.
+    roleConfig:
+      listenerClass: cluster-internal
+    config:
+      resources:
+        cpu: { min: "500m", max: "2" }
+        memory: { limit: "3Gi" }
+  executor:
+    config:
+      resources:
+        cpu: { min: "300m", max: "1" }
+        # ⚠️⚠️ **`2G`, NO `2Gi` ni `1500Mi`.** El operador copia la cantidad de
+        # Kubernetes VERBATIM a `spark.executor.memory` (verificado en el
+        # ConfigMap generado: `spark.executor.memory=2Gi`), y Spark no entiende
+        # los sufijos de k8s — sus unidades son de estilo JVM (`g`, `m`), no
+        # binarias (`Gi`, `Mi`). El resultado es CrashLoopBackOff con
+        # `Executor memory must be a positive number`, un mensaje que no menciona
+        # ni la unidad ni el campo.
+        #
+        # `2G` lo parsean LOS DOS: Kubernetes como 2·10⁹, Spark como 2 gigas.
+        # ⚠️ Y en `SparkApplication` `1500Mi` SÍ funciona — la traducción no es la
+        # misma en los dos CRDs, así que copiar el bloque de recursos de un job a
+        # un servidor de conexión es exactamente cómo se cae aquí.
+        memory: { limit: "2G" }
