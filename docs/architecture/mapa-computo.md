@@ -4,7 +4,7 @@
 > una query desde el editor hasta el Parquet?», «¿dónde somos débiles frente a los
 > líderes?» y «¿es Rubix la referencia correcta para expandir Spark?».
 >
-> Manda [`sustrato-03.md`](sustrato-03.md) sobre los hechos; esto ordena y mira lejos.
+> Manda [`sustrato-04.md`](sustrato-04.md) sobre los hechos; esto ordena y mira lejos.
 >
 > **Regla de siempre: lo medido lleva su comando; lo demás va marcado como opinión.**
 
@@ -359,7 +359,8 @@ que Rubix y Furnace son, cada uno en su capa.
 
 | Doc | Para qué |
 |---|---|
-| ⭐ [`sustrato-03.md`](sustrato-03.md) | la foto completa. Manda sobre esto |
+| ⭐ [`sustrato-04.md`](sustrato-04.md) | la foto completa y vigente. **Manda sobre esto** |
+| [`sustrato-03.md`](sustrato-03.md) | congelado (08-10, mañana) |
 | [`w-write-path-approach.md`](w-write-path-approach.md) | el camino de escritura, W0-W5 |
 | [`b-spark-bridge-approach.md`](b-spark-bridge-approach.md) | el puente y su latencia |
 | [`platform-thesis.md`](platform-thesis.md) | el norte: el cliente compra contexto |
