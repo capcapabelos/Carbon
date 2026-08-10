@@ -122,6 +122,105 @@ de ellas «el motor»:**
 
 ---
 
+## 2·bis · ⭐⭐⭐ Junction ≈ Furnace — correcto en la INTENCIÓN, falso en el MECANISMO
+
+La memoria del repo dice *«Junction = el Furnace de Carbon»*. Investigado: **Furnace
+existe** y es el motor de SQL warehousing de Foundry. La equivalencia es real… y la
+diferencia es exactamente donde nos duele.
+
+> *«Furnace's architecture **decouples query parsing and planning from query
+> execution**. All SQL queries are parsed and planned using a **unified engine-agnostic
+> layer** that leverages **Apache Calcite** to parse SQL into an AST, validate it, and
+> optimize the query, **regardless of the eventual compute engine**.»*
+>
+> *«engineered from first principles to support multiple compute engines **behind a
+> common syntax**»* · expuesto por **Arrow Flight SQL**.
+
+| | **Furnace** | **Junction** |
+|---|---|---|
+| Una puerta, motores plurales detrás | ✅ | ✅ |
+| Formato común (Iceberg) | ✅ | ✅ |
+| Gobierno en un punto | ✅ | ✅ **y más fuerte** (la cara firma y resuelve nombres) |
+| **Parseo y planificación** | ⭐ **unificados y agnósticos** — un AST validado y optimizado | ⛔ **no hay**: se manipula TEXTO con regex y se despacha SQL |
+| **Dialecto** | ⭐ **uno solo**; el motor recibe un plan | ⛔ **el del motor** ⇒ «common syntax» no existe |
+| Interfaz | Arrow Flight SQL (estándar, lo consumen BI y terceros) | HTTP propio + JWT |
+
+### ⇒ Y esto explica, de golpe, TODOS los fallos de dialecto de esta semana
+
+No fueron descuidos independientes: son **el mismo fallo estructural**, seis veces.
+
+```
+· `WITH … CREATE TABLE …`        → ParseException  (el prólogo, mal colocado)
+· destino cualificado DOS veces  → main.default.main.default.diets
+· el CTE homónimo capturaba el destino de un DELETE  (silencioso)
+· `qualifyWriteTarget` anclado a `^` no veía el prólogo → devolvía el SQL intacto
+· 2 divergencias SILENCIOSAS del corpus de lectura (16/25)
+· `INSERT … SELECT` fuera, porque «la fuente no se resuelve»
+```
+
+⭐⭐ **Todos salen de tratar el SQL como texto.** Y la consecuencia importante es que
+**ya tenemos un parser** —accidental, disperso y por regex— repartido en `sql-parse.ts`
+(`locateDmlCommand`, `extractDmlTarget`, `splitCtas`, `extractCteNames`,
+`rewriteDottedFromRefs`), `duck-plan.ts`, `qualifyWriteTarget`, `dialect-divergence.ts`
+y `equivalence.ts`. No es que falte un parser: es que **hay uno malo, en diez sitios**.
+
+### ⭐ Y el repo YA SABE cuál es la respuesta — la aplicó a la mitad
+
+`catalog-sql/grammar.ts` (M3) hizo exactamente este movimiento para los comandos de
+catálogo, y lo dice en su cabecera:
+
+> *«LA GRAMÁTICA DE CATÁLOGO — declarada como **DATOS**, con su esquema de salida […]
+> tres propiedades que no tenía **la cadena de 10 regex que sustituye**: la gramática
+> es una tabla, no código […] cada comando declara su `output`»*
+
+⇒ **La dirección no hay que inventarla: hay que terminarla.** M3 llevó a datos la
+gramática de *catálogo* (`SHOW`, `DESCRIBE`, `information_schema`); el camino de
+**datos** (`SELECT`/DML) sigue en regex. Ése es el hueco, y es el mismo que Furnace
+cerró con Calcite.
+
+⚠️ **Lo que NO propone esto:** adoptar Calcite mañana. Es Java, y el planificador vive
+en Node. Lo que sí propone es **cambiar la frontera**: que lo que cruce hacia el motor
+deje de ser una cadena manipulada y pase a ser una **estructura validada** — empezando
+por lo que ya duele (el destino de escritura y la resolución de fuentes), no por
+reescribirlo todo.
+
+---
+
+## 2·ter · El sustrato vs la malla de Rubix — lo medido
+
+> Rubix es *«a hardened, autoscaling, highly available implementation of Kubernetes»*,
+> aloja **todos** los servicios core de Foundry/AIP/Apollo, y sus nodos *«cannot live
+> longer than 48 hours»*, de modo que *«every service is architected for disruption»*.
+> Además: *«every workload is securely isolated»* y *«every interaction between
+> workloads must be authenticated, authorized, and logged»*.
+
+**Lo nuestro, medido hoy:**
+
+```
+kubectl -n spark get pods -o wide
+  carbon-connect-server-0        ─┐
+  spark-connect-…-exec-1          ├─ LOS CUATRO EN EL MISMO NODO
+  spark-connect-…-exec-2          │   gke-…-tnj7 · 4 vCPU · 16 GB · europe-west1-b
+  spark-bridge-…                 ─┘
+```
+
+| | Rubix | Nuestro cluster |
+|---|---|---|
+| Base | K8s endurecido, **HA** | GKE, **1 nodo**, autoscaling 1-3 con techo de cuota **12 vCPU** |
+| Ciclo de nodo | **≤ 48 h, efímero por diseño** | ⛔ sin política de ciclo |
+| Aislamiento entre cargas | por requisitos · auth+authz+log **en cada interacción** | ⛔ **driver, executors y puente comparten nodo y namespace** |
+| Qué aloja | **todos** los servicios | ⛔ **sólo Spark** — duck-server, ml-runner y warehouse-writer viven en Railway |
+| Resiliencia | arquitectura *«para la disrupción»* | ⚠️ 1 réplica del puente **con sesiones en proceso**: si cae, se pierden |
+
+⇒ **No tenemos una malla: tenemos un nodo con cuatro pods.** Y eso está bien para
+donde estamos —sirve el editor entero— pero **no es lo que la palabra «cluster»
+sugiere**, y conviene no confundirse al planificar.
+
+⚠️ Detalle que delata la historia: el cluster se llama **`trino-compute-clone`**, por un
+motor demolido hace dos días.
+
+---
+
 ## 3 · Dónde somos débiles — medido, no supuesto
 
 ### 3·1 · Dialecto y semántica
@@ -196,18 +295,52 @@ valor está en tener uno. No es urgente; es la dirección.
 
 ### M3 · Cerrar la paridad por orden de daño, no de vistosidad
 
-```
-1. corpus de ESCRITURA + ANSI      ← corrompe datos en silencio
-2. mantenimiento Iceberg (B7)      ← 144 tablas; no llega con la escala, llega con el TIEMPO
-3. rowsAffected honesto            ← barato, visible, mina la confianza cada día
-4. resultados grandes (B3)         ← techo duro de producto
-5. time travel en SQL              ← los snapshots YA están; falta exponerlos
-6. vistas materializadas           ← el salto analítico grande
-```
+⇒ Ver §7, que ordena esto junto con todo lo demás.
 
-⭐ **El orden no es por dificultad: es por qué pasa si no se hace.** Los tres primeros
-son deuda que ya está cobrando intereses; los tres últimos son producto que aún no
-existe.
+---
+
+## 7 · ⭐ LAS PRIORIDADES, con la vista completa
+
+El criterio es **qué pasa si no se hace**, no la dificultad ni lo vistoso. Y con la
+comparación contra Furnace y Rubix delante, el orden cambia respecto a la intuición.
+
+### P0 · Lo que ya está cobrando intereses
+
+| | Qué | Por qué primero |
+|---|---|---|
+| **P0·1** | ⭐⭐ **El corpus diferencial de ESCRITURA** (+ ANSI de Spark 4) | Es el único punto donde un fallo **corrompe el dato y nadie mira**. Una divergencia de lectura da un número raro que alguien puede ver; una de escritura, no. **Y bloquea M1**: volver a tener dos motores sin haberlo medido sería reabrir el agujero a sabiendas |
+| **P0·2** | **`rowsAffected` honesto** (`null` → «—») | Horas de trabajo. Se ve **cada vez** que alguien escribe, y dice algo falso |
+| **P0·3** | **Mantenimiento Iceberg** (B7) | 144 tablas sin compactar ni expirar. ⚠️ **No llega con la escala: llega con el TIEMPO.** Cada día que pasa lo empeora sin que nadie haga nada |
+
+### P1 · El cambio de punto de vista — la frontera deja de ser texto
+
+| | Qué | Por qué |
+|---|---|---|
+| **P1·1** | ⭐⭐⭐ **Consolidar el parseo del camino de datos** — terminar lo que M3 empezó | **Seis fallos de esta semana salen de aquí**, y no eran independientes: eran el mismo. Furnace resolvió esto con Calcite; nosotros no necesitamos Calcite, necesitamos **dejar de manipular cadenas**. Empezar por lo que ya duele: destino de escritura y resolución de fuentes |
+| **P1·2** | **Elección de motor por tamaño** (el «Rubix nuestro») | Un `SELECT` sobre 5 filas tarda **6-15 s**. El dato para decidir ya lo da `getTableStatus` sin escanear. ⛔ **Depende de P0·1** |
+
+### P2 · Producto que aún no existe
+
+`EXTERNAL_LINKS` para resultados grandes (B3) · **time travel en SQL** (los snapshots
+ya están, sólo falta exponerlos — es lo más barato de esta lista) · vistas
+materializadas · Iceberg v3 (geo, `variant`, row lineage).
+
+### P3 · Sustrato — importante, y **no urgente hasta que se levante la cuota**
+
+Malla real (HA, ciclo de nodos, aislamiento entre cargas) · subir el resto del cómputo
+al cluster · renombrar `trino-compute-clone` · rotar `BRIDGE_JWT_SECRET` (⚠️ simétrico,
+y desde W4 ese conducto **también crea tablas**) · node pool zonal (−$73/mes).
+
+⛔ **`CPUS_ALL_REGIONS = 12` con la subida denegada es el techo de todo P3.** Mientras
+no cambie, «malla» es una palabra: no caben más nodos. Conviene atacarlo por el lado
+administrativo (salir del trial) antes que por el técnico.
+
+### ⚠️ Y lo que NO está en ninguna prioridad, a propósito
+
+**«Expandir Spark a toda la plataforma»**. La investigación dice lo contrario:
+Foundry pone Polars/DuckDB por defecto y Spark *«sólo cuando el dato excede un nodo»*.
+Lo que sí se expande es **la malla** (P3) y **la puerta** (P1) — que es exactamente lo
+que Rubix y Furnace son, cada uno en su capa.
 
 ---
 
