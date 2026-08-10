@@ -71,6 +71,7 @@ import {
   rewriteDottedFromRefs,
   extractExplainPrefix,
   locateDmlCommand,
+  splitCtas,
 } from '@/lib/warehouse/query/sql-parse';
 import { datasetFqn, defaultIcebergNamespace } from '@/lib/warehouse/query/fqn';
 import { getTableStatus } from '@/lib/lakehouse/table-status-client';
@@ -1444,9 +1445,58 @@ const runQueryInner: RunQuery = async (rawSql, principal, opts) => {
       );
     }
     const motorCreate = elegirMotorDeLectura(true);
+
+    // ⭐⭐ W4·4 · UN CTAS TIENE FUENTE, Y LA FUENTE HAY QUE RESOLVERLA.
+    //
+    // Sin esto, `CREATE TABLE ventas AS SELECT * FROM diets` llega al motor con el
+    // nombre pelado y muere con `TABLE_OR_VIEW_NOT_FOUND` — medido. Con la fuente
+    // cualificada (`… FROM main.default.diets`) ya funcionaba, así que lo único que
+    // falta es darle la coordenada, que es justo lo que hace el plan de lectura.
+    //
+    // ⚠️ **Se planifica SÓLO EL CUERPO, y se recompone.** El plan antepone su prólogo
+    // (`WITH tabla AS (…)`), y delante de un CTAS eso **no parsea** en Spark; dentro,
+    // después del `AS`, sí. Está medido:
+    //     WITH … CREATE TABLE x AS SELECT …  →  ParseException
+    //     CREATE TABLE x AS WITH … SELECT …  →  SUCCEEDED
+    //
+    // ⭐ Y partirlo trae una propiedad de regalo: **el destino no pasa por el plan**,
+    // así que no hay forma de que se lo cualifique por accidente — que es exactamente
+    // el fallo que costó W3·a·0 en el otro camino.
+    let sqlCreate = rawSql;
+    const ctas = splitCtas(rawSql);
+    if (ctas) {
+      const catalogCreate = await buildWarehouseCatalog({ userId: principal.userId!, workspaceId: wsCreate });
+      const planCtas = buildDuckReadPlan(ctas.body, catalogCreate, {
+        dialect: motorCreate.engine === 'spark' ? 'spark' : 'duckdb',
+      });
+      if (!planCtas.ok) {
+        // Un nombre que no resuelve en la FUENTE es un error del usuario, y se dice
+        // con el mismo vocabulario que en una lectura: no se manda al motor para que
+        // conteste otra cosa.
+        throw new QueryRejectedError(
+          'unresolved-table',
+          `La fuente del CREATE … AS SELECT no se pudo resolver: ${planCtas.error}`,
+          { token: planCtas.missingToken ?? planCtas.unreadableToken },
+        );
+      }
+      // ⚠️ Las tablas FUENTE se validan por tenencia igual que en cualquier lectura.
+      // Sin esto, un CTAS sería el único camino de la puerta que lee sin comprobar de
+      // quién es lo que lee — y leer para copiar no es menos leer.
+      const { plan: planFuente } = planCtas;
+      const ajena = planFuente.baseTables.find((b) => b.workspaceId && b.workspaceId !== wsCreate);
+      if (ajena) {
+        throw new QueryRejectedError(
+          'cross-workspace',
+          `La fuente "${ajena.token}" es de otro workspace: un CREATE … AS SELECT no puede copiar datos ajenos.`,
+          { workspaces: [wsCreate, ajena.workspaceId!] },
+        );
+      }
+      sqlCreate = ctas.head + planFuente.sql;
+    }
+
     const r = await motorCreate.runQuery(
       {
-        sql: rawSql,
+        sql: sqlCreate,
         catalog: { entries: [], substrate: 'iceberg' },
         session: { principal: { ...principal, workspaceId: wsCreate }, credential: { kind: 'proxied' } },
         op: 'write',

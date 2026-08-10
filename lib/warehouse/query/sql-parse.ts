@@ -327,6 +327,72 @@ export function locateDmlCommand(sql: string): DmlCommandSite | null {
 }
 
 /**
+ * ⭐ W4·4 · Parte un `CREATE TABLE … AS SELECT …` en su CABECERA y su CUERPO.
+ *
+ * ── POR QUÉ HACE FALTA PARTIRLO ─────────────────────────────────────────────
+ *
+ * El plan de lectura da coordenada a los nombres pelados **anteponiendo un prólogo**
+ * (`WITH tabla AS (SELECT * FROM ns.tabla) …`). Para un `SELECT` eso vale; para un
+ * CTAS, **no**, y está medido contra Spark:
+ *
+ * ```
+ * WITH … CREATE TABLE x AS SELECT …   →  ParseException
+ * CREATE TABLE x AS WITH … SELECT …   →  SUCCEEDED
+ * ```
+ *
+ * El `WITH` de un CTAS va **dentro**, después del `AS`. ⇒ Se planifica sólo el cuerpo
+ * y se recompone. Y sale una propiedad de regalo: **el destino no pasa por el plan**,
+ * así que no hay forma de que se lo cualifique por accidente.
+ *
+ * ── CÓMO ENCUENTRA EL `AS` CORRECTO ────────────────────────────────────────
+ *
+ * Un CTAS tiene más `AS` de los que parece: `CREATE TABLE x (a INT) USING iceberg AS
+ * SELECT c AS alias FROM …`. El que separa es el **primero a profundidad de paréntesis
+ * 0 seguido de `SELECT`, `WITH` o `(`** — la definición de columnas `(a INT)` sube
+ * profundidad, y los alias de columna vienen después, ya dentro del cuerpo.
+ *
+ * Devuelve `null` si no es un CTAS (un `CREATE TABLE` con definición de columnas y sin
+ * `AS` lo es), y ante cualquier ambigüedad también: el llamante manda el SQL tal cual,
+ * que es el comportamiento de antes.
+ */
+export function splitCtas(sql: string): { head: string; body: string } | null {
+  const site = locateDmlCommand(sql);
+  if (!site || !/^\s*CREATE\b/i.test(site.head.slice(site.index))) return null;
+
+  let depth = 0;
+  let i = 0;
+  const n = sql.length;
+  while (i < n) {
+    const c = sql[i];
+    if (c === "'" || c === '"' || c === '`') {
+      const quote = c;
+      i++;
+      while (i < n && sql[i] !== quote) i += sql[i] === '\\' ? 2 : 1;
+      i++;
+      continue;
+    }
+    if (c === '(') { depth++; i++; continue; }
+    if (c === ')') { depth--; i++; continue; }
+    if (
+      depth === 0 &&
+      (c === 'A' || c === 'a') &&
+      (i === 0 || /[\s)]/.test(sql[i - 1]!))
+    ) {
+      const m = sql.slice(i).match(/^AS\s+(?=SELECT\b|WITH\b|\()/i);
+      if (m) {
+        const body = sql.slice(i + m[0].length);
+        // Un cuerpo vacío no es un CTAS: es un SQL roto, y partirlo produciría un
+        // `head` que el motor recibiría sin su `SELECT`.
+        if (!body.trim()) return null;
+        return { head: sql.slice(0, i + m[0].length), body };
+      }
+    }
+    i++;
+  }
+  return null;
+}
+
+/**
  * El destino DECLARADO de un DML (F4b) — el nombre lógico que la superficie dice
  * que va a escribir.
  *

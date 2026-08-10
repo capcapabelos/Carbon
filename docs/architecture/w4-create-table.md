@@ -243,10 +243,38 @@ W5 acaba de censar.
 tabla vacía es el caso raro. Y **no cambia el diseño**: la puerta autoriza y crea el
 dataset igual, y el motor materializa con datos en vez de sin ellos.
 
-⚠️ Lo que sí añade es que **la fuente hay que resolverla**, y el write-path hoy
+⚠️ Lo que sí añade es que **la fuente hay que resolverla**, y el write-path
 **sólo cualifica el destino** — es exactamente el motivo por el que `INSERT … SELECT`
-está fuera de `DML_VERBS_PERMITIDOS`. ⇒ CTAS depende de que la lectura y la escritura
-compartan resolución, y eso es lo que hay que medir antes de prometerlo.
+está fuera de `DML_VERBS_PERMITIDOS`.
+
+#### 🏁 Medido y resuelto (08-10) — y la solución NO era «pasarlo por el plan»
+
+```
+① CTAS con fuente CUALIFICADA (main.default.censo_poblacional)  → ✅ SUCCEEDED
+② CTAS con fuente PELADA      (censo_poblacional)               → ⛔ TABLE_OR_VIEW_NOT_FOUND
+③ CTAS sin fuente             (SELECT 1 AS id)                  → ✅ SUCCEEDED
+```
+
+⭐ **CTAS ya funcionaba** —y el dataset nacía con el esquema derivado del `SELECT`, 4
+columnas correctas—; lo único roto era el **nombre pelado**. Dárselo al plan de lectura
+parecía la respuesta obvia… y no lo es:
+
+```
+WITH … CREATE TABLE x AS SELECT …   →  ParseException
+CREATE TABLE x AS WITH … SELECT …   →  SUCCEEDED
+```
+
+El plan antepone su prólogo, y **delante de un CTAS no parsea**: el `WITH` de un CTAS
+va DENTRO, después del `AS`. ⇒ Se planifica **sólo el cuerpo** (`splitCtas`) y se
+recompone.
+
+⭐ Y partirlo trae una propiedad de regalo: **el destino no pasa por el plan**, así que
+no hay forma de que se lo cualifique por accidente — que es justo el fallo que costó
+W3·a·0 en el otro camino.
+
+⚠️ **Las tablas FUENTE se validan por tenencia**, igual que en cualquier lectura. Sin
+eso, un CTAS sería el único camino de la puerta que lee sin comprobar de quién es lo
+que lee — y **leer para copiar no es menos leer**.
 
 ---
 
@@ -259,7 +287,7 @@ compartan resolución, y eso es lo que hay que medir antes de prometerlo.
 | 🏁 **W4·1b** | **La puerta acepta el verbo** — HECHO | camino propio: sin `writeTarget` (el destino no existe) y sin plan de tablas | ✅ gate ① · **y `CREATE OR REPLACE` sigue prohibido** (⑥) |
 | 🏁 **W4·2** | ⭐ **La cara MATERIALIZA** (D4 original, H3) — HECHO | al recibir `createTable`, crea el dataset en Index **con el esquema del body** y reenvía como `ds_<uuid>` | ✅ gate ②③④ · dataset + tabla física + el nombre lógico resuelve |
 | 🏁 **W4·3** | ⛔ **La compensación** (D-W4·3) — HECHA | si el catálogo rechaza, se borra el dataset recién creado (y si el borrado falla, se registra el incidente con su id) | cableada **desde el primer día**, no dejada para después — que es como nacen los fantasmas |
-| **W4·4** | **CTAS** (D-W4·4) | `CREATE TABLE … AS SELECT` | la tabla nace con las filas del `SELECT` · y la fuente resuelve por nombre lógico |
+| 🏁 **W4·4** | **CTAS** (D-W4·4) — HECHO | la puerta planifica **sólo el CUERPO** y recompone | ✅ gate ⑦ · CTAS con la fuente **sin cualificar** crea la tabla con el esquema heredado del `SELECT` |
 
 ### 4·bis · 🏁 W4·0, CERRADO CONTRA PRODUCCIÓN (2026-08-10)
 
