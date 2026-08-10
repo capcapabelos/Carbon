@@ -146,11 +146,35 @@ compartan resolución, y eso es lo que hay que medir antes de prometerlo.
 
 | | Fase | Qué entrega | Gate |
 |---|---|---|---|
-| ⭐ **W4·0** | **«no está» deja de ser «no puedes»** | `unknown-table` → **404 `NoSuchTableException`** | un `loadTable` de una tabla inexistente devuelve **404**, y **el negativo: una tabla existente sin privilegio sigue devolviendo 403**. Sin ese par, «devuelve 404» aprobaría una cara que no autoriza nada |
+| 🏁 **W4·0** | **«no está» deja de ser «no puedes»** — **HECHO Y DESPLEGADO** | `unknown-table` → **404 `NoSuchTableException`** | ✅ `w4-0-gate-no-esta.ts` **salida 0 contra producción**: `200 / 404 / 403`, las tres distintas. Ver §4·bis |
 | **W4·1** | **La puerta autoriza y crea el dataset** (D-W4·1) | `CREATE TABLE` sale de `verb-not-allowed` · Index registra el dataset con el usuario como autor | crear desde la puerta produce dataset en Index · **y el negativo: un usuario sin `TABLE_CREATE` en el schema, denegado** |
 | **W4·2** | **La materialización física** | el motor crea `ds_<uuid>` y la cara traduce | la tabla existe en el catálogo **y** `SELECT` por el nombre lógico devuelve su esquema |
 | **W4·3** | ⛔ **La compensación** (D-W4·3) | un fallo del motor borra el dataset recién creado | forzar el fallo del motor deja **cero** filas nuevas en `datasets` |
 | **W4·4** | **CTAS** (D-W4·4) | `CREATE TABLE … AS SELECT` | la tabla nace con las filas del `SELECT` · y la fuente resuelve por nombre lógico |
+
+### 4·bis · 🏁 W4·0, CERRADO CONTRA PRODUCCIÓN (2026-08-10)
+
+```
+① tabla que EXISTE + privilegio        → 200
+② tabla que NO EXISTE                  → 404 NoSuchTableException
+③ tabla propia bajo prefijo AJENO      → 403 «la tabla no es del inquilino declarado»
+🏁 salida 0
+```
+
+⭐ **Y lo que de verdad prueba que sirvió: el `CREATE` avanzó de sitio.**
+
+```
+antes:  Forbidden: … no puede loadTable (unknown-table)        ← ni se intentaba
+ahora:  Forbidden: … no puede createTable — falta TABLE_CREATE ← llega, y nombra lo que falta
+```
+
+⇒ El bloqueante pasó de ser **invisible** (el cliente abortaba en una comprobación de
+existencia) a ser **accionable**: el error dice exactamente qué privilegio falta, y ese
+privilegio es el que W0 le negó al editor a propósito — o sea que el siguiente paso es
+la decisión de gobernanza de §3, no un misterio.
+
+⚠️ Regresión comprobada: `w3-b-gate-puerta-escribe.ts` sigue en **verde** tras el
+despliegue (el camino de escritura no se tocó).
 
 ### El orden, y qué tapa a qué
 
