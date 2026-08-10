@@ -206,6 +206,48 @@ de 64 bits, así que **hay que tocarlo con `parseLossless`, nunca con `JSON.pars
 es exactamente el bug que ya costó un bloqueante de escritura entero (`…768 → …700` en
 silencio, y `CatalogCommitConflicts` sin concurrencia alguna).
 
+### ⛔⛔ D7 · W3 · EL ID NO SE PUEDE PROPAGAR HASTA EL COMMIT DE SPARK (medido)
+
+**El problema, que W2 dejó abierto sin verlo:** `ratify.ts` busca el snapshot cuyo
+`carbon.operation-id` sea **el id de la transacción del ledger**:
+
+```ts
+status = await getOperationStatus(txn.dataset_id, txn.id)
+```
+
+Pero en W2 **la cara genera un uuid propio**, así que nunca casa ⇒ las transacciones
+se quedarían `open` para siempre. Que es justo el estado medido: **10 colgadas**, la
+más vieja del 01-08.
+
+⇒ W3 exige que el id que firma la cara **sea el `transactionId` de la puerta**. Se
+probó la vía obvia —propagarlo como cabecera del catálogo— y **no funciona**:
+
+```
+SET `spark.sql.catalog.carbon.header.x-carbon-operation-id` = w3-probe-…   → SUCCEEDED
+INSERT …                                                                   → SUCCEEDED
+carbon.operation-id del snapshot  →  ac624963-…  (el uuid de la CARA, no la marca)
+```
+
+⭐ **Spark fija las cabeceras del catálogo al CREAR la sesión, no por petición** — y
+la sesión es caliente y compartida por inquilino, así que no se puede reconfigurar sin
+pagar el 47× en cada query. Es la cuarta vez en la jornada que **un `SET` devuelve
+`SUCCEEDED` sin hacer nada**.
+
+**Lo que SÍ queda de este intento:** la cara acepta `x-carbon-operation-id` y firma con
+ella si viene bien formada. No sirve para Spark, pero **sí para todo cliente HTTP
+directo** —`warehouse-writer`, el mantenimiento— que hoy no tenía forma de declarar su
+operación. El respaldo (uuid propio) se queda para que nadie escriba sin firma.
+
+### ⇒ Las dos vías que quedan para W3, sin probar
+
+| | |
+|---|---|
+| ⭐ **Invertir el sentido** | la puerta ya LEE el snapshot tras el commit (`getTableStatus` en `withDmlControlPlane`). Que guarde en el ledger el `carbon.operation-id` que encuentre, y que `ratify` verifique **por ese campo** en vez de por `txn.id`. Cierra el círculo sin propagar nada. ⚠️ Si el proceso muere en esa ventana, la txn queda sin id — pero no es peor que hoy |
+| **Verificar por `snapshotId`** | `withDmlControlPlane` ya registra el snapshot observado. `ratify` podría preguntar por él en vez de por la marca. Más directo, pero **pierde la propiedad de S5·1**: el snapshot-id se observa DESPUÉS, así que dato y procedencia vuelven a poder desincronizarse |
+
+⇒ La primera conserva la invariante; la segunda es más simple y la rompe. **No se elige
+aquí**: W3 empieza midiendo cuánto dura realmente esa ventana.
+
 ### ⭐ D3 · WAP **no** para el DML interactivo — pero `WAP.id` **sí**, y por otra razón
 
 Un `INSERT` de un usuario en un editor no necesita una fase de auditoría: añadiría

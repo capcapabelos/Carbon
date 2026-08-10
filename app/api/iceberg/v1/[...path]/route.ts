@@ -311,12 +311,27 @@ async function handle(req: NextRequest, path: string[]): Promise<NextResponse> {
     try {
       const cuerpo = parseLossless(body);
       if (añadeSnapshot(cuerpo)) {
-        // ⭐ El id lo genera LA CARA, no se propaga desde la puerta. Podría hacerse
-        // —el puente sabría reenviarlo— pero sería un dato que viaja por tres saltos
-        // pudiendo nacer donde se usa. Aquí basta con que el MISMO id quede en el
-        // snapshot y en el `access_event`: con eso se puede ir del dato a quién lo
-        // escribió, que es todo lo que la atribución necesita.
-        operationId = crypto.randomUUID();
+        // ⭐⭐ W3 · EL ID LO PONE LA PUERTA SI PUEDE, y sólo si no, la cara.
+        //
+        // W2 lo generaba siempre aquí, y bastaba para atribuir. Pero **no basta para
+        // RATIFICAR**: `ratify.ts` busca el snapshot cuyo `carbon.operation-id` sea
+        // el **id de la transacción del ledger** (`getOperationStatus(dataset, txn.id)`).
+        // Un uuid nacido aquí nunca casa con ése, así que las transacciones se
+        // quedarían `open` para siempre — que es exactamente el estado medido: 10
+        // colgadas, la más vieja del 01-08.
+        //
+        // ⇒ La puerta manda su `transactionId` en `x-carbon-operation-id`, y la cara
+        // firma con ÉL. Un solo identificador para las tres cosas: el snapshot, el
+        // asiento del ledger y el `access_event`. Con ids distintos, la trazabilidad
+        // existe en cada tramo y no se puede recorrer entera.
+        //
+        // ⚠️ El respaldo NO es cosmético: un motor que escriba por la cara sin pasar
+        // por la puerta (el `warehouse-writer`, el mantenimiento) sigue firmado. Sin
+        // él, «no vino de la puerta» se convertiría en «no queda rastro».
+        const declarado = (req.headers.get('x-carbon-operation-id') ?? '').trim();
+        // Se acota la forma: lo que viene de fuera acaba en la metadata de una tabla
+        // y en el registro de auditoría, así que no entra cualquier cadena.
+        operationId = /^[A-Za-z0-9_.:-]{8,128}$/.test(declarado) ? declarado : crypto.randomUUID();
         const { firmados } = firmarCommit(cuerpo, operationId, auth.principal.id);
         body = JSON.stringify(cuerpo);
         console.log(`[w2] commit firmado · op=${operationId} snapshots=${firmados} principal=${auth.principal.id}`);
