@@ -70,12 +70,44 @@ async function main() {
   const { upstreamToken } = await import('../../lib/governance/catalog-upstream');
   const H = { authorization: `Bearer ${await upstreamToken()}`, 'content-type': 'application/json' };
 
-  // ① ¿Quién es la cara para Lakekeeper? Se PREGUNTA, no se copia: el id lo
-  //    asigna Lakekeeper y cambiaría si el cliente se recreara.
-  const yo = (await (await fetch(`${base}/management/v1/whoami`, { headers: H })).json()) as any;
-  const usuario: string = yo.id;
-  console.log(`la cara = ${yo.name}  (${usuario})`);
-  if (!usuario?.startsWith('oidc~')) throw new Error('whoami no devolvió un id utilizable');
+  // ① ¿Quién es la cara para Lakekeeper?
+  //
+  // ⛔⛔ AQUÍ ESTUVO EL BUG, y costó dar S5·1 por arreglado cuando no lo estaba.
+  //
+  // La versión original decía «se PREGUNTA, no se copia» y llamaba a `whoami`.
+  // Pero **`whoami` responde por quien EJECUTA EL SCRIPT**, no por el runtime
+  // desplegado. Corrido desde un portátil con `.env.local`, `whoami` devuelve
+  // `lakekeeper-operator` — y los grants aterrizaron en un principal que **no es
+  // la cara de producción**. Resultado: el check de permisos decía PERMITE (para
+  // el principal equivocado) mientras Spark seguía recibiendo `can_commit
+  // forbidden` (para el correcto).
+  //
+  // Cómo se dedujo cuál es la de verdad, sin poder leer el secreto de Vercel:
+  //   · las lecturas en produccion FUNCIONAN      => la cara tiene `select`
+  //   · el commit FALLA                           => la cara NO tiene `modify`
+  //   · `lakekeeper-operator` SÍ tiene `modify`   => la cara NO es `operator`
+  //
+  // ⇒ El principal se pasa EXPLÍCITO. `whoami` queda sólo como conveniencia para
+  //   ejecuciones dentro del propio runtime, y avisa.
+  //
+  //   --principal=oidc~…    el id de la cara DESPLEGADA (obligatorio en remoto)
+  const arg = process.argv.find((a) => a.startsWith('--principal='));
+  let usuario: string;
+  let nombre: string;
+  if (arg) {
+    usuario = arg.slice('--principal='.length).trim();
+    const u = (await (await fetch(`${base}/management/v1/user/${encodeURIComponent(usuario)}`, { headers: H })).json()) as any;
+    nombre = u?.name ?? '(desconocido)';
+    console.log(`la cara = ${nombre}  (${usuario})   [EXPLÍCITA]`);
+  } else {
+    const yo = (await (await fetch(`${base}/management/v1/whoami`, { headers: H })).json()) as any;
+    usuario = yo.id;
+    nombre = yo.name;
+    console.log(`la cara = ${nombre}  (${usuario})   [whoami]`);
+    console.log('⚠️  whoami responde por QUIEN EJECUTA, no por el runtime desplegado.');
+    console.log('⚠️  Si esto no corre DENTRO de la app, usa --principal=oidc~…');
+  }
+  if (!usuario?.startsWith('oidc~')) throw new Error('el principal debe ser un id `oidc~…`');
 
   const { warehouses } = (await (await fetch(`${base}/management/v1/warehouse`, { headers: H })).json()) as any;
   console.log(`warehouses: ${warehouses.length}\n`);

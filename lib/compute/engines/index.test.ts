@@ -18,7 +18,7 @@ import {
 } from './index';
 import { namespaceOfFqn } from './duckdb';
 
-const ALL_ENGINES: Engine[] = ['duckdb', 'karma', 'mlrunner', 'pg', 'trino'];
+const ALL_ENGINES: Engine[] = ['duckdb', 'karma', 'mlrunner', 'pg', 'spark'];
 
 const ENV_KEYS = [
   'DUCK_SERVER_URL', 'KARMA_SQL_URL', 'ML_RUNNER_URL', 'ML_RUNNER_TOKEN', 'TRINO_URL',
@@ -52,71 +52,78 @@ describe('registry de motores (F2)', () => {
     expect(getEngineAdapter('duckdb').capabilities().substrate).toBe('iceberg');
     expect(getEngineAdapter('mlrunner').capabilities().substrate).toBe('iceberg');
     expect(getEngineAdapter('karma').capabilities().substrate).toBe('iceberg');
-    expect(getEngineAdapter('trino').capabilities().substrate).toBe('iceberg');
+    expect(getEngineAdapter('spark').capabilities().substrate).toBe('iceberg');
     expect(getEngineAdapter('pg').capabilities().substrate).toBe('pg');
   });
 
-  // ── P3 · Trino, registrado e INERTE ─────────────────────────────────────────
+  // ── B6 · Spark, registrado y cableable ──────────────────────────────────────
 
-  it('trino nace INERTE — y dice por qué, sin fingir que no sabe SQL', () => {
-    delete process.env.TRINO_URL;
-    const caps = getEngineAdapter('trino').capabilities();
+  it('spark nace INERTE sin URL — y dice que es DESPLIEGUE, no incapacidad', () => {
+    delete process.env.SPARK_BRIDGE_URL;
+    delete process.env.SPARK_BRIDGE_JWT_SECRET;
+    const caps = getEngineAdapter('spark').capabilities();
     expect(caps.available).toBe(false);
     expect(caps.sql).toBe(false);
-    // La distinción que importa: es un problema de DESPLIEGUE, no de capacidad.
-    // Trino no publica puerto todavía; el runbook de acceso externo está sin correr.
-    expect(caps.unavailableReason).toMatch(/TRINO_URL/);
-    expect(() => getSqlEngine('trino')).toThrow(EngineUnavailableError);
-    expect(availableSqlEngines().map((a) => a.engine)).not.toContain('trino');
+    // La distinción que importa: el puente existe y funciona (B1/B2 verdes), pero
+    // es `ClusterIP` y Vercel no lo alcanza. Es un problema de EXPOSICIÓN.
+    expect(caps.unavailableReason).toMatch(/SPARK_BRIDGE_URL/);
+    expect(() => getSqlEngine('spark')).toThrow(EngineUnavailableError);
+    expect(availableSqlEngines().map((a) => a.engine)).not.toContain('spark');
   });
 
-  it('trino NO se anuncia como escritor — el escritor del Warehouse es uno y sólo uno', () => {
-    process.env.TRINO_URL = 'https://trino.example/';
-    const caps = getEngineAdapter('trino').capabilities();
+  it('⛔ con URL pero SIN secreto sigue indisponible — el puente respondería 401', () => {
+    // El fallo más caro sería anunciarse disponible aquí: Junction elegiría Spark
+    // y **toda** query moriría con un 401 que no menciona el secreto.
+    process.env.SPARK_BRIDGE_URL = 'https://puente.example';
+    delete process.env.SPARK_BRIDGE_JWT_SECRET;
+    const caps = getEngineAdapter('spark').capabilities();
+    expect(caps.available).toBe(false);
+    expect(caps.unavailableReason).toMatch(/SECRET/);
+  });
+
+  it('spark NO se anuncia como escritor — el brazo de escritura del puente es B4', () => {
+    process.env.SPARK_BRIDGE_URL = 'https://puente.example';
+    process.env.SPARK_BRIDGE_JWT_SECRET = 'x';
+    const caps = getEngineAdapter('spark').capabilities();
     expect(caps.available).toBe(true);
+    expect(caps.sql).toBe(true);
+    // ⚠️ NO es una limitación de Spark: S5·1 cerró la escritura firmada. Es que el
+    // brazo de escritura del PUENTE no está construido.
     expect(caps.write).toBe(false);
-    expect(caps.dialect).toBe('trino');
+    expect(caps.dialect).toBe('spark');
   });
 
-  it('trino no declara NINGUNA feature mientras no esté cableado', () => {
-    delete process.env.TRINO_URL;
+  it('spark no declara NINGUNA feature mientras no esté cableado', () => {
+    delete process.env.SPARK_BRIDGE_URL;
+    delete process.env.SPARK_BRIDGE_JWT_SECRET;
     // Una lista de features sobre un motor que no responde es peor que una vacía:
     // invita a enrutarle una query que nadie va a ejecutar.
-    expect(getEngineAdapter('trino').capabilities().features).toEqual([]);
+    expect(getEngineAdapter('spark').capabilities().features).toEqual([]);
   });
 
-  it('las features de trino son MEDIDAS: ninguna de las 8 que el diferencial descartó', () => {
-    process.env.TRINO_URL = 'https://trino.example/';
-    const features = getEngineAdapter('trino').capabilities().features;
+  it('🏁 B5 · las features de spark son MEDIDAS: ninguna de las 9 que el arnés descartó', () => {
+    process.env.SPARK_BRIDGE_URL = 'https://puente.example';
+    process.env.SPARK_BRIDGE_JWT_SECRET = 'x';
+    const features = getEngineAdapter('spark').capabilities().features;
 
-    // 🏁 F7 · el tercer brazo YA existe (`scripts/duckdb/f3-equivalence-harness.ts`)
-    // y midió 17/25 el 2026-08-07. Este test es lo que impide que la lista vuelva a
-    // ser fe: si alguien añade a mano una de las 8 que el harness descartó, salta.
-    expect(features.length).toBeGreaterThan(0);
+    // `scripts/bridge/b5-dialecto.ts` midió 16/25 el 2026-08-09. Este test es lo
+    // que impide que la lista vuelva a ser fe: si alguien añade a mano una de las
+    // 9 que el arnés descartó, salta.
+    expect(features.length).toBe(16);
 
-    // Las 8 divergencias MEDIDAS frente a DuckDB. Las 7 primeras fallan ruidosas
-    // (sintaxis o función no registrada); `timestamp-arithmetic` es la cara: Trino
-    // devuelve "1 00:00:00.000" donde DuckDB devuelve 1 — misma sintaxis, otro
-    // valor, sin error. Declarar cualquiera de estas rompería una query al cambiar
-    // de motor, y el usuario no elige el motor.
-    const divergenciasMedidas = [
-      'qualify',
-      'distinct-on',
-      'regex',
-      'json-access',
-      'array-functions',
-      'struct-access',
-      'timestamp-arithmetic',
-      'limit-offset',
-    ] as const;
-    for (const f of divergenciasMedidas) {
-      expect(features).not.toContain(f);
+    // Las 7 RUIDOSAS — fallan con error, son baratas.
+    for (const f of ['qualify', 'distinct-on', 'regex', 'json-access', 'array-functions', 'struct-access', 'timezone-cast']) {
+      expect(features, `ruidosa declarada como soportada: ${f}`).not.toContain(f);
     }
 
-    // Y ninguna inventada: toda feature declarada tiene que existir en el corpus,
-    // o no hay forma de haberla medido.
-    const corpus = new Set(SQL_FEATURE_PROBES.map((p) => p.feature));
-    for (const f of features) expect(corpus.has(f)).toBe(true);
+    // ⛔⛔ Y las 2 SILENCIOSAS, que son las que justifican el arnés: corren SIN
+    // error y devuelven otra cosa.
+    //   timestamp-arithmetic -> Spark da "P1D" (intervalo) donde se espera 1
+    //   grouping-sets        -> lo cazó el ORDEN DE LOS NULL (Spark NULLS FIRST,
+    //                           DuckDB NULLS LAST); la feature en sí funciona
+    for (const f of ['timestamp-arithmetic', 'grouping-sets']) {
+      expect(features, `divergencia SILENCIOSA declarada como soportada: ${f}`).not.toContain(f);
+    }
   });
 
   it('mlrunner y pg NO se anuncian como motores SQL (no lo son)', () => {
@@ -178,6 +185,12 @@ describe('registry de motores (F2)', () => {
   it('availableSqlEngines refleja el cableado real del deployment', () => {
     delete process.env.DUCK_SERVER_URL;
     delete process.env.KARMA_SQL_URL;
+    // ⚠️ Y los de Spark. Sin esto el test hereda las variables que dejó puestas un
+    // test anterior y falla con «esperaba 0, hubo 1» — un rojo que no habla del
+    // sistema sino de la suite. Este test asserta una propiedad GLOBAL, así que
+    // tiene que limpiar TODOS los motores, no los que había cuando se escribió.
+    delete process.env.SPARK_BRIDGE_URL;
+    delete process.env.SPARK_BRIDGE_JWT_SECRET;
     expect(availableSqlEngines()).toHaveLength(0);
 
     process.env.DUCK_SERVER_URL = 'https://duck.example';

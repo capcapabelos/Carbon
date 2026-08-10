@@ -54,7 +54,15 @@ export type SqlFeature =
   | 'exists-predicate'
   | 'union-all'
   | 'order-by-expression'
-  | 'limit-offset';
+  | 'limit-offset'
+  // ⭐ B5 (2026-08-09) · NO tiene sonda propia en `SQL_FEATURE_PROBES`, y es
+  // deliberado: no es una capacidad que un motor tenga o no tenga, es **cómo
+  // ordena los NULL**. La destapó la sonda `grouping-sets` de rebote, porque su
+  // resultado esperado incluye una fila NULL.
+  //
+  // Existe como `SqlFeature` para poder nombrarla en `DIVERGENCES` — que es donde
+  // sí importa, porque afecta a CUALQUIER query ordenada con columna nullable.
+  | 'null-ordering';
 
 export interface FeatureProbe {
   feature: SqlFeature;

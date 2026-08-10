@@ -23,12 +23,13 @@
 // ═══════════════════════════════════════════════════════════════════
 
 import { NextRequest, NextResponse } from 'next/server';
-import { authorizeCatalogRequest, datasetIdFromTableName, CATALOG_OPS } from '@/lib/governance/catalog-authz';
+import { authorizeCatalogRequest, resolveDatasetTarget, CATALOG_OPS } from '@/lib/governance/catalog-authz';
 import { principalFromRequest, workspaceFromNamespace } from '@/lib/governance/catalog-principal';
 import { icebergError, requestsDelegation, routeCatalogRequest, splitTenantPrefix } from '@/lib/governance/catalog-route';
 import { flushAccessEvents, recordAccessEvent } from '@/lib/governance/access-event';
 import { resolveDatasetSecurableChain } from '@/lib/governance/policy-queries';
 import { upstreamBase, upstreamPrefix, upstreamToken, upstreamUrl } from '@/lib/governance/catalog-upstream';
+import { parseLossless } from '@/lib/governance/lossless-json';
 import { tenantUpstreamPrefix } from '@/lib/storage/tenant-warehouse';
 import {
   filterNamespacesResponse,
@@ -113,7 +114,11 @@ async function handle(req: NextRequest, path: string[]): Promise<NextResponse> {
   // sería la correcta por accidente, pero el evento quedaría anotado contra el
   // workspace equivocado — una auditoría que miente es peor que no tenerla.
   if (routed.table) {
-    const dsId = datasetIdFromTableName(routed.table);
+    // Con `resolveDatasetTarget`, la comprobación de pertenencia cubre TAMBIÉN las
+    // tablas de metadata: sin esto, `…/tables/snapshots` se saltaría el control de
+    // inquilino por no resolver a dataset — y el hueco estaría justo en la
+    // superficie que expone rutas de fichero e historial.
+    const dsId = resolveDatasetTarget(routed.table, routed.namespace)?.datasetId ?? null;
     if (dsId) {
       try {
         const chain = await resolveDatasetSecurableChain(dsId);
@@ -245,7 +250,11 @@ async function handle(req: NextRequest, path: string[]): Promise<NextResponse> {
   // consulta por lote y entra cuando el namespace deje de ser mono-inquilino.)
   if (routed.operation === 'listNamespaces' && res.ok) {
     try {
-      const filtrado = filterNamespacesResponse(JSON.parse(text), await governedNamespaces(workspaceId));
+      // Aquí hoy sólo viajan cadenas, pero se usa el parser sin pérdida por la
+      // misma razón que arriba: el día que la respuesta gane un entero grande,
+      // el fallo no avisaría. La regla es «la cara nunca re-serializa con
+      // `JSON.parse`», no «excepto donde ahora mismo no duele».
+      const filtrado = filterNamespacesResponse(parseLossless(text), await governedNamespaces(workspaceId));
       return NextResponse.json(filtrado, { status: res.status });
     } catch {
       // Un fallo al filtrar NO puede degradar en «te lo enseño todo».
@@ -268,7 +277,14 @@ async function handle(req: NextRequest, path: string[]): Promise<NextResponse> {
   // que el motor traduce en un error de almacenamiento tres capas más abajo.
   if (routed.operation === 'loadTable' && res.ok && requestsDelegation(deleg)) {
     try {
-      const cuerpo = JSON.parse(text) as { 'metadata-location'?: string };
+      // ⭐⭐ `parseLossless`, NO `JSON.parse` — y la diferencia es un bloqueante
+      // de escritura entero. Los `snapshot-id` de Iceberg son enteros de 64 bits
+      // y en JS todo número es un double: `JSON.parse` los redondea EN SILENCIO
+      // (…768 → …700), el motor commitea afirmando el id mutilado, y Lakekeeper
+      // responde `CatalogCommitConflicts` sin que exista concurrencia alguna.
+      // Sólo mordía en esta rama —la de delegación—, porque el camino por
+      // defecto devuelve el texto crudo. Ver `lib/governance/lossless-json.ts`.
+      const cuerpo = parseLossless(text) as { 'metadata-location'?: string };
       const location = tableLocationFromMetadata(cuerpo['metadata-location'] ?? '');
       if (!location) {
         return NextResponse.json(
@@ -281,7 +297,10 @@ async function handle(req: NextRequest, path: string[]): Promise<NextResponse> {
       // quien decide (`TABLE_READ_DATA`), quien comprueba que la tabla cae en el
       // espacio de su inquilino, y quien lo anota. `loadTable` pasa a ser un
       // cliente más — el writer y duck serán los otros.
-      const dsId = datasetIdFromTableName(routed.table ?? '');
+      // Idem aquí: una tabla de metadata resuelve al dataset BASE, así que el
+      // vending acuña la credencial de esa tabla — que es la correcta, porque los
+      // ficheros de metadata viven bajo la misma ubicación que sus datos.
+      const dsId = resolveDatasetTarget(routed.table, routed.namespace)?.datasetId ?? null;
       const vend = dsId
         ? await vendCredential({
             principal: auth.principal,

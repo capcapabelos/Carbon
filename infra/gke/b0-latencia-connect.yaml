@@ -1,0 +1,158 @@
+# B0 · ⭐⭐ LA LATENCIA DEL PUENTE, MEDIDA — la fase que puede tumbar el plan
+#
+# Approach: docs/architecture/b-spark-bridge-approach.md §4·B0
+#
+# ── POR QUÉ VA PRIMERO ────────────────────────────────────────────────────────
+# Es la única fase que puede invalidar la decisión de servir el SQL Editor con
+# Spark. Mismo papel que jugó R2·bis en el plan de StarRocks: medir la premisa
+# ANTES de construir sobre ella.
+#
+# ── ⚠️ LO QUE ESTA SONDA SEPARA, Y ES EL PUNTO ENTERO ────────────────────────
+# Los **3,4 s/query** que se midieron con Trino eran **TOPOLOGÍA** —GKE
+# `europe-west1` leyendo R2 en `WEUR`—, **no motor**. Si medimos sólo queries
+# contra tablas reales y salen 3 s, la conclusión «Spark es lento» sería FALSA:
+# sería la red otra vez.
+#
+# Por eso hay DOS familias, y el veredicto las reporta por separado:
+#
+#   FRIA   `SELECT 1`, aritmética, `range()`  -> NO tocan storage
+#          => mide PLANIFICACIÓN + ida y vuelta gRPC. Es el suelo del puente.
+#   REAL   count/select sobre tabla Iceberg   -> tocan R2
+#          => mide lo anterior MÁS la topología.
+#
+# La resta REAL - FRIA es lo que cuesta el almacenamiento. Si el problema está
+# ahí, cambiar de motor no lo arregla: hay que mover los bytes o cachearlos.
+#
+# ── LA SESIÓN VA CALIENTE, A PROPÓSITO ───────────────────────────────────────
+# El `SparkConnectServer` es de larga vida, así que el arranque de sesión NO es
+# parte del coste por query en producción. Se descartan las primeras corridas
+# (calentamiento) y se reportan p50/p95 sobre el resto — medir la primera sería
+# medir algo que el usuario nunca va a pagar.
+#
+# ── ⚠️ Y LA IMAGEN NO PUEDE SER LA DE STACKABLE ──────────────────────────────
+# `oci.stackable.tech/sdp/spark-k8s` **no trae `grpcio`**, así que el cliente
+# Python de Connect no arranca ahí (sustrato-02 §5·quater). Se usa una imagen
+# `python` normal con `pyspark[connect]` — que además es **exactamente lo que
+# será el puente**, así que esta sonda es también su primer ensayo.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: b0-latencia-script
+  namespace: spark
+data:
+  probe.py: |
+    import os, statistics, sys, time
+    from pyspark.sql import SparkSession
+
+    REMOTE = os.environ["SPARK_REMOTE"]
+    REPS   = int(os.environ.get("REPS", "12"))
+    WARMUP = int(os.environ.get("WARMUP", "3"))
+    TABLA  = os.environ.get("TABLA", "")
+
+    def out(m): print(f"B0RESULT: {m}", flush=True)
+
+    # FRIA: no toca storage. REAL: sí.
+    FRIAS = [
+        ("select-1",     "SELECT 1"),
+        ("aritmetica",   "SELECT 1 + 1 AS a, 2 * 3 AS b"),
+        ("range-agg",    "SELECT count(*) AS n, sum(id) AS s FROM range(100000)"),
+    ]
+    REALES = [] if not TABLA else [
+        ("count-tabla",  f"SELECT count(*) AS n FROM {TABLA}"),
+        ("select-10",    f"SELECT * FROM {TABLA} LIMIT 10"),
+    ]
+
+    def medir(spark, sql):
+        # `.collect()` fuerza la ejecución COMPLETA. Sin él mediríamos la
+        # construcción del plan y no la respuesta — el error clásico aquí.
+        t0 = time.perf_counter()
+        spark.sql(sql).collect()
+        return (time.perf_counter() - t0) * 1000.0
+
+    try:
+        t0 = time.perf_counter()
+        spark = SparkSession.builder.remote(REMOTE).getOrCreate()
+        out(f"sesion_abierta_ms={(time.perf_counter()-t0)*1000:.0f}")
+
+        familias = {"FRIA": FRIAS, "REAL": REALES}
+        resumen = {}
+        for fam, casos in familias.items():
+            if not casos:
+                out(f"{fam} sin casos (TABLA no configurada)")
+                continue
+            todas = []
+            for nombre, sql in casos:
+                ms = [medir(spark, sql) for _ in range(REPS)]
+                utiles = ms[WARMUP:]
+                if len(utiles) < 3:
+                    out(f"ERROR muestras insuficientes en {nombre}")
+                    sys.exit(2)
+                utiles.sort()
+                p50 = statistics.median(utiles)
+                p95 = utiles[min(len(utiles) - 1, int(round(0.95 * (len(utiles) - 1))))]
+                out(f"{fam} {nombre:<14} p50={p50:8.1f}ms  p95={p95:8.1f}ms  n={len(utiles)}  1a={ms[0]:.0f}ms")
+                todas.extend(utiles)
+            todas.sort()
+            resumen[fam] = statistics.median(todas)
+
+        if "FRIA" in resumen:
+            out(f"SUELO_DEL_PUENTE_p50={resumen['FRIA']:.1f}ms  (planificacion + gRPC, sin storage)")
+        if "REAL" in resumen and "FRIA" in resumen:
+            out(f"COSTE_DE_TOPOLOGIA_p50={resumen['REAL'] - resumen['FRIA']:.1f}ms  (lo que anade tocar R2)")
+        out("FIN")
+    except Exception as e:
+        ja = getattr(e, "java_exception", None)
+        if ja is not None:
+            out(f"ERROR_JAVA {str(ja)[:1000]}")
+        out(f"ERROR {str(e)[:300]}")
+        import traceback
+        out(f"ERROR_TAIL {traceback.format_exc()[-1000:]}")
+        sys.exit(1)
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: b0-latencia
+  namespace: spark
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: probe
+          image: python:3.12-slim
+          command: ["/bin/sh", "-c"]
+          # `pyspark[connect]` trae grpcio + pandas + pyarrow. Se fija la versión
+          # a la del servidor: un cliente de otra línea negocia mal el protocolo
+          # y el fallo NO dice «versión», dice cosas raras.
+          args:
+            - |
+              set -e
+              pip install --quiet --no-cache-dir "pyspark[connect]==4.1.2"
+              python /script/probe.py
+          env:
+            - name: SPARK_REMOTE
+              value: "sc://carbon-connect-server.spark.svc.cluster.local:15002"
+            - name: REPS
+              value: "12"
+            - name: WARMUP
+              value: "3"
+            # Vacío = sólo familia FRIA. Se rellena cuando el catálogo esté
+            # cableado en el Connect server (B0·b).
+            - name: TABLA
+              value: ""
+          volumeMounts:
+            - name: script
+              mountPath: /script
+          resources:
+            requests:
+              cpu: "500m"
+              memory: 1Gi
+            limits:
+              cpu: "1"
+              memory: 2Gi
+      volumes:
+        - name: script
+          configMap:
+            name: b0-latencia-script

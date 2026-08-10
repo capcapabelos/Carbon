@@ -1,0 +1,48 @@
+# R0·a — ¿CABE UNA CARGA CON LA FORMA DE STARROCKS, Y LA TRAE EL AUTOSCALER?
+#
+# No es un `resize`. El pool YA tiene autoscaling (min 1 / max 3), así que la
+# pregunta no es «añadir un nodo» sino DOS que sólo se responden midiendo:
+#
+#   ① ¿el autoscaler entrega el nodo cuando la carga no cabe?
+#   ② ¿cabe un FE + un BE de StarRocks en UN `n2-standard-4`?  <- esto es D1
+#
+# Las peticiones son las de un despliegue modesto de StarRocks, no números
+# redondos: FE 1 CPU/4Gi (el JVM del frontend) y BE 2 CPU/8Gi (el que quiere
+# memoria para la caché de datos). Total 12Gi sobre 13,59Gi asignables, menos
+# ~1Gi que ya se comen los DaemonSets. Es MARGINAL a propósito: si no entra,
+# quiero saberlo ahora y no cuando el chart de StarRocks se quede en Pending.
+#
+# `pause` porque esto mide SCHEDULING, no StarRocks: la imagen real tarda
+# minutos y mezclaría «no cabe» con «no arranca» — el mismo corte que S1/S2.
+#
+# ⚠️ Anti-afinidad con el propio canario NO: quiero que el scheduler intente
+# ponerlos juntos, que es lo que hará el operador de StarRocks.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: canary-fe
+  namespace: default
+  labels: { app: r0a-canary, rol: fe }
+spec:
+  terminationGracePeriodSeconds: 0
+  containers:
+    - name: pause
+      image: registry.k8s.io/pause:3.10
+      resources:
+        requests: { cpu: "1", memory: "4Gi" }
+        limits: { cpu: "1", memory: "4Gi" }
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: canary-be
+  namespace: default
+  labels: { app: r0a-canary, rol: be }
+spec:
+  terminationGracePeriodSeconds: 0
+  containers:
+    - name: pause
+      image: registry.k8s.io/pause:3.10
+      resources:
+        requests: { cpu: "2", memory: "8Gi" }
+        limits: { cpu: "2", memory: "8Gi" }

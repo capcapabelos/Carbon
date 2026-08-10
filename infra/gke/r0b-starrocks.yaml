@@ -1,0 +1,85 @@
+# R0·b — el cluster de StarRocks, acotado al SQL Editor
+#
+# Operador: `starrocks/operator` 1.11.7 (chart suelto, no el paraguas
+# `kube-starrocks`, porque el CR queremos escribirlo NOSOTROS y no heredar los
+# defaults de un chart — mismo criterio que con Spark).
+#
+# ── LAS CIFRAS NO SON REDONDAS: SON LAS QUE VALIDÓ EL CANARIO ─────────────────
+#
+# `r0a-capacity-canary.yaml` midió que un FE de 1 CPU/4Gi y un BE de 2 CPU/8Gi
+# caben en UN `n2-standard-4` (12Gi sobre 13,59Gi asignables), y que el autoscaler
+# entrega el nodo en ~25 s. Por eso NO hace falta `n2-standard-8`.
+#
+# ── ⚠️ SIN PVC, Y ES DELIBERADO ───────────────────────────────────────────────
+#
+# Sin `storageVolumes` el operador usa `emptyDir`. Dos razones:
+#
+#   ① **Aísla el fallo.** R0·b pregunta «¿arranca StarRocks en NUESTRO cluster?».
+#      Meter aprovisionamiento dinámico de discos en el mismo paso mezcla eso con
+#      «¿funciona el CSI?» — el mismo corte que separó S1 de S2.
+#   ② **D2 sigue abierta.** El disco de la caché (PVC `pd-balanced` vs Local SSD)
+#      es una decisión del owner que R4 condiciona, y cada PVC factura desde el
+#      minuto uno. No se compra disco antes de saber para qué.
+#
+# ⛔ Consecuencia que hay que tener presente: **el FE pierde su metadata al
+# reiniciar**. Los catálogos que se creen en R1 no sobreviven a un reinicio del
+# pod. Es aceptable para un gate; NO lo es para servir de verdad.
+#
+# ── ⚠️ VERSIÓN CLAVADA A 4.1.4 ────────────────────────────────────────────────
+#
+# La misma con la que R2·bis midió el handshake JWT en local. `4.1-latest` se
+# movería bajo nuestros pies y el día que el handshake se rompa nadie sabría si
+# fue el motor o nosotros.
+apiVersion: starrocks.com/v1
+kind: StarRocksCluster
+metadata:
+  name: carbon-sr
+  namespace: starrocks
+spec:
+  # ⚠️ `limits`/`requests` van EN LÍNEA, no bajo `resources:`. El CRD embebe
+  # `corev1.ResourceRequirements` en el spec del componente, y el decodificador es
+  # ESTRICTO: con `resources:` el apply falla con `unknown field`. Copiar el bloque
+  # de recursos de un Deployment normal aquí es cómo se cae — igual que el `2G` vs
+  # `2Gi` del `SparkConnectServer` (sustrato-02 §5·quater), la traducción no es la
+  # que uno asume.
+  # ── ⛔ POR QUÉ UN POOL PROPIO, Y NO EL DE SPARK ──────────────────────────────
+  #
+  # El arranque real DESMINTIÓ al canario de R0·a: FE y BE aterrizaron en nodos
+  # DISTINTOS, separados por 650 MB (el nodo del FE deja ~7,94 GB libres y el BE
+  # pide 8,59). El canario había medido un nodo de 25 segundos, antes de que los
+  # DaemonSets —~1,68 GB por nodo— aterrizaran: midió un transitorio.
+  #
+  # Y el overhead de sistema se paga POR NODO, así que dos `n2-standard-4` lo
+  # pagan dos veces. Un `n2-standard-8` cuesta LO MISMO que los dos que sustituye,
+  # lo paga una vez, y elimina la fragmentación que separaba FE de BE.
+  #
+  # ⚠️ El pool va con `min=0`: StarRocks se suspende A CERO **independientemente
+  # de Spark**, que es lo que hace real el régimen de 12 h/día apagado.
+  #
+  # ⛔ Y el precio de esto, que no es opinable: la cuenta está topada en
+  # `CPUS_ALL_REGIONS = 12` (subida DENEGADA, igual que Spot). 8 para StarRocks
+  # dejan 4 para Spark ⇒ **Spark queda capado a UN nodo, para siempre**, y por eso
+  # `main-pool-4` pasa a `max=1` explícitamente en vez de fallar por cuota.
+  starRocksFeSpec:
+    image: starrocks/fe-ubuntu:4.1.4
+    replicas: 1
+    nodeSelector:
+      carbon.io/pool: starrocks
+    requests:
+      cpu: "1"
+      memory: 4Gi
+    limits:
+      cpu: "1"
+      memory: 4Gi
+
+  starRocksBeSpec:
+    image: starrocks/be-ubuntu:4.1.4
+    replicas: 1
+    nodeSelector:
+      carbon.io/pool: starrocks
+    requests:
+      cpu: "2"
+      memory: 8Gi
+    limits:
+      cpu: "2"
+      memory: 8Gi

@@ -1,0 +1,186 @@
+# B2·1 · ⭐⭐ ¿PUEDE UNA **SESIÓN** DE SPARK CONNECT DEFINIR SU PROPIO CATÁLOGO?
+#
+# Approach: docs/architecture/b-spark-bridge-approach.md §4·B2
+#
+# ── POR QUÉ ESTE GATE DECIDE EL DISEÑO ───────────────────────────────────────
+#
+# La multi-tenencia de Carbon NO se deriva de la identidad del llamante: **el
+# motor DECLARA el inquilino en el prefijo del catálogo** (`w_<hex>`), Index
+# comprueba que el principal tenga grants ahí, y además verifica que la tabla no
+# contradiga al prefijo — si lo contradice, niega.
+#
+# ⇒ El puente necesita **una sesión por inquilino, cada una con su catálogo**.
+#
+# Y eso descansa en un supuesto que NO está verificado: que `spark.sql.catalog.*`
+# se pueda fijar **por sesión**. Sabemos que `spark.sql.extensions` NO (es
+# estático, de servidor — por eso está en los `args` del CRD). Si los catálogos
+# tampoco lo fueran, harían falta **N servidores de Connect, uno por inquilino**,
+# y el diseño de B2 cambia entero.
+#
+#   ✅ per-sesión  -> un servidor, N sesiones. El plan sigue.
+#   ⛔ estático    -> N servidores. Coste y operación por inquilino.
+#
+# ── LAS CUATRO SONDAS ────────────────────────────────────────────────────────
+#
+#   P0  control positivo      la sesión base responde
+#   P1  catálogo en sesión A  se define y RESPONDE (no basta con que no lance)
+#   P2  ⭐ AISLAMIENTO        la sesión B **no ve** el catálogo de A
+#   P3  ⭐ segunda cara       B define el SUYO, con otro prefijo, y también responde
+#
+# ⚠️ P2 es el que decide: si el catálogo de A fuera visible desde B, la config
+# sería global y una sesión podría leer por el catálogo de otro inquilino.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: b2-1-script
+  namespace: spark
+data:
+  probe.py: |
+    import os, sys
+    from pyspark.sql import SparkSession
+
+    REMOTE = os.environ["SPARK_REMOTE"]
+    URI    = os.environ["CATALOG_URI"]
+    OAUTH  = os.environ["CATALOG_OAUTH_URI"]
+    CRED   = os.environ["CATALOG_CREDENTIAL"]
+    WH_A   = os.environ["WH_A"]
+    WH_B   = os.environ["WH_B"]
+
+    def out(m): print(f"B21RESULT: {m}", flush=True)
+
+    def definir(sesion, nombre, warehouse):
+        """Define un catálogo Iceberg REST EN ESTA SESIÓN."""
+        c = sesion.conf
+        c.set(f"spark.sql.catalog.{nombre}", "org.apache.iceberg.spark.SparkCatalog")
+        c.set(f"spark.sql.catalog.{nombre}.type", "rest")
+        c.set(f"spark.sql.catalog.{nombre}.uri", URI)
+        c.set(f"spark.sql.catalog.{nombre}.warehouse", warehouse)
+        c.set(f"spark.sql.catalog.{nombre}.oauth2-server-uri", OAUTH)
+        c.set(f"spark.sql.catalog.{nombre}.scope", "openid")
+        c.set(f"spark.sql.catalog.{nombre}.credential", CRED)
+        c.set(f"spark.sql.catalog.{nombre}.header.X-Iceberg-Access-Delegation", "vended-credentials")
+        c.set(f"spark.sql.catalog.{nombre}.io-impl", "org.apache.iceberg.aws.s3.S3FileIO")
+
+    veredictos = {}
+    try:
+        base = SparkSession.builder.remote(REMOTE).getOrCreate()
+        base.sql("SELECT 1").collect()
+        out("P0 control positivo = OK")
+        veredictos["P0"] = True
+
+        # ── Dos sesiones INDEPENDIENTES en el mismo servidor ──────────────────
+        #
+        # ⚠️ **NO `base.newSession()`**: medido — en Spark Connect lanza
+        # `[JVM_ATTRIBUTE_NOT_SUPPORTED] Attribute 'newSession' is not supported
+        # in Spark Connect as it depends on the JVM`. Es exactamente la API que
+        # uno usaría por costumbre del Spark clásico.
+        #
+        # Lo que SÍ crea una sesión nueva en Connect es `.create()` — frente a
+        # `.getOrCreate()`, que reutiliza la activa. Y esto no es sólo cosa de la
+        # sonda: **es cómo el puente tendrá que abrir la sesión de cada
+        # inquilino.**
+        a = SparkSession.builder.remote(REMOTE).create()
+        b = SparkSession.builder.remote(REMOTE).create()
+
+        definir(a, "cat_a", WH_A)
+        try:
+            ns = a.sql("SHOW NAMESPACES IN cat_a").collect()
+            # ⚠️ No basta «no lanzó»: se exige una RESPUESTA. Un catálogo mal
+            # definido puede devolver lista vacía sin error, y eso no prueba nada.
+            out(f"P1 catalogo en sesion A = RESPONDE  namespaces={[r[0] for r in ns]}")
+            veredictos["P1"] = True
+        except BaseException as e:
+            out(f"P1 catalogo en sesion A = FALLA  {str(e)[:220]}")
+            veredictos["P1"] = False
+
+        # ── ⭐ EL QUE DECIDE: ¿ve la sesión B el catálogo de A? ────────────────
+        try:
+            b.sql("SHOW NAMESPACES IN cat_a").collect()
+            out("P2 AISLAMIENTO = ⛔ NO — la sesion B VE el catalogo de A (config GLOBAL)")
+            veredictos["P2"] = False
+        except BaseException as e:
+            msg = str(e)[:160].replace("\n", " ")
+            out(f"P2 AISLAMIENTO = OK — B no ve cat_a  ({msg})")
+            veredictos["P2"] = True
+
+        # ── La segunda cara: B define el suyo, con OTRO prefijo ───────────────
+        definir(b, "cat_b", WH_B)
+        try:
+            ns = b.sql("SHOW NAMESPACES IN cat_b").collect()
+            out(f"P3 catalogo en sesion B = RESPONDE  namespaces={[r[0] for r in ns]}")
+            veredictos["P3"] = True
+        except BaseException as e:
+            out(f"P3 catalogo en sesion B = FALLA  {str(e)[:220]}")
+            veredictos["P3"] = False
+
+        # ── Veredicto ENUMERADO ───────────────────────────────────────────────
+        faltan = [k for k in ("P0", "P1", "P2", "P3") if k not in veredictos]
+        if faltan:
+            out(f"VEREDICTO: NO_MEDIDO — sin salida para {faltan}")
+            sys.exit(3)
+        if all(veredictos.values()):
+            out("VEREDICTO: VERDE — el catalogo es POR SESION. Un servidor, N inquilinos.")
+            out("FIN")
+            sys.exit(0)
+        rojos = [k for k, v in veredictos.items() if not v]
+        out(f"VEREDICTO: ROJO en {rojos} — revisar el diseno de B2 antes de seguir")
+        out("FIN")
+        sys.exit(1)
+    except SystemExit:
+        raise
+    except BaseException as e:
+        ja = getattr(e, "java_exception", None)
+        t = f"{type(e).__name__}: {e}" + (f"\n--- java ---\n{ja}" if ja is not None else "")
+        # Cabeza Y cola: en Spark Connect el mensaje va delante y en Py4J la causa
+        # detrás. Elegir un extremo tira lo útil (sustrato-02 §12, trampa nº7).
+        out(f"ERROR {t[:700]}")
+        out(f"ERROR_TAIL {t[-700:]}")
+        sys.exit(2)
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: b2-1-sesion-catalogo
+  namespace: spark
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: probe
+          image: python:3.12-slim
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -e
+              pip install --quiet --no-cache-dir "pyspark[connect]==4.1.2"
+              python /script/probe.py
+          env:
+            - name: SPARK_REMOTE
+              value: "sc://carbon-connect-server.spark.svc.cluster.local:15002"
+            - name: CATALOG_URI
+              value: "https://app.paladio.io/api/iceberg"
+            - name: CATALOG_OAUTH_URI
+              value: "https://charming-consideration-production.up.railway.app/realms/lakehouse/protocol/openid-connect/token"
+            # Dos inquilinos DISTINTOS: si las dos sondas usaran el mismo prefijo,
+            # P3 pasaría sin probar que el prefijo viaja por sesión.
+            - name: WH_A
+              value: "w_7b500f4dcd7b44be8850f44eaae192d7"
+            - name: WH_B
+              value: "w_cccc70a526ff412aba9299970b49c341"
+            - name: CATALOG_CREDENTIAL
+              valueFrom:
+                secretKeyRef:
+                  name: carbon-catalog-oauth-etl
+                  key: credential
+          volumeMounts:
+            - name: script
+              mountPath: /script
+          resources:
+            requests: { cpu: "300m", memory: 1Gi }
+            limits: { cpu: "1", memory: 2Gi }
+      volumes:
+        - name: script
+          configMap:
+            name: b2-1-script

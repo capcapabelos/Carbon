@@ -60,6 +60,23 @@ vi.mock('./engines', () => ({
     capabilities: () => ({ substrate: 'iceberg', sql: true, read: true, write: true, available: true }),
     runQuery: (req: any, o: any) => { engineCalls.push(req); return runQueryMock(req, o); },
   }),
+  // ⚠️ `getEngineAdapter` lo consume la traza de observabilidad de `runQuery` (qué
+  // motor sirvió y por qué). Un mock que no cubre toda la superficie que el módulo
+  // usa no falla en el código: falla con «No X export is defined on the mock», que
+  // señala al test y no a lo que cambió. Cuando `junction` empiece a usar otra cosa
+  // de `./engines`, hay que añadirla aquí también.
+  getEngineAdapter: () => ({
+    engine: 'spark',
+    capabilities: () => ({
+      substrate: 'iceberg',
+      sql: false,
+      read: false,
+      write: false,
+      available: false,
+      unavailableReason: 'mock',
+      features: [],
+    }),
+  }),
 }));
 
 const inserts: any[] = [];

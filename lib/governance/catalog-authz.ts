@@ -103,6 +103,59 @@ export function datasetIdFromTableName(tableName: string): string | null {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 }
 
+/**
+ * ⭐ Las **tablas de metadata** de Iceberg (`.snapshots`, `.history`, `.files`…).
+ *
+ * Medido el 2026-08-09: el cliente Iceberg NO pide `tables/ds_x$snapshots`. Mete
+ * la tabla base **en el namespace** y pide la metadata como si fuera una tabla:
+ *
+ *   GET /v1/{prefix}/namespaces/main␟test␟ds_bc8c…/tables/snapshots
+ *
+ * Con lo cual `table = "snapshots"`, `datasetIdFromTableName` devuelve `null`, y la
+ * puerta responde `unknown-table` — correctísimo según su propia regla («lo que no
+ * sabemos traducir se rechaza») y aun así **equivocado**: sí sabemos de qué tabla
+ * hablan, está en el namespace.
+ *
+ * Bloqueaba la **introspección**, que es justo lo que necesita el mantenimiento
+ * Iceberg (compaction, expiración de snapshots) — S5·2-5 y B7.
+ *
+ * ⚠️ **La metadata NO es menos sensible que el dato**: `.files` expone rutas y
+ * `.snapshots` el historial. Por eso esto **no relaja nada**: traduce al dataset
+ * base y deja que se autorice con el privilegio de SIEMPRE. Un principal sin
+ * derecho sobre la tabla sigue sin ver su metadata.
+ */
+const TABLAS_METADATA = new Set([
+  'snapshots', 'history', 'metadata_log_entries', 'files', 'data_files', 'delete_files',
+  'manifests', 'partitions', 'refs', 'entries', 'all_data_files', 'all_delete_files',
+  'all_files', 'all_manifests', 'all_entries', 'position_deletes',
+]);
+
+/**
+ * El dataset al que se refiere una petición, **incluidas las tablas de metadata**.
+ *
+ * Devuelve además `metadata: true` cuando lo pedido es una tabla de metadata, para
+ * que el llamante pueda distinguirlo (el vending, por ejemplo, no necesita acuñar
+ * credencial de datos para leer un listado de snapshots).
+ */
+export function resolveDatasetTarget(
+  table: string | undefined,
+  namespace: string | undefined,
+): { datasetId: string; metadata: boolean } | null {
+  const directo = table ? datasetIdFromTableName(table) : null;
+  if (directo) return { datasetId: directo, metadata: false };
+
+  if (!table || !namespace) return null;
+  if (!TABLAS_METADATA.has(table.trim().toLowerCase())) return null;
+
+  // El namespace puede llegar con el separador `0x1F` o en punto: se parte por
+  // ambos. ⚠️ `0x1F` SIEMPRE con `String.fromCharCode(31)` — el literal escrito a
+  // mano no sobrevive a guardarse en un fichero, y ya ha mordido tres veces.
+  const partes = namespace.split(new RegExp(`[${String.fromCharCode(31)}.]`)).filter(Boolean);
+  const base = partes[partes.length - 1];
+  const id = base ? datasetIdFromTableName(base) : null;
+  return id ? { datasetId: id, metadata: true } : null;
+}
+
 // ── La decisión ────────────────────────────────────────────────────
 
 export interface CatalogRequest {
@@ -167,12 +220,17 @@ export async function authorizeCatalogRequest(req: CatalogRequest): Promise<Cata
   let target: SecurableRef;
 
   if (spec.scope === 'table') {
-    const datasetId = req.table ? datasetIdFromTableName(req.table) : null;
-    if (!datasetId) {
+    // ⭐ `resolveDatasetTarget`, no `datasetIdFromTableName`: cubre además las
+    // TABLAS DE METADATA de Iceberg, que llegan con la tabla base en el namespace
+    // (`namespaces/main␟test␟ds_…/tables/snapshots`). Se autorizan contra el
+    // dataset base y con el privilegio de siempre — no se relaja nada.
+    const objetivo = resolveDatasetTarget(req.table, req.namespace);
+    if (!objetivo) {
       // Se registra contra el WORKSPACE: no saber de qué tabla hablan no puede
       // significar que el intento no quede anotado.
       return audit({ allowed: false, reason: 'unknown-table' }, wsRef);
     }
+    const datasetId = objetivo.datasetId;
     try {
       chain = await resolveDatasetSecurableChain(datasetId);
     } catch {

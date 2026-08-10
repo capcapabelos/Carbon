@@ -108,8 +108,16 @@ data:
             out(f"snapshot {r['snapshot_id']} firma={'SI' if tiene else 'no'} op={val}")
         out("FIN")
     except Exception as e:
-        txt = (str(e) + "\n" + traceback.format_exc())
-        out(f"ERROR {txt[:400]}")
+        # ⚠️ NO truncar por delante. En un `Py4JJavaError` la CAUSA va al FINAL:
+        # `str(e)[:400]` se queda con "An error occurred while calling o99.append"
+        # y tira justo el `Caused by:` que dice por qué. Ya nos costó una corrida
+        # entera — es la misma familia que «un veredicto no se calcula por
+        # ausencia»: aquí el dato existía y el formato lo destruyó.
+        ja = getattr(e, "java_exception", None)
+        if ja is not None:
+            out(f"ERROR_JAVA {str(ja)[:1200]}")
+        out(f"ERROR {str(e)[:300]}")
+        out(f"ERROR_TAIL {traceback.format_exc()[-1200:]}")
         sys.exit(1)
     spark.stop()
 ---

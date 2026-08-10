@@ -38,6 +38,42 @@ metadata:
 spec:
   image:
     productVersion: 4.1.2
+
+  # ── ⭐ B2·0 · EL SERVIDOR TIENE QUE HABLAR ICEBERG ───────────────────────────
+  #
+  # Hasta el 2026-08-09 este servidor estaba DESNUDO: sin Iceberg, sin extensiones
+  # y sin catálogo. B0 midió 145 ms de suelo… ejecutando `SELECT 1`, porque **no
+  # podía tocar el warehouse**. Un puente que sólo sabe sumar no sirve de nada.
+  #
+  # ⚠️ **`spark.sql.extensions` es ESTÁTICO, de servidor.** No se puede fijar por
+  # sesión, así que tiene que estar aquí sí o sí. Lo que SÍ va por sesión son las
+  # definiciones de catálogo (`spark.sql.catalog.<n>.*`), y en eso se apoya la
+  # multi-tenencia de B2: una sesión por inquilino, cada una con su prefijo.
+  #
+  # ⚠️ **La imagen NO trae Iceberg** (`ls /stackable/spark/jars` → sólo
+  # `hadoop-aws` y el bundle de AWS). Entra por `deps.packages`.
+  #
+  # ⚠️ Y el emparejamiento que NO se adivina: el runtime es el de **4.1**, no el
+  # de 4.0. Iceberg publica su integración bajo `/spark/v4.0`, así que lo natural
+  # es asumir el runtime de 4.0 sobre Spark 4.1.2. Verificado contra Maven
+  # Central: `iceberg-spark-runtime-4.1_2.13:1.11.0` existe y es la única
+  # publicada para 4.1. Emparejarlo mal **no da error de resolución**: da
+  # `NoSuchMethodError` en ejecución (sustrato-02 §5·bis).
+  # ⚠️⚠️ **NI `deps.packages` NI `sparkConf`.** Los dos existen en
+  # `SparkApplication` y **NINGUNO** en `SparkConnectServer` — el decodificador es
+  # estricto y responde `unknown field "spec.deps"`. Es la misma trampa que ya
+  # documenta el bloque de `memory` más abajo: **los dos CRD no comparten
+  # esquema**, y copiar de un job a un servidor es exactamente cómo se cae aquí.
+  # Ya van dos veces con este mismo fichero.
+  #
+  # Lo válido es `spec.args`: *«argumentos de línea de comandos añadidos al punto
+  # de entrada del servidor»*, que los parsea igual que `spark-submit`.
+  args:
+    - "--packages"
+    - "org.apache.iceberg:iceberg-spark-runtime-4.1_2.13:1.11.0"
+    - "--conf"
+    - "spark.sql.extensions=org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions"
+
   server:
     # `cluster-internal`: la exposición al exterior la hace el Gateway L7 que se
     # conservó de F6, con su certificado. Publicar aquí un LB propio duplicaría

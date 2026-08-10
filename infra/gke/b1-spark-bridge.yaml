@@ -1,0 +1,119 @@
+# B1 · El puente HTTP → Spark Connect, desplegado
+#
+# Código: services/spark-bridge/app.py · Approach: b-spark-bridge-approach.md §4·B1
+#
+# ⚠️ **Provisional a propósito.** Instala dependencias en el arranque desde una
+# imagen `python:3.12-slim` en vez de traer una imagen propia. Vale para el gate de
+# B1 —¿responde SQL por HTTP?— y **no vale para producción**: cada reinicio depende
+# de PyPI. La imagen propia entra con B2, junto con la autenticación.
+#
+# ⛔ **`ClusterIP`, sin exposición externa.** El servicio NO autentica todavía
+# (B2), así que no puede salir del cluster. Un puente abierto a internet es acceso
+# sin credenciales a todo el warehouse.
+#
+# ⚠️ `pyspark[connect]==4.1.2` clavado a la versión del servidor: un cliente de otra
+# línea negocia mal el protocolo y el fallo no dice «versión», dice cosas raras.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: spark-bridge-code
+  namespace: spark
+data:
+  app.py: |
+    PLACEHOLDER
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: spark-bridge
+  namespace: spark
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: spark-bridge }
+  template:
+    metadata:
+      labels: { app: spark-bridge }
+    spec:
+      containers:
+        - name: bridge
+          image: python:3.12-slim
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -e
+              pip install --quiet --no-cache-dir "pyspark[connect]==4.1.2" fastapi uvicorn pyjwt
+              exec uvicorn app:app --host 0.0.0.0 --port 8080 --app-dir /code
+          env:
+            - name: SPARK_REMOTE
+              value: "sc://carbon-connect-server.spark.svc.cluster.local:15002"
+            - name: MAX_INLINE_ROWS
+              value: "10000"
+            # ── B2 · identidad ───────────────────────────────────────────────
+            # ⚠️ El secreto es SIMÉTRICO: quien lo tenga acuña tokens para
+            # CUALQUIER inquilino. Vive sólo aquí y en Vercel, y los tokens duran
+            # segundos. Si falta, el puente **rechaza todo** — nunca se abre por
+            # una variable de entorno ausente.
+            - name: BRIDGE_JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: spark-bridge-auth
+                  key: jwt-secret
+            - name: BRIDGE_JWT_AUDIENCE
+              value: "carbon-bridge"
+            # ── B2 · el catálogo por inquilino ───────────────────────────────
+            - name: CATALOG_URI
+              value: "https://app.paladio.io/api/iceberg"
+            - name: CATALOG_OAUTH_URI
+              value: "https://charming-consideration-production.up.railway.app/realms/lakehouse/protocol/openid-connect/token"
+            - name: CATALOG_CREDENTIAL
+              valueFrom:
+                secretKeyRef:
+                  name: carbon-catalog-oauth-etl
+                  key: credential
+            # ── B2 · el pool: LRU con tope e inactividad ─────────────────────
+            # El tope acota la memoria del DRIVER, que es el recurso que se agota
+            # primero y el que muere sin señal previa.
+            - name: MAX_SESIONES
+              value: "8"
+            - name: INACTIVIDAD_S
+              value: "1800"
+          ports:
+            - containerPort: 8080
+              name: http
+          # ⭐ `readyz` EJECUTA una query; `healthz` sólo dice que el proceso vive.
+          # Se usa el barato para liveness y el caro para readiness, con un
+          # `initialDelaySeconds` que cubre el pip install y el arranque de sesión
+          # (~600 ms) — si no, el pod se reiniciaría en bucle antes de estar listo.
+          livenessProbe:
+            httpGet: { path: /healthz, port: 8080 }
+            initialDelaySeconds: 90
+            periodSeconds: 20
+          readinessProbe:
+            httpGet: { path: /readyz, port: 8080 }
+            initialDelaySeconds: 100
+            periodSeconds: 15
+            failureThreshold: 10
+          volumeMounts:
+            - name: code
+              mountPath: /code
+          resources:
+            requests: { cpu: "250m", memory: 768Mi }
+            limits: { cpu: "1", memory: 1500Mi }
+      volumes:
+        - name: code
+          configMap:
+            name: spark-bridge-code
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: spark-bridge
+  namespace: spark
+spec:
+  type: ClusterIP
+  selector: { app: spark-bridge }
+  ports:
+    - port: 80
+      targetPort: 8080
+      name: http

@@ -73,7 +73,7 @@ import {
 } from '@/lib/warehouse/query/sql-parse';
 import { datasetFqn, defaultIcebergNamespace } from '@/lib/warehouse/query/fqn';
 import { getTableStatus } from '@/lib/lakehouse/table-status-client';
-import { getSqlEngine } from './engines';
+import { getEngineAdapter, getSqlEngine } from './engines';
 import { writeDatasetRowsPg, type WriteMode as PgMode } from '@/lib/workers/polling/dataset-writer';
 import type {
   ItemRef,
@@ -1246,6 +1246,36 @@ export function classifyForRouting(sql: string): 'read' | 'write' {
 }
 
 /**
+ * ⭐⭐ B6 · QUÉ MOTOR SIRVE ESTA QUERY — la política, en un solo sitio.
+ *
+ * Exportada porque es **política de la puerta** y tiene que poder probarse sin
+ * levantar Junction entera. Que la decisión viva en una función con nombre, y no
+ * inline en `runQuery`, es lo que hace que «¿qué motor sirve el editor?» tenga una
+ * respuesta que se lee en vez de deducirse.
+ *
+ * Reglas, en orden:
+ *
+ *  1. **Un write va a DuckDB**, y no por precaución: el adaptador de Spark declara
+ *     `write: false` porque el brazo de escritura del puente es B4. La política
+ *     vive en el registry; aquí sólo se consulta.
+ *  2. **Una lectura va a Spark SI está cableado** (`SPARK_BRIDGE_URL` +
+ *     `SPARK_BRIDGE_JWT_SECRET`). `available` es un eje declarado y medible, no
+ *     una suposición.
+ *  3. **Si no, DuckDB**, que es lo que había.
+ *
+ * ⛔ **NO hay `try { spark } catch { duckdb }`.** Un fallback por excepción
+ * convierte «el puente está caído» en «la query salió por otro motor **con otro
+ * dialecto**», en silencio. Y eso no es teórico: `timestamp-arithmetic` da
+ * resultado DISTINTO sin lanzar (el hallazgo de F7). Degradar de motor es degradar
+ * de semántica, y eso se decide arriba, no se improvisa en un `catch`.
+ */
+export function elegirMotorDeLectura(esWrite: boolean) {
+  if (esWrite) return getSqlEngine('duckdb');
+  const spark = getEngineAdapter('spark').capabilities();
+  return getSqlEngine(spark.available && spark.sql ? 'spark' : 'duckdb');
+}
+
+/**
  * `runQuery` — LA 2ª ENTRADA de Junction, peer de `loadItemForConsumption`, para
  * live-SQL (sql-editor, dashboards, jupyter).
  *
@@ -1528,10 +1558,50 @@ const runQueryInner: RunQuery = async (rawSql, principal, opts) => {
     maxRows: opts?.maxRows,
   };
 
-  // 5 · MOTOR — la selección es POLÍTICA de la puerta. Hoy live-SQL sobre el
-  //     substrato iceberg = DuckDB (el único motor SQL cableado; F2 lo dejó
-  //     consultable). La capa-3 (selección por coste/capacidad) es trabajo futuro.
-  const engine = getSqlEngine('duckdb');
+  // 5 · MOTOR — la selección es POLÍTICA de la puerta.
+  //
+  // ── ⭐⭐ B6 · LA COSTURA (2026-08-09) ───────────────────────────────────────
+  //
+  // Aquí es donde un motor deja de ser infraestructura y pasa a ser producto.
+  // Trino llegó a F7 —TLS, JWT, OPA, FTE, exposición— y **esta línea siguió
+  // diciendo `duckdb` todo el tiempo**; luego se demolió sin haber servido una
+  // sola query de usuario. La lección está escrita en `sustrato-02` §5·bis
+  // (*«un operador instalado no es un motor absorbido»*) y esta línea es
+  // exactamente donde se comprueba.
+  //
+  // ── LA REGLA DE SELECCIÓN, Y POR QUÉ NO ES UN FLAG SUELTO ──────────────────
+  //
+  // El write se queda en DuckDB **por contrato, no por precaución**: el adaptador
+  // de Spark declara `write: false` porque el brazo de escritura del puente es la
+  // fase B4. Preguntar por `writeTarget` aquí sería duplicar esa política en dos
+  // sitios; se pregunta al REGISTRY, que es quien la tiene.
+  //
+  // Y para la lectura no se hace `try { spark } catch { duckdb }`: un fallback por
+  // excepción convierte «el puente está caído» en «la query salió por otro motor
+  // con otro dialecto», en silencio y con `timestamp-arithmetic` esperando. Se
+  // consulta `available`, que es un eje declarado y medible, y si Spark está
+  // cableado se usa Spark.
+  const engine = elegirMotorDeLectura(Boolean(writeTarget));
+
+  // ⭐ OBSERVABILIDAD DE LA DECISIÓN — no es depuración temporal, se queda.
+  //
+  // «¿Qué motor sirvió esta query?» era una pregunta sin respuesta desde fuera: hubo
+  // que deducirla de que no llegaran peticiones al puente y de que la UI mostrara
+  // tipos. Deducir por ausencia es exactamente lo que este repo dejó de hacer.
+  //
+  // Se registra la elección **y sus insumos**, porque el «por qué» es la mitad útil:
+  // un `spark:false` sin saber si falta la URL o el secreto obliga a adivinar otra
+  // vez. ⚠️ Presencia, NUNCA valores — `SPARK_BRIDGE_JWT_SECRET` acuña tokens para
+  // cualquier inquilino.
+  {
+    const caps = getEngineAdapter('spark').capabilities();
+    console.log(
+      `[junction] motor=${engine.engine} op=${writeTarget ? 'write' : 'read'} · ` +
+        `spark.available=${caps.available} url=${Boolean((process.env.SPARK_BRIDGE_URL ?? '').trim())} ` +
+        `secret=${Boolean((process.env.SPARK_BRIDGE_JWT_SECRET ?? '').trim())}` +
+        (caps.unavailableReason ? ` · ${caps.unavailableReason}` : ''),
+    );
+  }
 
   // 5·bis · F4b — DuckDB como 4º DATA-PLANE. El motor ejecuta; el control-plane
   //     es de la PUERTA. Esa separación es la que faltaba: un DML directo al

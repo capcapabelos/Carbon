@@ -1,0 +1,125 @@
+# ⭐ EXPOSICIÓN DEL PUENTE — `sql.paladio.io`
+#
+# Approach: docs/architecture/b-spark-bridge-approach.md · cierre de B2
+#
+# ── QUÉ SACA A INTERNET, Y QUÉ NO ────────────────────────────────────────────
+#
+# Saca el **puente** (`spark-bridge`, HTTP), no Spark Connect. El gRPC del
+# `SparkConnectServer` sigue siendo `cluster-internal`: lo que se publica es una
+# API HTTP que **autentica cada petición** con el token corto de la app (B2).
+#
+# ⚠️ **Y hay que decirlo claro: la seguridad descansa en un secreto SIMÉTRICO.**
+# Quien tenga `BRIDGE_JWT_SECRET` puede acuñar tokens para CUALQUIER inquilino.
+# Vive sólo en Vercel y en el `Secret` de k8s, y los tokens duran 120 s — pero eso
+# mitiga, no elimina. Rotarlo es barato; hacerlo periódicamente es lo correcto.
+#
+# ⛔ `/healthz` y `/readyz` van **sin autenticar** por definición, así que
+# `/healthz` se recortó a `{ok, sesiones_vivas}`: su versión anterior listaba los
+# **prefijos de inquilino** de las sesiones vivas, o sea el censo de quién está
+# activo. El detalle se movió a `/admin/pool`, autenticado.
+#
+# ── ⚠️ EL SECRET PLACEHOLDER NO ES DECORACIÓN ────────────────────────────────
+#
+# La Gateway API **exige** un `certificateRefs` en el listener HTTPS, pero el
+# certificado de verdad viaja por la anotación `networking.gke.io/certmap`. Ese
+# placeholder es lo que la demolición de Trino borró sin querer, y dejó el Gateway
+# anterior en `Programmed: False` con `GWCER102: Secret not found` durante horas
+# (sustrato-02 §10). **Se crea aquí, en el mismo fichero, para que no se separe
+# nunca del Gateway.**
+#
+# ── EL ORDEN, QUE IMPORTA ────────────────────────────────────────────────────
+#
+#   1. IP reservada        `carbon-bridge-lb` = 8.232.149.8
+#   2. Autorización DNS    → CNAME `_acme-challenge.sql.paladio.io`   ⬅ MANUAL
+#   3. Certificado + map   `carbon-sql-cert` / `carbon-sql-certmap`
+#   4. ESTE fichero
+#   5. Registro A          `sql.paladio.io` → 8.232.149.8             ⬅ MANUAL
+#
+# El certificado NO pasa a ACTIVE hasta que exista el CNAME del paso 2, y el
+# Gateway servirá 404 hasta que exista el A del paso 5. Los dos son de GoDaddy.
+# ⚠️ El `Secret` placeholder NO va en este fichero, y es a propósito: un
+# certificado inventado a mano no es un certificado. Se genera de verdad y se crea
+# aparte —para que exista ANTES que el Gateway, que es el orden que la vez pasada
+# faltó—:
+#
+#   MSYS_NO_PATHCONV=1 openssl req -x509 -newkey rsa:2048 -nodes \
+#     -keyout ph.key -out ph.crt -days 3650 -subj "/CN=placeholder"
+#   kubectl create secret tls bridge-gw-placeholder -n spark --cert=ph.crt --key=ph.key
+#   rm -f ph.key ph.crt
+#
+# (`MSYS_NO_PATHCONV=1` porque Git Bash convierte `/CN=…` en una ruta de Windows y
+# openssl falla con un mensaje que no menciona rutas.)
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: carbon-bridge-gw
+  namespace: spark
+  annotations:
+    networking.gke.io/certmap: carbon-sql-certmap
+spec:
+  gatewayClassName: gke-l7-global-external-managed
+  addresses:
+    - type: NamedAddress
+      value: carbon-bridge-lb
+  listeners:
+    - name: https
+      port: 443
+      protocol: HTTPS
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: bridge-gw-placeholder
+      allowedRoutes:
+        namespaces:
+          from: Same
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: spark-bridge-route
+  namespace: spark
+spec:
+  parentRefs:
+    - name: carbon-bridge-gw
+  hostnames:
+    - sql.paladio.io
+  rules:
+    - backendRefs:
+        - name: spark-bridge
+          port: 80
+---
+# ⭐ EL HEALTH-CHECK, y sin esto el balanceador devuelve **503 `no healthy upstream`**
+# aunque todo lo demás esté perfecto — TLS incluido.
+#
+# GKE sondea `/` en el puerto del servicio por defecto, y el puente ahí responde
+# 404 (FastAPI sin ruta raíz) ⇒ backend marcado NO sano ⇒ 503. El síntoma no
+# menciona la ruta ni el health-check: dice «no hay upstream sano», que se lee
+# como «el pod está caído» cuando el pod está `1/1 Running`.
+#
+# ⚠️ Se apunta a **`/healthz`, NO a `/readyz`**, y es deliberado: `readyz` ejecuta
+# un `SELECT 1` contra Spark Connect. Colgar el health-check del balanceador de una
+# query haría que **una incidencia de Spark sacara el puente de rotación entero**,
+# incluidos los endpoints que no necesitan Spark. El readiness del POD sí usa
+# `readyz` —ahí sí queremos esa dependencia—; el del BALANCEADOR, no.
+apiVersion: networking.gke.io/v1
+kind: HealthCheckPolicy
+metadata:
+  name: spark-bridge-healthcheck
+  namespace: spark
+spec:
+  default:
+    config:
+      type: HTTP
+      httpHealthCheck:
+        requestPath: /healthz
+        port: 8080
+    checkIntervalSec: 15
+    timeoutSec: 5
+    healthyThreshold: 1
+    unhealthyThreshold: 3
+  targetRef:
+    group: ""
+    kind: Service
+    name: spark-bridge
