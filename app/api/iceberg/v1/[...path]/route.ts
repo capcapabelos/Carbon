@@ -229,6 +229,38 @@ async function handle(req: NextRequest, path: string[]): Promise<NextResponse> {
   await flushAccessEvents().catch(() => {});
 
   if (!decision.allowed) {
+    // ⭐⭐ W4·0 · «NO ESTÁ» DEJA DE SER «NO PUEDES».
+    //
+    // `unknown-table` no es una negativa de permiso: significa que el objeto **no se
+    // pudo resolver a un dataset de Index**, o sea que para el control-plane NO
+    // EXISTE. La spec de Iceberg REST es explícita —404 `NoSuchTableException` para
+    // la tabla que no está, 403 para el permiso que falta— y devolver 403 aquí no
+    // era un matiz de purismo:
+    //
+    //   ⇒ **es lo que impedía crear una tabla.** Medido: un `CREATE TABLE` muere en
+    //     el `loadTable` PREVIO que el cliente hace para comprobar existencia. Con
+    //     403 aborta; con 404 procede a crearla. Los tres intentos —tabla vacía,
+    //     CTAS y namespace inexistente— fallaban en el mismo sitio, y `createTable`
+    //     no llegaba a intentarse nunca.
+    //
+    // ⭐ Y el principio ya estaba escrito arriba, en la resolución de nombres: *«un
+    // nombre que no resuelve se reenvía tal cual y muere con `NoSuchTableException`.
+    // Convertirlo en 403 diría "no puedes" cuando lo cierto es "no está"»*. Esta
+    // línea lo contradecía tres capas más abajo. Un principio en un comentario no es
+    // un gate (§12·10).
+    //
+    // ⚠️ NO relaja el aislamiento, y el orden es lo que lo garantiza: la comprobación
+    // de que la tabla no contradiga el prefijo del inquilino ya se hizo ANTES (y
+    // sigue devolviendo 403), igual que la de workspace. Lo único que llega aquí como
+    // `unknown-table` es un objeto que este control-plane no conoce — y decir que no
+    // existe algo que no existe no revela nada.
+    if (decision.reason === 'unknown-table') {
+      return NextResponse.json(
+        icebergError(404, 'NoSuchTableException',
+          `la tabla no existe en este catálogo (${routed.namespace ?? '?'}.${routed.table ?? '?'})`),
+        { status: 404 },
+      );
+    }
     return NextResponse.json(
       icebergError(403, 'ForbiddenException',
         `${auth.clientId} no puede ${routed.operation}` +
