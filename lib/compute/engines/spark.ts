@@ -108,12 +108,21 @@ const CAPABILITIES = (): EngineCapabilities => {
     substrate: 'iceberg',
     sql: cableado,
     read: cableado,
-    // ⛔ `write: false` **a propósito, y no es una limitación de Spark**: Spark
-    // escribe Iceberg perfectamente (S5·1 lo cerró con firma en el mismo commit).
-    // El brazo de escritura del puente es la fase **B4** — hasta que exista, el
-    // DML del editor se queda entero en DuckDB. Anunciarlo aquí haría que Junction
-    // enrutase writes a un camino que no está construido.
-    write: false,
+    // ⭐⭐ W2 (2026-08-10) · `write: true`. Antes era `false` porque el brazo de
+    // escritura no existía; ahora existe y está medido:
+    //
+    //   · el puente ejecuta DML — `INSERT` verificado en vivo por `/v1/statements`;
+    //   · el principal es `lakekeeper-spark-editor`, con `TABLE_WRITE_DATA` y **sin**
+    //     `TABLE_DROP` (W0): el editor escribe datos, no destruye tablas;
+    //   · las tablas lo admiten — los 10 sort orders huérfanos que lo impedían
+    //     quedaron reparados en W1 (`ValidationException: Cannot find source column`);
+    //   · **y el commit va FIRMADO**: la CARA inyecta `carbon.operation-id` en el
+    //     summary (W2·D6), porque desde SQL no hay forma de hacerlo — medido.
+    //
+    // ⚠️ Lo que sigue sin existir es el WAP completo y la idempotencia por `WAP.id`
+    // (W3): un reintento de la misma operación puede duplicar. El cerrojo hoy es que
+    // el destino se DECLARA (`opts.writeTarget`), no se parsea del SQL.
+    write: cableado,
     dialect: cableado ? 'spark' : 'none',
     available: cableado,
     unavailableReason: cableado
@@ -182,10 +191,9 @@ export const sparkEngine: SqlEngineAdapter = {
     if (req.catalog.substrate !== 'iceberg') {
       throw new EngineCapabilityError('spark', `el substrato "${req.catalog.substrate}"`);
     }
-    if (req.op === 'write') {
-      // Frontera explícita, no fallback silencioso: el brazo de escritura es B4.
-      throw new EngineCapabilityError('spark', 'un write (el brazo de escritura del puente es B4)');
-    }
+    // ⭐ W2 · el `throw` de write desapareció. Estaba aquí porque el brazo de
+    // escritura no existía; el DML entra por el MISMO `/v1/statements` que la
+    // lectura, así que no hace falta un camino aparte — sólo dejar de bloquearlo.
 
     // ── ⭐⭐ B5 · LA DIVERGENCIA SILENCIOSA SE VUELVE RUIDOSA ────────────────
     //

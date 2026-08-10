@@ -1293,7 +1293,22 @@ export function classifyForRouting(sql: string): 'read' | 'write' {
  * Degradar de motor es degradar de SEMÁNTICA, y eso se decide arriba.
  */
 export function elegirMotorDeLectura(esWrite: boolean) {
-  if (esWrite) return getSqlEngine('duckdb');
+  // ⭐⭐ W2 (2026-08-10) · la ESCRITURA también va a Spark si está cableado.
+  //
+  // Hasta hoy esto devolvía `duckdb` incondicionalmente, y el motivo estaba escrito
+  // arriba: el adaptador de Spark declaraba `write:false` porque el brazo de
+  // escritura del puente no existía. Ya existe, y con él las tres cosas que le
+  // faltaban: la tabla lo admite (W1 reparó los sort orders), el principal puede
+  // (W0), y **el commit va firmado** (W2·D6, la firma la pone la cara).
+  //
+  // ⛔⛔ Y NO hay fallback a DuckDB, por una razón más fuerte que en la lectura:
+  // **DuckDB no pasa por la cara** (cero eventos en `access_events`), así que su
+  // commit NO se firma — la firma la pone la cara. Degradar a DuckDB no daría «el
+  // mismo dato por otro camino»: daría **dato sin procedencia**, en silencio, que es
+  // exactamente el agujero que W2 existe para cerrar.
+  //
+  // Sin Spark cableado, el write LANZA nombrando la variable que falta.
+  if (esWrite) return getSqlEngine('spark');
   // Un solo destino. `getSqlEngine` ya distingue el porqué en el mensaje —falta la
   // URL / falta el secreto—, así que aquí no se pre-comprueba `capabilities()`:
   // sería un segundo sitio donde decidir lo mismo, y el día que discrepen ganaría

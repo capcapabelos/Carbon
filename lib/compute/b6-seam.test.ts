@@ -48,15 +48,23 @@ describe('B6 · elegirMotorDeLectura', () => {
     expect(elegirMotorDeLectura(false).engine).toBe('spark');
   });
 
-  it('⛔ un WRITE se queda en DuckDB aunque Spark esté cableado', () => {
+  it('⭐⭐ W2 · un WRITE también va a Spark cuando está cableado', () => {
     conSpark();
-    // No es precaución: el adaptador de Spark declara `write:false` porque el
-    // brazo de escritura del puente es B4. Si esto cambiara sin construir B4, un
-    // DML del editor saldría por un camino que no existe.
-    //
-    // ⚠️ Ésta es la ÚNICA supervivencia de DuckDB en la puerta, y es deliberada:
-    // suprimirla también dejaría el DML del editor sin motor.
-    expect(elegirMotorDeLectura(true).engine).toBe('duckdb');
+    // Este test decía lo contrario hasta el 2026-08-10, y con razón: el adaptador
+    // declaraba `write:false` porque el brazo de escritura no existía. Ya existe, y
+    // con él las tres cosas que le faltaban — las tablas lo admiten (W1 reparó los
+    // sort orders), el principal puede (W0, `lakekeeper-spark-editor`), y el commit
+    // va FIRMADO por la cara (W2·D6).
+    expect(elegirMotorDeLectura(true).engine).toBe('spark');
+  });
+
+  it('⛔⛔ y un WRITE sin Spark cableado LANZA — NO cae a DuckDB', () => {
+    limpio();
+    // Más estricto que en la lectura, y por una razón más fuerte: **DuckDB no pasa
+    // por la cara**, así que su commit no se firma. Degradar no daría «el mismo dato
+    // por otro camino»: daría dato SIN PROCEDENCIA, en silencio — que es justo el
+    // agujero que W2 cierra.
+    expect(() => elegirMotorDeLectura(true)).toThrow(EngineUnavailableError);
   });
 
   it('⛔ con URL pero SIN secreto tampoco se sirve — el puente daría 401', () => {

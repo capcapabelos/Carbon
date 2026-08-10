@@ -81,15 +81,16 @@ describe('registry de motores (F2)', () => {
     expect(caps.unavailableReason).toMatch(/SECRET/);
   });
 
-  it('spark NO se anuncia como escritor — el brazo de escritura del puente es B4', () => {
+  it('⭐ W2 · spark SÍ se anuncia como escritor — pero sólo si está CABLEADO', () => {
     process.env.SPARK_BRIDGE_URL = 'https://puente.example';
     process.env.SPARK_BRIDGE_JWT_SECRET = 'x';
     const caps = getEngineAdapter('spark').capabilities();
     expect(caps.available).toBe(true);
     expect(caps.sql).toBe(true);
-    // ⚠️ NO es una limitación de Spark: S5·1 cerró la escritura firmada. Es que el
-    // brazo de escritura del PUENTE no está construido.
-    expect(caps.write).toBe(false);
+    // Hasta el 2026-08-10 esto exigía `false`, porque el brazo de escritura del
+    // puente no existía. Ahora existe — y `write` sigue atado a `cableado`, no
+    // declarado a mano: un motor que no responde no puede anunciar que escribe.
+    expect(caps.write).toBe(true);
     expect(caps.dialect).toBe('spark');
   });
 

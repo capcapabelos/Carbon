@@ -42,6 +42,7 @@ import {
   withVendedCredential,
 } from '@/lib/governance/storage-vending';
 import { esNombreFisico, logicalFromPhysical, physicalFromLogical } from '@/lib/governance/catalog-names';
+import { añadeSnapshot, firmarCommit } from '@/lib/governance/commit-signature';
 import { vendCredential } from '@/lib/governance/credential-vending';
 
 export const dynamic = 'force-dynamic';
@@ -286,9 +287,70 @@ async function handle(req: NextRequest, path: string[]): Promise<NextResponse> {
   const deleg = req.headers.get('x-iceberg-access-delegation');
   if (deleg) headers['x-iceberg-access-delegation'] = deleg;
 
-  const body = req.method === 'GET' || req.method === 'HEAD' ? undefined : await req.text();
+  let body = req.method === 'GET' || req.method === 'HEAD' ? undefined : await req.text();
+
+  // ⭐⭐ W2 · LA FIRMA DEL COMMIT — `carbon.operation-id` DENTRO del mismo commit.
+  //
+  // S5·1 demostró que la procedencia puede viajar con el dato y no desincronizarse
+  // nunca. Lo hizo con `DataFrameWriterV2.option("snapshot-property.…")` — pero el
+  // SQL Editor manda SQL, y **desde SQL no hay forma de firmar**: se midieron tres
+  // vías (`snapshot-property` por catálogo, su variante `.write.`, y `spark.wap.id`)
+  // y las tres devuelven `SUCCEEDED` dejando el summary limpio. La API que serviría,
+  // `CommitMetadata.withCommitProperties`, es Java/Scala y el puente va sobre Spark
+  // Connect, que no expone la JVM.
+  //
+  // ⇒ Se firma AQUÍ, que además es mejor: vale para **cualquier motor** sin tocarlo,
+  // y la cara es el único sitio que sabe **quién** pregunta. No es un commit nuevo:
+  // se modifica el que ya viaja, así que la propiedad de S5·1 se conserva entera.
+  //
+  // ⚠️ `parseLossless`, NUNCA `JSON.parse`: el cuerpo lleva los `snapshot-id` de 64
+  // bits y un round-trip normal los redondea EN SILENCIO (…768 → …700), que es el
+  // bug que ya costó un bloqueante de escritura entero.
+  let operationId: string | null = null;
+  if (routed.operation === 'updateTable' && body) {
+    try {
+      const cuerpo = parseLossless(body);
+      if (añadeSnapshot(cuerpo)) {
+        // ⭐ El id lo genera LA CARA, no se propaga desde la puerta. Podría hacerse
+        // —el puente sabría reenviarlo— pero sería un dato que viaja por tres saltos
+        // pudiendo nacer donde se usa. Aquí basta con que el MISMO id quede en el
+        // snapshot y en el `access_event`: con eso se puede ir del dato a quién lo
+        // escribió, que es todo lo que la atribución necesita.
+        operationId = crypto.randomUUID();
+        const { firmados } = firmarCommit(cuerpo, operationId, auth.principal.id);
+        body = JSON.stringify(cuerpo);
+        console.log(`[w2] commit firmado · op=${operationId} snapshots=${firmados} principal=${auth.principal.id}`);
+      }
+    } catch (e) {
+      // ⛔ Un fallo al firmar NO deja pasar el commit sin firma: sería exactamente
+      // el agujero que W2 cierra —un dato en el warehouse cuya procedencia nadie
+      // puede probar— y encima silencioso. Mejor rechazar la escritura.
+      return NextResponse.json(
+        icebergError(502, 'ServiceUnavailable', `no se pudo firmar el commit: ${(e as Error).message}`),
+        { status: 502 },
+      );
+    }
+  }
+
   const res = await fetch(upstream, { method: req.method, headers, body });
   const text = await res.text();
+
+  // La firma sólo vale si el commit ENTRÓ. Se anota después del `fetch` y sólo si
+  // fue bien: registrar una operación que el catálogo rechazó sería auditoría falsa.
+  if (operationId && res.ok) {
+    recordAccessEvent({
+      workspaceId,
+      actorKind: auth.principal.kind,
+      actorId: auth.principal.id,
+      securable: { kind: 'workspace', id: workspaceId },
+      operation: CATALOG_OPS[routed.operation].operation,
+      surface: 'iceberg-rest',
+      engine: req.headers.get('user-agent'),
+      outcome: 'ok',
+      requestId: operationId,
+    });
+    await flushAccessEvents().catch(() => {});
+  }
 
   // ⭐ La respuesta de `listNamespaces` se FILTRA a lo que es del inquilino.
   // El catálogo destino es uno solo para todos, y su listado trae namespaces que
