@@ -70,6 +70,7 @@ import {
   extractCteNames,
   rewriteDottedFromRefs,
   extractExplainPrefix,
+  locateDmlCommand,
 } from '@/lib/warehouse/query/sql-parse';
 import { datasetFqn, defaultIcebergNamespace } from '@/lib/warehouse/query/fqn';
 import { getTableStatus } from '@/lib/lakehouse/table-status-client';
@@ -455,33 +456,39 @@ async function stampPgWriteStats(
 // trato que ya recibe el `upsert` de pyiceberg, y por la misma razón.
 
 /**
- * Cualifica la tabla DESTINO de un DML a su FQN física.
+ * Cualifica la tabla DESTINO de un DML a la coordenada que entiende el motor.
  *
  * El planificador de lectura solo cualifica lo que va tras `FROM`/`JOIN` — su
- * trabajo son las lecturas. Así que un `INSERT INTO ventas …` llegaría al motor
- * con `ventas`, que en DuckDB no existe (allí las tablas son
- * `lake."<ns>"."ds_<id>"`).
+ * trabajo son las lecturas. Así que un `UPDATE ventas SET …` llegaría al motor con
+ * `ventas` a secas, que no resuelve en ninguno de los dos.
  *
- * Es una corrección de CORRECCIÓN, no de seguridad: si esto se equivocara de
- * tabla, duck-server rechaza (403) porque el `write_target` autorizado va aparte.
- * Por eso puede ser un reemplazo acotado y no un parser.
+ * Es una corrección de CORRECCIÓN, no de seguridad: el `write_target` autorizado
+ * viaja aparte. Por eso puede ser un reemplazo acotado y no un parser.
  *
- * `DELETE FROM x` ya lo cualifica el planificador (matchea `FROM`), así que un
- * token ya físico se deja intacto.
+ * ⭐⭐ **W3·a·0 · dos cosas cambiaron aquí, y las dos eran del mismo fallo.**
+ *
+ * 1. **El verbo se localiza con `locateDmlCommand`**, la misma pieza que usa
+ *    `extractDmlTarget`. Antes se anclaba a `^`, y eso bastó mientras el plan no
+ *    antepuso nada; desde que el de Spark emite CTEs (B6), un `WITH … DELETE FROM
+ *    ventas` **dejaba de matchear y esto devolvía el SQL intacto EN SILENCIO**.
+ *    Reconocer el destino y cualificarlo no pueden localizar el comando en sitios
+ *    distintos.
+ * 2. **El `fqn` que entra depende del MOTOR** — lo elige el llamante (ver el bloque
+ *    de `writeTarget`); aquí sólo se sustituye.
+ *
+ * ⚠️ **Un destino YA cualificado se deja intacto.** No se comprueba contra un prefijo
+ * literal (`lake.`, como antes) sino contra el propio `fqn` objetivo: un prefijo
+ * hard-coded volvería a dejar pasar lo que no debe en cuanto entre un tercer motor.
  */
 function qualifyWriteTarget(sql: string, token: string, fqn: string): string {
+  const site = locateDmlCommand(sql);
+  if (!site) return sql;
+  if (site.rest.startsWith(fqn)) return sql; // ya cualificado para este motor
+
   const ident = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const verbo = /^(\s*(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM|MERGE\s+INTO|CREATE\s+(?:OR\s+REPLACE\s+)?TABLE)\s+)/i;
-  const m = sql.match(verbo);
-  if (!m) return sql;
-
-  const head = m[1];
-  const rest = sql.slice(head.length);
-  if (rest.startsWith('lake.') || rest.startsWith('"lake"')) return sql; // ya físico
-
-  const target = new RegExp(`^(?:"${ident}"|${ident})\\b`, 'i');
-  if (!target.test(rest)) return sql; // el destino declarado no es el que abre el DML
-  return head + rest.replace(target, fqn);
+  const target = new RegExp('^(?:"' + ident + '"|`' + ident + '`|' + ident + ')\\b', 'i');
+  if (!target.test(site.rest)) return sql; // el destino declarado no es el que abre el DML
+  return site.head + site.rest.replace(target, fqn);
 }
 
 interface DmlControlPlaneOutcome {
@@ -1489,9 +1496,33 @@ const runQueryInner: RunQuery = async (rawSql, principal, opts) => {
         { token },
       );
     }
-    // Mismo alias de catálogo que el plan de lectura ('lake'): el motor ve UN
-    // solo espacio de nombres físico, lea o escriba.
-    const fqn = datasetFqn('lake', entry.iceberg_namespace ?? null, entry.id);
+    // ⭐⭐ W3·a·0 (2026-08-10) · LA COORDENADA DEL DESTINO ES DEL MOTOR QUE ESCRIBE.
+    //
+    // Esto decía `datasetFqn('lake', …)` con el alias fijo, y el comentario lo
+    // justificaba: «mismo alias de catálogo que el plan de lectura». **Eso caducó con
+    // B6**, que hizo el plan sensible al dialecto (`buildDuckReadPlan({ dialect })`)
+    // y dejó esta línea atrás. Desde W2 la escritura la sirve Spark, y `lake` es el
+    // catálogo adjunto de duck-server ⇒ `UPDATE`/`MERGE` morían con
+    // `PARSE_SYNTAX_ERROR` y sólo `DELETE` se salvaba, por el accidente de que su
+    // destino va tras `FROM` y lo cualificaba el plan de lectura.
+    //
+    // ⭐ Y para Spark NO se cualifica al nombre FÍSICO, que era el arreglo obvio: se
+    // cualifica al **nombre lógico con su coordenada**, porque desde el 08-10 quien
+    // traduce es LA CARA (`lib/governance/catalog-names.ts`), que es donde el estándar
+    // lo pone —*«clients reference tables by their logical names through the REST
+    // catalog»*—. Meter aquí el físico reintroduciría la SEGUNDA traducción que esa
+    // decisión vino a quitar. Es la misma forma que ya usa el CTE de lectura.
+    //
+    // ⭐⭐ Y de regalo cierra el fallo silencioso: el plan de Spark antepone un CTE
+    // homónimo por cada base leída, y en SQL **un CTE está en el ámbito de
+    // visibilidad de nombres** (MySQL registró como bug lo contrario). Un destino sin
+    // cualificar lo captura el CTE y el DML opera sobre una copia efímera. Una
+    // coordenada NO la puede capturar: los CTE no admiten namespace.
+    const nsDestino = entry.iceberg_namespace?.trim() || defaultIcebergNamespace();
+    const fqn =
+      motor.engine === 'spark'
+        ? `${nsDestino}.\`${token.replace(/`/g, '``')}\``
+        : datasetFqn('lake', entry.iceberg_namespace ?? null, entry.id);
     writeTarget = { datasetId: entry.id, token, fqn };
     if (!entries.some((e) => e.datasetId === entry.id)) {
       entries.push({ token, fqn, datasetId: entry.id, schema: undefined });

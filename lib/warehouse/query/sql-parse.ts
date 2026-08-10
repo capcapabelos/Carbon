@@ -270,6 +270,62 @@ export function extractExplainPrefix(sql: string): { prefix: string; rest: strin
   return { prefix: m[0].trim(), rest };
 }
 
+/** Lo que devuelve `locateDmlCommand`: dónde empieza el comando y qué hay a cada lado. */
+export interface DmlCommandSite {
+  /** Índice del verbo. Todo lo anterior es prólogo (típicamente `WITH …`). */
+  index: number;
+  /** Todo hasta el final del verbo, incluido el espacio: `WITH x AS (…) DELETE FROM `. */
+  head: string;
+  /** Lo que sigue al verbo, que empieza por el destino. */
+  rest: string;
+}
+
+/**
+ * ⭐ DÓNDE EMPIEZA EL COMANDO de un DML, saltando el prólogo de CTEs.
+ *
+ * Busca el verbo a profundidad de paréntesis 0 y fuera de literales, porque
+ * `WITH … INSERT INTO x` es una escritura aunque no empiece por el verbo, y un
+ * `'DELETE FROM x'` dentro de una cadena es un dato.
+ *
+ * ⚠️ **Existe como pieza COMPARTIDA por una razón medida.** Esta localización estaba
+ * duplicada: `extractDmlTarget` la hacía bien —sabía saltar el `WITH`— y
+ * `qualifyWriteTarget`, en la puerta, anclaba el verbo a `^`. Mientras el plan no
+ * antepuso nada, la diferencia no se veía; en cuanto el plan de Spark empezó a emitir
+ * CTEs (B6), la segunda **dejó de encontrar el destino y devolvió el SQL intacto en
+ * silencio** — el destino sin cualificar lo capturaba el CTE homónimo. Reconocer y
+ * cualificar tienen que localizar el comando en el MISMO sitio, o vuelven a divergir.
+ *
+ * Devuelve `null` ante cualquier ambigüedad: quien llama decide, y los dos llamantes
+ * son fail-closed.
+ */
+export function locateDmlCommand(sql: string): DmlCommandSite | null {
+  let depth = 0;
+  let i = 0;
+  const n = sql.length;
+  const verbos = /^(INSERT\s+INTO|UPDATE|DELETE\s+FROM|MERGE\s+INTO|CREATE\s+(?:OR\s+REPLACE\s+)?TABLE)\s+/i;
+
+  while (i < n) {
+    const c = sql[i];
+    // ⚠️ El backtick va con las comillas: Spark cita con él, y sin esto un
+    // `` `tabla rara` `` en el cuerpo de un CTE podría descolocar la cuenta.
+    if (c === "'" || c === '"' || c === '`') {
+      const quote = c;
+      i++;
+      while (i < n && sql[i] !== quote) i += sql[i] === '\\' ? 2 : 1;
+      i++;
+      continue;
+    }
+    if (c === '(') { depth++; i++; continue; }
+    if (c === ')') { depth--; i++; continue; }
+    if (depth === 0 && /[A-Za-z]/.test(c) && (i === 0 || /[\s;)]/.test(sql[i - 1]!))) {
+      const m = sql.slice(i).match(verbos);
+      if (m) return { index: i, head: sql.slice(0, i) + m[0], rest: sql.slice(i + m[0].length) };
+    }
+    i++;
+  }
+  return null;
+}
+
 /**
  * El destino DECLARADO de un DML (F4b) — el nombre lógico que la superficie dice
  * que va a escribir.
@@ -279,37 +335,12 @@ export function extractExplainPrefix(sql: string): { prefix: string; rest: strin
  * duck-server rechaza (403) porque el `write_target` autorizado viaja aparte. Lo
  * único que se juega aquí es que la sentencia FUNCIONE, no que sea segura.
  *
- * Busca el verbo a profundidad de paréntesis 0 y fuera de literales — igual que
- * el clasificador de enrutado, y por el mismo motivo: `WITH … INSERT INTO x` es
- * una escritura aunque no empiece por el verbo. Ante cualquier ambigüedad
- * devuelve null y la query cae al gate de solo-lectura (fail-closed).
+ * Ante cualquier ambigüedad devuelve null y la query cae al gate de solo-lectura
+ * (fail-closed).
  */
 export function extractDmlTarget(sql: string): string | null {
-  let depth = 0;
-  let i = 0;
-  const n = sql.length;
-  const verbos = /^(INSERT\s+INTO|UPDATE|DELETE\s+FROM|MERGE\s+INTO|CREATE\s+(?:OR\s+REPLACE\s+)?TABLE)\s+/i;
-
-  while (i < n) {
-    const c = sql[i];
-    if (c === "'" || c === '"') {
-      const quote = c;
-      i++;
-      while (i < n && sql[i] !== quote) i += sql[i] === '\\' ? 2 : 1;
-      i++;
-      continue;
-    }
-    if (c === '(') { depth++; i++; continue; }
-    if (c === ')') { depth--; i++; continue; }
-    if (depth === 0 && /[A-Za-z]/.test(c) && (i === 0 || /[\s;)]/.test(sql[i - 1]))) {
-      const m = sql.slice(i).match(verbos);
-      if (m) {
-        const rest = sql.slice(i + m[0].length);
-        const tok = rest.match(/^("([^"]+)"|[A-Za-z_][\w$]*(?:\.[A-Za-z_][\w$]*)*)/);
-        return tok ? (tok[2] ?? tok[1]) : null;
-      }
-    }
-    i++;
-  }
-  return null;
+  const site = locateDmlCommand(sql);
+  if (!site) return null;
+  const tok = site.rest.match(/^("([^"]+)"|`([^`]+)`|[A-Za-z_][\w$]*(?:\.[A-Za-z_][\w$]*)*)/);
+  return tok ? (tok[2] ?? tok[3] ?? tok[1]!) : null;
 }

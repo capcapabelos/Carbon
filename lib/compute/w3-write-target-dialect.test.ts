@@ -1,0 +1,163 @@
+// lib/compute/w3-write-target-dialect.test.ts
+//
+// ⭐⭐ W3·a·0 — LA COORDENADA DEL DESTINO ES DEL MOTOR QUE ESCRIBE.
+// Spec: docs/architecture/w3-ledger-idempotencia.md §2·bis
+//
+// ── QUÉ FIJA, Y POR QUÉ NINGÚN TEST EXISTENTE LO CUBRÍA ─────────────────────
+//
+// `runquery-write.test.ts` fija los CERROJOS y el control-plane, y lo dice en su
+// cabecera: *«lo que se fija aquí no es el SQL»*. Su motor mockeado es siempre
+// DuckDB. Por eso W2 pudo mover la escritura a Spark con la suite entera en verde
+// mientras **2 de los 3 verbos del editor lanzaban `PARSE_SYNTAX_ERROR` en vivo**:
+// el destino se seguía cualificando a `lake."<ns>"."ds_<id>"`, que es el catálogo
+// adjunto de duck-server.
+//
+// ⇒ Aquí SÍ se mira el SQL, porque el SQL es lo que se rompió. Se captura lo que
+// llega al adaptador y se comprueba la coordenada.
+//
+// ── LOS DOS CASOS QUE IMPORTAN, Y SON DISTINTOS ─────────────────────────────
+//
+//   · `UPDATE`/`MERGE` — no tienen `FROM`, así que el plan de lectura NO los toca y
+//     el destino depende enteramente de `qualifyWriteTarget`. Es donde se veía el
+//     error, porque era ruidoso.
+//   · `DELETE` — su destino va tras `FROM`, y el plan de Spark le antepone un **CTE
+//     homónimo**. En SQL el CTE entra en el ámbito de visibilidad de nombres (MySQL
+//     registró como bug lo contrario), así que un destino sin cualificar lo captura
+//     el CTE y el DML opera sobre una copia efímera **devolviendo éxito**. Era el
+//     silencioso, y es el que este fichero existe para que no vuelva.
+
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+vi.mock('../lakehouse/write-router', () => ({
+  resolveDatasetRowSink: async (writerId: string, datasetId: string) => ({
+    writerId, datasetId, sink: 'iceberg', engine: 'spark', mode: 'iceberg_native',
+    requestedMode: 'iceberg_native', clamped: false, reason: 'test',
+    run: async (ex: any) => ex.iceberg({}),
+  }),
+}));
+vi.mock('../lakehouse/read-router', () => ({ resolveDatasetRowSource: async () => ({}) }));
+vi.mock('../lakehouse/freshness', () => ({ icebergIdentityReady: async () => false }));
+vi.mock('../lakehouse/iceberg-native-write', () => ({
+  writeIcebergNativeSnapshot: vi.fn(), writeIcebergNativeFromParquet: vi.fn(),
+}));
+vi.mock('@/lib/workers/polling/dataset-writer', () => ({ writeDatasetRowsPg: vi.fn() }));
+
+const catalogo = new Map<string, any>([
+  ['ventas', { id: 'ds-ventas', display_name: 'ventas', workspace_id: 'ws-1', iceberg_namespace: 'main.test' }],
+  ['otras', { id: 'ds-otras', display_name: 'otras', workspace_id: 'ws-1', iceberg_namespace: 'main.test' }],
+]);
+vi.mock('@/lib/warehouse/query/catalog', () => ({
+  buildWarehouseCatalog: async () => catalogo,
+  resolveCatalogRef: (c: Map<string, any>, ref: string) => c.get(ref.toLowerCase()) ?? null,
+}));
+vi.mock('@/lib/lakehouse/table-status-client', () => ({
+  getTableStatus: async () => { throw new Error('sin catálogo en test'); },
+}));
+
+/** El motor que la puerta elegirá. Se cambia por test para cubrir los dos dialectos. */
+let motorActivo: 'spark' | 'duckdb' = 'spark';
+const engineCalls: any[] = [];
+vi.mock('./engines', () => ({
+  getSqlEngine: () => ({
+    get engine() { return motorActivo; },
+    capabilities: () => ({ substrate: 'iceberg', sql: true, read: true, write: true, available: true }),
+    runQuery: async (req: any) => {
+      engineCalls.push(req);
+      return req.op === 'write'
+        ? { columns: [], rows: [], totalRows: 0, engine: motorActivo, commit: { sink: 'iceberg', rows: 1 } }
+        : { columns: [{ name: 'n' }], rows: [{ n: 1 }], totalRows: 1, engine: motorActivo };
+    },
+  }),
+  getEngineAdapter: () => ({
+    engine: 'spark',
+    capabilities: () => ({
+      substrate: 'iceberg', sql: true, read: true, write: true, available: true, features: [],
+    }),
+  }),
+}));
+
+vi.mock('@/lib/db/client', () => {
+  const from = () => {
+    const chain: any = {
+      select() { return chain; },
+      eq() { return chain; },
+      insert() {
+        const p: any = Promise.resolve({ data: { id: 'txn-w3' }, error: null });
+        p.select = () => p;
+        p.single = async () => ({ data: { id: 'txn-w3' }, error: null });
+        return p;
+      },
+      update() {
+        const p: any = Promise.resolve({ data: null, error: null });
+        p.eq = () => p;
+        return p;
+      },
+      maybeSingle: async () => ({ data: null, error: null }),
+    };
+    return chain;
+  };
+  const client = { from };
+  return { default: client, supabaseAdmin: client };
+});
+
+const { runQuery } = await import('./junction');
+const principal = { userId: 'u-1', workspaceId: 'ws-1' } as any;
+
+/** El SQL que de verdad recibió el motor — el objeto de este fichero. */
+async function sqlAlMotor(sql: string, writeTarget: string): Promise<string> {
+  engineCalls.length = 0;
+  await runQuery(sql, principal, { writeTarget });
+  const escritura = engineCalls.find((c) => c.op === 'write');
+  if (!escritura) throw new Error('el DML no llegó al motor');
+  return escritura.sql as string;
+}
+
+beforeEach(() => {
+  motorActivo = 'spark';
+  engineCalls.length = 0;
+});
+
+describe('W3·a·0 · el destino se cualifica al dialecto del MOTOR', () => {
+  it('⭐ UPDATE por Spark lleva la COORDENADA LÓGICA, no la FQN de DuckDB', async () => {
+    const sql = await sqlAlMotor('UPDATE ventas SET a = 1 WHERE b = 2', 'ventas');
+    expect(sql).toContain('main.test.`ventas`');
+    // ⛔ La regresión concreta: `lake` es el catálogo adjunto de duck-server y Spark
+    // contesta PARSE_SYNTAX_ERROR. Medido en vivo el 2026-08-10.
+    expect(sql).not.toContain('lake.');
+    // ⭐ Y NO se cualifica al nombre FÍSICO: quien traduce lógico → físico es la CARA
+    // (patrón Unity Catalog). Meterlo aquí sería la SEGUNDA traducción que esa
+    // decisión vino a quitar.
+    expect(sql).not.toContain('ds_');
+  });
+
+  it('⭐ MERGE por Spark, igual — es el otro verbo sin `FROM`', async () => {
+    const sql = await sqlAlMotor('MERGE INTO ventas USING otras ON 1=1', 'ventas');
+    expect(sql).toContain('main.test.`ventas`');
+    expect(sql).not.toContain('lake.');
+  });
+
+  it('⭐⭐ DELETE por Spark queda cualificado AUNQUE el plan anteponga un CTE homónimo', async () => {
+    // El silencioso. El plan de Spark emite `WITH \`ventas\` AS (SELECT * FROM
+    // main.test.\`ventas\`)`, y si el destino se queda como `ventas` a secas lo
+    // captura ese CTE: el DELETE opera sobre una copia y devuelve SUCCEEDED.
+    const sql = await sqlAlMotor('DELETE FROM ventas WHERE id = 1', 'ventas');
+    const site = sql.slice(sql.toUpperCase().lastIndexOf('DELETE FROM'));
+    expect(site).toContain('main.test.`ventas`');
+    // Un CTE no admite namespace, así que una coordenada NO la puede capturar.
+    expect(site).not.toMatch(/DELETE\s+FROM\s+`?ventas`?\s/i);
+  });
+
+  it('⛔ el NEGATIVO · por DuckDB se sigue cualificando a `lake."<ns>"."ds_<id>"`', async () => {
+    // Sin esto el test anterior aprobaría un sistema que rompió el otro motor. DuckDB
+    // no ha cambiado: su catálogo adjunto se llama `lake` y sus tablas son físicas.
+    motorActivo = 'duckdb';
+    const sql = await sqlAlMotor('UPDATE ventas SET a = 1', 'ventas');
+    // `datasetTableName` quita los guiones del uuid: `ds-ventas` → `ds_dsventas`.
+    expect(sql).toContain('lake."main.test"."ds_dsventas"');
+  });
+
+  it('un destino YA cualificado no se toca dos veces', async () => {
+    const sql = await sqlAlMotor('UPDATE main.test.`ventas` SET a = 1', 'ventas');
+    expect(sql).not.toContain('main.test.`main.test`');
+  });
+});
