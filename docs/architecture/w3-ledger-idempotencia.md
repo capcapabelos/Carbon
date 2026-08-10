@@ -388,6 +388,50 @@ puerta puede preguntar `getOperationStatus(dataset, txnId)` **antes** de re-ejec
 un reintento de la misma transacción; si ya aterrizó, no se re-ejecuta. Dedup en la
 puerta, no en el motor. Entra en W3·d.
 
+### 🏁 D10·bis · W3·d, HECHO — y no fue lo que decía esta spec
+
+**La idea de arriba no funciona, y el motivo es de una línea:** `withDmlControlPlane`
+**abre una transacción NUEVA en cada llamada**, así que un reintento nunca comparte
+`txn.id` y no habría nada que deduplicar. La idempotencia necesita una clave que
+**sobreviva al reintento**, y ésa sólo la puede poner el cliente.
+
+⭐⭐ **Y el mecanismo ya existía en el repo**: `lib/sdk/idempotency.ts`, con el contrato
+de Stripe completo —`hit` devuelve lo guardado sin ejecutar, `conflict` da 409 si la
+misma clave llega con otro cuerpo, TTL 24 h, comprobación de tenencia— y su tabla
+`sdk_idempotency_keys`. ⇒ **W3·d no fue construir nada: fue enchufar el editor.** Montar
+un segundo mecanismo habría sido el error que este repo tiene anotado: *dos sitios donde
+decidir lo mismo, y el día que discrepen gana el equivocado.*
+
+**El caso que cubre, concreto:** el adaptador de Spark corta a los 45 s
+(`wait_timeout_s`) y devuelve *«la query no terminó dentro del tiempo de espera»* — y
+**la sentencia puede haber terminado después**. Si el usuario reintenta, escribe dos
+veces. Un `DELETE` repetido suele ser inocuo; un `MERGE` o un `UPDATE` acumulativo, no.
+
+⚠️⚠️ **Y el error que casi se cuela, cometido y corregido en el sitio:** la primera
+versión del cliente acuñaba `crypto.randomUUID()` **en cada ejecución**. Eso **no
+deduplica nada** — dos intentos con dos claves son dos operaciones distintas para el
+servidor. La clave se acuña **por SQL** y se conserva mientras el intento no haya
+triunfado; se suelta al terminar con éxito, porque volver a pulsar «ejecutar» es una
+operación nueva que el usuario pide a sabiendas.
+
+⚠️ **Sólo se cachea el ÉXITO.** Cachear un fallo convertiría un error transitorio —el
+puente caído, un timeout— en permanente para esa clave: el usuario reintentaría y
+recibiría el mismo error para siempre, **sin haber llegado a escribir nunca**.
+
+```
+① la clave se valida            ✅
+② primera vez        → miss     el handler DEBE ejecutarse
+③ mismo SQL, misma clave → hit  devuelve lo guardado · NO re-escribe
+④ otra sentencia, misma clave → conflict
+⑤ otra clave         → miss     la caché no responde a todo
+⑥ otro workspace     → miss     la tenencia se respeta
+🏁 salida 0
+```
+
+⚠️ **Lo que este gate NO puede medir, dicho en vez de fingir cobertura:** la ruta HTTP
+de extremo a extremo. `/api/sql-editor/execute` va detrás de Clerk y un script sin
+sesión recibe **404** —no 401—, que es §12·10 y ya costó tres deploys una vez.
+
 ---
 
 ## 5 · Las fases, con su gate
@@ -402,7 +446,7 @@ por ausencia de error (§12·1).
 | 🏁 **W3·a·0** | ⛔ **LA ESCRITURA, ARREGLADA** — HECHO | el destino se cualifica al dialecto del motor · el CTE deja de poder capturarlo | ✅ `UPDATE` por la puerta: snapshots **6 → 7 (+1)** (antes `ParseException`) · `type=UPDATE` (antes `SNAPSHOT`) · `write_target=main.default.\`censo_poblacional\`` |
 | 🏁 **W3·a** | ⭐ **La verdad en el ledger** (D8) — HECHO | `engine` derivado · `attributable` derivado **y sigue en `false`** · `snapshot_attribution: 'none'` · el diagnóstico de `unverifiable` distingue sus tres causas | ✅ **gate W3·b VERDE, salida 0** · 300/300 · y el censo mide `2 × engine=spark` en el ledger |
 | 🏁 **W3·c** | ⭐⭐⭐ **El claim** (D9) — **HECHO Y DESPLEGADO** | la puerta pre-declara (`attributable:true`) · la cara busca ese mismo campo y firma con el `txn.id` | ✅ `w3-c-gate-atribucion.ts` **salida 0 contra producción**: `landed=true` · el negativo discrimina · **`ratify` → `committed`**. Ver §5·bis |
-| **W3·d** | **Dedup en la puerta** (D10) | re-ejecutar la misma txn no re-escribe | dos veces la misma operación → **una** fila añadida |
+| 🏁 **W3·d** | **Idempotencia del DML** (D10) — HECHO | se **reusa** `sdk_idempotency_keys` con un scope nuevo · la clave la pone el **cliente** y sobrevive al reintento | ✅ `w3-d-gate-idempotencia.ts` salida **0**, con cuatro negativos. Ver §D10·bis |
 | 🏁 **W5** | ⭐⭐ **La cola del ledger** — HECHO | 21 `open` → **0** | ✅ 9 por `ratify --apply` (3 pasadas: 8 `aborted` + 1 `committed`) · **12 por reconciliación FORENSE** con la prueba escrita en el asiento. Ver §5·quater |
 | 🏁 **W5·c** | **El censo de la deriva** — HECHO, y **no propone** | 144 físicas · 109 datasets · 89 casan · **55 huérfanas** · **20 fantasmas** | ✅ `w5-c-censo-deriva.ts`. ⚠️ Las «32» del sustrato eran un subconteo: se midió por la cara, que filtra al inquilino |
 

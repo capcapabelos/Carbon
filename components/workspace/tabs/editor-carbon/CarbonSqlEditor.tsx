@@ -481,6 +481,9 @@ export default function CarbonSqlEditor({ onMountTrackRecent }: CarbonSqlEditorP
     }]);
   };
 
+  /** W3·d — la clave de idempotencia del intento en curso, y el SQL al que pertenece. */
+  const claveIdemRef = useRef<{ sql: string; clave: string } | null>(null);
+
   const executeQuery = useCallback(async () => {
     if (!query.trim() || isRunning) return;
     setIsRunning(true);
@@ -495,10 +498,36 @@ export default function CarbonSqlEditor({ onMountTrackRecent }: CarbonSqlEditorP
 
     const start = Date.now();
     try {
+      // ⭐⭐ W3·d · LA CLAVE DE IDEMPOTENCIA SOBREVIVE AL REINTENTO.
+      //
+      // El servidor sólo la usa para ESCRITURAS, y el caso que cubre es concreto: el
+      // puente corta a los 45 s y devuelve «la query no terminó dentro del tiempo de
+      // espera», pero **la sentencia puede haber terminado después**. Si el usuario
+      // reintenta, escribe dos veces.
+      //
+      // ⚠️⚠️ Por eso NO vale acuñar una clave nueva en cada ejecución — eso es lo
+      // primero que se escribió aquí y **no deduplica nada**: dos intentos con dos
+      // claves son dos operaciones distintas para el servidor. La clave tiene que ser
+      // la MISMA mientras se trate del mismo intento del usuario.
+      //
+      // ⇒ Se acuña una por SQL y **se conserva mientras el intento no haya
+      // triunfado**: un reintento del mismo texto reusa la clave (y el servidor
+      // responde `replayed` sin volver a escribir); cambiar el SQL acuña otra (dos
+      // sentencias distintas son dos operaciones, y reusar la clave daría 409).
+      //
+      // Se limpia al terminar con éxito: la siguiente ejecución del mismo SQL es una
+      // operación NUEVA que el usuario pide a sabiendas, no un reintento.
+      const sqlActual = query.trim();
+      if (claveIdemRef.current?.sql !== sqlActual) {
+        claveIdemRef.current = { sql: sqlActual, clave: crypto.randomUUID() };
+      }
       const resp = await fetch('/api/sql-editor/execute', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId, query: query.trim(), mode: 'internal' }),
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': claveIdemRef.current.clave,
+        },
+        body: JSON.stringify({ userId, query: sqlActual, mode: 'internal' }),
       });
       const data = await resp.json();
       const execTime = Date.now() - start;
@@ -508,6 +537,12 @@ export default function CarbonSqlEditor({ onMountTrackRecent }: CarbonSqlEditorP
         setResult({ columns: [], rows: [], rowCount: 0, executionTimeMs: execTime, error: data.error });
         return;
       }
+
+      // ⭐ W3·d · el intento TRIUNFÓ ⇒ se suelta la clave. Volver a pulsar «ejecutar»
+      // sobre el mismo SQL es una operación NUEVA que el usuario pide a sabiendas, no
+      // un reintento — y tiene que escribir. Conservarla aquí convertiría el editor en
+      // una superficie donde la segunda ejecución de un `DELETE` no hace nada.
+      claveIdemRef.current = null;
 
       const rows = data.data || [];
       const cols = rows.length > 0 ? Object.keys(rows[0]) : [];

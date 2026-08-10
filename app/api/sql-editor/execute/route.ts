@@ -32,6 +32,14 @@ import { NextRequest, NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
 import { extractDmlTarget } from '@/lib/warehouse/query/sql-parse';
 import { runQuery, QueryRejectedError, classifyForRouting } from '@/lib/compute/junction';
+import {
+  HEADER_IDEMPOTENCY_KEY,
+  isValidIdempotencyKey,
+  fingerprintJsonBody,
+  lookupIdempotency,
+  recordIdempotencyResponse,
+  tagIdempotencyStatus,
+} from '@/lib/sdk/idempotency';
 // ── LA GRAMÁTICA DE CATÁLOGO (M3) ────────────────────────────────────────────
 // F1 · `information_schema.columns` deja de ejecutarse como SQL contra el Postgres de
 //      Index: se reconoce contra una gramática declarada y se evalúa en proceso.
@@ -344,10 +352,68 @@ export async function POST(request: NextRequest) {
     const dmlTarget = esEscritura ? extractDmlTarget(stripSqlComments(internalQuery)) : null;
 
     if (esEscritura && dmlTarget) {
+      // ⭐⭐ W3·d · IDEMPOTENCIA DEL DML — se REUSA el mecanismo del SDK, no se
+      // inventa otro.
+      //
+      // ── EL CASO QUE CUBRE, Y ESTÁ MEDIDO ──────────────────────────────────
+      // El adaptador de Spark corta a los 45 s (`wait_timeout_s`) y devuelve *«la
+      // query no terminó dentro del tiempo de espera»*. El usuario ve un error… y la
+      // sentencia **puede haber terminado después**. Si reintenta —o si hace doble
+      // clic en «ejecutar»— escribe dos veces. Un `DELETE` ejecutado dos veces suele
+      // ser inocuo; un `MERGE` o un `UPDATE` acumulativo, no.
+      //
+      // ── POR QUÉ AQUÍ Y NO EN LA PUERTA ────────────────────────────────────
+      // La spec lo planteaba en la puerta, consultando `getOperationStatus` antes de
+      // re-ejecutar. Al ir a hacerlo apareció por qué no puede ser: **la puerta abre
+      // una transacción NUEVA en cada llamada**, así que un reintento nunca comparte
+      // `txn.id` y no habría nada que deduplicar. La idempotencia necesita una clave
+      // que sobreviva al reintento, y ésa **sólo la puede poner el cliente** — que es
+      // exactamente lo que hace `Idempotency-Key`, el patrón de Stripe que este repo
+      // ya implementó para el SDK.
+      //
+      // ⚠️ Sin cabecera se ejecuta como siempre, sin caché (punto 4 del contrato).
+      // Los clientes que aún no la mandan no cambian de comportamiento.
+      const idemKey = request.headers.get(HEADER_IDEMPOTENCY_KEY);
+      const usaIdem = isValidIdempotencyKey(idemKey) && Boolean(principal.workspaceId);
+      // La huella cubre el SQL **y** el destino: la misma clave con otra sentencia es
+      // un error del llamante, no un reintento, y el contrato lo distingue con 409.
+      const idemFp = usaIdem ? fingerprintJsonBody({ sql: internalQuery, target: dmlTarget }) : '';
+
+      if (usaIdem) {
+        const previo = await lookupIdempotency({
+          scope: 'sql-dml',
+          scopeId: principal.workspaceId!,
+          key: idemKey!,
+          fingerprint: idemFp,
+          workspaceId: principal.workspaceId!,
+        });
+        if (previo.outcome === 'hit') {
+          // ⭐ El handler NO corre. Es el punto entero: la escritura no se repite.
+          return tagIdempotencyStatus(
+            NextResponse.json(previo.cachedResponse!.body, { status: previo.cachedResponse!.statusCode }),
+            'replayed',
+          );
+        }
+        if (previo.outcome === 'conflict') {
+          return tagIdempotencyStatus(
+            NextResponse.json(
+              {
+                success: false,
+                error:
+                  'IDEMPOTENCY_CONFLICT: esta `Idempotency-Key` ya se usó con otra sentencia. ' +
+                  'Una clave identifica UNA operación; para otra sentencia, otra clave.',
+              },
+              { status: 409 },
+            ),
+            'conflict',
+          );
+        }
+      }
+
       try {
         const result = await runQuery(internalQuery, { userId, workspaceId: principal.workspaceId }, { writeTarget: dmlTarget, maxRows: limit });
         const execTime = Date.now() - start;
-        return NextResponse.json({
+        const cuerpo = {
           success: true,
           data: [{ action: 'DML', target: dmlTarget, rowsAffected: result.totalRows }],
           totalRows: result.totalRows,
@@ -359,7 +425,25 @@ export async function POST(request: NextRequest) {
           tablesResolved: (result.bindings ?? []).map(b => ({
             userTable: b.token, datasetId: b.datasetId, datasetName: b.datasetName,
           })),
-        });
+        };
+        if (usaIdem) {
+          // ⚠️ Sólo se cachea el ÉXITO. Cachear un fallo convertiría un error
+          // transitorio —el puente caído, un timeout— en permanente para esa clave: el
+          // usuario reintentaría y recibiría el mismo error para siempre, sin haber
+          // llegado a escribir nunca.
+          await recordIdempotencyResponse({
+            scope: 'sql-dml',
+            scopeId: principal.workspaceId!,
+            key: idemKey!,
+            fingerprint: idemFp,
+            workspaceId: principal.workspaceId!,
+            statusCode: 200,
+            body: cuerpo,
+          });
+        }
+        return usaIdem
+          ? tagIdempotencyStatus(NextResponse.json(cuerpo), 'stored')
+          : NextResponse.json(cuerpo);
       } catch (err: any) {
         const execTime = Date.now() - start;
         if (err instanceof QueryRejectedError) {

@@ -51,7 +51,20 @@ import {
 } from './types';
 
 
-export type IdempotencyScope = 'append' | 'upload' | 'batch-upload';
+/**
+ * ⭐ W3·d (2026-08-10) · `sql-dml` — el DML del SQL Editor.
+ *
+ * El caso que cubre es concreto y está medido: el adaptador de Spark corta a los 45 s
+ * (`wait_timeout_s`) y devuelve *«la query no terminó dentro del tiempo de espera»*.
+ * El usuario ve un error… y la sentencia **puede haber terminado después**. Si
+ * reintenta —o si hace doble clic en «ejecutar»— escribe dos veces.
+ *
+ * ⚠️ Su `scope_id` es el **workspace**, no el objeto escrito: para `append` es la
+ * transacción y para `upload` el dataset, ambos objetos que ya existen cuando llega la
+ * petición, pero un DML del editor **puede crear su destino** (W4) y entonces no hay
+ * nada anterior a lo que colgarse. La unicidad sigue siendo `(scope, scope_id, key)`.
+ */
+export type IdempotencyScope = 'append' | 'upload' | 'batch-upload' | 'sql-dml';
 
 const KEY_RE = /^[A-Za-z0-9_.-]{8,128}$/;
 
