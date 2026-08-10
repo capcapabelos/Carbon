@@ -353,6 +353,7 @@ namespace spark: carbon-connect-server-0 · 2 executors · spark-bridge
 | 🏁 | ⭐⭐⭐ **W2 · la escritura del editor va FIRMADA** (08-10) | `w2-gate-escritura-firmada.ts` → el DML deja `carbon.operation-id` + `carbon.principal` en el summary · negativo: **una lectura no firma** |
 | 🏁 | ⭐⭐⭐ **W3·a·0 + W3·a · el camino del PRODUCTO escribe, y el ledger dice la verdad** (08-10) | `w3-b-gate-puerta-escribe.ts` salida **0**: `UPDATE` por la puerta **6 → 7 snapshots** (antes `ParseException`) · el no-op **no publica** y se marca `attribution=none` · el ledger declara `engine=spark` · `write_target` en la coordenada del motor. ⚠️ **Y es el primer gate que ejerce `runQuery`**: el de W2 mide puente→Spark→cara y se salta la puerta |
 | 🏁 | ⭐⭐⭐ **W3·c · la escritura del editor es RECONCILIABLE** (08-10, desplegado) | `w3-c-gate-atribucion.ts` salida **0 contra producción**: el catálogo reconoce el `txn.id` como `carbon.operation-id` (`landed=true`) · un uuid inventado **no** aterriza · y **`ratify` la da `committed`**. ⇒ si la puerta muere tras commitear, la transacción **se puede cerrar** en vez de quedarse `open` para siempre |
+| 🏁 | ⭐⭐ **W5 · la cola del ledger a CERO** (08-10) | 21 → **0**. Y las 12 que `ratify` no podía cerrar se cerraron por **evidencia forense** —cero snapshots en la ventana— **con la prueba escrita en el propio asiento** (`metadata.reconciliation`). Un `aborted` sin su prueba al lado es lo que la regla de `ratify` prohíbe; con la prueba, es reconciliación |
 
 ### ⚠️ Y lo que estos gates NO cubren
 
@@ -380,7 +381,7 @@ exactamente el hueco por el que nadie vio durante días qué motor servía las l
 | | |
 |---|---|
 | **B3 · resultados grandes** | hoy todo va INLINE. Falta `EXTERNAL_LINKS` a R2 con URLs prefirmadas |
-| **W5 · las 21 txn `open`** | 🏁 **El mecanismo ya está** (W3·c): una escritura nueva del editor es reconciliable. Lo que queda es la COLA HISTÓRICA, en tres poblaciones: **12 del editor/DuckDB inverificables por construcción** (su snapshot no lleva marca ⇒ `ratify` nunca las cerrará, sólo la reconciliación explícita), 5 de `sync.full` (4 escriben en tablas que ya no existen ⇒ `aborted` legítimo) y 4 del gate de S5·1. ⚠️ **No se cierra en una pasada**: 8 abortos legítimos contra `RATIFY_MAX_ABORTS_PER_CYCLE = 3`. Mini-spec: [`w3-ledger-idempotencia.md`](w3-ledger-idempotencia.md) |
+| ~~**W5 · la cola del ledger**~~ | 🏁 **CERRADA el 08-10: `dataset_transactions where status='open'` → 0** (eran 21). 9 por `ratify --apply` en 3 pasadas (8 `aborted` + 1 `committed`) y **12 por reconciliación FORENSE**: `ratify` no podía cerrarlas nunca —su commit de DuckDB no lleva marca— pero sí se pudo demostrar algo más fuerte: **la tabla no publicó UN SOLO snapshot en toda la ventana de esas transacciones** ⇒ ninguna aterrizó. Ver [`w3-ledger-idempotencia.md`](w3-ledger-idempotencia.md) |
 | **W4 · `CREATE TABLE` desde el editor** | hoy `unknown-table`: la cara exige que el dataset exista en Index. El flujo inverso —la cara lo crea— no existe |
 | **B7 · mantenimiento Iceberg** | ⚠️ **144 tablas sin compaction ni expiración de snapshots.** No llega con la escala: **llega con el tiempo** |
 | **ANSI de Spark 4** | `spark.sql.ansi.enabled=true` confirmado en vivo; el corpus de sondas **no lo cubre** |
@@ -393,7 +394,7 @@ DML del editor sale por Spark, firmado.
 
 | | |
 |---|---|
-| ⚠️ **Deriva Index ↔ físico** | **32 tablas físicas sin dataset en Index**, medido el 08-10 recorriendo las 119 por la cara (403 `unknown-table`). El listado las muestra con su nombre físico: la deriva **se ve, no se esconde** |
+| ⚠️ **Deriva Index ↔ físico** | **Re-medida el 08-10 contra el catálogo entero (W5·c): 144 físicas · 109 datasets · 89 casan · 55 HUÉRFANAS · 20 FANTASMAS.** ⚠️ Las «32» anteriores eran un **subconteo**: se midió por la cara, que filtra a lo del inquilino, y sólo se vio `main.*` (30 en `main.test` + 1 en `main.default`). De las 55, **24 están en namespaces LEGACY** (`datasets` 12, `bench` 11, `test.*` 2) que no son el Warehouse de producto. Y los 20 fantasmas son casi todos artefactos: 12 `Transform path`/canarios, **4 con `status='error'`** —`animals`, `caretakers`, `customers`, `enclosure_zones`, que son exactamente los datasets de 4 de las 5 txn `sync.full` que `ratify` abortó: dos mediciones independientes cuentan la misma historia—. ⇒ **Qué hacer con cada grupo es decisión del owner**; el censo (`w5-c-censo-deriva.ts`) no propone |
 | ⚠️ **La causa de los sort orders sigue viva** | W1 reparó las 10, pero `drop-legacy-identity-columns.ts` **volvería a producirlas**: debe cambiar el sort order **antes** de soltar la columna. Y falta barrer los otros **7 inquilinos** |
 | ⚠️ **Nombres duplicados** | dos datasets `animals` en el mismo workspace ⇒ el nombre pelado resuelve **uno en silencio**. ⚠️ Ahora importa más: la cara resuelve por nombre lógico |
 | ⚠️ **Clientes de Keycloak a mano** | `lakekeeper-spark`, `-etl`, **`-editor`** no están como código. El día que se recree el realm, los gates dejan de pasar y nadie sabrá por qué |

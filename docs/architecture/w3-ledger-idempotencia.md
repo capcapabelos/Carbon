@@ -403,7 +403,8 @@ por ausencia de error (§12·1).
 | 🏁 **W3·a** | ⭐ **La verdad en el ledger** (D8) — HECHO | `engine` derivado · `attributable` derivado **y sigue en `false`** · `snapshot_attribution: 'none'` · el diagnóstico de `unverifiable` distingue sus tres causas | ✅ **gate W3·b VERDE, salida 0** · 300/300 · y el censo mide `2 × engine=spark` en el ledger |
 | 🏁 **W3·c** | ⭐⭐⭐ **El claim** (D9) — **HECHO Y DESPLEGADO** | la puerta pre-declara (`attributable:true`) · la cara busca ese mismo campo y firma con el `txn.id` | ✅ `w3-c-gate-atribucion.ts` **salida 0 contra producción**: `landed=true` · el negativo discrimina · **`ratify` → `committed`**. Ver §5·bis |
 | **W3·d** | **Dedup en la puerta** (D10) | re-ejecutar la misma txn no re-escribe | dos veces la misma operación → **una** fila añadida |
-| **W3·e** | **El cierre** (solapa con W5) | las 20 resueltas por población | `status='open'` → sólo lo que sea legítimamente reciente · las 11 de DuckDB **por reconciliación explícita, no por `ratify`** |
+| 🏁 **W5** | ⭐⭐ **La cola del ledger** — HECHO | 21 `open` → **0** | ✅ 9 por `ratify --apply` (3 pasadas: 8 `aborted` + 1 `committed`) · **12 por reconciliación FORENSE** con la prueba escrita en el asiento. Ver §5·quater |
+| 🏁 **W5·c** | **El censo de la deriva** — HECHO, y **no propone** | 144 físicas · 109 datasets · 89 casan · **55 huérfanas** · **20 fantasmas** | ✅ `w5-c-censo-deriva.ts`. ⚠️ Las «32» del sustrato eran un subconteo: se midió por la cara, que filtra al inquilino |
 
 ### ⛔ El orden, y qué tapa a qué
 
@@ -418,6 +419,70 @@ W3·c sin W3·a         →  el id casa y `ratify` ni pregunta     →  cero cam
 producción: sólo ejerció el camino. Sin ese paso, W3·a y W3·c se habrían construido
 sobre una escritura rota — y sus gates habrían salido verdes midiendo un DML que
 lanzaba antes de llegar al catálogo.
+
+### 5·quater · 🏁 W5 · LA COLA A CERO, y cómo se cerró lo incerrable
+
+```
+21 open  →  9 por `ratify --apply`  (3 pasadas: 8 aborted + 1 committed)
+         → 12 por reconciliación FORENSE
+         =  0
+```
+
+⭐⭐ **Las 12 del editor por DuckDB eran inverificables por construcción** —su commit no
+lleva `carbon.operation-id`, así que `ratify` no puede confirmarlas ni negarlas— y
+habrían quedado `open` para siempre. `open` no es un estado falso (significa «no se
+sabe»), pero **un «no se sabe» permanente contamina una cola cuyo valor entero depende
+de que cada entrada sea accionable**.
+
+**La salida fue preguntar otra cosa.** No se puede demostrar «esta operación no
+aterrizó»; sí se puede demostrar, cuando se cumple, algo más fuerte:
+
+```
+animal_events      11 txn del 07-29 al 08-01 · tabla con 12 snapshots · 0 en la ventana
+censo_poblacional   1 txn del 08-10 16:16    · tabla con 11 snapshots · 0 en la ventana
+```
+
+**Cero snapshots en toda la ventana ⇒ ninguna aterrizó.** No es una prueba por
+operación: es una prueba **sobre el conjunto**, y basta.
+
+⚠️ **Y toca la regla de `ratify`** —*«es el ÚNICO sitio autorizado a escribir `aborted`,
+porque es el único que puede DEMOSTRARLO»*—, así que se hizo respetándola: `ratify` no
+cambia (por su vía siguen saliendo `unverifiable`), es un script **manual**, recalcula
+la evidencia en el momento, se retira ante cualquier resultado no concluyente, y
+**escribe la prueba en el propio asiento** (`metadata.reconciliation`: ventana,
+snapshots dentro, total de la tabla y motivo). *Un `aborted` sin su prueba al lado es
+lo que la regla prohíbe; con la prueba, es reconciliación.*
+
+⭐ **La ventana es la misma constante que acota el claim de W3·c** (`VENTANA_EN_VUELO_MS`).
+La primera versión usó +1 h y salió AMBIGUA sobre una tabla en la que se había estado
+escribiendo toda la tarde. **Una ventana mal elegida no da un veredicto malo: da un
+«no sé» que parece un «pudo pasar».**
+
+### 5·quinquies · El censo de la deriva (W5·c) — y el subconteo que corrige
+
+```
+144 físicas · 109 datasets · 89 casan · 55 HUÉRFANAS · 20 FANTASMAS
+```
+
+⚠️ **El sustrato decía 32 huérfanas. Son 55.** La medición anterior fue **por la cara**,
+que **filtra los listados a lo del inquilino** —a propósito— así que sólo vio `main.*`
+(30 en `main.test` + 1 en `main.default` ≈ las 32). Este censo va al catálogo directo.
+
+⚠️⚠️ **Y la primera versión de este censo contó 23 de 144**, porque `listNamespaces` sin
+`?parent=` devuelve **sólo el primer nivel** y las tablas viven en `main.default` /
+`main.test`. Declaró FANTASMA a `censo_poblacional`, una tabla con 11 snapshots en la
+que se acababa de escribir. **§12·13, y van cinco en dos días.**
+
+| Grupo | | |
+|---|---|---|
+| **Huérfanas** | 30 `main.test` · 1 `main.default` | del Warehouse de producto |
+| | 12 `datasets` · 11 `bench` · 2 `test.*` | **namespaces LEGACY**, otra pregunta |
+| **Fantasmas** | 4 con `status='error'` | ⭐ `animals`, `caretakers`, `customers`, `enclosure_zones` — **exactamente los datasets de 4 de las 5 txn `sync.full` que `ratify` abortó**: dos mediciones independientes cuentan la misma historia |
+| | 12 artefactos | `Transform path`, canarios de gate |
+| | 4 otros | `prueba`, `b`, `s`, `gold_order_risk_episodes` |
+
+⇒ **Qué hacer con cada grupo —adoptar, borrar o dejar— es decisión del owner.** El
+approach lo dijo antes de empezar y el censo lo respeta: cuenta, no propone.
 
 ### 5·ter · 🏁 W3·c, CERRADO CONTRA PRODUCCIÓN (2026-08-10)
 
