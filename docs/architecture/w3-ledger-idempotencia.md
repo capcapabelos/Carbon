@@ -235,13 +235,84 @@ negativo que separa «el sistema está roto» de «la sonda mide otra cosa».
 
 ---
 
-## 3 · Lo que dice la industria
+## 3 · El ESTADO DEL ARTE — buscado, no supuesto (2026-08-10)
+
+Se investigó **antes** de escribir la corrección, y el resultado **la cambió**: lo que
+parecía un arreglo (cualificar bien el destino) resultó ser una **retirada** (dejar de
+cualificarlo).
+
+### 3·1 · ⭐⭐⭐ Resolución de nombres — el catálogo resuelve, el motor NO reescribe
+
+> *«Clients reference tables by their **logical names** through the REST catalog,
+> which then **resolves the actual storage locations transparently**.»*
+
+Ése es el contrato del Iceberg REST catalog, y es el mismo que Unity Catalog: el
+identificador (`namespace.tabla`) es **independiente de la ubicación física**. Nadie
+en el sector reescribe el SQL del usuario para mapear lógico → físico; **el catálogo
+lo hace en el `loadTable`**.
+
+⭐ **Y nosotros ya lo hacemos desde el 08-10** (`lib/governance/catalog-names.ts`).
+⇒ **La reescritura del plan es un residuo de la era anterior**, y está MEDIDO que ya
+no hace falta:
+
+```
+UPDATE main.default.censo_poblacional SET censo_id = censo_id WHERE …   → SUCCEEDED
+DELETE FROM main.default.censo_poblacional WHERE …                      → SUCCEEDED
+```
+
+**El nombre lógico funciona contra Spark tal cual**, sin CTE y sin sustitución.
+
+⇒ La corrección de B1 **no es cualificar el destino al dialecto de Spark: es dejar de
+cualificarlo al físico.** Una sola traducción —añadir la coordenada— y la del nombre
+la hace quien debe. Es exactamente el argumento con el que se descartó slugificar el
+08-10: *no introducir una SEGUNDA traducción*.
+
+### 3·2 · ⭐⭐ Un CTE homónimo del destino es un defecto NUESTRO, no de Spark
+
+En SQL estándar **el CTE entra en el ámbito de visibilidad de nombres**, y no es una
+rareza: MySQL registró como **bug** el comportamiento contrario —*«single-table DELETE
+ignores CTEs, violating SQL's name visibility rules»* (Bug#30796015)—. Y la regla
+complementaria es explícita: **no se puede borrar de un CTE**; hay que hacer el DELETE
+sobre la tabla subyacente.
+
+⇒ Spark hace **lo correcto**. Lo incorrecto es que nuestro plan meta un CTE con el
+mismo nombre que el destino de un DML. **La corrección de B2 y la de B1 son la misma**:
+el destino de escritura no pasa por el mecanismo de CTE.
+
+### 3·3 · Idempotencia — Delta y Iceberg, y por qué elegimos como elegimos
+
+| | Cómo lo hace | Qué nos dice |
+|---|---|---|
+| ⭐ **Delta Lake** | `txnAppId` + `txnVersion`: se **comprueban ANTES de escribir** contra el log de commits, y el escritor sólo tiene éxito si la versión supera la registrada | **Es pre-declarar** — el patrón de D9, y viene de Databricks. Confirma la elección |
+| **Iceberg `wap.id`** | `publish_changes` **falla si hay varios snapshots con el mismo `wap_id`** ⇒ detección de commit duplicado | Existe, pero exige `write.wap.enabled=true` = **modo stage**: lo escrito **no se ve hasta publicar**. Inaceptable para un editor interactivo ⇒ confirma **D10** (separarlo) |
+
+### 3·4 · ⭐⭐ Atribución — Unity Catalog usa un ID DE SENTENCIA, asignado antes
+
+`statement_id` enlaza `query_history` con `table_lineage`/`column_lineage` (vía
+`entity_run_id`), y sirve para *«identificar qué query produjo qué versión de la
+tabla»*. Los eventos de escritura pura se reconocen porque **el destino no es nulo y
+el origen sí**.
+
+⭐ **Es literalmente el modelo de D9**: un identificador de la SENTENCIA, propiedad del
+plano de control, asignado **antes** de ejecutar, que enlaza la operación con la
+versión de la tabla. **No lo genera el motor y no se observa después.** ⇒ La vía A
+(observar el snapshot y deducir) no tiene análogo en el sector.
+
+### 3·5 · Y las dos que ya estaban
 
 | Pregunta | Lo que hace el sector |
 |---|---|
-| **¿Cómo se hace idempotente una escritura que puede reintentarse?** | **Un token declarado ANTES de ejecutar**, no deducido después. Es el patrón `WAP.id` de Iceberg y el de *idempotency key* de cualquier API transaccional: el escritor dice «esta operación se llama X» y el sistema reconoce X si vuelve |
-| **¿Quién es dueño del identificador de una operación?** | **El plano de control**, no el motor. En Unity Catalog el motor pide y el catálogo registra; la trazabilidad vive en el log del catálogo, no en la credencial ni en el ejecutor |
-| **¿Y si el identificador no puede viajar por el motor?** | Se declara **fuera de banda**, contra el catálogo, y el catálogo lo aplica al commit que le llega. Es el mismo movimiento que ya hicimos dos veces el 08-10 (nombres lógicos y firma): **lo que el motor no puede hacer, lo hace el catálogo** (§12·17) |
+| **¿Quién es dueño del identificador?** | **El plano de control**, no el motor. La trazabilidad vive en el log del catálogo, no en la credencial ni en el ejecutor |
+| **¿Y si el identificador no puede viajar por el motor?** | Se declara **fuera de banda**, contra el catálogo, y éste lo aplica al commit que le llega. El mismo movimiento del 08-10 (nombres lógicos y firma): **lo que el motor no puede hacer, lo hace el catálogo** (§12·17) |
+
+### ⇒ Lo que la investigación cambió
+
+| | Antes de investigar | Después |
+|---|---|---|
+| **B1** | cualificar el destino a la FQN física de Spark | ⭐ **no cualificarlo al físico**: mandar `<ns>.<nombre lógico>` y que resuelva la cara |
+| **B2** | pendiente de una sonda **destructiva** para saber si el CTE se come el borrado | ⭐ **no hace falta**: quitando el CTE del destino, la ambigüedad **desaparece por construcción**. La sonda pasa a ser confirmación, no requisito |
+| **D9** | decidido por razonamiento propio | **confirmado por Delta (`txnAppId`) y UC (`statement_id`)** |
+| **D10** | separado por prudencia | **separado por dato**: `wap.enabled` es modo stage |
 
 ---
 
