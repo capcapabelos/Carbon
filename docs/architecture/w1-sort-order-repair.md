@@ -1,0 +1,180 @@
+# W1 · Reparar los sort orders huérfanos — approach de terreno
+
+> **Fecha: 2026-08-10.** Sub-fase de [`w-write-path-approach.md`](w-write-path-approach.md).
+> Existe como documento aparte porque W1 dejó de ser «un `ALTER`» y pasó a ser una
+> operación de **mantenimiento con cirugía de metadata** — otra clase de riesgo y otro
+> principal.
+>
+> **Nada de lo que sigue se ha ejecutado.** Lo que sí está medido lleva su comando.
+
+---
+
+## 1 · El problema, en una línea y con su prueba
+
+**Diez tablas no admiten escritura de Spark** porque su metadata conserva un sort order
+que apunta a una columna que ya no existe:
+
+```
+INSERT INTO main.test.diets … WHERE 1=0
+  → ValidationException: Cannot find source column for sort field: identity(1) ASC NULLS LAST
+```
+
+Residuo de `scripts/duckdb/drop-legacy-identity-columns.ts`. Es el defecto upstream
+[`apache/iceberg#8614`](https://github.com/apache/iceberg/issues/8614), **cerrado como
+«not planned»**.
+
+### ⭐ Por qué llevaba meses invisible
+
+**La lectura funciona.** Spark sólo *vincula* los sort orders al **serializar la tabla
+para los executors** (`SerializableTable` → `SortOrderParser.fromJson` →
+`UnboundSortOrder.bind`), y eso sólo ocurre escribiendo. Por eso el error aparece en el
+executor y no en el driver, y por eso **ningún gate de lectura podía verlo**.
+
+### ⛔ Y por qué NO es el sort order por defecto
+
+Ésta fue la primera hipótesis, y era falsa. Leyendo la metadata:
+
+```
+censo_poblacional   default-sort-order-id: 0   sort-order 0: VACÍO   sort-order 1: [(1,'identity')]
+diets               default-sort-order-id: 0   sort-order 0: VACÍO   sort-order 1: [(1,'identity')]
+```
+
+**Ya estaban en `0` (unsorted).** Por eso `ALTER TABLE … WRITE UNORDERED` devolvió
+`SUCCEEDED` **y no cambió nada**: no había nada que cambiar.
+
+⇒ Lo que rompe es que **el sort-order 1 sigue en la lista**, y la lista se parsea entera.
+
+---
+
+## 2 · Por qué no hay salida por el protocolo
+
+Los tipos de update de la spec Iceberg REST son:
+
+```
+add-schema · set-current-schema · add-spec · set-default-spec · add-sort-order ·
+set-default-sort-order · set-location · set-properties · remove-properties ·
+add-encryption-key · remove-encryption-key
+```
+
+⛔ **No existe `remove-sort-order`.** `sort-orders` es **append-only**: se puede añadir
+uno nuevo y cambiar el por defecto, pero **no borrar uno histórico**. Ni con SQL, ni por
+`updateTable`, ni con ningún procedimiento estándar de Iceberg.
+
+⇒ Para quitarlo hay que **reescribir el `metadata.json`** y re-apuntar el catálogo.
+
+---
+
+## 3 · El terreno, medido
+
+| tabla | snapshots | qué se pierde si se recrea |
+|---|---|---|
+| `main.test.animal_events` | **11** | ⚠️ historial real |
+| `main.default.caretakers` | **3** | ⚠️ historial |
+| las otras **8** | **1** | nada — el único snapshot es el actual |
+| | **22 total** | |
+
+Todas son **format-version 2**, con 4 schemas y 2 sort orders (el `0` vacío y el `1` roto).
+
+**Y la pieza que lo hace posible** — `register` existe en Lakekeeper:
+
+```
+POST …/v1/{prefix}/namespaces/main␟test/register  con body {}
+  → 422  "missing field `name`"     ⇒ la ruta EXISTE y valida
+```
+
+⚠️ **Pero la cara NO lo gobierna**: `routeCatalogRequest` sólo conoce
+`namespaces/…/tables`. ⇒ W1 va **directo a Lakekeeper con `lakekeeper-operator`**, igual
+que el `warehouse-writer`. Eso la convierte en **una operación de mantenimiento, no de
+producto** — y es correcto que lo sea.
+
+---
+
+## 4 · La decisión: registrar una COPIA REPARADA antes de tocar la original
+
+Se descartaron las dos alternativas obvias:
+
+| | Por qué no |
+|---|---|
+| **Recrear con CTAS + swap** | Pierde los 22 snapshots, **cambia el `ds_<uuid>`** (⇒ hay que tocar Index) y copia todos los ficheros. Para 8 tablas daría igual; para `animal_events` no |
+| **`drop` y luego `register`** | Deja una **ventana en la que la tabla no existe**. Si el `register` falla, la tabla se ha perdido del catálogo con los datos huérfanos en R2 |
+
+⇒ **El procedimiento invierte el orden: se verifica lo reparado ANTES de tocar lo bueno.**
+
+```
+① leer el metadata.json vigente desde R2
+② escribir uno NUEVO sin el sort-order huérfano   (fichero nuevo; el viejo no se toca)
+③ REGISTER con un nombre temporal  ds_<uuid>__w1     ← la reparada ya existe y es verificable
+④ GATE: INSERT … WHERE 1=0 sobre la temporal        ← si falla aquí, no se ha roto nada
+⑤ DROP de la original  con purgeRequested=FALSE     ← ⛔ el paso crítico
+⑥ RENAME de la temporal al nombre original
+⑦ GATE: INSERT … WHERE 1=0 sobre el nombre bueno + SELECT count(*) igual que antes
+```
+
+⭐ **La ventana de riesgo queda entre ⑤ y ⑥**, y ahí ya se sabe que la reparada
+funciona. Antes de ⑤ no se ha tocado nada reversible.
+
+### ⛔⛔ El paso ⑤ es el que puede destruir datos
+
+**Las dos tablas apuntan a LOS MISMOS ficheros de datos.** Un `DROP` con
+`purgeRequested=true` borraría los Parquet — y con ellos, también los de la copia
+reparada. **`purgeRequested=false` no es una optimización: es lo único que separa esto
+de una pérdida de datos.**
+
+⇒ El script debe **fallar si el parámetro no viaja**, no confiar en el valor por defecto
+del cliente. Se comprueba en el gate previo, no después.
+
+---
+
+## 5 · Las fases, con su gate
+
+| | Paso | Gate |
+|---|---|---|
+| **W1·0** | **Ensayo sobre `censo_poblacional`** (4 filas, 1 snapshot) | el ciclo ①-⑦ completo · `INSERT … WHERE 1=0` pasa · `count(*)` idéntico antes y después |
+| **W1·1** | Las otras **7 de un snapshot** | ídem, tabla a tabla · **nunca en lote** |
+| **W1·2** | ⚠️ **`caretakers` (3) y `animal_events` (11)** | ídem **+ el historial sobrevive**: `SELECT count(*) FROM …snapshots` da 3 y 11 |
+| **W1·3** | Barrido final | las 119 tablas dan **0 huérfanos** · y un `INSERT` pasa en las 10 |
+
+⭐ **Tabla a tabla y con verificación entre medias.** El CAS del catálogo es un punto de
+fallo por operación; en lote, un fallo a mitad deja un estado que nadie sabe describir.
+
+---
+
+## 6 · Las incógnitas — dichas antes, no después
+
+1. ⭐ **¿Quién escribe el `metadata.json` nuevo en R2?** El perímetro de escritura es
+   `warehouse-writer` (RW). Hay que decidir si W1 usa su credencial o pide un vending
+   acotado. **No usar la llave compartida `carbon-r2-vending-spike`**, que tiene Admin
+   R&W sobre todos los buckets y ya está en la lista de deuda.
+2. **¿Lakekeeper permite `register` de una tabla cuyos ficheros ya referencia otra?**
+   Es el supuesto del paso ③ y **no está probado**. Si lo rechaza, el plan cambia a
+   drop-primero y hay que aceptar la ventana.
+3. **¿El `rename` existe y es atómico en Lakekeeper?** La spec lo tiene
+   (`POST /v1/{prefix}/tables/rename`); nuestra cara **tampoco lo gobierna**.
+4. **Index no se entera.** El `ds_<uuid>` no cambia con este procedimiento —a diferencia
+   del CTAS—, así que `datasets` no necesita tocarse. **Verificarlo es parte del gate**,
+   no una suposición.
+
+---
+
+## 7 · Rollback
+
+Cada paso deja el anterior intacto:
+
+| Falla en | Estado | Cómo se vuelve |
+|---|---|---|
+| ②-④ | la original **no se ha tocado** | borrar el metadata nuevo y la temporal |
+| ⑤ | la original ya no está en el catálogo, **los ficheros siguen** (purge=false) | `register` de la original con su metadata ORIGINAL, que sigue en R2 |
+| ⑥ | la temporal existe con el nombre feo | `rename` otra vez |
+
+⭐ **Por eso el metadata viejo no se borra nunca**: es el rollback.
+
+---
+
+## 8 · Lo que NO hace este plan
+
+- **No arregla la causa**: `drop-legacy-identity-columns.ts` volvería a producirlo. Hay
+  que corregir ese script —o el que retire columnas— para que **primero** cambie el sort
+  order y **después** suelte la columna, que es la secuencia que Iceberg sí admite.
+- **No toca las 32 tablas físicas sin dataset** (W5).
+- **No cubre otros inquilinos**: el barrido midió el workspace con datos. Los otros 7
+  hay que barrerlos antes de dar W1 por cerrada.
