@@ -42,8 +42,14 @@ vi.mock('../lakehouse/iceberg-native-write', () => ({
 }));
 vi.mock('@/lib/workers/polling/dataset-writer', () => ({ writeDatasetRowsPg: vi.fn() }));
 
+const entradaVentas = { id: 'ds-ventas', display_name: 'ventas', workspace_id: 'ws-1', iceberg_namespace: 'main.test' };
 const catalogo = new Map<string, any>([
-  ['ventas', { id: 'ds-ventas', display_name: 'ventas', workspace_id: 'ws-1', iceberg_namespace: 'main.test' }],
+  ['ventas', entradaVentas],
+  // ⚠️ El catálogo real indexa también por el nombre CUALIFICADO — que es como
+  // escribe un usuario (`UPDATE main.test.ventas …`). El mock no lo hacía, y por eso
+  // ningún test veía la forma que rompió en producción.
+  ['main.test.ventas', entradaVentas],
+  ['test.ventas', entradaVentas],
   ['otras', { id: 'ds-otras', display_name: 'otras', workspace_id: 'ws-1', iceberg_namespace: 'main.test' }],
 ]);
 vi.mock('@/lib/warehouse/query/catalog', () => ({
@@ -171,6 +177,42 @@ describe('W3·a·0 · el destino se cualifica al dialecto del MOTOR', () => {
   it('un destino YA cualificado no se toca dos veces', async () => {
     const sql = await sqlAlMotor('UPDATE main.test.`ventas` SET a = 1', 'ventas');
     expect(sql).not.toContain('main.test.`main.test`');
+  });
+
+  // ═════════════════════════════════════════════════════════════════
+  // ⛔⛔ LA REGRESIÓN QUE SE ESCAPÓ A PRODUCCIÓN (2026-08-10)
+  //
+  // La primera escritura real de un usuario fue `UPDATE main.default.diets SET …` y
+  // Spark contestó:
+  //     UnresolvedRelation [main, default, main.default.diets]
+  //
+  // El destino se cualificó DOS VECES. `extractDmlTarget` devuelve el token TAL COMO
+  // LO ESCRIBIÓ EL USUARIO, así que trae el namespace siempre que él lo escriba — y
+  // la puerta le anteponía el namespace otra vez.
+  //
+  // ⚠️ Ningún gate lo vio porque TODOS pasaban el nombre pelado (`ds.name`): medían
+  // una forma que ningún usuario escribe. §12·2 — la sonda tiene que medir el mismo
+  // vocabulario que el sistema real.
+  // ═════════════════════════════════════════════════════════════════
+  it('⛔⛔ REGRESIÓN · un token CUALIFICADO no se cualifica dos veces', async () => {
+    const sql = await sqlAlMotor('UPDATE main.test.ventas SET a = 1', 'main.test.ventas');
+    expect(sql).toContain('main.test.`ventas`');
+    expect(sql).not.toContain('main.test.`main.test.ventas`');
+    expect(sql).not.toMatch(/main\.test\.`?main\.test/);
+  });
+
+  it('⛔ REGRESIÓN · cualificado A MEDIAS (`schema.tabla`) tampoco', async () => {
+    // Es como cualifica mucha gente: el schema pero no el catálogo.
+    const sql = await sqlAlMotor('UPDATE test.ventas SET a = 1', 'test.ventas');
+    expect(sql).toContain('main.test.`ventas`');
+    expect(sql).not.toContain('`test.ventas`');
+  });
+
+  it('un nombre lógico CON PUNTO que no es el namespace se deja intacto', async () => {
+    // Medido: 6 de 89 datasets llevan punto en el nombre. Recortar por el último
+    // punto —el atajo obvio— se los comería.
+    const sql = await sqlAlMotor('UPDATE ventas SET a = 1', 'ventas');
+    expect(sql).toContain('main.test.`ventas`');
   });
 });
 

@@ -214,12 +214,25 @@ function registerCompletionProvider(monaco: Monaco, catalogRef: React.MutableRef
           }
         }
       }
+      // ⚠️ Esta lista se escribió cuando el editor era de SOLO LECTURA, y se quedó
+      // así: por eso escribir `UPD…` no ofrecía nada. Es el mismo patrón que ha
+      // aparecido en todo el camino de escritura — el editor cambió de capacidad y
+      // quedaron piezas que describían el mundo anterior.
       const sqlKeywords = [
         'SELECT', 'FROM', 'WHERE', 'AND', 'OR', 'NOT', 'IN', 'BETWEEN', 'LIKE', 'IS', 'NULL',
         'ORDER BY', 'GROUP BY', 'HAVING', 'LIMIT', 'OFFSET', 'JOIN', 'LEFT JOIN', 'RIGHT JOIN',
         'INNER JOIN', 'CROSS JOIN', 'ON', 'AS', 'DISTINCT', 'COUNT', 'SUM', 'AVG', 'MIN', 'MAX',
         'CASE', 'WHEN', 'THEN', 'ELSE', 'END', 'CAST', 'COALESCE', 'NULLIF', 'EXISTS',
         'UNION', 'UNION ALL', 'INTERSECT', 'EXCEPT', 'WITH', 'ASC', 'DESC',
+        // ── ESCRITURA (W2-W4) — y SÓLO lo que la puerta admite de verdad ─────────
+        //
+        // ⭐ La lista es una PROMESA: sugerir un verbo que la puerta rechaza invita a
+        // escribir algo que va a fallar. Por eso NO están `INSERT` (su fuente no se
+        // resuelve en el write-path), `CREATE OR REPLACE` (es un replace destructivo,
+        // decisión aparte) ni `DROP TABLE` (el editor no tiene `TABLE_DROP`, a
+        // propósito). Lo que se ofrece es exactamente lo que funciona.
+        'UPDATE', 'SET', 'DELETE FROM', 'MERGE INTO', 'USING', 'WHEN MATCHED', 'WHEN NOT MATCHED',
+        'CREATE TABLE', 'CREATE VIEW', 'DROP VIEW', 'ALTER TABLE', 'RENAME TO',
       ];
       for (const kw of sqlKeywords) {
         suggestions.push({ label: kw, kind: monaco.languages.CompletionItemKind.Keyword, insertText: kw, range });

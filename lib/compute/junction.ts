@@ -1679,9 +1679,33 @@ const runQueryInner: RunQuery = async (rawSql, principal, opts) => {
     // cualificar lo captura el CTE y el DML opera sobre una copia efímera. Una
     // coordenada NO la puede capturar: los CTE no admiten namespace.
     const nsDestino = entry.iceberg_namespace?.trim() || defaultIcebergNamespace();
+    // ⚠️⚠️ EL TOKEN PUEDE VENIR YA CUALIFICADO, y anteponerle el namespace otra vez lo
+    // DUPLICA. Medido en vivo con la primera escritura real de un usuario:
+    //
+    //   UPDATE main.default.diets SET …
+    //     → UnresolvedRelation [main, default, main.default.diets]      ⛔
+    //
+    // `extractDmlTarget` devuelve el destino TAL COMO LO ESCRIBIÓ EL USUARIO —y hay un
+    // test suyo desde F4b que lo fija: `INSERT INTO main.test.ventas` → `main.test.ventas`—,
+    // así que el token trae el namespace siempre que el usuario lo escriba. Los gates no
+    // lo cazaron porque todos pasaban el nombre PELADO (`ds.name`): medían una forma que
+    // ningún usuario escribe (§12·2).
+    //
+    // ⇒ Se le quita el prefijo si lo lleva, probando también los sufijos del namespace
+    // (`main.default.` y `default.`), que es como la gente cualifica a medias. Lo que no
+    // case se deja intacto: hay nombres lógicos CON PUNTO (6 de 89 medidos), y recortar
+    // por el último punto se los comería.
+    const nombreLogico = ((): string => {
+      const partes = nsDestino.split('.').filter(Boolean);
+      for (let i = 0; i < partes.length; i++) {
+        const prefijo = `${partes.slice(i).join('.')}.`;
+        if (token.toLowerCase().startsWith(prefijo.toLowerCase())) return token.slice(prefijo.length);
+      }
+      return token;
+    })();
     const fqn =
       motor.engine === 'spark'
-        ? `${nsDestino}.\`${token.replace(/`/g, '``')}\``
+        ? `${nsDestino}.\`${nombreLogico.replace(/`/g, '``')}\``
         : datasetFqn('lake', entry.iceberg_namespace ?? null, entry.id);
     writeTarget = { datasetId: entry.id, token, fqn };
     if (!entries.some((e) => e.datasetId === entry.id)) {

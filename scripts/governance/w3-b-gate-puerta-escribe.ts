@@ -123,7 +123,7 @@ interface Efecto {
   ms: number;
 }
 
-async function ejecutarDml(ds: Dataset, sql: string): Promise<Efecto> {
+async function ejecutarDml(ds: Dataset, sql: string, destino = ds.name): Promise<Efecto> {
   const antes = await getTableStatus(ds.id);
   const t0 = Date.now();
   let txnId: string | undefined;
@@ -132,7 +132,7 @@ async function ejecutarDml(ds: Dataset, sql: string): Promise<Efecto> {
     // ⚠️ El `workspaceId` va explícito: la tenencia del catálogo es el workspace, no
     // el usuario, y la puerta se niega a derivarlo (M5·N2). `dml-gate.ts` aún llama
     // sólo con `userId` y por eso hoy sale con `no-workspace`.
-    const w = await runQuery(sql, { userId: ds.created_by!, workspaceId: ds.workspace_id }, { writeTarget: ds.name });
+    const w = await runQuery(sql, { userId: ds.created_by!, workspaceId: ds.workspace_id }, { writeTarget: destino });
     txnId = w.commit?.transactionId;
     motorDeclarado = (w as { engine?: string }).engine;
   } catch (e: any) {
@@ -200,8 +200,17 @@ async function main(): Promise<void> {
   }
 
   // ── ② POSITIVO · el DML efectivo publica EXACTAMENTE uno ──────────────────
+  //
+  // ⚠️⚠️ EL DESTINO VA **CUALIFICADO**, y no es un detalle de estilo: es la forma que
+  // escribe un usuario (`UPDATE main.default.diets SET …`). Este gate usaba el nombre
+  // PELADO y por eso NO VIO la regresión que llegó a producción — la puerta anteponía
+  // el namespace a un token que ya lo traía y Spark recibía
+  // `main.default.main.default.diets`. §12·2: la sonda tiene que medir el mismo
+  // vocabulario que el sistema real, y «lo que le venía bien al gate» no lo es.
+  const destinoCualificado = `${st!.namespace}.${ds.name}`;
   console.log('\n② POSITIVO · un DML efectivo publica EXACTAMENTE un snapshot');
-  const efectivo = await ejecutarDml(ds, `UPDATE ${ds.name} SET \`${col}\` = \`${col}\``);
+  console.log(`   destino CUALIFICADO (como lo escribe un usuario): ${destinoCualificado}`);
+  const efectivo = await ejecutarDml(ds, `UPDATE ${destinoCualificado} SET \`${col}\` = \`${col}\``, destinoCualificado);
   verificarDestino(ds, efectivo);
   const nuevos = efectivo.snapshotsDespues - efectivo.snapshotsAntes;
   console.log(`   UPDATE … SET \`${col}\` = \`${col}\` → aceptado en ${efectivo.ms} ms · txn=${efectivo.txnId?.slice(0, 8)}`);
