@@ -158,6 +158,54 @@ con el motor reemplazado»). Allí valía porque DuckDB leía por la cara. Aquí
 **DuckDB escribe sin pasar por la cara**, así que no hay paridad que copiar. El criterio
 correcto aquí es el del catálogo: privilegio al conducto, política al objeto.
 
+### ⭐⭐ D6 · LA FIRMA LA PONE **LA CARA**, no el motor (2026-08-10, medido en W2)
+
+**El problema:** S5·1 firmó el commit con `DataFrameWriterV2`:
+
+```python
+df.writeTo(fqn).option("snapshot-property.carbon.operation-id", op).append()
+```
+
+Pero **el editor manda SQL**, y el puente hace `spark.sql(...)`. Con SQL puro no hay
+`.option()`. Se probaron tres vías contra el sistema vivo y **ninguna firma**:
+
+| Vía | Resultado |
+|---|---|
+| `SET spark.sql.catalog.carbon.snapshot-property.…` | `SUCCEEDED` … y **no aparece en el summary** |
+| `SET …catalog.carbon.write.snapshot-property.…` | ídem |
+| `SET spark.wap.id` | `SUCCEEDED` … y **tampoco** (necesita `write.wap.enabled` en la tabla) |
+
+El summary del snapshot resultante lleva `operation`, `engine-name`, `spark.app.id`,
+`iceberg-version`… y **nada nuestro**.
+
+⇒ Existe la API correcta —**`CommitMetadata.withCommitProperties`**, que envuelve una
+ejecución SQL y añade propiedades **en el mismo commit**— pero es **Java/Scala**, y el
+puente es Python **sobre Spark Connect**, que no expone la JVM. **Inalcanzable desde
+donde estamos.**
+
+### ⇒ La salida, y es mejor que la original
+
+**El commit PASA POR LA CARA.** `updateTable` es una de las operaciones que
+`routeCatalogRequest` ya gobierna: el motor manda el commit y la cara lo reenvía a
+Lakekeeper. ⇒ **La cara puede inyectar `carbon.operation-id` en el `summary` del
+snapshot antes de reenviarlo.**
+
+Tres razones por las que esto es superior a firmar en el motor:
+
+1. ⭐ **Vale para CUALQUIER motor**, no sólo Spark. DuckDB, Karma o PyIceberg quedan
+   firmados igual, sin tocarlos — la misma lógica que llevó la resolución de nombres
+   al catálogo el 08-10.
+2. ⭐ **La cara es el único sitio que sabe quién pregunta.** El motor no conoce al
+   usuario; la cara sí (es lo que ya usa para `access_events` y el vending).
+3. **Sigue siendo el MISMO commit**: la cara no hace un segundo commit, modifica el
+   cuerpo del que ya viaja. La propiedad de S5·1 —*el dato y su procedencia no se
+   pueden desincronizar*— se conserva entera.
+
+⚠️ **Y lo que hay que resolver:** el cuerpo del `updateTable` lleva los `snapshot-id`
+de 64 bits, así que **hay que tocarlo con `parseLossless`, nunca con `JSON.parse`** —
+es exactamente el bug que ya costó un bloqueante de escritura entero (`…768 → …700` en
+silencio, y `CatalogCommitConflicts` sin concurrencia alguna).
+
 ### ⭐ D3 · WAP **no** para el DML interactivo — pero `WAP.id` **sí**, y por otra razón
 
 Un `INSERT` de un usuario en un editor no necesita una fase de auditoría: añadiría
