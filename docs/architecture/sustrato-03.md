@@ -638,11 +638,16 @@ esto viene a quitar.
 `SHOW NAMESPACES` pasaba y `loadTable` daba **Forbidden**: el principal podía gestionar
 contenido y **no leer datos**.
 
-Arreglado apuntando a `secret/carbon-catalog-oauth` (`lakekeeper-spark`), que tiene los
-**mismos 7 privilegios que `lakekeeper-duck-server`** — el motor al que sustituye.
-⭐ Ése es el criterio, y no «los que hagan falta»: **paridad exacta con el motor
-reemplazado**, ni un permiso más. El día que exista B4 (escritura), habrá que
-revisarlo: `lakekeeper-spark` no puede escribir a propósito.
+Se arregló apuntando a `lakekeeper-spark`, con **los mismos 7 privilegios que
+`lakekeeper-duck-server`** — el motor al que sustituye. ⭐ Ése fue el criterio, y no
+«los que hagan falta»: **paridad exacta con el motor reemplazado**.
+
+⚠️ **Y ese criterio dejó de valer el mismo día, al llegar la escritura (W0).** Allí no
+había paridad que copiar: DuckDB **escribe sin pasar por la cara**. El criterio pasó a
+ser el del catálogo —*privilegio al conducto, política al objeto*— y el puente acabó
+en `lakekeeper-spark-editor`, con identidad propia y sin `TABLE_DROP`. ⇒ Un criterio
+correcto tiene un dominio; copiarlo fuera de él es cómo se toman decisiones malas con
+buenos argumentos.
 
 ⚠️ Y la trampa que esto deja: **`SHOW NAMESPACES` verde NO prueba que se puedan leer
 datos.** Son privilegios distintos. Un gate de motor tiene que llegar al `SELECT *`.
