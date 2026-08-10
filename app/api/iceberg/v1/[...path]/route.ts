@@ -44,6 +44,7 @@ import {
 import { esNombreFisico, logicalFromPhysical, physicalFromLogical } from '@/lib/governance/catalog-names';
 import { añadeSnapshot, firmarCommit } from '@/lib/governance/commit-signature';
 import { operacionEnVuelo } from '@/lib/governance/write-claim';
+import { materializeTable, compensateMaterialise, MaterializeError } from '@/lib/governance/table-materialise';
 import { vendCredential } from '@/lib/governance/credential-vending';
 
 export const dynamic = 'force-dynamic';
@@ -322,6 +323,65 @@ async function handle(req: NextRequest, path: string[]): Promise<NextResponse> {
 
   let body = req.method === 'GET' || req.method === 'HEAD' ? undefined : await req.text();
 
+  // ⭐⭐⭐ W4·2 · LA CARA MATERIALIZA — la tabla nace primero en INDEX.
+  //
+  // El motor pide `createTable {name: "ventas", schema: {…}}`. Index no conoce
+  // `ventas`, así que hay que darla de alta AQUÍ y reenviar con su nombre físico —
+  // es la misma asimetría que ya resolvió la lectura: *el usuario nombra, el catálogo
+  // identifica*.
+  //
+  // ⭐ Y se hace en la cara, no en la puerta, por una razón medida: **la puerta no
+  // tiene el esquema** (está dentro del DDL, y parsear SQL es justo lo que este repo
+  // no hace). Aquí llega ya estructurado en el body.
+  //
+  // ⚠️ **Index PRIMERO, almacenamiento después.** Es la lección de W5·c: las 55 tablas
+  // huérfanas existen porque alguien creó el fichero sin que el control-plane se
+  // enterara. Al revés, un fallo deja una fila de más —visible y compensable— en vez
+  // de datos que nadie gobierna. Por eso `compensateMaterialise` se llama abajo si el
+  // catálogo rechaza.
+  let materializado: string | null = null;
+  if (routed.operation === 'createTable' && body && routed.namespace) {
+    try {
+      const cuerpo = parseLossless(body) as { name?: unknown; schema?: unknown };
+      const nombre = typeof cuerpo?.name === 'string' ? cuerpo.name : '';
+      // Un nombre YA físico no se materializa: es `warehouse-writer` creando su tabla
+      // por el camino de siempre, y romperle eso para estrenar W4 sería cambiar dos
+      // cosas a la vez (la misma regla que en la resolución de nombres).
+      if (nombre && !esNombreFisico(nombre)) {
+        const r = await materializeTable({
+          workspaceId,
+          namespace: routed.namespace,
+          logicalName: nombre,
+          icebergSchema: cuerpo.schema,
+          // ⚠️ La cara sólo conoce al principal de SERVICIO. Hasta que la puerta
+          // declare al usuario (W4·1b), el autor es el conducto — y queda dicho en
+          // la fila, no disimulado con un usuario inventado.
+          createdBy: auth.principal.id,
+        });
+        materializado = r.datasetId;
+        cuerpo.name = r.physicalName;
+        body = JSON.stringify(cuerpo);
+        console.log(`[w4] tabla materializada · ${routed.namespace}.${nombre} → ${r.physicalName} (ds=${r.datasetId})`);
+      }
+    } catch (e) {
+      // Los errores del estándar se devuelven CON SU TIPO: el cliente decide por el
+      // tipo, no por el número, y un 502 genérico aquí mandaría a mirar la red.
+      if (e instanceof MaterializeError) {
+        const [code, tipo] =
+          e.reason === 'duplicate'
+            ? ([409, 'AlreadyExistsException'] as const)
+            : e.reason === 'no-namespace'
+              ? ([404, 'NoSuchNamespaceException'] as const)
+              : ([400, 'BadRequestException'] as const);
+        return NextResponse.json(icebergError(code, tipo, e.message), { status: code });
+      }
+      return NextResponse.json(
+        icebergError(502, 'ServiceUnavailable', `no se pudo registrar la tabla en Index: ${(e as Error).message}`),
+        { status: 502 },
+      );
+    }
+  }
+
   // ⭐⭐ W2 · LA FIRMA DEL COMMIT — `carbon.operation-id` DENTRO del mismo commit.
   //
   // S5·1 demostró que la procedencia puede viajar con el dato y no desincronizarse
@@ -426,6 +486,24 @@ async function handle(req: NextRequest, path: string[]): Promise<NextResponse> {
 
   const res = await fetch(upstream, { method: req.method, headers, body });
   const text = await res.text();
+
+  // ⛔⛔ W4·3 · LA COMPENSACIÓN — y NO es opcional.
+  //
+  // Index registró el dataset ANTES de que existiera la tabla física (§W4·2: primero
+  // el control-plane, luego el almacenamiento). Si el catálogo destino rechaza, esa
+  // fila se queda sin nada detrás — un FANTASMA, y W5·c contó 20 de ésos. Sin esta
+  // compensación, W4 sería la principal fábrica de la deriva que W5 acaba de censar.
+  //
+  // ⚠️ Se compensa y **se dice**: si además falla el borrado, el incidente se registra
+  // con el id, porque una fila fantasma que nadie sabe que existe es peor que una
+  // apuntada. No se lanza — el usuario ya tiene su error, que es el del catálogo.
+  if (materializado && !res.ok) {
+    const ok = await compensateMaterialise(materializado);
+    console.warn(
+      `[w4] el catálogo rechazó el createTable (${res.status}) · dataset ${materializado} ` +
+        `${ok ? 'compensado' : '🛑 NO se pudo compensar: queda una fila fantasma'}`,
+    );
+  }
 
   // La firma sólo vale si el commit ENTRÓ. Se anota después del `fetch` y sólo si
   // fue bien: registrar una operación que el catálogo rechazó sería auditoría falsa.

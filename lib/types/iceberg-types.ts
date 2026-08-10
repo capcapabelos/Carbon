@@ -72,6 +72,80 @@ export function resolveIcebergType(columnType: string): IcebergType {
   return icebergTypeForBaseType(normalizeDbType(columnType));
 }
 
+/**
+ * ⭐ W4·2 · Iceberg → BASE_TYPE — la INVERSA, para las tablas que nacen FUERA.
+ *
+ * Hasta W4 el esquema siempre viajaba de Carbon hacia el lakehouse: Index sabía la
+ * forma de la tabla y `resolveIcebergSchema` la traducía. Un `CREATE TABLE` desde el
+ * SQL Editor invierte el sentido — **el usuario declara el esquema en Iceberg** y es
+ * Index quien tiene que aprenderlo.
+ *
+ * ⚠️ **El mapa NO es biyectivo, y por eso esto no se genera dando la vuelta al otro.**
+ * Trece BASE_TYPES colapsan en `string` (`Object`, `Map`, `Array`, `GeoPoint`,
+ * `Media`…), y `Byte`/`Short`/`Integer` colapsan en `int`. Invertirlo mecánicamente
+ * elegiría por orden de declaración —cualquiera de los trece podría ganar `string`—
+ * así que **cada destino se elige a mano y se dice cuál es**: el tipo llano, nunca uno
+ * semántico. Un `string` que volviera como `GeoPoint` haría que el lector JSON-parseara
+ * texto que nadie codificó (`JSON_ENCODED_BASE_TYPES`).
+ *
+ * ⚠️ Se normaliza a minúsculas y **se recorta lo paramétrico** (`decimal(38,9)`,
+ * `fixed[16]`): el destino depende de la familia, no de la precisión. Lo que no se
+ * reconozca cae a `String`, que es el mismo suelo que la dirección contraria.
+ */
+const ICEBERG_TO_BASE_TYPE: Record<string, string> = {
+  string: 'String',
+  boolean: 'Boolean',
+  int: 'Integer',
+  long: 'Long',
+  float: 'Float',
+  double: 'Double',
+  decimal: 'Decimal',
+  date: 'Date',
+  time: 'Time',
+  timestamp: 'Timestamp',
+  timestamptz: 'Timestamp',
+  timestamp_ns: 'Timestamp',
+  timestamptz_ns: 'Timestamp',
+  uuid: 'String',
+  binary: 'Binary',
+  fixed: 'Binary',
+};
+
+/** El BASE_TYPE que le corresponde a un tipo Iceberg. Desconocido → `String`. */
+export function baseTypeForIcebergType(icebergType: string): string {
+  const familia = (icebergType ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[([].*$/, ''); // `decimal(38,9)` → `decimal` · `fixed[16]` → `fixed`
+  return ICEBERG_TO_BASE_TYPE[familia] ?? 'String';
+}
+
+/**
+ * El `schema` de un `createTable` de Iceberg REST → el `datasets.schema` de Carbon.
+ *
+ * ⚠️ Los tipos ANIDADOS (`struct`, `list`, `map`) llegan como objeto, no como cadena.
+ * No se inventa una forma para ellos: se declaran `String`, que es lo que ya hace la
+ * dirección contraria para los complejos (todos colapsan en `string`). Decir `String`
+ * de algo que es una estructura es una simplificación **declarada**; adivinarle una
+ * forma a Index sería una mentira.
+ */
+export function baseSchemaFromIcebergSchema(
+  schema: unknown,
+): Array<{ name: string; type: string; nullable: boolean }> {
+  const fields = (schema as { fields?: unknown } | null)?.fields;
+  if (!Array.isArray(fields)) return [];
+  return fields
+    .filter((f): f is Record<string, unknown> => !!f && typeof f === 'object')
+    .map((f) => ({
+      name: String(f.name ?? ''),
+      type: typeof f.type === 'string' ? baseTypeForIcebergType(f.type) : 'String',
+      // Iceberg declara `required`; Carbon declara `nullable`. Son contrarios, y
+      // confundirlos haría que toda columna naciera obligatoria (o ninguna).
+      nullable: f.required !== true,
+    }))
+    .filter((c) => c.name.length > 0);
+}
+
 export interface IcebergField {
   name: string;
   type: IcebergType;

@@ -1397,6 +1397,68 @@ export function elegirMotorDeLectura(esWrite: boolean) {
  */
 const runQueryInner: RunQuery = async (rawSql, principal, opts) => {
   const op = classifyForRouting(rawSql);
+
+  // ⭐⭐ W4·1b · EL `CREATE TABLE` NO DECLARA DESTINO, PORQUE NO EXISTE TODAVÍA.
+  //
+  // Todo lo demás de la escritura se apoya en `writeTarget`: un destino DECLARADO que
+  // la puerta resuelve contra el catálogo y autoriza tabla por tabla. Un `CREATE` no
+  // puede hacer eso — su destino aún no está en ningún sitio, y exigirlo devolvía
+  // `unresolved-table`, que es cierto y no ayuda.
+  //
+  // Tampoco pasa por el plan de lectura: `CREATE TABLE ventas (id INT)` no tiene
+  // `FROM`, así que no descubre ninguna tabla base y saldría por `no-tables`.
+  //
+  // ⇒ Camino propio y corto: se comprueba la tenencia y se despacha. Quien lo
+  // materializa es LA CARA (W4·2), que es la única que tiene el esquema sin parsear
+  // el DDL — y quien lo autoriza contra el catálogo es ella también, con
+  // `TABLE_CREATE` sobre el namespace.
+  //
+  // ⚠️ **Lo que aquí se comprueba es la PERTENENCIA AL WORKSPACE, no un privilegio de
+  // usuario** — y se dice en vez de aparentar otra cosa. Medido el 08-10:
+  // `principal_grants` tiene 360 filas y **todas son de servicios**; ningún usuario
+  // tiene grants. Autorizar con `decidePrivilege(usuario, 'TABLE_CREATE')` denegaría
+  // a todo el mundo. Es exactamente el mismo nivel de autorización que la puerta ya
+  // aplica para leer y escribir, y subirlo es el Horizonte 2 (OpenFGA), no esta fase.
+  if (op === 'write' && dmlVerb(rawSql) === 'CREATE') {
+    // ⛔ `CREATE OR REPLACE` NO es crear: es DESTRUIR y volver a crear, y sobre una
+    // tabla con datos eso no tiene vuelta atrás. Sigue fuera, con su motivo tipado y
+    // su documento propio (`junction-replace-lineage.md`).
+    //
+    // ⚠️ Se comprueba AQUÍ y no más abajo porque este camino sale antes que todo lo
+    // demás — sin esta línea, abrir el `CREATE` habría abierto también el replace, en
+    // silencio. Lo cazaron los dos tests de D·2 que ya lo fijaban: para eso estaban.
+    if (/^\s*CREATE\s+OR\s+REPLACE\b/i.test(rawSql)) {
+      throw new QueryRejectedError(
+        'verb-not-allowed',
+        'El SQL Editor no admite "CREATE OR REPLACE" sobre una tabla del Warehouse: no crea, ' +
+          'REEMPLAZA — y sobre una tabla con datos eso es destructivo y sin vuelta atrás. ' +
+          'Es una decisión aparte, con su propio documento.',
+        { verb: 'CREATE OR REPLACE' },
+      );
+    }
+    const wsCreate = principal.workspaceId;
+    if (!wsCreate) {
+      throw new QueryRejectedError(
+        'no-workspace',
+        'crear una tabla requiere `principal.workspaceId`: la tenencia del catálogo es el workspace.',
+      );
+    }
+    const motorCreate = elegirMotorDeLectura(true);
+    const r = await motorCreate.runQuery(
+      {
+        sql: rawSql,
+        catalog: { entries: [], substrate: 'iceberg' },
+        session: { principal: { ...principal, workspaceId: wsCreate }, credential: { kind: 'proxied' } },
+        op: 'write',
+      },
+      { signal: opts?.signal },
+    );
+    // Sin `commit`: no hay transacción de ledger que abrir porque **no hay dataset
+    // todavía** — nace en la cara, durante este mismo commit. Inventar aquí un asiento
+    // sobre un `dataset_id` que aún no existe sería el fantasma que W4·3 evita.
+    return { columns: [], rows: [], totalRows: 0, engine: r.engine ?? motorCreate.engine, bindings: [] };
+  }
+
   if (op === 'write' && !opts?.writeTarget) {
     // El destino NO se parsea del SQL: se DECLARA. Esa es la diferencia entre
     // autorizar lo que el usuario dijo que escribe y autorizar lo que su texto
@@ -1642,8 +1704,13 @@ const runQueryInner: RunQuery = async (rawSql, principal, opts) => {
         `El SQL Editor no admite "${verbo}" sobre una tabla del Warehouse. ` +
           `Admitidos: ${Array.from(DML_VERBS_PERMITIDOS).join(' · ')}. ` +
           (verbo === 'CREATE'
-            ? 'Crear una tabla es un acto del catálogo (coordenada, tier, gobernanza), no un DML; ' +
-              'y sobre una que ya existe sería un replace destructivo, que es una decisión aparte.'
+            ? // ⭐ W4·1b · un `CREATE` NUEVO ya no llega hasta aquí: sale por su propio
+              // camino, arriba, sin `writeTarget`. Si ha llegado es porque se declaró
+              // un destino que YA EXISTE, y eso no es crear: es un replace destructivo,
+              // que es una decisión aparte (`junction-replace-lineage.md`).
+              'Se declaró un destino que ya existe, así que esto no crearía una tabla: la ' +
+              'reemplazaría. El replace destructivo es una decisión aparte. Para crear una ' +
+              'tabla nueva, no declares `writeTarget`.'
             : verbo === 'INSERT'
               ? 'Su fuente (`SELECT … FROM …`) no se resuelve: el camino de escritura cualifica el ' +
                 'destino pero no los nombres que lee, así que el motor recibiría un nombre lógico.'
