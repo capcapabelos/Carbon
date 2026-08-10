@@ -89,7 +89,71 @@ producto** — y es correcto que lo sea.
 
 ---
 
-## 4 · La decisión: registrar una COPIA REPARADA antes de tocar la original
+## 3·bis · ⛔⛔ W1·0 FALSÓ EL PROCEDIMIENTO (2026-08-10) — y sin romper nada
+
+El ensayo sobre `censo_poblacional` hizo ①-③ y se detuvo. **Lo que sigue sustituye a §4.**
+
+### ✅ Lo que SÍ funcionó (incógnita nº1, cerrada)
+
+**La credencial vendida basta.** `loadTable` con `x-iceberg-access-delegation` devuelve
+una credencial STS **acotada a esa tabla**, y con ella se leyó el `metadata.json` de R2 y
+se escribió la versión reparada:
+
+```
+leído el original de R2 (1135 bytes)
+escrita la metadata reparada (1077 bytes)   ← 58 bytes menos: el sort-order huérfano fuera
+```
+
+⇒ **No hace falta ninguna llave de administración.** La deuda de
+`carbon-r2-vending-spike` (Admin R&W sobre todos los buckets) no se toca.
+
+### ⛔ Lo que NO funcionó (incógnita nº2: la respuesta es NO)
+
+```
+register "ds_ce4901bb…__w1"        → 409 "Tabular with the same name already exists"
+register "zz_w1_probe_unico_0810"  → 409 "Tabular with the same name already exists"
+                                       ↑ nombre garantizado inexistente. MISMO error.
+```
+
+⭐⭐ **El mensaje de Lakekeeper MIENTE.** No es una colisión de nombre: es que **la
+`location` ya está referenciada** por otra tabla, y lo reporta como *«same name»*. Sin el
+control con un nombre imposible de colisionar, esto habría mandado a buscar durante horas
+una colisión de nombres que no existe.
+
+⇒ **Lakekeeper NO admite registrar una tabla cuyos ficheros ya referencia otra.** El
+paso ③ —«registrar la copia reparada ANTES de tocar la original»— **no se puede hacer**.
+
+### ⇒ El procedimiento revisado: drop-primero, con la ventana
+
+```
+① leer metadata  →  ② escribir la reparada        [HECHO, y no toca nada]
+③ DROP de la original con purgeRequested=FALSE    ← ⛔ la ventana empieza aquí
+④ REGISTER de la reparada con el nombre original  ← la location ya está libre
+⑤ GATE: INSERT … WHERE 1=0  +  count(*) idéntico
+```
+
+⚠️ **La ventana de riesgo pasa a ser ③-④** y ya no se puede verificar antes. A cambio,
+el rollback **está probado por construcción**: el 409 demuestra que `register` funciona
+sobre una location **libre**, y tras el `drop` lo está — así que re-registrar la
+**original** (cuyo metadata sigue en R2, intacto) es una operación que sabemos que pasa.
+
+⚠️ Y `purgeRequested=false` sigue siendo lo único que separa esto de una pérdida de
+datos: con `true`, el drop borraría los Parquet que la reparada necesita.
+
+### Estado tras W1·0
+
+**Nada roto.** Los dos `register` fallaron, así que el catálogo está como estaba:
+
+```
+SELECT count(*) FROM main.test.censo_poblacional  →  4     (intacta)
+```
+
+Sólo queda un fichero suelto en R2 (`w1-reparada-…gz.metadata.json`) que no referencia
+nadie — inofensivo, y es el insumo del paso ④.
+
+---
+
+## 4 · ~~La decisión~~ (SUSTITUIDA por §3·bis) · registrar una COPIA REPARADA antes de tocar la original
 
 Se descartaron las dos alternativas obvias:
 
