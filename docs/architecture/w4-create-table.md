@@ -112,6 +112,84 @@ firmado con `BRIDGE_JWT_SECRET`, que sólo tiene la aplicación. Sin eso, dar
 puerta. Es la misma dependencia que ya tiene toda la escritura, y sigue en la lista
 de secretos por rotar.
 
+### ⚠️⚠️ 3·bis · LO MEDIDO AL IR A IMPLEMENTAR D-W4·1 — y corrige la decisión
+
+Antes de escribir una línea de W4·1 se midieron sus dos premisas. **Las dos son
+falsas.**
+
+#### H1 · No hay grants de usuario. Ninguno.
+
+```
+grants por principal_kind:   360 × service          (y 0 de todo lo demás)
+usuarios distintos con grants: 0
+TABLE_CREATE: 0 grants          ← ni siquiera los servicios lo tienen explícito
+```
+
+`PrincipalKind` incluye `'user'` y el modelo lo soporta, pero **`principal_grants`
+sólo está poblado para servicios**. ⇒ Autorizar el `CREATE` con
+`decidePrivilege(usuario, 'TABLE_CREATE')` **denegaría a todo el mundo**: fail-closed
+correcto y función inútil.
+
+⭐ Y el dato colateral explica el resto: los servicios tienen `TABLE_CREATE` **por
+implicación** de `CATALOG_MANAGE_CONTENT`, no concedido. El cierre transitivo funciona;
+lo que no existe es la capa de usuario.
+
+⇒ **La autorización efectiva de un usuario hoy es la PERTENENCIA AL WORKSPACE** — es
+exactamente la que la puerta ya aplica para leer y escribir (`buildWarehouseCatalog`
+filtra por workspace, y luego se comprueba `cross-workspace`). W4 **no puede inventar
+una granularidad que el sistema no tiene**; la granularidad por usuario es el
+Horizonte 2 del sustrato (encender OpenFGA), no una fase de W4.
+
+⇒ **D-W4·1 se corrige:** la puerta autoriza **con el mismo criterio que ya usa para
+todo lo demás** (el schema destino es de tu workspace), y **se dice el límite** en vez
+de fingir que se comprueba un privilegio que nadie tiene.
+
+#### H2 · Un dataset no puede nacer sin proyecto
+
+`createDatasetArtifact` es la puerta única de nacimiento, y exige:
+
+```ts
+workspaceId: string;  projectId: string;  createdBy: string;  name: string;
+service: string;      schema: SchemaColumn[];  parentId: string | null;
+```
+
+`projectId` es **obligatorio**, y por defecto además crea un satélite en
+`project_files`. **Un `CREATE TABLE` del SQL Editor no tiene proyecto ni carpeta.**
+
+Existe ya el modo sin satélite (`satellite: false`, I·2a.2) — pero `projectId` sigue
+siendo obligatorio. ⇒ **W4·1 topa de frente con el linchpin conocido de la
+reorganización del Warehouse: desacoplar `datasets` de `project_files`.**
+
+#### ⭐⭐ H3 · Y de ahí sale un diseño MEJOR — vuelve la D4 original
+
+Si la **puerta** crea el dataset, necesita el **esquema**… que está dentro del DDL
+(`CREATE TABLE ventas (id INT, nombre STRING)`). Habría que **parsear SQL en la
+puerta**, que es justo lo que este repo evita en todas partes: *el destino se DECLARA,
+no se parsea*.
+
+Si lo crea **la cara**, el esquema **le llega ya estructurado** en el body del
+`createTable` de Iceberg REST. Cero parseo.
+
+```
+usuario:  CREATE TABLE ventas (id INT, …)
+  puerta  → AUTORIZA (workspace) y deja pasar el verbo · declara la intención
+  motor   → createTable  {name: "ventas", schema: {…}}   → la cara
+  cara    → crea el dataset en Index CON ESE ESQUEMA ⇒ uuid
+          → reenvía a Lakekeeper como `ds_<uuid>`
+```
+
+⭐ **Es la D4 original del approach**, y la medición la reivindica: la cara materializa
+porque es la única que tiene el esquema sin parsear nada.
+
+⚠️ Lo que la cara no tiene es **quién es el usuario** (entra un principal de servicio),
+y hace falta para `created_by`. ⇒ Se propaga **con el mismo mecanismo que el
+`operation-id` de W3·c**: la puerta declara la intención en una fila durable y la cara
+la consume. El patrón ya está construido y probado (`write-claim.ts`).
+
+⇒ **W4·1 no se implementa hasta decidir H2**, porque su única salida hoy es elegir un
+`projectId` de relleno — y eso es fabricar deriva, que es lo que W4·3 existe para
+evitar.
+
 ### D-W4·2 · El nombre físico lo pone el catálogo, y ya funciona
 
 Nada nuevo: `ds_<uuid>` lo genera Index al crear el dataset y la traducción la hace
