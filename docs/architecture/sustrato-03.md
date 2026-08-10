@@ -378,7 +378,8 @@ exactamente el hueco por el que nadie vio durante días qué motor servía las l
 | | |
 |---|---|
 | **B3 · resultados grandes** | hoy todo va INLINE. Falta `EXTERNAL_LINKS` a R2 con URLs prefirmadas |
-| ⭐ **W3 · idempotencia y el ledger** | **10 transacciones `open` colgadas**, la más vieja del 01-08. `ratify` no puede cerrarlas porque busca el snapshot por el **id de la transacción** y la cara firma con uno propio — y la vía obvia (propagarlo por cabecera) **está medida y no funciona**: Spark fija las cabeceras del catálogo al CREAR la sesión |
+| ⛔⛔⛔ **EL DML DEL EDITOR ESTÁ ROTO** (medido 08-10, W3·b) | **2 de los 3 verbos permitidos LANZAN** y el tercero es dudoso. `UPDATE`/`MERGE` → `ParseException`: el destino se cualifica con `datasetFqn('lake', …)` (`junction.ts:1494`) mientras el plan ya es sensible al dialecto (`junction.ts:1421`) — B6 hizo el plan por motor y **la cualificación del destino se quedó en DuckDB**. Y `DELETE` se salva **por accidente** (su destino va tras `FROM`), pero el plan de Spark emite un **CTE homónimo** y está medido con control negativo que **el CTE resuelve el destino** ⇒ puede borrar de la copia y decir que sí. Ver [`w3-ledger-idempotencia.md`](w3-ledger-idempotencia.md) §2·bis |
+| ⭐ **W3 · idempotencia y el ledger** | **20 transacciones `open`** (no 10), en tres poblaciones: 11 del editor/DuckDB (inverificables por construcción), 5 de `sync.full`, 4 del gate de S5·1 — de las que **una casa por `txn.id`**, así que el mecanismo funciona. ⛔ **Y el bloqueante no es propagar el id**: `withDmlControlPlane` declara `attributable:false` y `engine:'duckdb'` con literales (`junction.ts:604`), así que `ratify` sale `unverifiable` **antes de preguntar**. Mini-spec: [`w3-ledger-idempotencia.md`](w3-ledger-idempotencia.md) |
 | **W4 · `CREATE TABLE` desde el editor** | hoy `unknown-table`: la cara exige que el dataset exista en Index. El flujo inverso —la cara lo crea— no existe |
 | **B7 · mantenimiento Iceberg** | ⚠️ **144 tablas sin compaction ni expiración de snapshots.** No llega con la escala: **llega con el tiempo** |
 | **ANSI de Spark 4** | `spark.sql.ansi.enabled=true` confirmado en vivo; el corpus de sondas **no lo cubre** |
@@ -660,6 +661,7 @@ datos.** Son privilegios distintos. Un gate de motor tiene que llegar al `SELECT
 |---|---|
 | ⭐ **este** | la foto completa. Manda sobre todo lo demás |
 | ⭐ [`w-write-path-approach.md`](w-write-path-approach.md) | **el camino de ESCRITURA** — fases W0-W5, las 7 decisiones y lo que queda. **Sustituye a `b-spark-bridge` §B4** |
+| ⭐ [`w3-ledger-idempotencia.md`](w3-ledger-idempotencia.md) | **la mini-spec de W3** — el censo del ledger, el e2e que faltaba y los **dos bloqueantes de escritura** que destapó. Desarrolla y **corrige §D7** del approach |
 | [`w1-sort-order-repair.md`](w1-sort-order-repair.md) | el terreno de W1: la cirugía de metadata y las 3 hipótesis falsadas |
 | [`b-spark-bridge-approach.md`](b-spark-bridge-approach.md) | el puente: fases B0-B7 · ⚠️ **§B4 queda sustituido** por `w-write-path-approach.md` |
 | [`sustrato-02.md`](sustrato-02.md) | el diario del 08-09: demolición de Trino, absorción de Spark, `can_commit` |

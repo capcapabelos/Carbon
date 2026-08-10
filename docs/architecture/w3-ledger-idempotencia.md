@@ -1,0 +1,402 @@
+# W3 · Cerrar el ledger — mini-spec
+
+> **Fecha: 2026-08-10.** Desarrolla la fase **W3** de
+> [`w-write-path-approach.md`](w-write-path-approach.md), que la dejó planteada como
+> «idempotencia» y con **dos vías sin probar y sin elegir**.
+>
+> Existe porque al medirlo (`w3-0-censo-ledger.ts`) apareció que **el bloqueante no
+> es el que el approach nombra**. W3 no falla por no poder propagar un identificador:
+> falla **antes**, porque el ledger declara del editor cosas que dejaron de ser
+> verdad el 2026-08-10.
+>
+> **Regla, la de siempre: cada hecho lleva el comando que lo demuestra.** Lo que no
+> lo lleva va marcado como decisión (§4) o riesgo (§7).
+>
+> Manda [`sustrato-03.md`](sustrato-03.md) donde discrepen.
+
+---
+
+## 1 · Qué cierra W3, y por qué no es «propagar un id»
+
+W2 dejó el dato firmado: cada commit del editor lleva `carbon.operation-id` y
+`carbon.principal` **dentro del mismo snapshot**. Lo que W2 **no** dejó es que
+alguien pueda **volver a preguntar después** qué pasó con una escritura concreta —
+que es la única razón por la que `ratify` existe:
+
+> *«El camino feliz nunca fue el problema: el problema es el hueco entre que el motor
+> commitea y el ledger lo apunta. Si el proceso muere ahí, hasta ahora no había forma
+> de saber qué había pasado.»* — `lib/compute/ratify.ts`
+
+⇒ **W3 es el verbo `ratify` funcionando sobre las escrituras del editor.** Y el
+approach lo planteó como un problema de **propagación** (que el id que firma la cara
+sea el `txn.id` de la puerta). Medido, la propagación es el **tercer** obstáculo de
+tres, y los dos primeros no estaban escritos en ningún sitio.
+
+---
+
+## 2 · Lo MEDIDO — `w3-0-censo-ledger.ts`
+
+```bash
+npx dotenv -e .env.local -- npx tsx scripts/governance/w3-0-censo-ledger.ts
+```
+
+### 2·1 · No son 10 transacciones colgadas: son **20**, y en tres poblaciones distintas
+
+```
+【1】 TRANSACCIONES `open`: 20
+
+      11 × sql-editor.dml    engine=duckdb  attributable=false   9,1 – 12,1 d   (TODAS sobre ds=38b26211)
+       5 × sync.full         engine=—       attributable=true    7,4 – 7,9 d
+       4 × s5-1-gate         engine=spark   attributable=true    22 h – 1,1 d
+```
+
+⭐ **Tres poblaciones con tres causas distintas.** Tratarlas como «10 colgadas» era
+lo que hacía parecer que había un solo problema:
+
+| Población | Por qué está abierta | ¿Se puede cerrar? |
+|---|---|---|
+| **11 · editor/DuckDB** | el snapshot **no lleva marca** — DuckDB no puede estamparla | ⛔ **nunca por `ratify`**. Sólo reconciliación explícita (W5) |
+| **5 · `sync.full`** | 4 de 5 escriben en una tabla **que ya no existe** | ✅ `aborted` legítimo |
+| **4 · `s5-1-gate`** | 3 no aterrizaron · **1 sí** | ✅ el mecanismo funciona |
+
+### 2·2 · ⭐ El mecanismo ENTERO funciona — hay una prueba positiva
+
+```
+【3】 4d986ab2 → ✅ CASA · snapshot=6913339168210360000
+     casan=1 · no_casan=19 · no_se_pudo=0
+```
+
+`4d986ab2` es del gate de S5·1, que firmó con `DataFrameWriterV2` usando **el id de
+la transacción**. `ratify` la resuelve `committed` sin tocar nada.
+
+⇒ **La cadena `txn.id → snapshot → veredicto` está construida y probada.** Lo que
+falta no es el mecanismo: es que el camino del editor lo use.
+
+### 2·3 · ⛔⛔ EL BLOQUEANTE REAL — `ratify` no llega ni a preguntar
+
+`withDmlControlPlane` estampa el metadata del ledger **con literales**
+([`junction.ts:604`](../../lib/compute/junction.ts)):
+
+```ts
+const ledgerMetadata: Record<string, unknown> = {
+  engine: 'duckdb',        //  ⛔ desde W2 el motor es SPARK
+  attributable: false,     //  ⛔ desde W2 LA CARA FIRMA el commit
+};
+```
+
+Las dos eran ciertas cuando se escribieron y **dejaron de serlo el 08-10**. Y la
+segunda es la que bloquea, porque `ratify` la lee como una declaración del escritor:
+
+```ts
+if (declared !== true || !isAttributable(mode)) return { verdict: 'unverifiable', … }
+```
+
+⇒ **`ratify` sale `unverifiable` ANTES de preguntarle al catálogo.** Con la firma
+perfecta y el id perfectamente propagado, el veredicto seguiría siendo el mismo.
+
+```
+【2】 resumen: {"unverifiable":11,"aborted":8,"committed":1}
+```
+
+⭐ Y no es un descuido aislado: el mismo bloque devuelve `engine: 'duckdb'` al editor
+(`junction.ts:1753`), así que **la superficie también miente sobre quién sirvió la
+escritura** — el fallo que §12·9 del sustrato describe.
+
+### 2·4 · ⛔⛔ NINGUNA escritura del editor ha pasado por la puerta desde W2
+
+```
+【5】 escrituras del editor entre las últimas 200 cerradas: 17
+      17 × engine=duckdb attributable=false
+      la más reciente: e7b30137 · 2026-08-01T14:13:34Z
+```
+
+**El 01-08.** Nueve días antes de W2. Y la razón está en el propio gate de W2
+(`w2-gate-escritura-firmada.ts`): mide **puente → Spark → cara** y **se salta la
+puerta entera** — no pasa por `runQuery`, así que no abre transacción de ledger.
+
+⇒ W2 probó que **la cara firma**. No probó que **el camino del producto escriba**.
+Es exactamente §12·5 del sustrato: *un health-check dice que el proceso vive; sólo un
+e2e que ESCRIBA dice que el camino de escritura existe* — y aquí el e2e existía pero
+medía un tramo más corto que el real (§12·2).
+
+### 2·5 · La ventana, medida — cota superior
+
+```
+【4】  17 × sql-editor.dml       p50=2.058 ms  p95=3.357 ms  max=3.357 ms
+       11 × sync.full            p50=14.138 ms p95=17.248 ms max=17.248 ms
+      169 × (sin writer)         p50=510 ms    p95=13.290 ms max=18.769 ms
+```
+
+Es `created_at → committed_at`, o sea **incluye la ejecución del DML**: el hueco real
+entre el commit de Iceberg y el asiento del ledger es *menor* que esto. Una cota
+superior basta para decidir — si el techo es aceptable, el hueco lo es más.
+
+⇒ **La ventana del editor es de ~2-3 s.** Es el número que el approach pedía medir
+antes de elegir vía (§D7).
+
+### 2·6 · Dos defectos menores que el censo destapó
+
+| | |
+|---|---|
+| **El diagnóstico de `unverifiable` apunta al sitio equivocado** | `ratify.ts:118` sólo distingue `declared === undefined`. Con `declared === false` emite el texto de la rama de `upsert` — *«pyiceberg no acepta snapshot_properties en upsert»*— sobre transacciones cuyo `write_mode` es **`replace`**. Un operador que lea eso irá a mirar pyiceberg, y el problema está en la puerta. §12·4 |
+| **El cortacircuitos pararía la pasada** | 8 saldrían `aborted` y `RATIFY_MAX_ABORTS_PER_CYCLE = 3`. Es el diseño funcionando, pero significa que **W5 no se cierra con una pasada** |
+
+---
+
+## 2·bis · Lo MEDIDO al EJERCER el camino — `w3-b-gate-puerta-escribe.ts`
+
+```bash
+npx dotenv -e .env.local -- npx tsx scripts/governance/w3-b-gate-puerta-escribe.ts
+```
+
+La primera ejecución del camino del producto desde W2. Y el resultado cambia el orden
+de las fases: **antes de cerrar el ledger hay que arreglar la escritura, que está rota
+en dos de los tres verbos que el editor admite.**
+
+### ⛔⛔ B1 · `UPDATE` y `MERGE` por la puerta lanzan `ParseException`
+
+```
+UPDATE lake."main.default"."ds_5305948542f04a7dbaa7de14288d8f79" SET `censo_id` = `censo_id`
+       ^^^^^ [PARSE_SYNTAX_ERROR] Syntax error at or near '"main.default"'
+```
+
+**La causa, en una línea.** B6 hizo el plan de lectura **sensible al dialecto**:
+
+```ts
+const planResult = buildDuckReadPlan(sql, catalog, {         // junction.ts:1421
+  dialect: motor.engine === 'spark' ? 'spark' : 'duckdb',
+});
+```
+
+…y la cualificación del DESTINO se quedó atrás, con el alias fijo:
+
+```ts
+const fqn = datasetFqn('lake', entry.iceberg_namespace ?? null, entry.id);   // junction.ts:1494
+// «Mismo alias de catálogo que el plan de lectura ('lake')»  ← ya NO es cierto
+```
+
+⭐ **El comentario dice por qué era correcto, y ese porqué caducó.** `lake` es el
+catálogo adjunto de **duck-server**; el de Spark es otro.
+
+⚠️ Y **`DELETE` se salva por accidente**, no por diseño: su destino va tras `FROM`, así
+que lo cualifica el plan de lectura y `qualifyWriteTarget` ni llega a actuar. ⇒ Los
+tres verbos permitidos (`DELETE · MERGE · UPDATE`) se reparten en **uno que funciona
+por casualidad y dos rotos**.
+
+### ⛔⛔⛔ B2 · Y el que «funciona» apunta a un CTE — medido con control negativo
+
+Para Spark, el plan **no sustituye el nombre**: emite un **CTE homónimo**
+(`duck-plan.ts:301`), que es lo correcto para leer. Para un DML no lo es:
+
+```
+DELETE FROM zzz_no_existe_en_catalogo WHERE censo_id = -999999
+   sin CTE  →  FAILED · [TABLE_OR_VIEW_NOT_FOUND]      ← el control negativo funciona
+   con CTE  →  SUCCEEDED                                ← ⛔ el CTE resuelve el destino
+
+WITH zzz … UPDATE zzz SET …  →  FAILED · [UNSUPPORTED_FEATURE.TABLE_OPERATION]
+UPDATE main.default.censo_poblacional SET …  (sin CTE)  →  SUCCEEDED
+```
+
+⇒ `zzz_no_existe_en_catalogo` **no es ninguna tabla**, y con el CTE delante el `DELETE`
+no falla. El CTE participa en la resolución del destino.
+
+⭐ **De los tres comportamientos, dos son ruidosos y uno silencioso**, y el silencioso
+es el peligroso: `UPDATE` con CTE **lanza**; `DELETE` con CTE **devuelve éxito**. La
+hipótesis abierta es que un `DELETE` del editor pueda borrar de la copia efímera y
+reportar éxito.
+
+⚠️ **Y no se cierra aquí a propósito.** Distinguir «borró de la tabla» de «borró del
+CTE» exige un `DELETE` que CASE FILAS, o sea escribir destructivamente sobre datos
+reales — y no hay tabla desechable porque `CREATE TABLE` es W4. **Queda como la
+incógnita abierta de W3·a, y es la primera que hay que cerrar.**
+
+### Lo demás que midió el gate
+
+| | |
+|---|---|
+| ✅ **La puerta ELIGE Spark** | `[junction] motor=spark op=write · spark.available=true url=true secret=true` |
+| ⛔ **Y declara `engine="duckdb"`** | en el resultado **y** en el ledger. D8 confirmado por el camino real, no por lectura de código |
+| ⛔ **Una txn `committed` SIN snapshot** | el no-op cierra en `committed` con `snapshot_attribution: 'ambiguous'`. ⭐ **Con D8 aplicado, `ratify` la declararía `aborted`** — el riesgo nº1 de §7, ahora con un caso concreto y reproducible |
+| ⛔ **El ledger clasifica mal el verbo** | un `DELETE` se asienta como `type=SNAPSHOT` |
+| ⛔ **`write_target` en dialecto ajeno** | el ledger guarda `lake."main.default"."ds_…"` mientras escribe Spark |
+| ⚠️ **`rowsAffected` siempre 0** | `sparkEngine.runQuery` no devuelve `commit`, y la puerta hace `r.commit?.rows ?? 0` |
+| 📏 **La ventana, por el camino real** | 3.888 ms (no-op) — coherente con la cota superior de §2·5 |
+
+### ⇒ Y lo que esto dice del método
+
+Las **tres** primeras lecturas del gate fueron rojos FALSOS —«no hay snapshot», «el
+ledger no crece», «hay nombres duplicados»— y las tres eran de la sonda: un
+`DELETE … WHERE 1 = 0` **no publica snapshot porque no debe**, y el nombre pelado
+`censo_poblacional` existe en dos schemas. §12·13 otra vez, y van cuatro.
+
+⭐ Lo que las convirtió en hallazgos fue **no creerle al primer rojo**: leer el estado
+del catálogo y del ledger en vez del código de salida (§12·14), y añadir el control
+negativo que separa «el sistema está roto» de «la sonda mide otra cosa».
+
+---
+
+## 3 · Lo que dice la industria
+
+| Pregunta | Lo que hace el sector |
+|---|---|
+| **¿Cómo se hace idempotente una escritura que puede reintentarse?** | **Un token declarado ANTES de ejecutar**, no deducido después. Es el patrón `WAP.id` de Iceberg y el de *idempotency key* de cualquier API transaccional: el escritor dice «esta operación se llama X» y el sistema reconoce X si vuelve |
+| **¿Quién es dueño del identificador de una operación?** | **El plano de control**, no el motor. En Unity Catalog el motor pide y el catálogo registra; la trazabilidad vive en el log del catálogo, no en la credencial ni en el ejecutor |
+| **¿Y si el identificador no puede viajar por el motor?** | Se declara **fuera de banda**, contra el catálogo, y el catálogo lo aplica al commit que le llega. Es el mismo movimiento que ya hicimos dos veces el 08-10 (nombres lógicos y firma): **lo que el motor no puede hacer, lo hace el catálogo** (§12·17) |
+
+---
+
+## 4 · Las decisiones
+
+### ⭐⭐ D8 · Primero la VERDAD en el ledger — y es independiente de todo lo demás
+
+`withDmlControlPlane` deja de declarar literales y **declara lo que observa**: el
+motor que eligió la puerta, y `attributable` derivado de si ese camino firma.
+
+No es limpieza cosmética y por eso va primera: **mientras `attributable` sea `false`,
+ninguna de las vías de §D9 cambia un solo veredicto.** Y su recíproco es la trampa —
+poner `attributable: true` sin que el id case convertiría 11 `unverifiable` (honestos)
+en 11 `aborted` (falsos), que es **el peor fallo posible del protocolo** y el que
+`ratify.ts` dice explícitamente evitar.
+
+⇒ **D8 y D9 se despliegan juntos o no se despliegan.** El orden es de construcción,
+no de entrega.
+
+### ⭐⭐⭐ D9 · El id se PRE-DECLARA contra la cara — el claim ES el `WAP.id` de D3
+
+Las tres vías, con lo que cada una cuesta y lo que cada una **no** cubre:
+
+| | Vía | Cubre el caso feliz | Cubre **el caso que motiva `ratify`** (el proceso muere tras commitear) |
+|---|---|---|---|
+| **A** | **Observar** — la puerta lee el snapshot tras el commit y guarda el id que encuentre | ✅ | ⛔ **no**: si muere en la ventana, la txn queda sin id y es inverificable para siempre |
+| **B** | ⭐ **Pre-declarar** — la puerta declara `txn.id` contra la cara ANTES de ejecutar; la cara firma con él | ✅ | ✅ **sí**: el id correcto está DENTRO del commit antes de que nadie pueda morirse |
+| **C** | **Verificar por `snapshotId`** | ✅ | ⛔ **no**, y además rompe S5·1: el snapshot se observa DESPUÉS |
+
+⇒ **Se elige B**, y el criterio es uno solo: **A y C cubren el camino feliz, que
+nunca fue el problema.** Adoptarlas sería construir un reconciliador que funciona
+exactamente cuando no hace falta.
+
+⭐ **Y B cierra el círculo con D3 del approach**, que pedía reusar
+`carbon.operation-id` como `WAP.id` sin decir dónde ponerlo. El claim **es** esa
+marca: se declara antes de ejecutar, sirve para **atribuir** y para **deduplicar**, y
+va en la cara por la misma razón que la firma — el motor no puede.
+
+**Cómo funciona, en cuatro pasos:**
+
+```
+puerta:  abre la txn del ledger                    → txnId
+puerta:  POST /api/iceberg/…/operations  {txnId, datasetId}   (el CLAIM, con TTL)
+motor:   INSERT …  →  updateTable  →  la cara
+cara:    ¿hay claim vigente para (esta tabla, este principal)?
+           uno   → firma con ÉL y lo consume
+           cero  → firma con uuid propio        (el respaldo de W2, intacto)
+           varios→ firma con uuid propio y lo marca AMBIGUO
+```
+
+⚠️ **La rama de «varios» no elige, y es deliberado.** Dos escrituras concurrentes del
+mismo principal sobre la misma tabla no se pueden desambiguar desde la cara. Firmar
+con uno de los dos claims produciría una **atribución falsa**, que es peor que una
+anónima: una firma equivocada se lee como prueba. ⇒ Se firma anónimo **y se dice**.
+
+⚠️ **El claim NO autoriza.** Igual que la resolución de nombres lógicos (§12·17), sólo
+identifica. Quién puede escribir lo sigue decidiendo `catalog-authz`, después y sobre
+el nombre ya físico. Un permiso decidido en dos sitios acaba divergiendo.
+
+### D10 · La DEDUPLICACIÓN de reintento se separa de W3, y se dice por qué
+
+El approach mete «idempotencia» y «cerrar el ledger» en la misma fase. Son dos cosas
+y la segunda no depende de la primera:
+
+- **Cerrar el ledger** (W3) necesita que el id case ⇒ D8 + D9. Es lo que se entrega.
+- **Deduplicar un reintento de verdad** —que Iceberg rechace el segundo commit—
+  necesita `write.wap.enabled=true` **por tabla**, y eso está **medido como no
+  activo**: W2 probó `SET spark.wap.id` y el summary salió limpio precisamente por
+  eso. Activarlo son 144 tablas y una decisión de sustrato, no de esta fase.
+
+⭐ **Lo que sí se puede hacer sin WAP, y es la mitad del valor:** con el claim, la
+puerta puede preguntar `getOperationStatus(dataset, txnId)` **antes** de re-ejecutar
+un reintento de la misma transacción; si ya aterrizó, no se re-ejecuta. Dedup en la
+puerta, no en el motor. Entra en W3·d.
+
+---
+
+## 5 · Las fases, con su gate
+
+Cada gate enumera sus salidas válidas y **sale con código propio**; ninguno aprueba
+por ausencia de error (§12·1).
+
+| | Fase | Qué entrega | Gate |
+|---|---|---|---|
+| 🏁 **W3·0** | **El censo** — HECHO | las 6 mediciones de §2 | `w3-0-censo-ledger.ts`, salida 0 y **20 txn enumeradas por población** |
+| 🏁 **W3·b** | ⭐⭐ **El e2e que faltaba** — HECHO | el camino del producto, ejercido por primera vez desde W2 | `w3-b-gate-puerta-escribe.ts` — **EN ROJO, y el rojo es el entregable**: destapó B1 y B2 (§2·bis) |
+| ⭐ **W3·a·0** | ⛔ **LA ESCRITURA, ARREGLADA** — nuevo, y va PRIMERO | ① el destino se cualifica al dialecto del motor elegido · ② la incógnita del CTE, cerrada | `w3-b-gate-puerta-escribe.ts` **en verde** (hoy falla en ② con `ParseException`) · y una sonda destructiva que demuestre que un `DELETE` que casa filas **las borra de la TABLA** |
+| **W3·a** | ⭐ **La verdad en el ledger** (D8) | `engine`/`attributable` derivados · el diagnóstico de `unverifiable` distingue sus dos causas · el verbo del asiento describe la operación | tests: una txn por Spark declara `engine=spark`; **y el negativo: por DuckDB sigue `attributable=false`** |
+| **W3·c** | ⭐⭐⭐ **El claim** (D9) | la puerta pre-declara · la cara consume | `getOperationStatus(dataset, txn.id).landed === true` · **y los dos negativos**: sin claim → uuid propio (no rompe); dos claims → anónimo y marcado ambiguo |
+| **W3·d** | **Dedup en la puerta** (D10) | re-ejecutar la misma txn no re-escribe | dos veces la misma operación → **una** fila añadida |
+| **W3·e** | **El cierre** (solapa con W5) | las 20 resueltas por población | `status='open'` → sólo lo que sea legítimamente reciente · las 11 de DuckDB **por reconciliación explícita, no por `ratify`** |
+
+### ⛔ El orden, y qué tapa a qué
+
+```
+W3·a·0 antes que todo →  hoy 2 de 3 verbos LANZAN y el tercero puede no escribir.
+                         Cerrar el ledger de escrituras que no ocurren no es cerrar nada.
+W3·a sin W3·c         →  attributable=true con id que no casa  →  11 `aborted` FALSOS
+W3·c sin W3·a         →  el id casa y `ratify` ni pregunta     →  cero cambios
+```
+
+⭐ **W3·b fue delante de todo, y por eso existe W3·a·0.** No cambió una línea de
+producción: sólo ejerció el camino. Sin ese paso, W3·a y W3·c se habrían construido
+sobre una escritura rota — y sus gates habrían salido verdes midiendo un DML que
+lanza antes de llegar al catálogo.
+
+---
+
+## 6 · Lo que W3 NO resuelve
+
+| | |
+|---|---|
+| **Las 11 txn de DuckDB** | son inverificables **por construcción** — su snapshot no lleva marca. Cerrarlas es una decisión de reconciliación (W5), y el veredicto honesto no es `committed` ni `aborted` |
+| **La dedup real en el motor** | exige `write.wap.enabled` por tabla (D10) |
+| **La concurrencia de escritura** | dos escrituras a la vez sobre la misma tabla dan claim ambiguo **y** conflicto de CAS. W3 hace la primera parte visible; la segunda sigue sin reintento con backoff |
+| **Las 32 tablas huérfanas** | son de W5 |
+| **El dialecto de escritura** | sigue sin medirse contra el corpus |
+
+---
+
+## 7 · Riesgos, y cuál vigilar
+
+0. ⛔⛔⛔ **EL VIVO, y es de producto, no de este plan: un `DELETE` del editor puede
+   no borrar y devolver éxito** (B2 de §2·bis). Está medido que el CTE participa en la
+   resolución del destino; falta medir si además impide el borrado. Mientras no se
+   cierre, **el DML del SQL Editor por Spark no es de fiar**, y `UPDATE`/`MERGE`
+   directamente lanzan. Es lo que convierte W3·a·0 en la primera fase.
+
+1. ⭐⭐ **El de D8: `attributable: true` prematuro convierte inverificables honestos en
+   abortos falsos.** Es el único riesgo de este documento que destruye información en
+   vez de dejarla como está. Mitigación: D8 y D9 se despliegan juntos, y W3·c tiene
+   un gate positivo (`landed === true`) **antes** de que nada escriba `aborted`.
+   ⭐ **Y ya tiene un caso concreto medido**: un DML no-op cierra `committed` **sin
+   snapshot**; con D8 aplicado tal cual, `ratify` lo declararía `aborted`. ⇒ D8 debe
+   distinguir un tercer estado —«no había nada que commitear»— que hoy el enum
+   `snapshot_attribution` colapsa en `ambiguous`.
+2. **El claim añade una escritura a PG en el camino caliente del DML.** Se acepta: la
+   cara ya consulta PG para autorizar, resolver nombres y anotar el acceso. Pero si el
+   claim falla, **el DML NO se bloquea** — se firma con uuid propio. Un fallo de
+   atribución no puede costar una escritura.
+3. **Un claim vivo es una ventana de suplantación de ATRIBUCIÓN** (no de acceso): quien
+   pudiera escribir esa tabla con ese principal recogería un id ajeno. El TTL corto lo
+   acota y `catalog-authz` sigue siendo quien autoriza. Emparejado con el riesgo ya
+   abierto de `BRIDGE_JWT_SECRET` simétrico.
+4. **`ratify` pasa a poder cerrar cosas de verdad, y su cortacircuitos está calibrado
+   para una cola de cero** (§`RATIFY_MAX_ABORTS_PER_CYCLE`). Con 8 abortos legítimos
+   pendientes, la primera pasada real **parará a los 3** — y eso hay que leerlo como
+   el diseño funcionando, no como un fallo.
+
+---
+
+## 8 · Documentos
+
+| Doc | Para qué |
+|---|---|
+| ⭐ [`sustrato-03.md`](sustrato-03.md) | la foto completa. Manda sobre esto |
+| ⭐ [`w-write-path-approach.md`](w-write-path-approach.md) | el camino de escritura W0-W5. **Esta spec desarrolla su W3 y corrige §D7** |
+| [`w1-sort-order-repair.md`](w1-sort-order-repair.md) | el precedente de cirugía medida |
