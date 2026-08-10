@@ -12,6 +12,16 @@
 > lo lleva va marcado como pendiente (§10) u opinión (§12).
 >
 > **Manda sobre cualquier approach o runbook donde discrepen.**
+>
+> ---
+>
+> **⭐ Lo que cambió el 2026-08-10, en tres líneas:**
+> 1. **El SQL Editor sale entero por Spark** — lee y escribe. DuckDB ya no es destino
+>    de nada por la puerta.
+> 2. **La cara hace dos cosas nuevas que el motor no puede**: resuelve **nombres
+>    lógicos** y **firma el commit**. Las dos valen para todos los motores a la vez.
+> 3. **La escritura del editor es ATRIBUIBLE**: `carbon.operation-id` viaja dentro del
+>    mismo commit. Lo que falta es **cerrar el ledger** (W3).
 
 ---
 
@@ -103,8 +113,11 @@ despacha.
 ⭐ **La elección de motor es POLÍTICA de la puerta**, en una función con nombre:
 
 ```ts
-elegirMotorDeLectura(esWrite)   //  write → duckdb  ·  read → spark, O LANZA
+elegirMotorDeLectura(esWrite)   //  read Y write → spark, O LANZA
 ```
+
+⇒ **DuckDB ya no es destino de nada por la puerta.** Sale de la lectura el 08-10 (B6)
+y de la escritura ese mismo día (W2).
 
 ⛔ **Sin `try { spark } catch { duckdb }`.** Un fallback por excepción convierte «el
 motor está caído» en «la query salió con **otro dialecto**», en silencio.
@@ -127,7 +140,7 @@ prefijo de inquilino, acuña credenciales y anota el acceso.
 Motor → /api/iceberg → Index autoriza → Lakekeeper → STS → R2
 ```
 
-Tres cosas que hace y que un catálogo normal no:
+**Cinco cosas que hace y que un catálogo normal no** (las dos últimas son del 08-10):
 
 1. **Autoriza por inquilino** y **niega si la tabla contradice el prefijo declarado**
    — la segunda línea de defensa que sujeta el aislamiento aunque el cliente mienta.
@@ -135,6 +148,16 @@ Tres cosas que hace y que un catálogo normal no:
    sitio que sabe a la vez quién pregunta, qué tabla es y si tiene derecho al DATO.
 3. **Filtra** los listados a lo que es del inquilino: autorizar y devolver el listado
    entero sería gobernar el acceso y regalar el mapa.
+4. ⭐⭐ **RESUELVE NOMBRES LÓGICOS** — `diets` ↔ `ds_<uuid>`, en las dos direcciones.
+   Es el patrón de Unity Catalog: *el usuario nombra, el catálogo identifica*.
+5. ⭐⭐ **FIRMA EL COMMIT** — inyecta `carbon.operation-id` y `carbon.principal` en el
+   summary del snapshot que viaja en `updateTable`.
+
+⭐ **Las dos últimas comparten un porqué, y es el que ordena la arquitectura:** son
+cosas que **el motor no puede hacer** —Spark no sabe traducir nombres lógicos ni
+firmar desde SQL— y que hechas aquí **valen para todos los motores a la vez**, sin
+tocar ninguno. Cada vez que aparece algo así, la respuesta ha sido la misma: baja al
+catálogo.
 
 ---
 
@@ -155,8 +178,32 @@ puede saber»*.
 
 | Camino | Quién aplica |
 |---|---|
-| **por la cara** (Spark, DuckDB, cualquier motor) | **Index** |
-| **directo a Lakekeeper** (`warehouse-writer`) | **OpenFGA** |
+| **por la cara** (Spark, y cualquier motor que entre por ahí) | **Index** |
+| **directo a Lakekeeper** (`warehouse-writer`, **duck-server**) | **OpenFGA** |
+
+⚠️ **Medido el 08-10: `lakekeeper-duck-server` no tiene NI UN evento en
+`access_events`.** DuckDB nunca pasó por la cara — y aun así escribía. Por eso migrar
+el DML del editor a Spark no fue «cambiar de motor»: fue **mover el punto de
+aplicación de la política** de OpenFGA a Index.
+
+### Los principals, y cada uno con su rol
+
+| Principal | Rol | Puede |
+|---|---|---|
+| `lakekeeper-spark` | `query-engines` | leer. ⛔ **NO escribe, y es un GATE** (`s5-0`): S2/S4 lo usan como control negativo |
+| ⭐ `lakekeeper-spark-editor` | `sql-editor` = `reader` + `dml-writer` | leer **y escribir DATOS**. ⛔ **NO `TABLE_DROP` ni `TABLE_CREATE`** |
+| `lakekeeper-spark-etl` | `etl-engines` | `CATALOG_MANAGE_CONTENT` (implica crear y soltar) |
+| `lakekeeper-spark-maintenance` | `maintenance` | compactar. ⛔ no puede soltar |
+| `lakekeeper-warehouse-writer` | `warehouse-writer` | la ingesta |
+| `lakekeeper-operator` | `operators` | administrar, **y repartir permisos** |
+
+⭐ **Identidad propia por superficie, y no es burocracia:** el privilegio no distingue
+compactar de borrar, pero **la identidad sí**. Un `access_event` de mantenimiento y un
+`DELETE` de usuario no pueden parecer lo mismo. Por eso el editor no reusa
+`-maintenance` aunque su conjunto de privilegios sea casi idéntico.
+
+⇒ La plantilla vive en `lib/governance/tenant-template.ts`; se aplica con
+`reseed-tenant-grants.ts` y la verifica `s5-0-principals-gate.ts`.
 
 **Decisión (2026-08-09): la cara es un PROXY DE CONFIANZA.** Index es la autoridad
 para lo que entra por la puerta; Lakekeeper confía en ella. Se descartó *identity
@@ -211,12 +258,17 @@ motor sin registrar su adaptador **rompe en `tsc`**, no en producción.
 
 | Motor | Papel | Estado |
 |---|---|---|
-| ⭐ **spark** | el motor de la plataforma: ingesta, ETL, ML, notebooks **y el SQL Editor** | 🏁 **sirve la LECTURA del editor** (2026-08-10) |
-| **duckdb** | **sólo el DML** del editor, hasta B4 | vivo, y **ya no puede leer** |
+| ⭐ **spark** | el motor de la plataforma: ingesta, ETL, ML, notebooks **y el SQL Editor, leyendo Y escribiendo** | 🏁 **sirve el editor entero** (2026-08-10) |
+| **duckdb** | ~~el DML del editor~~ — **fuera de la puerta** | vivo como servicio; **Junction ya no lo elige para nada** |
 | **karma** | motor propio (Rust), sólo lectura | desplegado, inerte |
 | **mlrunner** | no habla SQL de usuario | vivo |
 | **pg** | legacy | vivo |
 | ~~trino~~ | **demolido 2026-08-09** | fuera |
+
+⛔ **Y no hay fallback a DuckDB, tampoco en la escritura** — ahí la razón es más
+fuerte que en la lectura: **DuckDB no pasa por la cara** (cero eventos en
+`access_events`), así que su commit **no se firma**. Degradar no daría «el mismo dato
+por otro camino»: daría **dato sin procedencia**, en silencio.
 
 ⭐ **`available` es un eje SEPARADO de `sql`/`read`.** Un motor no desplegado **no
 puede mentir sobre sí mismo** — la lección que dejó Trino anunciándose disponible
@@ -292,10 +344,13 @@ namespace spark: carbon-connect-server-0 · 2 executors · spark-bridge
 | 🏁 | **Identidad y aislamiento** | **8/8 contra el dominio público**, y quien deniega es **la cara** |
 | 🏁 | **Catálogo por sesión** | la sesión B no ve el catálogo de A ⇒ **1 servidor, N inquilinos** |
 | 🏁 | **Dialecto derivado** | 16/25 · 7 ruidosas · **2 silenciosas, cortadas antes del motor** |
-| 🏁 | ⭐ **El editor ELIGE Spark** (08-10) | `b6-gate-motor.ts` → `{lectura: spark, escritura: duckdb}`, salida 0 · control negativo contra producción: salida 1 |
-| 🏁 | ⭐⭐ **Spark SIRVE datos reales por el puente** (08-10) | `SELECT * FROM main.default.ds_6bfc4167… LIMIT 10` → **SUCCEEDED, 5 filas tipadas**, 8.474 ms · `SELECT 1` en 493 ms |
+| 🏁 | ⭐ **El editor ELIGE Spark** (08-10) | `b6-gate-motor.ts` · salida 0 · control negativo contra un despliegue viejo: salida 1 |
+| 🏁 | ⭐⭐ **Spark SIRVE datos reales por el puente** (08-10) | `SELECT * FROM main.default.ds_6bfc4167… LIMIT 10` → **SUCCEEDED, 5 filas tipadas** · `SELECT 1` en 493 ms |
 | 🏁 | ⭐⭐⭐ **El catálogo entiende NOMBRES LÓGICOS** (08-10) | `b6-gate-nombres.ts` → `SHOW TABLES` contiene `diets` (78 tablas) · `SELECT * FROM main.default.diets` → 5 col · 5 filas · 2 negativos verdes |
 | 🏁 | ⭐⭐⭐ **B8 · la sesión SOBREVIVE a su token** (08-10) | `b8-gate-sesion-larga.ts` → query · **espera 360 s** · query → 5 filas, y `recreaciones_por_auth: 0 → 0` ⇒ renovó el AuthManager, no la red |
+| 🏁 | ⭐ **W0 · el editor tiene identidad propia y NO puede soltar tablas** (08-10) | 4/4: la lectura sigue · `ALTER` deja de dar `Forbidden` · **`DROP` → ForbiddenException** · otro inquilino → denegado |
+| 🏁 | ⭐⭐ **W1 · las tablas admiten escritura** (08-10) | barrido: **0 sort orders huérfanos en 119 tablas** · historial intacto (11 y 3 snapshots originales) |
+| 🏁 | ⭐⭐⭐ **W2 · la escritura del editor va FIRMADA** (08-10) | `w2-gate-escritura-firmada.ts` → el DML deja `carbon.operation-id` + `carbon.principal` en el summary · negativo: **una lectura no firma** |
 
 ### ⚠️ Y lo que estos gates NO cubren
 
@@ -323,17 +378,23 @@ exactamente el hueco por el que nadie vio durante días qué motor servía las l
 | | |
 |---|---|
 | **B3 · resultados grandes** | hoy todo va INLINE. Falta `EXTERNAL_LINKS` a R2 con URLs prefirmadas |
-| **B4 · el brazo de escritura del puente** | el DML del editor sigue en DuckDB — y ahora es **la ÚNICA** razón por la que DuckDB sigue en la puerta |
+| ⭐ **W3 · idempotencia y el ledger** | **10 transacciones `open` colgadas**, la más vieja del 01-08. `ratify` no puede cerrarlas porque busca el snapshot por el **id de la transacción** y la cara firma con uno propio — y la vía obvia (propagarlo por cabecera) **está medida y no funciona**: Spark fija las cabeceras del catálogo al CREAR la sesión |
+| **W4 · `CREATE TABLE` desde el editor** | hoy `unknown-table`: la cara exige que el dataset exista en Index. El flujo inverso —la cara lo crea— no existe |
 | **B7 · mantenimiento Iceberg** | ⚠️ **144 tablas sin compaction ni expiración de snapshots.** No llega con la escala: **llega con el tiempo** |
 | **ANSI de Spark 4** | `spark.sql.ansi.enabled=true` confirmado en vivo; el corpus de sondas **no lo cubre** |
+| ⚠️ **El dialecto de ESCRITURA** | el DML pasó de DuckDB SQL a Spark SQL sin medir el corpus. La lectura sí se midió (16/25); la escritura **no** |
+
+⇒ ~~**B4 · el brazo de escritura del puente**~~ — **cerrado el 08-10** (W0+W1+W2). El
+DML del editor sale por Spark, firmado.
 
 ### Deuda de sustrato
 
 | | |
 |---|---|
-| ⚠️ **Deriva Index ↔ físico** | 157 tablas físicas vs 109 datasets. Caso concreto medido: `main.test.animals` existe en Index (`row_count=0`) y **no tiene tabla física** |
-| ⚠️ **Nombres duplicados** | dos datasets `animals` en el mismo workspace ⇒ el nombre pelado resuelve **uno en silencio** |
-| ⚠️ **Clientes de Keycloak a mano** | `lakekeeper-spark`, `-etl` no están como código. El día que se recree el realm, los gates dejan de pasar y nadie sabrá por qué |
+| ⚠️ **Deriva Index ↔ físico** | **32 tablas físicas sin dataset en Index**, medido el 08-10 recorriendo las 119 por la cara (403 `unknown-table`). El listado las muestra con su nombre físico: la deriva **se ve, no se esconde** |
+| ⚠️ **La causa de los sort orders sigue viva** | W1 reparó las 10, pero `drop-legacy-identity-columns.ts` **volvería a producirlas**: debe cambiar el sort order **antes** de soltar la columna. Y falta barrer los otros **7 inquilinos** |
+| ⚠️ **Nombres duplicados** | dos datasets `animals` en el mismo workspace ⇒ el nombre pelado resuelve **uno en silencio**. ⚠️ Ahora importa más: la cara resuelve por nombre lógico |
+| ⚠️ **Clientes de Keycloak a mano** | `lakekeeper-spark`, `-etl`, **`-editor`** no están como código. El día que se recree el realm, los gates dejan de pasar y nadie sabrá por qué |
 | ⚠️ **Secretos por rotar** | `BRIDGE_JWT_SECRET` es **simétrico**: quien lo tenga acuña tokens para cualquier inquilino. Y `carbon-r2-vending-spike` tiene Admin R&W sobre todos los buckets |
 | ⚠️ **`/metrics` sin gobernar** | el `RESTMetricsReporter` publica en cada escaneo y la cara devuelve 404: ruido + **telemetría de escaneo que se tira** |
 | ⚠️ **El puente no escala en horizontal** | sesiones en proceso |
@@ -342,121 +403,35 @@ exactamente el hueco por el que nadie vio durante días qué motor servía las l
 | ⚠️ **La VM de OpenMetadata** | sigue en pie, y **perfila vía Trino**, que ya no existe |
 | ⚠️ **Nombres de un motor demolido** | el cluster se llama `trino-compute-clone` |
 
-### ⛔⛔⛔ B8 · LA SESIÓN DE SPARK MUERE A LOS 5 MINUTOS — el bloqueante nº1
+### 🏁 B8 · la sesión de Spark ya NO muere a los 5 minutos — CERRADO el 08-10
 
-**Síntoma:** toda operación de una sesión con unos minutos de vida devuelve
-`NotAuthorizedException: token ausente o inválido` — **incluido `SHOW NAMESPACES`**,
-que no toca ninguna tabla. La sesión sigue «viva» en el puente y es inservible.
+**Lo que pasaba:** toda operación de una sesión con unos minutos de vida devolvía
+`NotAuthorizedException` —incluido `SHOW NAMESPACES`— y **no se recuperaba sola**.
 
-**La cadena, con el comando que demuestra cada eslabón:**
+**La causa, entera:** el token del catálogo dura `expires_in: 300`; el cliente Iceberg
+lo refresca por **token-exchange**, y Keycloak lo rechaza (*«Standard token exchange is
+not enabled for the requested client»*) ⇒ se queda con el token muerto ⇒ 401 en todo. Y
+la sesión sobrevivía al token porque el LRU sólo mira **inactividad**, no validez.
 
-```bash
-# ① el token del catálogo dura CINCO MINUTOS
-curl -s -X POST "$CATALOG_OAUTH_URI" -d grant_type=client_credentials \
-     -d client_id=lakekeeper-spark -d client_secret=… -d scope=openid
-#   → {"expires_in": 300, …}   ·   sin refresh_token (correcto en client_credentials)
+⭐ No era un fallo nuestro: es [`apache/iceberg#12363`](https://github.com/apache/iceberg/issues/12363),
+este mismo stack, **cerrado como «not planned»** — *«a similar setup on Trino works
+correctly»*. Y el OAuth2 nativo de Iceberg está **deprecado (Java 1.6.0) y se elimina en
+Iceberg 2.0**.
 
-# ② el cliente Iceberg refresca por TOKEN EXCHANGE, y Keycloak lo RECHAZA
-curl -s -X POST "$CATALOG_OAUTH_URI" \
-     -d grant_type=urn:ietf:params:oauth:grant-type:token-exchange -d subject_token=$TOK …
-#   → {"error":"invalid_request",
-#      "error_description":"Standard token exchange is not enabled for the requested client"}
-```
-
-⇒ ③ el cliente se queda con el token caducado · ④ 401 en todo · ⑤ la sesión sobrevive
-al token porque el LRU sólo mira INACTIVIDAD (`INACTIVIDAD_S=1800`), no validez.
-
-⭐ **La prueba más limpia, en el MISMO segundo y el mismo puente:**
-
-```
-14:40:54  .../w_7b500f4d…/namespaces/…/tables         401   ← sesión VIEJA
-14:40:55  .../w_00000000…09/…/tables/diets            403   ← sesión NUEVA: autenticó y denegó por inquilino
-```
-
-Dos sesiones, dos edades, dos resultados. No es la red, ni la cara, ni los grants.
-
-⚠️ **Y el `.well-known` MIENTE por omisión:** anuncia `token-exchange` en
-`grant_types_supported`, pero en Keycloak se habilita **por cliente**. *Declarado ≠
-efectivo* (§12·8) — el mismo error que ya costó una sesión ese día.
-
-### ⭐ Y no es un fallo nuestro: es un bug de Iceberg **cerrado como «not planned»**
-
-[`apache/iceberg#12363`](https://github.com/apache/iceberg/issues/12363) describe ESTE
-stack —Spark + Lakekeeper + Keycloak + expiración a 5 min + `credential`— y está
-**cerrado como *not planned***. El reportante añade el dato que decide el diagnóstico:
-
-> *«a similar setup on **Trino works correctly**»*
-
-⇒ El hueco es de la implementación de **Spark**, no del protocolo ni de Keycloak. Y hay
-dos razones más para no parchear el OAuth2 nativo:
-
-1. su endpoint OAuth2 está **DEPRECADO** desde Iceberg (Java) 1.6.0 y **se elimina en
-   Iceberg 2.0**;
-2. el manager integrado **falla con proveedores de identidad externos** por no cumplir
-   el estándar OAuth2 — que es literalmente nuestro caso.
-
-### 🏁 EL ARREGLO (2026-08-10) — dos piezas, y son independientes a propósito
+**El arreglo, en dos piezas independientes a propósito:**
 
 | | Qué cura | Dónde |
 |---|---|---|
-| ⭐ **AuthManager pluggable** (Iceberg ≥ 1.9; aquí 1.11.0) | **la causa**: refresca en segundo plano | `--packages …authmgr-oauth2-runtime:1.1.1` en el CR + `rest.auth.*` en `sesiones.py` |
-| ⭐ **auto-recuperación del puente** | la **CLASE**: sesión inservible, venga de donde venga | `PoolSesiones.invalidar()` + reintento ÚNICO en `app.py` |
+| **AuthManager pluggable** (Dremio, API de Iceberg ≥1.9) | **la causa**: refresca en segundo plano | `--packages …authmgr-oauth2-runtime:1.1.1` + `rest.auth.*` en `sesiones.py` |
+| **auto-recuperación del pool** | la **CLASE**: sesión inservible, venga de donde venga | `PoolSesiones.invalidar()` + reintento único |
 
-```python
-rest.auth.type          = com.dremio.iceberg.authmgr.oauth2.OAuth2Manager
-rest.auth.oauth2.token-endpoint / client-id / client-secret / scope
-rest.auth.oauth2.token-refresh.idle-timeout = PT1800S   # alineado con INACTIVIDAD_S
-```
+⚠️ `token-refresh.idle-timeout` va alineado con `INACTIVIDAD_S`: su defecto es **PT30S** y
+las sesiones viven ociosas hasta 30 min. Dos relojes para la misma sesión es como se
+cuelan los fallos que «sólo pasan a veces».
 
-⚠️ El `idle-timeout` por defecto es **PT30S**: el agente de refresco se duerme a los
-30 s sin uso, y una sesión del pool vive ociosa hasta 30 min. Dos relojes distintos
-para la misma sesión es cómo se cuelan los fallos que «sólo pasan a veces» — se
-alinean.
-
-⛔ **Descartado: habilitar `token-exchange` en Keycloak.** Arreglaría hoy el mecanismo
-que Iceberg retira mañana.
-⛔ **Descartado: subir el TTL.** 5 min no es el problema —OAuth2 recomienda tokens
-cortos PORQUE el cliente renueva— y alargarlos empeora la deuda ya anotada («secretos
-por rotar»).
-
-### ⭐⭐ El gate que lo mide, y por qué tarda seis minutos
-
-`scripts/bridge/b8-gate-sesion-larga.ts`. **B8 era invisible para todos los demás gates
-porque todos corrían EN FRÍO**: creaban la sesión y consultaban en el mismo minuto,
-dentro de la ventana de validez del token. Salían verdes mientras el editor moría a los
-5 minutos.
-
-Es el §12·2 en su forma más cara: la sonda debe medir el mismo objeto, la misma
-identidad, **el mismo MOMENTO** y el mismo vocabulario. Un usuario no lanza su segunda
-query 800 ms después de la primera.
-
-⭐ Y el gate no se conforma con «devolvió filas»: distingue **cuál de los dos
-mecanismos actuó**. Sin eso, un sistema que se cae y se levanta cada cinco minutos
-aprobaría igual que uno sano.
-
-⛔⛔ **Y ese veredicto NO se calcula por el TIEMPO — se intentó y casi sale mal.** La
-primera versión usaba un umbral (< 3 s ⇒ caliente). La 2ª query tardó **4.879 ms** y el
-gate la declaró «en frío»: **falso**. La sesión estaba viva y renovada; esos
-milisegundos eran la metadata Iceberg fría tras seis minutos, no una sesión nueva
-(≈8.000 ms). Lo que lo aclaró fue contar los eventos en Index — la 2ª query dejó los
-MISMOS dos que la 1ª, y una sesión nueva deja más.
-
-⇒ El puente expone ahora **`recreaciones_por_auth`** en `/admin/pool` (autenticado; no
-en `/healthz`, que es público) y el gate lo lee ANTES y DESPUÉS. *Un umbral de tiempo es
-una inferencia; un contador es un hecho.* Y la recuperación dejó de ser silenciosa:
-`invalidar()` **loguea**, porque un sistema que se cae y se levanta sin decirlo sólo se
-manifiesta como «a veces va lento».
-
-### 🏁 EL RESULTADO (2026-08-10)
-
-```
-① 4.038 ms (sesión nueva)   ·   espera 360 s   ·   ② 5.433 ms
-recreaciones_por_auth: 0 → 0
-```
-
-**El contador no se movió ⇒ la sesión no se recreó ⇒ el AuthManager renovó.** Y la 2ª
-query tardó 5.433 ms **en caliente**, que es exactamente lo que habría vuelto a engañar
-a un umbral de tiempo.
+⛔ Descartados: habilitar `token-exchange` en Keycloak (parchea lo que Iceberg retira) y
+subir el TTL (5 min no es el problema — OAuth2 quiere tokens cortos **porque** el cliente
+renueva).
 
 ### 💶 Coste (precios de lista, `europe-west1`)
 
@@ -502,8 +477,16 @@ Medido el 08-10: **Spark Connect + 2 executors listos en ~30 s; el puente en ~2 
 
 ### Horizonte 1 · cerrar el motor (semanas)
 
-Terminar **B3/B4/B7** y las 25 sondas contra ANSI. Es lo que convierte «Spark sirve
-el editor» en «Spark es el motor de la plataforma, y las tablas se mantienen solas».
+Spark ya **sirve el editor entero** —lee y escribe, firmado—, así que lo que queda es
+lo que convierte eso en «Spark es el motor de la plataforma **y las tablas se mantienen
+solas**»:
+
+- ⭐ **W3** — cerrar el ledger: 10 transacciones colgadas que `ratify` no puede
+  ratificar. Es el siguiente paso, y arranca **midiendo** la ventana entre el commit y
+  la lectura del snapshot;
+- **W4** — el `CREATE TABLE` desde el editor;
+- **B3** (resultados grandes), **B7** (mantenimiento) y las 25 sondas contra ANSI —
+  ⚠️ y el corpus de **escritura**, que nunca se midió.
 
 ### Horizonte 2 · la gobernanza efectiva
 
@@ -585,6 +568,27 @@ No son estilo: **cada una costó una medición equivocada.**
       · `sed` sobre un `.env` con CRLF → `\r` en la cabecera ⇒ 401 por longitud.
     ⇒ **Cuando una sonda dice que el sistema está roto, sospechar de la sonda
     primero.** Cuesta 30 s descartarla y horas perseguir el fantasma.
+14. ⭐⭐⭐ **UN COMANDO QUE NO FALLA NO HA HECHO NADA NECESARIAMENTE.** Se repitió
+    **cuatro veces** el 08-10, siempre con `SUCCEEDED` y efecto cero:
+    `ALTER TABLE … WRITE UNORDERED` (el sort order ya estaba en 0), y las TRES vías
+    de firmar un commit desde SQL (`snapshot-property` por catálogo, su variante
+    `.write.`, y `spark.wap.id`). ⇒ **El veredicto se lee del ESTADO, no del código
+    de salida.**
+15. ⭐⭐ **Un ROLLBACK que no se ha EJECUTADO no es un rollback: es una hipótesis.**
+    El de W1 estaba escrito y razonado —*«tras el drop la location queda libre»*— y
+    era falso: liberaba la location, **no el nombre** (Lakekeeper hace soft-delete).
+    Se supo al necesitarlo, con la tabla ya fuera del catálogo. Lo que la salvó
+    (`undrop`) no estaba en el plan.
+16. ⭐⭐ **EL MOMENTO de la sonda decide el veredicto** — tres veces el mismo día:
+    B8 era invisible porque **todos los gates corrían en frío**; el gate de B8 dio un
+    «verde con reserva» falso por inferir del TIEMPO en vez de leer un contador; y el
+    de W1 dio **cuatro rojos falsos** porque la sesión del puente **cachea la
+    metadata** y medía la tabla vieja (⇒ `REFRESH TABLE` antes de medir).
+17. ⭐ **Lo que el motor no puede hacer, lo hace el CATÁLOGO.** Resolver nombres
+    lógicos y firmar el commit se intentaron primero en el motor y no eran posibles
+    desde SQL. Hechas en la cara, **valen para todos los motores a la vez**. Es el
+    mismo movimiento dos veces en un día: cuando algo no se puede hacer arriba ni
+    abajo, suele tocar en la cintura.
 
 ### ⭐⭐⭐ 08-10 · LA CARA RESUELVE NOMBRES LÓGICOS — el patrón Unity Catalog
 
@@ -650,9 +654,22 @@ datos.** Son privilegios distintos. Un gate de motor tiene que llegar al `SELECT
 | Doc | Para qué |
 |---|---|
 | ⭐ **este** | la foto completa. Manda sobre todo lo demás |
+| ⭐ [`w-write-path-approach.md`](w-write-path-approach.md) | **el camino de ESCRITURA** — fases W0-W5, las 7 decisiones y lo que queda. **Sustituye a `b-spark-bridge` §B4** |
+| [`w1-sort-order-repair.md`](w1-sort-order-repair.md) | el terreno de W1: la cirugía de metadata y las 3 hipótesis falsadas |
+| [`b-spark-bridge-approach.md`](b-spark-bridge-approach.md) | el puente: fases B0-B7 · ⚠️ **§B4 queda sustituido** por `w-write-path-approach.md` |
 | [`sustrato-02.md`](sustrato-02.md) | el diario del 08-09: demolición de Trino, absorción de Spark, `can_commit` |
 | [`sustrato-01.md`](sustrato-01.md) | el del 08-08 · **§7 = claims retiradas** |
-| [`b-spark-bridge-approach.md`](b-spark-bridge-approach.md) | el puente: fases B0-B7 con sus gates |
 | [`platform-thesis.md`](platform-thesis.md) | el norte: el cliente compra contexto |
 | [`ontology-projection.md`](ontology-projection.md) | el horizonte 3 |
 | ⚠️ [`federated-catalog-wedge.md`](federated-catalog-wedge.md) | **se queda sin caso**: sostiene que la cuña es la federación, y la federación salió con Trino |
+
+### Los gates que se corren, y contra qué
+
+```bash
+npx tsx scripts/bridge/b6-gate-motor.ts <origen>              # ¿qué motor sirve?
+npx tsx scripts/bridge/b6-gate-nombres.ts <ws> <ns> <tabla>   # nombres lógicos, ida y vuelta
+npx tsx scripts/bridge/b8-gate-sesion-larga.ts <ws> <ns> <t>  # ⏱ tarda 6 min A PROPÓSITO
+npx tsx scripts/governance/w2-gate-escritura-firmada.ts       # ¿el DML deja firma?
+npx tsx scripts/governance/s5-0-principals-gate.ts            # la forma exacta de cada principal
+npx tsx scripts/governance/w1-repair-cycle.ts <ns> <tabla>    # reparar un sort order huérfano
+```
