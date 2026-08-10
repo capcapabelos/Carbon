@@ -275,3 +275,63 @@ describe('splitCarrier · dónde vive cada mitad (I·3b)', () => {
     expect(splitCarrier({ media_set: true, item_count: 3 }, true).governance).toBeNull();
   });
 });
+
+// ═══════════════════════════════════════════════════════════════════
+// ⭐ W4·1 — NACER SIN PROYECTO
+// Spec: docs/architecture/w4-create-table.md §3·bis (H2)
+// Migración: supabase/migrations/20261275_datasets_project_opcional.sql
+//
+// Un `CREATE TABLE` desde el SQL Editor no tiene proyecto ni carpeta: su casa es la
+// coordenada del Warehouse. La alternativa —inventarle un `projectId` de relleno—
+// fabricaría exactamente la deriva que W5·c censó (20 fantasmas).
+//
+// El satélite de Files ya era opcional desde I·2a.2; lo que faltaba era que el
+// PROYECTO lo fuera, porque un dataset sin árbol de Files no tiene ninguno.
+// ═══════════════════════════════════════════════════════════════════
+describe('W4·1 · un dataset puede nacer SIN proyecto', () => {
+  it('⭐ sin proyecto y sin satélite: nace, y `project_id` va NULL', async () => {
+    const { client, emitted } = fakeClient();
+    const res = await createDatasetArtifact(client, { ...base, projectId: null, satellite: false } as any);
+
+    const dataset = emitted.find((e) => e.sql.includes('INSERT INTO datasets'))!;
+    // El 4º parámetro es `project_id` (id, workspace, created_by, project, file).
+    expect(dataset.params[3]).toBeNull();
+    expect(res.fileId).toBeNull();
+    expect(emitted.some((e) => e.sql.includes('INSERT INTO project_files'))).toBe(false);
+  });
+
+  it('sin proyecto NO se consulta `user_projects` — no hay nada que validar', async () => {
+    // Si se consultara con `null`, el SELECT no devolvería fila y el rechazo diría
+    // «el proyecto null no pertenece al workspace»: un diagnóstico que manda a mirar
+    // la tenencia cuando lo que pasa es que no hay proyecto.
+    const { client, emitted } = fakeClient();
+    await createDatasetArtifact(client, { ...base, projectId: null, satellite: false } as any);
+    expect(emitted.some((e) => e.sql.includes('user_projects'))).toBe(false);
+  });
+
+  it('⛔ sin proyecto PERO con satélite: se rechaza, y el mensaje dice qué falta', async () => {
+    // Un satélite es una fila de `project_files`, que exige proyecto. Dejar pasar
+    // esto reventaría tres pasos más abajo con un NOT NULL violation sobre OTRA
+    // tabla — el error apuntaría al sitio equivocado.
+    const { client } = fakeClient();
+    await expect(
+      createDatasetArtifact(client, { ...base, projectId: null } as any),
+    ).rejects.toThrow(GovernanceViolationError);
+    await expect(
+      createDatasetArtifact(client, { ...base, projectId: null } as any),
+    ).rejects.toThrow(/sin satélite/);
+  });
+
+  it('⛔ el NEGATIVO · CON proyecto se sigue validando la tenencia', async () => {
+    // Sin este par, «acepta null» habría podido colarse como «ya no comprueba nada».
+    const { client } = fakeClient('ws-AJENO');
+    await expect(createDatasetArtifact(client, base as any)).rejects.toThrow(/no pertenece al workspace/);
+  });
+
+  it('sin proyecto pero ADOPTANDO un satélite existente: vale (el fileId ya trae su casa)', async () => {
+    const { client, emitted } = fakeClient();
+    const res = await createDatasetArtifact(client, { ...base, projectId: null, fileId: 'file-existente' } as any);
+    expect(res.fileId).toBe('file-existente');
+    expect(emitted.some((e) => e.sql.includes('INSERT INTO project_files'))).toBe(false);
+  });
+});

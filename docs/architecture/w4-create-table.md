@@ -186,9 +186,39 @@ y hace falta para `created_by`. ⇒ Se propaga **con el mismo mecanismo que el
 `operation-id` de W3·c**: la puerta declara la intención en una fila durable y la cara
 la consume. El patrón ya está construido y probado (`write-claim.ts`).
 
-⇒ **W4·1 no se implementa hasta decidir H2**, porque su única salida hoy es elegir un
-`projectId` de relleno — y eso es fabricar deriva, que es lo que W4·3 existe para
-evitar.
+#### 🏁 H2 · RESUELTO — `datasets.project_id` es nullable (decisión del owner, 08-10)
+
+De las tres salidas posibles se eligió **hacer el proyecto opcional**, que es un paso
+real del desacople `datasets` ↔ `project_files` en vez de un rodeo:
+
+```sql
+-- 20261275_datasets_project_opcional.sql
+ALTER TABLE public.datasets ALTER COLUMN project_id DROP NOT NULL;
+```
+
+⭐ **Los cuatro sitios donde un NULL podía morder se midieron ANTES contra la base
+real** — `datasets` es una tabla central y «seguro que no pasa nada» no es una
+medición:
+
+| | Qué se comprobó | Resultado |
+|---|---|---|
+| **RLS** | la única política es `datasets_workspace` | filtra por `workspace_id IN (user_workspace_ids())` — **no menciona `project_id`** |
+| **`datasets_derive_schema`** | qué hace sin proyecto | **ya lo contemplaba**: `IF NEW.project_id IS NOT NULL THEN …` y cae a `main`/`default` |
+| **`datasets_name_unique`** | por qué resuelve | `(workspace_id, schema_id, lower(name))` — **tampoco toca `project_id`** |
+| **índices y constraints** | los dos índices que lo citan | btree (indexa NULLs) · **cero constraints y cero FK** sobre la columna |
+
+⇒ El cambio es de **nulabilidad y nada más**: ni datos, ni política, ni unicidad. Y la
+migración **se auto-verifica** —lee el estado resultante y aborta si no es el
+esperado—, porque un `DROP NOT NULL` sobre una columna que ya lo tenía quitado es un
+no-op silencioso. Aplicada: `NO → YES`.
+
+⚠️ **El cerrojo pasa al código, y con su diagnóstico:** sin proyecto sólo se puede
+nacer **sin satélite** (un satélite vive en `project_files`, que sí lo exige). Se
+comprueba en `assertTenancy`, donde el error puede decir qué falta — dejarlo pasar
+reventaría tres pasos más abajo con un `NOT NULL violation` sobre **otra tabla**.
+
+⚠️ **No convierte ninguna fila:** los 109 datasets conservan su proyecto; sólo los
+nuevos pueden nacer sin él.
 
 ### D-W4·2 · El nombre físico lo pone el catálogo, y ya funciona
 
@@ -225,7 +255,9 @@ compartan resolución, y eso es lo que hay que medir antes de prometerlo.
 | | Fase | Qué entrega | Gate |
 |---|---|---|---|
 | 🏁 **W4·0** | **«no está» deja de ser «no puedes»** — **HECHO Y DESPLEGADO** | `unknown-table` → **404 `NoSuchTableException`** | ✅ `w4-0-gate-no-esta.ts` **salida 0 contra producción**: `200 / 404 / 403`, las tres distintas. Ver §4·bis |
-| **W4·1** | **La puerta autoriza y crea el dataset** (D-W4·1) | `CREATE TABLE` sale de `verb-not-allowed` · Index registra el dataset con el usuario como autor | crear desde la puerta produce dataset en Index · **y el negativo: un usuario sin `TABLE_CREATE` en el schema, denegado** |
+| 🏁 **W4·1a** | ⭐ **Un dataset puede nacer SIN PROYECTO** — HECHO | migración `20261275` + `projectId: string \| null` en la puerta de nacimiento | ✅ 28/28 en `dataset-artifact-satellite.test.ts` · migración auto-verificada `NO → YES` · **y el negativo: con proyecto se sigue validando la tenencia** |
+| **W4·1b** | **La puerta autoriza y DECLARA la intención** | `CREATE TABLE` sale de `verb-not-allowed` · la puerta declara `created_by` para que la cara lo consuma (patrón `write-claim.ts`) | el verbo se acepta · **y el negativo: un schema de otro workspace, denegado** |
+| **W4·2** | ⭐ **La cara MATERIALIZA** (D4 original, H3) | al recibir `createTable`, crea el dataset en Index **con el esquema del body** y reenvía como `ds_<uuid>` | `CREATE TABLE` desde el editor deja dataset en Index **y** tabla física |
 | **W4·2** | **La materialización física** | el motor crea `ds_<uuid>` y la cara traduce | la tabla existe en el catálogo **y** `SELECT` por el nombre lógico devuelve su esquema |
 | **W4·3** | ⛔ **La compensación** (D-W4·3) | un fallo del motor borra el dataset recién creado | forzar el fallo del motor deja **cero** filas nuevas en `datasets` |
 | **W4·4** | **CTAS** (D-W4·4) | `CREATE TABLE … AS SELECT` | la tabla nace con las filas del `SELECT` · y la fuente resuelve por nombre lógico |

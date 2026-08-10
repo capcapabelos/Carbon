@@ -681,7 +681,24 @@ export interface DatasetArtifactInput {
    *  spawn) so the design-time wiring and the deployed row share one id. */
   id?: string;
   workspaceId: string;
-  projectId: string;
+  /**
+   * ⭐ W4·1 — el proyecto de Files al que pertenece el SATÉLITE, **si lo tiene**.
+   *
+   * `null` = el dataset vive sólo en su coordenada del Warehouse
+   * (`catalog › schema › table`), sin sitio en el árbol de Files. Es el caso de un
+   * `CREATE TABLE` desde el SQL Editor: **no tiene proyecto ni carpeta**, y la
+   * alternativa —inventarle uno de relleno— sería fabricar exactamente la deriva
+   * que W5·c acaba de censar.
+   *
+   * Va de la mano de `satellite: false`: un satélite vive en `project_files`, que
+   * sí necesita proyecto. Pedir uno sin el otro es contradictorio y se rechaza
+   * arriba, donde el error puede decir por qué (ver `assertTenancy`).
+   *
+   * ⚠️ La casa canónica de un dataset **no es ésta**: es `schema_id`, que es NOT
+   * NULL desde D2. Ésta es la del satélite, y por eso puede faltar.
+   * Migración: `20261275_datasets_project_opcional.sql`.
+   */
+  projectId: string | null;
   createdBy: string;
   parentId: string | null;
   name: string;
@@ -829,11 +846,29 @@ async function assertTenancy(client: PoolClient, input: DatasetArtifactInput): P
     );
   };
 
-  const proj = await client.query<{ workspace_id: string }>(
-    `SELECT workspace_id FROM user_projects WHERE id = $1`, [input.projectId],
-  );
-  if (!proj.rows[0] || proj.rows[0].workspace_id !== input.workspaceId) {
-    mismatch('el proyecto', input.projectId, proj.rows[0]?.workspace_id ?? null);
+  // ⭐ W4·1 · el proyecto es OPCIONAL, y su ausencia tiene una condición.
+  //
+  // Sin proyecto sólo se puede nacer SIN SATÉLITE: un satélite es una fila de
+  // `project_files`, que necesita proyecto sí o sí. Comprobarlo aquí —y no dejar
+  // que reviente el INSERT del satélite tres pasos más abajo— es lo que hace que
+  // el error diga *qué* falta en vez de un NOT NULL violation sobre otra tabla.
+  const creaSatelite = !(typeof input.fileId === 'string' && input.fileId.length > 0)
+    && input.satellite !== false;
+  if (input.projectId === null || input.projectId === undefined) {
+    if (creaSatelite) {
+      throw new GovernanceViolationError(
+        '[index-door] un dataset sin `projectId` sólo puede nacer sin satélite: ' +
+          'pasa `satellite: false` (o un `fileId` que adoptar). Un satélite vive en ' +
+          '`project_files`, y eso exige proyecto.',
+      );
+    }
+  } else {
+    const proj = await client.query<{ workspace_id: string }>(
+      `SELECT workspace_id FROM user_projects WHERE id = $1`, [input.projectId],
+    );
+    if (!proj.rows[0] || proj.rows[0].workspace_id !== input.workspaceId) {
+      mismatch('el proyecto', input.projectId, proj.rows[0]?.workspace_id ?? null);
+    }
   }
 
   if (input.fileId) {
