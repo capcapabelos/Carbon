@@ -120,7 +120,29 @@ confianza») y el estándar lo respalda: la auditoría no depende de que el toke
 storage lleve el nombre del usuario, sino de que **el catálogo registre quién pidió
 qué**. Eso ya existe: `access_events` + `carbon.operation-id` en el snapshot.
 
-### ⭐ D2 · UN principal para leer y escribir — y el menor privilegio se aplica POR DATASET
+### ⭐ D2 · Una IDENTIDAD PROPIA para el editor — `lakekeeper-spark-editor`
+
+> ⚠️ **Corregida antes de ejecutar.** La primera versión decía «dar escritura a
+> `lakekeeper-spark`». Al ir a hacerlo apareció `s5-0-principals-gate.ts`, que **afirma
+> como gate** que *«`lakekeeper-spark` NO puede escribir»* — y no es una formalidad:
+> **S2/S4 lo usan como control negativo**, así que dárselo habría hecho que esos gates
+> pasaran a medir otra cosa **sin que nadie lo notara**. Se descartan también las otras
+> dos identidades existentes:
+>
+> · **`lakekeeper-spark-etl`** lleva `CATALOG_MANAGE_CONTENT` ⇒ implica `TABLE_DROP` y
+>   `TABLE_CREATE`. Un editor SQL que puede soltar cualquier tabla del inquilino, no.
+> · **`lakekeeper-spark-maintenance`** tiene el conjunto casi exacto — y aun así no
+>   sirve: su propio comentario dice que la frontera del mantenimiento *«no vive en el
+>   privilegio: vive en la IDENTIDAD»*. Reusarla dejaría un `access_event` de
+>   compactación indistinguible de un `DELETE` de usuario.
+>
+> ⇒ **Identidad propia**, rol `sql-editor` = `['reader', 'dml-writer']` (composición, no
+> duplicación). `dml-writer` lleva **sólo** `TABLE_WRITE_DATA` + `TABLE_WRITE_PROPERTIES`.
+> **Sin `TABLE_CREATE`** porque el `CREATE` lo materializa la cara (D4), y darlo al motor
+> abriría un segundo camino de creación — que es justo lo que produce la deriva
+> Index↔físico ya medida.
+
+### ~~D2 original~~ · un principal para leer y escribir — y el menor privilegio POR DATASET
 
 El puente sostiene **una sesión por inquilino** y una sesión Spark tiene **un**
 principal. Las alternativas —dos catálogos en la sesión, o dos sesiones— o ensucian el
@@ -170,11 +192,56 @@ motor: CREATE TABLE main.default.ventas
 Es la misma asimetría que ya resolvió la lectura el 08-10: **el usuario nombra, el
 catálogo identifica**.
 
-### D5 · Los sort orders se reparan con `WRITE UNORDERED`, y va PRIMERO
+### ⛔⛔ D5 · ~~`WRITE UNORDERED` repara~~ — **FALSADO el 2026-08-10, en vivo**
 
-Es la única forma documentada de retirar una referencia huérfana sin recrear la tabla.
-⚠️ **Medido: hoy devuelve `ForbiddenException`** ⇒ la reparación depende de D2. Por eso
-los grants no son «una fase más»: son el prerrequisito de todas.
+La primera versión de este documento proponía `ALTER TABLE … WRITE UNORDERED` como
+reparación, marcándolo como **riesgo nº1** por no estar confirmado por ninguna fuente.
+Se probó en cuanto W0 lo desbloqueó. **No repara.**
+
+```
+ALTER TABLE main.test.censo_poblacional WRITE UNORDERED   →  SUCCEEDED
+INSERT INTO  main.test.censo_poblacional … WHERE 1=0      →  ValidationException (el MISMO error)
+```
+
+⭐ **El comando no falló y no hizo nada**, que es la trampa que este repo ya tiene
+anotada: *no basta con que el comando no falle, hay que mirar el RESULTADO*.
+
+**La causa, leyendo la metadata en vez de suponiéndola:**
+
+```
+censo_poblacional   default-sort-order-id: 0   sort-order 0: VACÍO   sort-order 1: [(1,'identity')]
+diets               default-sort-order-id: 0   sort-order 0: VACÍO   sort-order 1: [(1,'identity')]
+```
+
+⇒ **Las tablas YA estaban en `default-sort-order-id: 0`.** El `ALTER` no cambió nada
+porque no había nada que cambiar: el sort order por defecto nunca fue el problema.
+
+**El problema es que el sort-order 1 roto SIGUE EN LA LISTA `sort-orders`**, e Iceberg
+**parsea todos** al serializar la tabla para los executors (`SerializableTable` →
+`SortOrderParser.fromJson` → `UnboundSortOrder.bind`). Por eso el error aparece en el
+**executor** y no en el driver, y por eso la lectura sobrevive: no serializa igual.
+
+⚠️ **`sort-orders` es append-only en la spec: NO existe SQL que borre uno histórico**, ni
+procedimiento estándar en Iceberg. Confirmado buscando: sólo hay `register_table` y
+`rewrite_table_path`, que son de recuperación.
+
+### ⇒ D5·bis · W1 pasa a ser CIRUGÍA DE METADATA
+
+Camino propuesto (**no ejecutado**; W1 empieza por diseñarlo con su gate):
+
+1. leer el `metadata.json` vigente de la tabla desde R2;
+2. **eliminar el sort-order huérfano** de la lista y escribir un metadata nuevo;
+3. re-apuntar el catálogo (`register_table`, o el CAS del catálogo).
+
+⚠️ Tres cosas que hay que resolver antes de tocar nada:
+
+- **`register_table` sobre una tabla existente puede exigir `DROP` primero** — y el
+  editor no lo tiene a propósito (D2). Haría falta `lakekeeper-operator`, lo que
+  convierte W1 en una operación de **mantenimiento**, no de producto.
+- **Es reversible**: el metadata anterior no se borra. Pero el CAS del catálogo sí es
+  un punto de fallo — hay que hacerlo tabla a tabla, no en lote.
+- **Empezar por la de 4 filas** (`censo_poblacional`) sigue siendo válido, y ahora con
+  más razón.
 
 ---
 
@@ -185,8 +252,8 @@ ausencia de error (§12·1 del sustrato).
 
 | | Fase | Gate |
 |---|---|---|
-| **W0** | ⭐ **Grants de escritura** a `lakekeeper-spark` (D2) | `ALTER TABLE … WRITE UNORDERED` deja de dar `Forbidden` · **y el control negativo**: un dataset SIN grant sigue denegado |
-| **W1** | ⭐ **Reparar los 10 sort orders** (D5) | el barrido de las 119 tablas da **0 huérfanos** · y un `INSERT … WHERE 1=0` pasa en las 10 |
+| 🏁 **W0** | ⭐ **Principal `lakekeeper-spark-editor`** (D2) — **HECHO 2026-08-10** | ✅ 4/4: la lectura no se rompió · `ALTER` deja de dar `Forbidden` · **el editor NO puede `DROP`** · sigue sin ver otro inquilino |
+| **W1** | ⛔ **Reparar los 10 sort orders** — **NO es un `ALTER`** (ver abajo) | el barrido de las 119 tablas da **0 huérfanos** · y un `INSERT … WHERE 1=0` pasa en las 10 |
 | **W2** | **El brazo de escritura del puente** — `sparkEngine.write`, `elegirMotorDeLectura(write)` → spark | un `INSERT` real por el editor deja un snapshot **con `carbon.operation-id`** · y `attributable: true` en el ledger |
 | **W3** | **Idempotencia** — `carbon.operation-id` como `WAP.id` (D3) | ejecutar **dos veces** la misma operación deja **UNA** fila · las txn `open` se cierran solas |
 | **W4** | **`CREATE TABLE` por la cara** (D4) | crear desde el editor produce dataset en Index **y** tabla física, con el nombre lógico del usuario · y el negativo: sin permiso en el schema, denegado |

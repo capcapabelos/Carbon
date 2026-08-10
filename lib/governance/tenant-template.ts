@@ -145,6 +145,44 @@ export const ROLES_DE_CATALOGO: readonly RolDeCatalogo[] = [
     ],
   },
   {
+    nombre: 'dml-writer',
+    descripcion: 'Escribir DATOS en tablas que ya existen. NO crea, NO suelta, NO lee.',
+    //
+    // ── ⭐ W0 · POR QUÉ UN ROL DE DOS LÍNEAS Y NO UNO COMPLETO ──────────────
+    //
+    // El SQL Editor necesita **leer todo y además escribir datos**. Eso ya se
+    // sabe expresar: `reader` existe, está probado y es explícito. Duplicar sus
+    // siete grants aquí para añadirle dos sería crear un segundo sitio donde
+    // mantener la misma lista — y el día que discrepen, ganaría el equivocado.
+    //
+    // ⇒ Este rol lleva **sólo el delta**, y se COMPONE (`['reader','dml-writer']`),
+    // igual que `catalog-profilers` compone `catalog-browser` + `reader-default-schema`.
+    //
+    // ── LO QUE DELIBERADAMENTE NO LLEVA ────────────────────────────────────
+    //
+    // Ni `TABLE_CREATE` ni `TABLE_DROP`, y no por prudencia genérica:
+    //
+    //   · **`TABLE_DROP`** — un editor SQL es la superficie donde más fácil es
+    //     escribir `DROP TABLE` por accidente. Sin el privilegio, el peor caso es
+    //     vaciar una tabla (malo, pero deja el objeto y su historial de snapshots:
+    //     hay rastro y hay algo que recuperar). Es la misma frontera que sostiene
+    //     `maintenance`, y por la misma razón.
+    //   · **`TABLE_CREATE`** — porque el `CREATE TABLE` del editor **no lo hace el
+    //     motor**: lo materializa LA CARA (approach W · D4), que registra antes el
+    //     dataset en Index y sólo entonces crea la tabla física. Dárselo al motor
+    //     abriría un segundo camino de creación que se saltaría el registro, y la
+    //     deriva Index↔físico —32 tablas huérfanas medidas el 08-10— es
+    //     exactamente lo que produce ese segundo camino.
+    grants: [
+      { privilegio: 'TABLE_WRITE_DATA', sobre: { en: 'workspace' } },
+      // Y las propiedades del snapshot, que es DONDE se firma la operación
+      // (`carbon.operation-id`) y por tanto lo que hace verificable el asiento del
+      // ledger. Sin esto el DML escribiría, pero `ratify` no podría atribuirlo —
+      // que es el agujero que W viene a cerrar.
+      { privilegio: 'TABLE_WRITE_PROPERTIES', sobre: { en: 'workspace' } },
+    ],
+  },
+  {
     nombre: 'operator',
     descripcion: 'Administrar el warehouse Y los permisos. Humanos y scripts.',
     grants: [
@@ -204,6 +242,40 @@ export const ROLES_DE_PRINCIPAL: readonly RolDePrincipal[] = [
     // construcción, y cualquier otra cosa que haga destaca.
     principals: ['lakekeeper-spark-maintenance'],
     roles: ['maintenance'],
+  },
+  {
+    nombre: 'sql-editor',
+    descripcion: 'El SQL Editor por el puente: lee todo y escribe DATOS. No crea ni suelta tablas.',
+    //
+    // ── ⭐⭐ W0 · POR QUÉ UNA IDENTIDAD NUEVA Y NO UNA DE LAS QUE YA HAY ────
+    //
+    // Se descartaron las tres alternativas, y cada una por un motivo distinto:
+    //
+    //   · **`lakekeeper-spark`** (el que usa hoy el puente para leer) — darle
+    //     escritura ROMPE el gate `s5-0-principals-gate.ts`, que afirma
+    //     literalmente *«lakekeeper-spark NO puede escribir»*. Y no es una
+    //     formalidad: **S2/S4 lo usan como control negativo**, así que si pudiera
+    //     escribir, esos gates pasarían a medir otra cosa sin que nadie lo note.
+    //   · **`lakekeeper-spark-etl`** — lleva `CATALOG_MANAGE_CONTENT`, que implica
+    //     `TABLE_DROP` y `TABLE_CREATE`. Un editor SQL con permiso para soltar
+    //     cualquier tabla del inquilino es exactamente lo que no se quiere.
+    //   · **`lakekeeper-spark-maintenance`** — tiene el conjunto de privilegios
+    //     casi exacto, y aun así NO sirve: su propio comentario dice que la
+    //     frontera del mantenimiento *«no vive en el privilegio: vive en la
+    //     IDENTIDAD»*. Reusarla para el editor destruiría esa frontera y dejaría
+    //     un `access_event` de mantenimiento indistinguible de un DML de usuario.
+    //
+    // ⇒ Identidad propia, por la misma razón que la tiene el mantenimiento: para
+    // que el registro pueda decir QUIÉN fue. Un `DELETE` del editor y una
+    // compactación no pueden parecer lo mismo en la auditoría.
+    //
+    // ⚠️ Y un efecto que hay que ver venir: a partir de aquí **el editor puede
+    // destruir datos** (`DELETE`, `UPDATE`). El cerrojo sigue siendo que el
+    // destino se DECLARA (`opts.writeTarget`) y no se parsea del SQL — ver
+    // `runQuery` en junction.ts. Ese cerrojo deja de ser una comodidad y pasa a
+    // ser lo que impide que una query toque una tabla que nadie autorizó.
+    principals: ['lakekeeper-spark-editor'],
+    roles: ['reader', 'dml-writer'],
   },
   {
     nombre: 'catalog-profilers',
