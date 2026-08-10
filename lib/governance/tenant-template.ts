@@ -167,12 +167,28 @@ export const ROLES_DE_CATALOGO: readonly RolDeCatalogo[] = [
     //     vaciar una tabla (malo, pero deja el objeto y su historial de snapshots:
     //     hay rastro y hay algo que recuperar). Es la misma frontera que sostiene
     //     `maintenance`, y por la misma razón.
-    //   · **`TABLE_CREATE`** — porque el `CREATE TABLE` del editor **no lo hace el
-    //     motor**: lo materializa LA CARA (approach W · D4), que registra antes el
-    //     dataset en Index y sólo entonces crea la tabla física. Dárselo al motor
-    //     abriría un segundo camino de creación que se saltaría el registro, y la
-    //     deriva Index↔físico —32 tablas huérfanas medidas el 08-10— es
-    //     exactamente lo que produce ese segundo camino.
+    //   · ~~**`TABLE_CREATE`**~~ — **entró con W4·2 (2026-08-10)**, y el porqué de su
+    //     ausencia es justo el porqué de su llegada. Decía: *«el `CREATE TABLE` del
+    //     editor no lo hace el motor, lo materializa LA CARA; dárselo abriría un
+    //     segundo camino de creación que se saltaría el registro, y la deriva
+    //     Index↔físico es exactamente lo que produce ese segundo camino»*.
+    //
+    //     ⭐ **La cara ya materializa** (`table-materialise.ts`): al recibir el
+    //     `createTable` da de alta el dataset en Index y sólo entonces reenvía, con
+    //     el nombre físico que ella misma acuñó. ⇒ **No hay segundo camino: hay uno,
+    //     y empieza en Index.** El privilegio dejó de ser la política y pasó a ser el
+    //     CONDUCTO — que es la formulación que este repo ya usa: *privilegio al
+    //     conducto, política al objeto*.
+    //
+    //     ⚠️ Y el conducto se cierra por el otro extremo: al puente sólo se llega con
+    //     un JWT firmado con `BRIDGE_JWT_SECRET`, que sólo tiene la aplicación. Sin
+    //     eso, esto sí sería un agujero — se podría crear saltándose la puerta. Es la
+    //     misma dependencia que ya tiene toda la escritura, y sigue en la lista de
+    //     secretos por rotar.
+    //
+    //   · **`TABLE_DROP` sigue fuera**, y su argumento NO ha cambiado: crear de más
+    //     deja una tabla que sobra —contable y borrable—; soltar de menos no deja
+    //     nada. No son simétricos y por eso no entran juntos.
     grants: [
       { privilegio: 'TABLE_WRITE_DATA', sobre: { en: 'workspace' } },
       // Y las propiedades del snapshot, que es DONDE se firma la operación
@@ -180,6 +196,9 @@ export const ROLES_DE_CATALOGO: readonly RolDeCatalogo[] = [
       // ledger. Sin esto el DML escribiría, pero `ratify` no podría atribuirlo —
       // que es el agujero que W viene a cerrar.
       { privilegio: 'TABLE_WRITE_PROPERTIES', sobre: { en: 'workspace' } },
+      // ⭐ W4 · crear. La política de QUÉ se crea y con qué coordenada la aplica la
+      // cara antes de reenviar; esto es sólo el permiso del conducto para hacerlo.
+      { privilegio: 'TABLE_CREATE', sobre: { en: 'workspace' } },
     ],
   },
   {

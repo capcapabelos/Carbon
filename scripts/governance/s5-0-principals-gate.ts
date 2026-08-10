@@ -66,6 +66,19 @@ const ESPERADO: Record<string, { si: string[]; no: string[] }> = {
     // ⭐ La frontera que SÍ existe: mantenimiento nunca crea ni suelta una tabla.
     no: ['TABLE_DROP', 'TABLE_CREATE', 'SCHEMA_DROP', 'WORKSPACE_MANAGE_ACCESS'],
   },
+  // ⭐ W4 · El SQL Editor. **Faltaba en este gate desde W0**, que es tanto como decir
+  // que su forma no estaba fijada en ninguna parte — y es el principal cuya forma más
+  // ha cambiado: nació sin escritura (W0), ganó DML (W2) y ahora crea (W4).
+  'lakekeeper-spark-editor': {
+    si: ['TABLE_READ_DATA', 'TABLE_WRITE_DATA', 'TABLE_WRITE_PROPERTIES', 'TABLE_CREATE'],
+    // ⭐⭐ `TABLE_DROP` es LA frontera del editor, y no entró con `TABLE_CREATE`
+    // aunque suenen simétricos: **no lo son**. Crear de más deja una tabla que sobra
+    // —contable, visible en el censo y borrable—; soltar de menos no deja nada. Un
+    // editor SQL es además la superficie donde más fácil es escribir `DROP TABLE` por
+    // accidente. Sin el privilegio, el peor caso sigue siendo vaciar una tabla: malo,
+    // pero el objeto y su historial de snapshots quedan, así que hay qué recuperar.
+    no: ['TABLE_DROP', 'SCHEMA_DROP', 'WORKSPACE_MANAGE_ACCESS'],
+  },
 };
 
 async function main() {

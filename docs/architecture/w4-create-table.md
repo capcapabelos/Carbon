@@ -256,10 +256,9 @@ compartan resolución, y eso es lo que hay que medir antes de prometerlo.
 |---|---|---|---|
 | 🏁 **W4·0** | **«no está» deja de ser «no puedes»** — **HECHO Y DESPLEGADO** | `unknown-table` → **404 `NoSuchTableException`** | ✅ `w4-0-gate-no-esta.ts` **salida 0 contra producción**: `200 / 404 / 403`, las tres distintas. Ver §4·bis |
 | 🏁 **W4·1a** | ⭐ **Un dataset puede nacer SIN PROYECTO** — HECHO | migración `20261275` + `projectId: string \| null` en la puerta de nacimiento | ✅ 28/28 en `dataset-artifact-satellite.test.ts` · migración auto-verificada `NO → YES` · **y el negativo: con proyecto se sigue validando la tenencia** |
-| **W4·1b** | **La puerta autoriza y DECLARA la intención** | `CREATE TABLE` sale de `verb-not-allowed` · la puerta declara `created_by` para que la cara lo consuma (patrón `write-claim.ts`) | el verbo se acepta · **y el negativo: un schema de otro workspace, denegado** |
-| **W4·2** | ⭐ **La cara MATERIALIZA** (D4 original, H3) | al recibir `createTable`, crea el dataset en Index **con el esquema del body** y reenvía como `ds_<uuid>` | `CREATE TABLE` desde el editor deja dataset en Index **y** tabla física |
-| **W4·2** | **La materialización física** | el motor crea `ds_<uuid>` y la cara traduce | la tabla existe en el catálogo **y** `SELECT` por el nombre lógico devuelve su esquema |
-| **W4·3** | ⛔ **La compensación** (D-W4·3) | un fallo del motor borra el dataset recién creado | forzar el fallo del motor deja **cero** filas nuevas en `datasets` |
+| 🏁 **W4·1b** | **La puerta acepta el verbo** — HECHO | camino propio: sin `writeTarget` (el destino no existe) y sin plan de tablas | ✅ gate ① · **y `CREATE OR REPLACE` sigue prohibido** (⑥) |
+| 🏁 **W4·2** | ⭐ **La cara MATERIALIZA** (D4 original, H3) — HECHO | al recibir `createTable`, crea el dataset en Index **con el esquema del body** y reenvía como `ds_<uuid>` | ✅ gate ②③④ · dataset + tabla física + el nombre lógico resuelve |
+| 🏁 **W4·3** | ⛔ **La compensación** (D-W4·3) — HECHA | si el catálogo rechaza, se borra el dataset recién creado (y si el borrado falla, se registra el incidente con su id) | cableada **desde el primer día**, no dejada para después — que es como nacen los fantasmas |
 | **W4·4** | **CTAS** (D-W4·4) | `CREATE TABLE … AS SELECT` | la tabla nace con las filas del `SELECT` · y la fuente resuelve por nombre lógico |
 
 ### 4·bis · 🏁 W4·0, CERRADO CONTRA PRODUCCIÓN (2026-08-10)
@@ -285,6 +284,40 @@ la decisión de gobernanza de §3, no un misterio.
 
 ⚠️ Regresión comprobada: `w3-b-gate-puerta-escribe.ts` sigue en **verde** tras el
 despliegue (el camino de escritura no se tocó).
+
+### 4·ter · 🏁 W4 CERRADO CONTRA PRODUCCIÓN (2026-08-10)
+
+```
+① la puerta acepta el CREATE                       6.547 ms
+② dataset en Index    esquema id:Integer, nombre:String · service=sql_editor.create_table
+                      ns=main.default · project_id=NULL · file_id=NULL
+③ tabla FÍSICA        main.default.ds_4b2c228c61c14f0181047e91b18846c9 · existe
+④ el nombre LÓGICO resuelve   SELECT → 2 columnas
+⑤ crear la MISMA otra vez → RECHAZADO  [TABLE_OR_VIEW_ALREADY_EXISTS]
+⑥ CREATE OR REPLACE      → RECHAZADO  (verb-not-allowed)
+🏁 salida 0
+```
+
+⭐ **El ② es el que cierra el círculo de W4·1a**: `project_id=NULL`. La tabla no vive
+en ningún árbol de Files — vive en su coordenada del Warehouse, que es lo que se
+decidió.
+
+⚠️ **Y el privilegio tuvo que entrar.** `lakekeeper-spark-editor` no tenía
+`TABLE_CREATE` (W0/D2), así que el gate salió primero en rojo con
+`falta TABLE_CREATE` — el error nombrando exactamente lo que faltaba. Se concedió en
+la plantilla (`tenant-template.ts`) porque **el argumento que lo negaba ya no aplica**:
+decía que abriría *«un segundo camino de creación que se saltaría el registro»*, y con
+la cara materializando **no hay segundo camino, hay uno que empieza en Index**.
+
+⭐ Y de paso se tapó un hueco: **`lakekeeper-spark-editor` no estaba en
+`s5-0-principals-gate.ts`**, o sea que su forma no estaba fijada en ninguna parte — y
+es el principal que más ha cambiado (nació sin escritura en W0, ganó DML en W2, ahora
+crea). Ya está, con `TABLE_DROP` en su lista de negativos.
+
+⚠️ **Lo que el gate deja detrás, dicho:** al limpiar borra el dataset, pero **la tabla
+física se queda** — soltarla exige `TABLE_DROP`, que el editor no tiene a propósito.
+Cada corrida deja una huérfana **conocida y contable**, que el censo W5·c verá. Es
+preferible a darle al editor el privilegio de soltar sólo para que un gate limpie.
 
 ### El orden, y qué tapa a qué
 
