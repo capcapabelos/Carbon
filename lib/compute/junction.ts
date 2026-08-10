@@ -616,30 +616,33 @@ function ledgerTypeForSql(sql: string): 'SNAPSHOT' | 'APPEND' | 'UPDATE' | 'DELE
 }
 
 /**
- * ⭐⭐ W3·a · ¿Puede `ratify` VERIFICAR esta escritura contra el catálogo?
+ * ⭐⭐⭐ W3·c · ¿Llevará el commit de este motor el id de ESTA transacción?
  *
- * `ratify` lee `metadata.attributable` como una **declaración del escritor** y, si no
- * es `true`, sale `unverifiable` **sin llegar a preguntarle al catálogo**. O sea que
- * este booleano decide si una transacción es reconciliable o no lo será nunca.
+ * No es un flag de configuración: es **la mitad de un contrato de dos partes**, y la
+ * otra mitad está en `lib/governance/write-claim.ts`.
  *
- * ⚠️ Por eso NO se deriva de «¿va firmado el commit?». Desde W2 **sí** va firmado —la
- * cara inyecta `carbon.operation-id`— y aun así la respuesta correcta hoy es `false`,
- * porque **la cara firma con un uuid propio** y `ratify` busca el snapshot cuyo id sea
- * el `txn.id` del ledger. Nunca casarían.
+ *   · aquí la puerta **DECLARA** que espera firma, escribiendo `attributable: true`
+ *     en el asiento del ledger **antes de ejecutar**;
+ *   · la cara **BUSCA exactamente ese campo** entre las transacciones `open`
+ *     recientes del dataset, y firma el commit con el `id` de la que encuentre.
  *
- * ⇒ La condición real es *«¿el snapshot lleva **este** identificador?»*, y hoy no lo
- * lleva por ningún motor. Ponerlo a `true` antes de W3·c convertiría transacciones
- * `unverifiable` (honestas) en `aborted` (falsas) — el riesgo nº1 de la spec, y el
- * peor fallo posible del protocolo.
+ * ⭐ Declarar y buscar son **el mismo dato**, no dos convenciones que se puedan
+ * desincronizar. Y es lo que hace que `ratify` pueda cerrar la transacción después:
+ * lee `attributable`, y si es `true` va a preguntarle al catálogo por `txn.id`.
  *
- * Cuando W3·c cierre —la puerta pre-declara el id y la cara firma con él— esta
- * función pasa a devolver `true` para el camino que lo haga, y **sólo para ése**.
+ * ⚠️ **Por eso se declara al ABRIR y no al cerrar**, aunque sea contraintuitivo: el
+ * caso que `ratify` existe para resolver es justamente aquel en el que la puerta
+ * **muere entre el commit y el asiento**. Si el campo se escribiera al final, en ese
+ * caso no se escribiría nunca — y la transacción quedaría irreconciliable, que es
+ * exactamente el estado del que venimos.
+ *
+ * ⛔ **Y no vale para DuckDB**, que no pasa por la cara (cero eventos en
+ * `access_events`): su commit no lo firma nadie, así que declarar aquí que sí sería
+ * mentir en la dirección cara — `ratify` preguntaría, no encontraría el snapshot y
+ * declararía `aborted` una escritura que sí ocurrió.
  */
-function esVerificable(_engine: Engine): boolean {
-  // Ningún camino de escritura estampa todavía el `txn.id` DENTRO del commit.
-  // Es un hecho del sistema, no una precaución: medido en `w3-b-gate-puerta-escribe.ts`
-  // (`getOperationStatus(dataset, txn.id).landed === false` tras un DML real).
-  return false;
+function esVerificable(engine: Engine): boolean {
+  return engine === 'spark';
 }
 
 async function withDmlControlPlane(

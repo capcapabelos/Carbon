@@ -195,14 +195,27 @@ describe('W3·a · el ledger declara lo que PASÓ, no literales', () => {
     expect(metadataDelLedger().engine).toBe('duckdb');
   });
 
-  it('⭐⭐ `attributable` sigue FALSE aunque el commit vaya firmado — y esto es el cerrojo', async () => {
-    // El riesgo nº1 de la spec: desde W2 el commit SÍ va firmado, pero la cara firma
-    // con un uuid propio y `ratify` busca el `txn.id`. Nunca casan. Poner `true`
-    // aquí convertiría 11 transacciones `unverifiable` (honestas) en `aborted`
-    // (falsas) — el peor fallo del protocolo, y el que `ratify.ts` dice evitar.
+  it('⭐⭐⭐ W3·c · por Spark, `attributable` es TRUE — y es una DECLARACIÓN, no un flag', async () => {
+    // ⭐ Este test estaba escrito al revés y se invirtió AQUÍ, a propósito: mientras la
+    // cara firmaba con un uuid propio, `true` habría convertido transacciones
+    // `unverifiable` (honestas) en `aborted` (falsas). Se invierte sólo cuando el
+    // mecanismo que lo hace cierto existe — no antes.
     //
-    // ⇒ Este test se INVIERTE en W3·c, y a propósito: cuando el id del ledger viaje
-    // dentro del commit, que sea un cambio deliberado y no un efecto colateral.
+    // Lo que declara: «el commit de esta operación llevará MI id». La otra mitad del
+    // contrato está en `lib/governance/write-claim.ts`, que busca EXACTAMENTE este
+    // campo entre las txn `open` recientes del dataset. Declarar y buscar son el mismo
+    // dato, así que no se pueden desincronizar.
+    await sqlAlMotor('UPDATE ventas SET a = 1', 'ventas');
+    expect(metadataDelLedger().attributable).toBe(true);
+  });
+
+  it('⛔ el NEGATIVO · por DuckDB sigue en FALSE — no pasa por la cara, nadie firma su commit', async () => {
+    // Sin este par, `attributable:true` sería un literal nuevo en vez de una
+    // derivación. DuckDB commitea sin pasar por la cara (cero eventos en
+    // `access_events`), así que declarar que su commit lleva el id sería mentir en la
+    // dirección cara: `ratify` preguntaría, no encontraría el snapshot y declararía
+    // `aborted` una escritura que sí ocurrió.
+    motorActivo = 'duckdb';
     await sqlAlMotor('UPDATE ventas SET a = 1', 'ventas');
     expect(metadataDelLedger().attributable).toBe(false);
   });

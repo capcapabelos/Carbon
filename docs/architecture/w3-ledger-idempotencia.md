@@ -401,7 +401,7 @@ por ausencia de error (§12·1).
 | 🏁 **W3·b** | ⭐⭐ **El e2e que faltaba** — HECHO | el camino del producto, ejercido por primera vez desde W2 | `w3-b-gate-puerta-escribe.ts` — **salió EN ROJO, y el rojo fue el entregable**: destapó B1 y B2 (§2·bis) |
 | 🏁 **W3·a·0** | ⛔ **LA ESCRITURA, ARREGLADA** — HECHO | el destino se cualifica al dialecto del motor · el CTE deja de poder capturarlo | ✅ `UPDATE` por la puerta: snapshots **6 → 7 (+1)** (antes `ParseException`) · `type=UPDATE` (antes `SNAPSHOT`) · `write_target=main.default.\`censo_poblacional\`` |
 | 🏁 **W3·a** | ⭐ **La verdad en el ledger** (D8) — HECHO | `engine` derivado · `attributable` derivado **y sigue en `false`** · `snapshot_attribution: 'none'` · el diagnóstico de `unverifiable` distingue sus tres causas | ✅ **gate W3·b VERDE, salida 0** · 300/300 · y el censo mide `2 × engine=spark` en el ledger |
-| **W3·c** | ⭐⭐⭐ **El claim** (D9) | la puerta pre-declara · la cara consume | `getOperationStatus(dataset, txn.id).landed === true` · **y los dos negativos**: sin claim → uuid propio (no rompe); dos claims → anónimo y marcado ambiguo |
+| 🔨 **W3·c** | ⭐⭐⭐ **El claim** (D9) — **ESCRITO, SIN DESPLEGAR** | la puerta pre-declara (`attributable:true`) · la cara busca ese mismo campo y firma con el `txn.id` | `w3-c-gate-atribucion.ts` — hoy **en rojo por la razón correcta**: Spark commitea contra `app.paladio.io`, no contra la rama. Ver §5·bis |
 | **W3·d** | **Dedup en la puerta** (D10) | re-ejecutar la misma txn no re-escribe | dos veces la misma operación → **una** fila añadida |
 | **W3·e** | **El cierre** (solapa con W5) | las 20 resueltas por población | `status='open'` → sólo lo que sea legítimamente reciente · las 11 de DuckDB **por reconciliación explícita, no por `ratify`** |
 
@@ -418,6 +418,46 @@ W3·c sin W3·a         →  el id casa y `ratify` ni pregunta     →  cero cam
 producción: sólo ejerció el camino. Sin ese paso, W3·a y W3·c se habrían construido
 sobre una escritura rota — y sus gates habrían salido verdes midiendo un DML que
 lanzaba antes de llegar al catálogo.
+
+### 5·bis · ⚠️ W3·c está escrito y **no se puede verificar sin desplegar**
+
+El gate corre `runQuery` en local, pero **el commit lo manda Spark**, y Spark habla con
+la cara DESPLEGADA — comprobado en el deployment del puente:
+
+```bash
+kubectl -n spark get deploy spark-bridge -o jsonpath='{…CATALOG_URI…}'
+#   https://app.paladio.io/api/iceberg
+```
+
+La búsqueda de la operación en vuelo vive en esa cara. ⇒ **Contra la cara vieja, el
+gate sale en rojo, y sale bien:**
+
+```
+① txn=2dffe082…                     el DML se ejecuta
+② engine=spark attributable=true    la puerta DECLARA (mitad nueva, ya en la rama)
+③ landed=false                      la cara vieja firmó con su uuid  ⛔
+④ uuid inventado → landed=false     el negativo discrimina           ✅
+⑤ ratify → **aborted**              sobre una escritura que SÍ ocurrió (8 → 9 snapshots)
+```
+
+⭐⭐ **El ⑤ es el aviso de la spec hecho carne.** Con `attributable:true` declarado y la
+firma sin casar, `ratify` pasa la guarda, pregunta, no encuentra el id y **declara
+`aborted` una escritura correcta**. Es el riesgo nº1, reproducido en vivo.
+
+**Por qué NO es un peligro en producción, y qué lo sujeta:**
+
+1. **Las dos mitades viven en el mismo repo y Vercel las despliega juntas** — la puerta
+   (`junction.ts`) y la cara (`app/api/iceberg/…`) no pueden quedar desparejadas por un
+   despliegue parcial. El desfase medido es de **entorno local**, no de producción.
+2. ⭐ **`ratify` no corre solo**: el scheduler no está cableado a ningún cron ni ruta
+   (`grep` sobre `vercel.json` y `app/`), sólo se ejecuta a mano con `--apply`. Y su
+   cortacircuitos para a los 3 abortos.
+3. Las txn que produjeron los gates quedaron `committed`, y `ratify` sólo procesa
+   `open`.
+
+⚠️ **Lo que sí hay que respetar:** no revertir la cara dejando la puerta, ni correr
+`ratify-sweep --apply` entre medias. Es la regla de D8 —*se despliegan juntas o no se
+despliegan*— y ahora tiene una demostración en vez de un argumento.
 
 ### ⇒ Dónde queda W3 tras a·0 y a
 

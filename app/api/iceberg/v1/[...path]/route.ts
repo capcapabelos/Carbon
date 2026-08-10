@@ -43,6 +43,7 @@ import {
 } from '@/lib/governance/storage-vending';
 import { esNombreFisico, logicalFromPhysical, physicalFromLogical } from '@/lib/governance/catalog-names';
 import { añadeSnapshot, firmarCommit } from '@/lib/governance/commit-signature';
+import { operacionEnVuelo } from '@/lib/governance/write-claim';
 import { vendCredential } from '@/lib/governance/credential-vending';
 
 export const dynamic = 'force-dynamic';
@@ -331,10 +332,54 @@ async function handle(req: NextRequest, path: string[]): Promise<NextResponse> {
         const declarado = (req.headers.get('x-carbon-operation-id') ?? '').trim();
         // Se acota la forma: lo que viene de fuera acaba en la metadata de una tabla
         // y en el registro de auditoría, así que no entra cualquier cadena.
-        operationId = /^[A-Za-z0-9_.:-]{8,128}$/.test(declarado) ? declarado : crypto.randomUUID();
+        let origen = 'cabecera';
+        operationId = /^[A-Za-z0-9_.:-]{8,128}$/.test(declarado) ? declarado : null;
+
+        // ⭐⭐⭐ W3·c · SI NO VIENE DECLARADA, SE BUSCA LA OPERACIÓN EN VUELO.
+        //
+        // Spark no puede mandar la cabecera —fija las del catálogo al CREAR la sesión,
+        // medido—, así que para el camino del editor el id hay que ir a buscarlo. Y no
+        // hay que inventarse dónde: **la puerta ya abrió la transacción del ledger
+        // ANTES de ejecutar**, es durable, y su `id` es exactamente el que `ratify`
+        // busca. El claim ya existía; lo que faltaba era leerlo.
+        //
+        // Es el patrón del sector —Delta comprueba `txnAppId`/`txnVersion` ANTES de
+        // escribir; Unity Catalog asigna el `statement_id` en el plano de control—, y
+        // la diferencia con «observar el snapshot después» es la que importa: así el
+        // id correcto queda DENTRO del commit, que es lo único que permite reconciliar
+        // cuando el proceso muere entre el commit y el asiento. Ver `write-claim.ts`.
+        if (!operationId) {
+          const dsId = resolveDatasetTarget(routed.table!, routed.namespace)?.datasetId ?? null;
+          if (dsId) {
+            const vuelo = await operacionEnVuelo(dsId);
+            operationId = vuelo.operationId;
+            origen = `en-vuelo:${vuelo.motivo}`;
+            // ⛔ `ambigua` NO elige. Dos escrituras concurrentes sobre el mismo dataset
+            // no se pueden desambiguar desde aquí, y firmar con una de las dos sería
+            // una atribución FALSA — peor que una anónima, porque se lee como prueba.
+            if (vuelo.motivo === 'ambigua') {
+              console.warn(
+                `[w3c] ${vuelo.candidatas} operaciones en vuelo sobre ds=${dsId}: se firma ANÓNIMO ` +
+                  `en vez de elegir una. Las txn implicadas quedarán 'open' y las cierra la reconciliación.`,
+              );
+            }
+          }
+        }
+
+        // El respaldo se queda: un motor que escriba por la cara sin pasar por la
+        // puerta sigue firmado. Sin él, «no vino de la puerta» se volvería «no queda
+        // rastro».
+        if (!operationId) {
+          operationId = crypto.randomUUID();
+          if (origen === 'cabecera') origen = 'uuid-propio';
+          else origen += '→uuid-propio';
+        }
+
         const { firmados } = firmarCommit(cuerpo, operationId, auth.principal.id);
         body = JSON.stringify(cuerpo);
-        console.log(`[w2] commit firmado · op=${operationId} snapshots=${firmados} principal=${auth.principal.id}`);
+        console.log(
+          `[w2] commit firmado · op=${operationId} origen=${origen} snapshots=${firmados} principal=${auth.principal.id}`,
+        );
       }
     } catch (e) {
       // ⛔ Un fallo al firmar NO deja pasar el commit sin firma: sería exactamente
