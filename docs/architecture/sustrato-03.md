@@ -352,6 +352,7 @@ namespace spark: carbon-connect-server-0 · 2 executors · spark-bridge
 | 🏁 | ⭐⭐ **W1 · las tablas admiten escritura** (08-10) | barrido: **0 sort orders huérfanos en 119 tablas** · historial intacto (11 y 3 snapshots originales) |
 | 🏁 | ⭐⭐⭐ **W2 · la escritura del editor va FIRMADA** (08-10) | `w2-gate-escritura-firmada.ts` → el DML deja `carbon.operation-id` + `carbon.principal` en el summary · negativo: **una lectura no firma** |
 | 🏁 | ⭐⭐⭐ **W3·a·0 + W3·a · el camino del PRODUCTO escribe, y el ledger dice la verdad** (08-10) | `w3-b-gate-puerta-escribe.ts` salida **0**: `UPDATE` por la puerta **6 → 7 snapshots** (antes `ParseException`) · el no-op **no publica** y se marca `attribution=none` · el ledger declara `engine=spark` · `write_target` en la coordenada del motor. ⚠️ **Y es el primer gate que ejerce `runQuery`**: el de W2 mide puente→Spark→cara y se salta la puerta |
+| 🏁 | ⭐⭐⭐ **W3·c · la escritura del editor es RECONCILIABLE** (08-10, desplegado) | `w3-c-gate-atribucion.ts` salida **0 contra producción**: el catálogo reconoce el `txn.id` como `carbon.operation-id` (`landed=true`) · un uuid inventado **no** aterriza · y **`ratify` la da `committed`**. ⇒ si la puerta muere tras commitear, la transacción **se puede cerrar** en vez de quedarse `open` para siempre |
 
 ### ⚠️ Y lo que estos gates NO cubren
 
@@ -379,7 +380,7 @@ exactamente el hueco por el que nadie vio durante días qué motor servía las l
 | | |
 |---|---|
 | **B3 · resultados grandes** | hoy todo va INLINE. Falta `EXTERNAL_LINKS` a R2 con URLs prefirmadas |
-| ⭐ **W3 · cerrar el ledger** | **20 transacciones `open`** (no 10), en tres poblaciones: 11 del editor/DuckDB (**inverificables por construcción**), 5 de `sync.full`, 4 del gate de S5·1 — de las que **una casa por `txn.id`**, así que el mecanismo funciona. **Queda W3·c**: el identificador del ledger todavía no viaja dentro del commit, porque la cara firma con un uuid propio. Decidido cómo (pre-declarar, confirmado por Delta `txnAppId` y UC `statement_id`). Mini-spec: [`w3-ledger-idempotencia.md`](w3-ledger-idempotencia.md) |
+| **W5 · las 21 txn `open`** | 🏁 **El mecanismo ya está** (W3·c): una escritura nueva del editor es reconciliable. Lo que queda es la COLA HISTÓRICA, en tres poblaciones: **12 del editor/DuckDB inverificables por construcción** (su snapshot no lleva marca ⇒ `ratify` nunca las cerrará, sólo la reconciliación explícita), 5 de `sync.full` (4 escriben en tablas que ya no existen ⇒ `aborted` legítimo) y 4 del gate de S5·1. ⚠️ **No se cierra en una pasada**: 8 abortos legítimos contra `RATIFY_MAX_ABORTS_PER_CYCLE = 3`. Mini-spec: [`w3-ledger-idempotencia.md`](w3-ledger-idempotencia.md) |
 | **W4 · `CREATE TABLE` desde el editor** | hoy `unknown-table`: la cara exige que el dataset exista en Index. El flujo inverso —la cara lo crea— no existe |
 | **B7 · mantenimiento Iceberg** | ⚠️ **144 tablas sin compaction ni expiración de snapshots.** No llega con la escala: **llega con el tiempo** |
 | **ANSI de Spark 4** | `spark.sql.ansi.enabled=true` confirmado en vivo; el corpus de sondas **no lo cubre** |

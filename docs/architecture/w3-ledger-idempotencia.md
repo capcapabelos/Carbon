@@ -401,7 +401,7 @@ por ausencia de error (§12·1).
 | 🏁 **W3·b** | ⭐⭐ **El e2e que faltaba** — HECHO | el camino del producto, ejercido por primera vez desde W2 | `w3-b-gate-puerta-escribe.ts` — **salió EN ROJO, y el rojo fue el entregable**: destapó B1 y B2 (§2·bis) |
 | 🏁 **W3·a·0** | ⛔ **LA ESCRITURA, ARREGLADA** — HECHO | el destino se cualifica al dialecto del motor · el CTE deja de poder capturarlo | ✅ `UPDATE` por la puerta: snapshots **6 → 7 (+1)** (antes `ParseException`) · `type=UPDATE` (antes `SNAPSHOT`) · `write_target=main.default.\`censo_poblacional\`` |
 | 🏁 **W3·a** | ⭐ **La verdad en el ledger** (D8) — HECHO | `engine` derivado · `attributable` derivado **y sigue en `false`** · `snapshot_attribution: 'none'` · el diagnóstico de `unverifiable` distingue sus tres causas | ✅ **gate W3·b VERDE, salida 0** · 300/300 · y el censo mide `2 × engine=spark` en el ledger |
-| 🔨 **W3·c** | ⭐⭐⭐ **El claim** (D9) — **ESCRITO, SIN DESPLEGAR** | la puerta pre-declara (`attributable:true`) · la cara busca ese mismo campo y firma con el `txn.id` | `w3-c-gate-atribucion.ts` — hoy **en rojo por la razón correcta**: Spark commitea contra `app.paladio.io`, no contra la rama. Ver §5·bis |
+| 🏁 **W3·c** | ⭐⭐⭐ **El claim** (D9) — **HECHO Y DESPLEGADO** | la puerta pre-declara (`attributable:true`) · la cara busca ese mismo campo y firma con el `txn.id` | ✅ `w3-c-gate-atribucion.ts` **salida 0 contra producción**: `landed=true` · el negativo discrimina · **`ratify` → `committed`**. Ver §5·bis |
 | **W3·d** | **Dedup en la puerta** (D10) | re-ejecutar la misma txn no re-escribe | dos veces la misma operación → **una** fila añadida |
 | **W3·e** | **El cierre** (solapa con W5) | las 20 resueltas por población | `status='open'` → sólo lo que sea legítimamente reciente · las 11 de DuckDB **por reconciliación explícita, no por `ratify`** |
 
@@ -419,7 +419,26 @@ producción: sólo ejerció el camino. Sin ese paso, W3·a y W3·c se habrían c
 sobre una escritura rota — y sus gates habrían salido verdes midiendo un DML que
 lanzaba antes de llegar al catálogo.
 
-### 5·bis · ⚠️ W3·c está escrito y **no se puede verificar sin desplegar**
+### 5·ter · 🏁 W3·c, CERRADO CONTRA PRODUCCIÓN (2026-08-10)
+
+Desplegado (`dpl_DSS6USeAPYrGYAHJp6hF9KtU3Wno`, aliaseado a `app.paladio.io`) y medido:
+
+```
+③ landed=true  snapshot=5897031087780282000     el catálogo reconoce el `txn.id`
+④ uuid inventado → landed=false                 el negativo discrimina
+⑤ ratify → **committed**                        la escritura es RECONCILIABLE
+🏁 GATE W3·c VERDE · salida 0
+```
+
+Y `w3-b-gate-puerta-escribe.ts` sigue en verde, con su diagnóstico ya en ✅. El ledger
+lo confirma por el otro extremo: **`4 × engine=spark attributable=true`**.
+
+⚠️ **Qué mide exactamente, dicho antes de que alguien lo suponga:** la **cara** es la de
+producción; la **puerta** corre en local, con el mismo commit que se acaba de
+desplegar. Atravesar la puerta desplegada exigiría pasar por Clerk (§12·10). Es el
+mismo código, pero no es el mismo proceso.
+
+### 5·bis · ⚠️ Lo que se midió ANTES de desplegar, y por qué se conserva
 
 El gate corre `runQuery` en local, pero **el commit lo manda Spark**, y Spark habla con
 la cara DESPLEGADA — comprobado en el deployment del puente:
