@@ -288,3 +288,91 @@ describe('M4 · vistas atadas (DEFINER)', () => {
     expect(r.error).toMatch(/atada a una tabla que no está en tu Warehouse/i);
   });
 });
+
+// ═══════════════════════════════════════════════════════════════════
+// ⭐⭐ 2026-08-10 · EL DIALECTO DE CUALIFICACIÓN
+//
+// `rewriteDottedFromRefs` colapsa `main.default.ventas` a `ventas` porque el
+// namespace Iceberg lleva punto y DuckDB no parsea una FQN de cuatro niveles. Eso
+// NUNCA fue neutral: era una adaptación a duck-server, que resuelve el nombre
+// pelado con su propio AST (M2c). Spark no lo hace, y recibía `FROM ventas` →
+// `UnresolvedRelation`. Medido en vivo con la query de un usuario.
+//
+// Lo que se fija aquí es que el plan produce el SQL del motor que lo va a ejecutar
+// — y que DuckDB no cambia ni un carácter.
+// ═══════════════════════════════════════════════════════════════════
+describe('el dialecto de cualificación (duckdb vs spark)', () => {
+  const cat = makeCatalog({ ventas, clientes });
+
+  it('⛔ duckdb: NADA cambia — el nombre va pelado y lo resuelve duck-server', () => {
+    const r = buildDuckReadPlan('SELECT * FROM main.default.ventas LIMIT 10', cat, { dialect: 'duckdb' });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.plan.sql).toBe('SELECT * FROM ventas LIMIT 10');
+  });
+
+  it('el dialecto por defecto es duckdb — nadie cambia de motor por omisión', () => {
+    const a = buildDuckReadPlan('SELECT * FROM ventas', cat);
+    const b = buildDuckReadPlan('SELECT * FROM ventas', cat, { dialect: 'duckdb' });
+    expect(a.ok && b.ok && a.plan.sql).toBe(b.ok ? b.plan.sql : null);
+  });
+
+  it('⭐ spark: se emite un CTE de alias al FQN LÓGICO', () => {
+    const r = buildDuckReadPlan('SELECT * FROM main.default.ventas LIMIT 10', cat, { dialect: 'spark' });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    // El cuerpo lleva la coordenada completa (lo que a Spark le faltaba) y el CTE
+    // conserva el token del usuario (para que su `FROM ventas` siga resolviendo).
+    expect(r.plan.sql).toContain('`ventas` AS (SELECT * FROM main.default.`ventas`)');
+    expect(r.plan.sql).toContain('SELECT * FROM ventas LIMIT 10');
+  });
+
+  it('⭐ spark: un nombre PELADO también se cualifica — si no, Spark no lo encuentra', () => {
+    const r = buildDuckReadPlan('SELECT * FROM ventas', cat, { dialect: 'spark' });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.plan.sql).toContain('main.default.`ventas`');
+  });
+
+  it('⭐ spark: el CTE apunta al nombre LÓGICO, NUNCA a `ds_<uuid>`', () => {
+    // Desde 2026-08-10 quien resuelve nombres es la CARA (patrón Unity Catalog).
+    // Si aquí se colara el id físico, la traducción volvería a estar en dos sitios.
+    const r = buildDuckReadPlan('SELECT * FROM ventas', cat, { dialect: 'spark' });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.plan.sql).not.toMatch(/ds_[0-9a-f]{32}/i);
+  });
+
+  it('spark: sin `iceberg_namespace` se cae al namespace por defecto, no a nada', () => {
+    const r = buildDuckReadPlan('SELECT * FROM clientes', cat, { dialect: 'spark' });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    // `clientes` tiene iceberg_namespace null → defaultIcebergNamespace()
+    expect(r.plan.sql).toMatch(/AS \(SELECT \* FROM [^.]+\.`clientes`\)/);
+  });
+
+  it('⛔ spark: los LITERALES no se tocan — la razón por la que es un CTE y no un replace', () => {
+    // M2c quitó la sustitución textual porque reescribía dentro de las cadenas:
+    // `SELECT 'ventas' FROM ventas` devolvía la FQN física en el literal. No
+    // fallaba: MENTÍA. Un CTE es una relación con nombre, no un reemplazo.
+    const r = buildDuckReadPlan("SELECT 'ventas' AS etiqueta FROM ventas", cat, { dialect: 'spark' });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.plan.sql).toContain("'ventas' AS etiqueta");
+  });
+
+  it('spark: dos referencias a la misma tabla emiten UN solo CTE', () => {
+    const r = buildDuckReadPlan('SELECT * FROM ventas a JOIN ventas b ON a.ciudad = b.ciudad', cat, { dialect: 'spark' });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.plan.sql.match(/`ventas` AS \(/g) ?? []).toHaveLength(1);
+  });
+
+  it('el descubrimiento de tablas base NO depende del dialecto — la gobernanza es una', () => {
+    const d = buildDuckReadPlan('SELECT * FROM ventas', cat, { dialect: 'duckdb' });
+    const s = buildDuckReadPlan('SELECT * FROM ventas', cat, { dialect: 'spark' });
+    expect(d.ok && s.ok).toBe(true);
+    if (!d.ok || !s.ok) return;
+    expect(s.plan.baseTables.map((b) => b.datasetId)).toEqual(d.plan.baseTables.map((b) => b.datasetId));
+  });
+});

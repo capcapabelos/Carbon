@@ -23,7 +23,7 @@
 // CTE, no reconstruimos filas desde JSONB. Node sigue siendo el SSOT de nombres
 // (pre-cualifica; duck-server no resuelve nombres lógicos).
 
-import { datasetFqn } from './fqn';
+import { datasetFqn, defaultIcebergNamespace } from './fqn';
 import { extractCteNames, rewriteDottedFromRefs, scanTableRefs, ALLOWED_TABLE_FUNCTIONS } from './sql-parse';
 import type { SchemaColumn } from '../../types/iceberg-decode';
 
@@ -115,10 +115,53 @@ function mergeViewCtes(ctes: string[], userSql: string): string {
  * ninguna tabla base (p.ej. sólo vistas vacías) → el caller no debe llamar a
  * duck-server sin workspace.
  */
+/**
+ * ⭐⭐ 2026-08-10 · EL DIALECTO DE CUALIFICACIÓN — por qué este plan dejó de ser
+ * «el de DuckDB».
+ *
+ * `rewriteDottedFromRefs` COLAPSA `main.default.diets` a `diets`, y eso no era una
+ * simplificación: era una **adaptación a duck-server**. El namespace Iceberg lleva
+ * punto (`main.default`), así que la FQN completa tendría cuatro niveles
+ * (`lake.main.default.diets`) y DuckDB no la parsea. Se manda el nombre pelado y
+ * **duck-server lo resuelve con su propio AST** (M2c).
+ *
+ * Spark no tiene ese resolutor: recibe `FROM diets` y responde
+ * `UnresolvedRelation [diets]`. Medido el 2026-08-10 con la query de un usuario.
+ *
+ * ⇒ La cualificación pasa a depender del MOTOR:
+ *
+ *   · `duckdb` — como siempre: nombre pelado, lo resuelve duck-server.
+ *   · `spark`  — se emite un **CTE de alias** al FQN LÓGICO:
+ *
+ *         WITH `diets` AS (SELECT * FROM main.default.`diets`)
+ *         SELECT * FROM diets LIMIT 10
+ *
+ * ⭐ **Por qué un CTE y no sustituir el texto**: M2c quitó la sustitución porque
+ * reescribía el nombre **también dentro de los literales** —`SELECT 'ventas' FROM
+ * ventas` devolvía la FQN física en el literal; no fallaba, MENTÍA—. Un CTE es una
+ * relación con nombre, no un reemplazo de cadena: los literales quedan intactos.
+ * Y reusa `mergeViewCtes`, que ya existe para las vistas.
+ *
+ * ⭐ **Y el CTE apunta al nombre LÓGICO, no a `ds_<uuid>`**, porque desde hoy es la
+ * CARA quien resuelve nombres (patrón Unity Catalog, `lib/governance/catalog-names.ts`).
+ * Sin eso habría que meter aquí el nombre físico y volveríamos a tener la
+ * traducción repartida en dos sitios.
+ */
+export type PlanDialect = 'duckdb' | 'spark';
+
+/** Identificador citado para el motor: Spark siempre acepta backticks; DuckDB, comillas. */
+function qIdentFor(name: string, dialect: PlanDialect): string {
+  return dialect === 'spark'
+    ? `\`${name.replace(/`/g, '``')}\``
+    : `"${name.replace(/"/g, '""')}"`;
+}
+
 export function buildDuckReadPlan(
   selectBody: string,
   catalog: Map<string, DuckCatalogEntry>,
+  opts?: { dialect?: PlanDialect },
 ): DuckPlanResult {
+  const dialect: PlanDialect = opts?.dialect ?? 'duckdb';
   const ctes: string[] = [];               // CTEs de vista, orden topológico
   const emitted = new Set<string>();        // vistas ya convertidas en CTE
   const overlay: SchemaColumn[] = [];
@@ -247,6 +290,24 @@ ${entry.inlineSql}
         // pasando aquí es el DESCUBRIMIENTO: qué tablas toca la query, que Node
         // necesita saber ANTES de enviar para autorizarlas. Esa es la razón de que
         // `sql-parse.ts` sobreviva; ver el plan de milestones §M2c.
+        // ⭐ SPARK · el alias por CTE (ver `PlanDialect` arriba). El nombre del CTE
+        // es el token TAL COMO lo escribió el usuario, así que su `FROM diets`
+        // sigue resolviendo; el cuerpo lleva la coordenada completa, que es lo que
+        // Spark necesita y lo único que le faltaba.
+        //
+        // ⚠️ No hay recursión posible: el cuerpo cita el FQN con namespace y los
+        // CTE no se pueden cualificar, así que `main.default.diets` sólo puede
+        // resolver a la tabla del catálogo, nunca al CTE homónimo.
+        if (dialect === 'spark') {
+          const key = token.toLowerCase();
+          if (!emitted.has(key)) {
+            const ns = entry.iceberg_namespace?.trim() || defaultIcebergNamespace();
+            ctes.push(
+              `${qIdentFor(token, 'spark')} AS (SELECT * FROM ${ns}.${qIdentFor(token, 'spark')})`,
+            );
+            emitted.add(key);
+          }
+        }
         addOverlay(entry.schema);
         workspaceId = workspaceId ?? entry.workspace_id ?? null;
         // Se registra la base AQUÍ —dentro de la traversal que produce el SQL— para

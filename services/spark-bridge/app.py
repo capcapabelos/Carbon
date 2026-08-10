@@ -104,7 +104,31 @@ _sentencias: dict[str, Sentencia] = {}
 _lock = threading.Lock()
 
 
-def _ejecutar(s: Sentencia, spark: Any) -> None:
+# ⭐⭐ B8 · LAS FIRMAS DE UN FALLO DE AUTENTICACIÓN, y por qué se listan.
+#
+# Spark Connect envuelve la excepción de la JVM, así que lo que llega aquí es
+# texto. No hay tipo que capturar: hay que RECONOCER. Se enumera lo que emiten
+# Iceberg y la cara —`NotAuthorizedException`, el 401 y el mensaje literal de la
+# cara— en vez de buscar «auth» o «401» sueltos, que casarían con un error de SQL
+# del usuario que mencione esas palabras y le costarían 6 segundos de sesión fría.
+#
+# ⚠️ El detector va DELIBERADAMENTE justo: un falso positivo cuesta una sesión
+# recreada (5.832 ms); un falso negativo deja al usuario con el editor muerto
+# hasta que alguien reinicie el puente. Aun así se prefiere corto a genérico,
+# porque el AuthManager ya cubre la causa conocida y esto es la red, no el suelo.
+_FIRMAS_AUTH = (
+    "NotAuthorizedException",
+    "token ausente o inválido",   # el literal de nuestra cara (route.ts)
+    "Not authorized:",
+    "401 Unauthorized",
+)
+
+
+def _es_fallo_de_auth(mensaje: str) -> bool:
+    return any(f in mensaje for f in _FIRMAS_AUTH)
+
+
+def _ejecutar(s: Sentencia, spark: Any, reintentar: Any = None) -> None:
     inicio = time.perf_counter()
     try:
         with _lock:
@@ -124,9 +148,29 @@ def _ejecutar(s: Sentencia, spark: Any) -> None:
             s.filas = [list(r) for r in recogidas[:MAX_INLINE_ROWS]]
             s.estado = "SUCCEEDED"
     except BaseException as e:  # noqa: BLE001 — un fallo del motor NO tumba el puente
+        mensaje = _resumir_error(e)
+        # ⭐⭐ B8 · UNA sola recuperación, y sólo ante un fallo de AUTENTICACIÓN.
+        #
+        # `reintentar` es la función que tira la sesión y devuelve una nueva; que
+        # llegue como argumento —en vez de llamar al POOL desde aquí— es lo que
+        # hace que el reintento sea IMPOSIBLE en la segunda pasada: la recursión se
+        # invoca con `None` y no hay forma de encadenar una tercera. Un bucle de
+        # reintentos contra un IdP caído sería peor que el fallo original.
+        if reintentar is not None and _es_fallo_de_auth(mensaje):
+            try:
+                nuevo = reintentar()
+            except BaseException:  # noqa: BLE001
+                nuevo = None
+            if nuevo is not None:
+                with _lock:
+                    if s.estado == "CANCELED":
+                        return
+                    s.estado = "PENDING"
+                _ejecutar(s, nuevo, reintentar=None)
+                return
         with _lock:
             if s.estado != "CANCELED":
-                s.error = _resumir_error(e)
+                s.error = mensaje
                 s.estado = "FAILED"
     finally:
         with _lock:
@@ -225,10 +269,18 @@ def ejecutar(p: PeticionSql, authorization: str | None = Header(default=None)) -
     # prefijo transportado sería un segundo sitio donde mentir.
     spark = POOL.obtener(quien.workspace_id, quien.prefijo)
 
+    # ⭐ B8 · la recuperación se pasa como CIERRE, no como acceso al POOL desde
+    # `_ejecutar`. Así el reintento sólo puede hacer exactamente esto —tirar la
+    # sesión de ESTE inquilino y pedir otra—, y `_ejecutar` no puede inventarse un
+    # segundo intento con otro prefijo.
+    def _rehacer_sesion() -> Any:
+        POOL.invalidar(quien.workspace_id)
+        return POOL.obtener(quien.workspace_id, quien.prefijo)
+
     s = Sentencia(id=str(uuid.uuid4()), sql=p.statement, workspace_id=quien.workspace_id)
     with _lock:
         _sentencias[s.id] = s
-    threading.Thread(target=_ejecutar, args=(s, spark), daemon=True).start()
+    threading.Thread(target=_ejecutar, args=(s, spark), kwargs={"reintentar": _rehacer_sesion}, daemon=True).start()
     if p.wait_timeout_s > 0:
         s._hecho.wait(timeout=p.wait_timeout_s)
     return _vista(s)

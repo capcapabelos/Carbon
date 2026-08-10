@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { elegirMotorDeLectura } from './junction';
 import { sparkEngine } from './engines/spark';
-import { EngineCapabilityError } from './engine-adapter';
+import { EngineCapabilityError, EngineUnavailableError } from './engine-adapter';
 
 // B6 · LA COSTURA. Esta es la línea que decidió el destino de Trino: llegó a F7 y
 // `junction.ts` siguió diciendo `duckdb` todo el tiempo. Que la política tenga
@@ -26,9 +26,21 @@ afterEach(() => {
 });
 
 describe('B6 · elegirMotorDeLectura', () => {
-  it('sin el puente cableado, la lectura sigue en DuckDB', () => {
+  // ⭐⭐ 2026-08-10 · ESTE BLOQUE CAMBIÓ DE SIGNO, y el porqué importa más que el
+  // cómo: hasta hoy afirmaba «sin puente, la lectura SIGUE en DuckDB» y lo daba
+  // por bueno. Esa degradación es la que hizo que el editor respondiera
+  // perfectamente durante días con el motor equivocado — sin un solo error que
+  // mirar. Ahora la ausencia del puente es un FALLO, y estos tests lo exigen.
+  it('⛔ sin el puente cableado, la lectura NO se sirve — lanza, no degrada', () => {
     limpio();
-    expect(elegirMotorDeLectura(false).engine).toBe('duckdb');
+    expect(() => elegirMotorDeLectura(false)).toThrow(EngineUnavailableError);
+  });
+
+  it('⭐ y el error DICE qué variable falta (si no, no es diagnóstico)', () => {
+    limpio();
+    // El mensaje es la mitad útil del fallo: «no disponible» obliga a adivinar
+    // entre dos variables, y adivinar fue exactamente el coste de esta sesión.
+    expect(() => elegirMotorDeLectura(false)).toThrow(/SPARK_BRIDGE_URL/);
   });
 
   it('⭐ con el puente cableado, la lectura va a Spark', () => {
@@ -41,18 +53,21 @@ describe('B6 · elegirMotorDeLectura', () => {
     // No es precaución: el adaptador de Spark declara `write:false` porque el
     // brazo de escritura del puente es B4. Si esto cambiara sin construir B4, un
     // DML del editor saldría por un camino que no existe.
+    //
+    // ⚠️ Ésta es la ÚNICA supervivencia de DuckDB en la puerta, y es deliberada:
+    // suprimirla también dejaría el DML del editor sin motor.
     expect(elegirMotorDeLectura(true).engine).toBe('duckdb');
   });
 
-  it('⛔ con URL pero SIN secreto NO se elige Spark — el puente daría 401', () => {
+  it('⛔ con URL pero SIN secreto tampoco se sirve — el puente daría 401', () => {
     limpio();
     process.env.SPARK_BRIDGE_URL = 'https://puente.example';
     // El fallo más caro sería enrutar aquí: TODA query moriría con un 401 que no
-    // menciona el secreto que falta.
-    expect(elegirMotorDeLectura(false).engine).toBe('duckdb');
+    // menciona el secreto que falta. Se corta antes, y nombrando el secreto.
+    expect(() => elegirMotorDeLectura(false)).toThrow(/SPARK_BRIDGE_JWT_SECRET/);
   });
 
-  it('la degradación es por `available`, NO por excepción', () => {
+  it('la decisión es por `available`, NO por excepción capturada', () => {
     // Un `try { spark } catch { duckdb }` convertiría «el puente está caído» en
     // «la query salió con OTRO DIALECTO», en silencio. Y eso no es teórico:
     // `timestamp-arithmetic` da resultado distinto sin lanzar (hallazgo de F7).
@@ -62,9 +77,9 @@ describe('B6 · elegirMotorDeLectura', () => {
     conSpark();
     const a = elegirMotorDeLectura(false).engine;
     const b = elegirMotorDeLectura(false).engine;
+    expect([a, b]).toEqual(['spark', 'spark']);
     limpio();
-    const c = elegirMotorDeLectura(false).engine;
-    expect([a, b, c]).toEqual(['spark', 'spark', 'duckdb']);
+    expect(() => elegirMotorDeLectura(false)).toThrow(EngineUnavailableError);
   });
 });
 

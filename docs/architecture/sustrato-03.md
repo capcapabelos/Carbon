@@ -103,11 +103,19 @@ despacha.
 ⭐ **La elección de motor es POLÍTICA de la puerta**, en una función con nombre:
 
 ```ts
-elegirMotorDeLectura(esWrite)   //  write → duckdb  ·  read → spark si está cableado
+elegirMotorDeLectura(esWrite)   //  write → duckdb  ·  read → spark, O LANZA
 ```
 
 ⛔ **Sin `try { spark } catch { duckdb }`.** Un fallback por excepción convierte «el
 motor está caído» en «la query salió con **otro dialecto**», en silencio.
+
+⭐⭐ **Y desde el 2026-08-10, tampoco hay degradación DECLARADA.** La regla «si Spark
+no está cableado, DuckDB» se retiró: no causaba fallos, **impedía verlos**. Con el
+puente vivo y 8/8 contra el dominio público, el editor llevaba días sirviendo DuckDB
+y no había error que mirar, porque una lectura servida por el motor equivocado
+devuelve filas correctas. Hoy, sin puente, **la lectura no se sirve** y el error
+nombra la variable que falta. El precio se paga a propósito: preferimos el editor
+caído y ruidoso al editor sano y mentiroso.
 
 ### 4·2 · La cara — la puerta de los MOTORES
 
@@ -203,8 +211,8 @@ motor sin registrar su adaptador **rompe en `tsc`**, no en producción.
 
 | Motor | Papel | Estado |
 |---|---|---|
-| ⭐ **spark** | el motor de la plataforma: ingesta, ETL, ML, notebooks **y el SQL Editor** | lectura cableada |
-| **duckdb** | sirve el editor hoy; escritura DML | vivo |
+| ⭐ **spark** | el motor de la plataforma: ingesta, ETL, ML, notebooks **y el SQL Editor** | 🏁 **sirve la LECTURA del editor** (2026-08-10) |
+| **duckdb** | **sólo el DML** del editor, hasta B4 | vivo, y **ya no puede leer** |
 | **karma** | motor propio (Rust), sólo lectura | desplegado, inerte |
 | **mlrunner** | no habla SQL de usuario | vivo |
 | **pg** | legacy | vivo |
@@ -284,6 +292,18 @@ namespace spark: carbon-connect-server-0 · 2 executors · spark-bridge
 | 🏁 | **Identidad y aislamiento** | **8/8 contra el dominio público**, y quien deniega es **la cara** |
 | 🏁 | **Catálogo por sesión** | la sesión B no ve el catálogo de A ⇒ **1 servidor, N inquilinos** |
 | 🏁 | **Dialecto derivado** | 16/25 · 7 ruidosas · **2 silenciosas, cortadas antes del motor** |
+| 🏁 | ⭐ **El editor ELIGE Spark** (08-10) | `b6-gate-motor.ts` → `{lectura: spark, escritura: duckdb}`, salida 0 · control negativo contra producción: salida 1 |
+| 🏁 | ⭐⭐ **Spark SIRVE datos reales por el puente** (08-10) | `SELECT * FROM main.default.ds_6bfc4167… LIMIT 10` → **SUCCEEDED, 5 filas tipadas**, 8.474 ms · `SELECT 1` en 493 ms |
+| 🏁 | ⭐⭐⭐ **El catálogo entiende NOMBRES LÓGICOS** (08-10) | `b6-gate-nombres.ts` → `SHOW TABLES` contiene `diets` (78 tablas) · `SELECT * FROM main.default.diets` → 5 col · 5 filas · 2 negativos verdes |
+| 🏁 | ⭐⭐⭐ **B8 · la sesión SOBREVIVE a su token** (08-10) | `b8-gate-sesion-larga.ts` → query · **espera 360 s** · query → 5 filas, y `recreaciones_por_auth: 0 → 0` ⇒ renovó el AuthManager, no la red |
+
+### ⚠️ Y lo que estos gates NO cubren
+
+**Ninguna suite ejecuta `runQuery` en modo LECTURA de extremo a extremo.**
+`runquery-governance` y `runquery-write` cubren gobernanza y escritura; el camino de
+lectura sólo se prueba en la ELECCIÓN (`b6-seam`), no en la ejecución. Ése es
+exactamente el hueco por el que nadie vio durante días qué motor servía las lecturas
+— y sigue abierto.
 
 ### ⭐ Las tres invariantes que estos gates sostienen
 
@@ -303,7 +323,7 @@ namespace spark: carbon-connect-server-0 · 2 executors · spark-bridge
 | | |
 |---|---|
 | **B3 · resultados grandes** | hoy todo va INLINE. Falta `EXTERNAL_LINKS` a R2 con URLs prefirmadas |
-| **B4 · el brazo de escritura del puente** | el DML del editor sigue en DuckDB |
+| **B4 · el brazo de escritura del puente** | el DML del editor sigue en DuckDB — y ahora es **la ÚNICA** razón por la que DuckDB sigue en la puerta |
 | **B7 · mantenimiento Iceberg** | ⚠️ **144 tablas sin compaction ni expiración de snapshots.** No llega con la escala: **llega con el tiempo** |
 | **ANSI de Spark 4** | `spark.sql.ansi.enabled=true` confirmado en vivo; el corpus de sondas **no lo cubre** |
 
@@ -317,9 +337,126 @@ namespace spark: carbon-connect-server-0 · 2 executors · spark-bridge
 | ⚠️ **Secretos por rotar** | `BRIDGE_JWT_SECRET` es **simétrico**: quien lo tenga acuña tokens para cualquier inquilino. Y `carbon-r2-vending-spike` tiene Admin R&W sobre todos los buckets |
 | ⚠️ **`/metrics` sin gobernar** | el `RESTMetricsReporter` publica en cada escaneo y la cara devuelve 404: ruido + **telemetría de escaneo que se tira** |
 | ⚠️ **El puente no escala en horizontal** | sesiones en proceso |
+| 🏁 ~~B8 · la sesión muere a los 5 minutos~~ | **CERRADO el 08-10** con el AuthManager pluggable + auto-recuperación. Ver el bloque de abajo: la causa era un bug de Iceberg cerrado como «not planned» |
 | ⚠️ **OpenFGA inerte** | desplegado, pero `AUTHZ_BACKEND` sigue en `allowall` |
 | ⚠️ **La VM de OpenMetadata** | sigue en pie, y **perfila vía Trino**, que ya no existe |
 | ⚠️ **Nombres de un motor demolido** | el cluster se llama `trino-compute-clone` |
+
+### ⛔⛔⛔ B8 · LA SESIÓN DE SPARK MUERE A LOS 5 MINUTOS — el bloqueante nº1
+
+**Síntoma:** toda operación de una sesión con unos minutos de vida devuelve
+`NotAuthorizedException: token ausente o inválido` — **incluido `SHOW NAMESPACES`**,
+que no toca ninguna tabla. La sesión sigue «viva» en el puente y es inservible.
+
+**La cadena, con el comando que demuestra cada eslabón:**
+
+```bash
+# ① el token del catálogo dura CINCO MINUTOS
+curl -s -X POST "$CATALOG_OAUTH_URI" -d grant_type=client_credentials \
+     -d client_id=lakekeeper-spark -d client_secret=… -d scope=openid
+#   → {"expires_in": 300, …}   ·   sin refresh_token (correcto en client_credentials)
+
+# ② el cliente Iceberg refresca por TOKEN EXCHANGE, y Keycloak lo RECHAZA
+curl -s -X POST "$CATALOG_OAUTH_URI" \
+     -d grant_type=urn:ietf:params:oauth:grant-type:token-exchange -d subject_token=$TOK …
+#   → {"error":"invalid_request",
+#      "error_description":"Standard token exchange is not enabled for the requested client"}
+```
+
+⇒ ③ el cliente se queda con el token caducado · ④ 401 en todo · ⑤ la sesión sobrevive
+al token porque el LRU sólo mira INACTIVIDAD (`INACTIVIDAD_S=1800`), no validez.
+
+⭐ **La prueba más limpia, en el MISMO segundo y el mismo puente:**
+
+```
+14:40:54  .../w_7b500f4d…/namespaces/…/tables         401   ← sesión VIEJA
+14:40:55  .../w_00000000…09/…/tables/diets            403   ← sesión NUEVA: autenticó y denegó por inquilino
+```
+
+Dos sesiones, dos edades, dos resultados. No es la red, ni la cara, ni los grants.
+
+⚠️ **Y el `.well-known` MIENTE por omisión:** anuncia `token-exchange` en
+`grant_types_supported`, pero en Keycloak se habilita **por cliente**. *Declarado ≠
+efectivo* (§12·8) — el mismo error que ya costó una sesión ese día.
+
+### ⭐ Y no es un fallo nuestro: es un bug de Iceberg **cerrado como «not planned»**
+
+[`apache/iceberg#12363`](https://github.com/apache/iceberg/issues/12363) describe ESTE
+stack —Spark + Lakekeeper + Keycloak + expiración a 5 min + `credential`— y está
+**cerrado como *not planned***. El reportante añade el dato que decide el diagnóstico:
+
+> *«a similar setup on **Trino works correctly**»*
+
+⇒ El hueco es de la implementación de **Spark**, no del protocolo ni de Keycloak. Y hay
+dos razones más para no parchear el OAuth2 nativo:
+
+1. su endpoint OAuth2 está **DEPRECADO** desde Iceberg (Java) 1.6.0 y **se elimina en
+   Iceberg 2.0**;
+2. el manager integrado **falla con proveedores de identidad externos** por no cumplir
+   el estándar OAuth2 — que es literalmente nuestro caso.
+
+### 🏁 EL ARREGLO (2026-08-10) — dos piezas, y son independientes a propósito
+
+| | Qué cura | Dónde |
+|---|---|---|
+| ⭐ **AuthManager pluggable** (Iceberg ≥ 1.9; aquí 1.11.0) | **la causa**: refresca en segundo plano | `--packages …authmgr-oauth2-runtime:1.1.1` en el CR + `rest.auth.*` en `sesiones.py` |
+| ⭐ **auto-recuperación del puente** | la **CLASE**: sesión inservible, venga de donde venga | `PoolSesiones.invalidar()` + reintento ÚNICO en `app.py` |
+
+```python
+rest.auth.type          = com.dremio.iceberg.authmgr.oauth2.OAuth2Manager
+rest.auth.oauth2.token-endpoint / client-id / client-secret / scope
+rest.auth.oauth2.token-refresh.idle-timeout = PT1800S   # alineado con INACTIVIDAD_S
+```
+
+⚠️ El `idle-timeout` por defecto es **PT30S**: el agente de refresco se duerme a los
+30 s sin uso, y una sesión del pool vive ociosa hasta 30 min. Dos relojes distintos
+para la misma sesión es cómo se cuelan los fallos que «sólo pasan a veces» — se
+alinean.
+
+⛔ **Descartado: habilitar `token-exchange` en Keycloak.** Arreglaría hoy el mecanismo
+que Iceberg retira mañana.
+⛔ **Descartado: subir el TTL.** 5 min no es el problema —OAuth2 recomienda tokens
+cortos PORQUE el cliente renueva— y alargarlos empeora la deuda ya anotada («secretos
+por rotar»).
+
+### ⭐⭐ El gate que lo mide, y por qué tarda seis minutos
+
+`scripts/bridge/b8-gate-sesion-larga.ts`. **B8 era invisible para todos los demás gates
+porque todos corrían EN FRÍO**: creaban la sesión y consultaban en el mismo minuto,
+dentro de la ventana de validez del token. Salían verdes mientras el editor moría a los
+5 minutos.
+
+Es el §12·2 en su forma más cara: la sonda debe medir el mismo objeto, la misma
+identidad, **el mismo MOMENTO** y el mismo vocabulario. Un usuario no lanza su segunda
+query 800 ms después de la primera.
+
+⭐ Y el gate no se conforma con «devolvió filas»: distingue **cuál de los dos
+mecanismos actuó**. Sin eso, un sistema que se cae y se levanta cada cinco minutos
+aprobaría igual que uno sano.
+
+⛔⛔ **Y ese veredicto NO se calcula por el TIEMPO — se intentó y casi sale mal.** La
+primera versión usaba un umbral (< 3 s ⇒ caliente). La 2ª query tardó **4.879 ms** y el
+gate la declaró «en frío»: **falso**. La sesión estaba viva y renovada; esos
+milisegundos eran la metadata Iceberg fría tras seis minutos, no una sesión nueva
+(≈8.000 ms). Lo que lo aclaró fue contar los eventos en Index — la 2ª query dejó los
+MISMOS dos que la 1ª, y una sesión nueva deja más.
+
+⇒ El puente expone ahora **`recreaciones_por_auth`** en `/admin/pool` (autenticado; no
+en `/healthz`, que es público) y el gate lo lee ANTES y DESPUÉS. *Un umbral de tiempo es
+una inferencia; un contador es un hecho.* Y la recuperación dejó de ser silenciosa:
+`invalidar()` **loguea**, porque un sistema que se cae y se levanta sin decirlo sólo se
+manifiesta como «a veces va lento».
+
+### 🏁 EL RESULTADO (2026-08-10)
+
+```
+① 4.038 ms (sesión nueva)   ·   espera 360 s   ·   ② 5.433 ms
+recreaciones_por_auth: 0 → 0
+```
+
+**El contador no se movió ⇒ la sesión no se recreó ⇒ el AuthManager renovó.** Y la 2ª
+query tardó 5.433 ms **en caliente**, que es exactamente lo que habría vuelto a engañar
+a un umbral de tiempo.
 
 ### 💶 Coste (precios de lista, `europe-west1`)
 
@@ -337,6 +474,27 @@ namespace spark: carbon-connect-server-0 · 2 executors · spark-bridge
 ⚠️ **Suspender ahorra menos de lo que parece:** el suelo fijo (~$97) no se suspende y
 `minNodeCount=1` deja un nodo encendido. Con `min=0`, 12 h/día apagado baja a ~$258.
 **El scale-down SÍ funciona: medido, 800 s.**
+
+### ⭐ Apagar y encender el cómputo — es MODO DE OPERACIÓN NORMAL
+
+El cómputo se apaga a diario para ahorrar, y eso significa que **«Spark no sirve» es
+casi siempre «Spark está apagado»**. Se comprueba PRIMERO:
+
+```bash
+kubectl -n spark get pods                 # vacío = apagado, no averiado
+kubectl -n spark get sparkconnectserver carbon-connect -o jsonpath='{.spec.clusterOperation}'
+```
+
+Encender (el interruptor del CR, no `kubectl scale` — el operador lo revertiría):
+
+```bash
+kubectl -n spark patch sparkconnectserver carbon-connect --type=merge \
+  -p '{"spec":{"clusterOperation":{"stopped":false}}}'
+kubectl -n spark scale deploy/spark-bridge --replicas=1
+```
+
+Medido el 08-10: **Spark Connect + 2 executors listos en ~30 s; el puente en ~2 min**
+(la readiness probe es lo lento). Apagar = lo mismo con `stopped:true` y `--replicas=0`.
 
 ---
 
@@ -394,7 +552,96 @@ No son estilo: **cada una costó una medición equivocada.**
 7. **El gate de entrada de un motor se escribe ANTES de tocar el cluster.** Trino
    llegó a F7 sin servir una sola query de usuario.
 8. **Declarado ≠ efectivo.** Un permiso «que está en la plantilla» y no existe es el
-   peor síntoma posible.
+   peor síntoma posible. **Corolario medido el 08-10:** `vercel env pull` escribe
+   `KEY=""` para las variables de tipo `sensitive` —sin avisar—, así que copiarlas de
+   un entorno a otro **crea variables vacías** que `vercel env ls` lista como
+   presentes. *Presencia no es valor.* La fuente de verdad de `BRIDGE_JWT_SECRET` es
+   el secreto del cluster, que es contra quien valida el puente.
+9. ⭐⭐ **Un fallback silencioso no causa el fallo: impide leerlo, y eso sale más
+   caro.** El editor sirvió DuckDB durante días sin un solo error, porque «el motor
+   que quería no está» y «todo va bien» eran el mismo byte en la respuesta.
+   ⇒ Donde haya degradación automática, que sea RUIDOSA o que no exista.
+10. ⭐ **Un endpoint de diagnóstico que no es público para Clerk no diagnostica
+    nada.** `auth.protect()` responde **404**, no 401 — el mismo código con el que
+    diría «no existo». Se leyó como «el deploy no llega» y costó tres deploys y un
+    revert de `vercel.json` en el sitio equivocado. El repo YA lo avisaba en
+    `proxy.ts` para `/api/iceberg` («costó una tarde encontrarlo») y aun así se
+    repitió: **un aviso en un comentario no es un gate.**
+11. **Antes de buscar la causa en el código, comprobar que el sistema está
+    ENCENDIDO.** El día que Spark «no servía», `carbon-connect` estaba en
+    `clusterOperation.stopped: true` y `spark-bridge` en `replicas: 0`. Y el
+    `/healthz` del puente devolvió **200** a las 12:23 y **503** a las 13:15: una
+    sonda de salud es válida en su instante, no para el resto de la sesión.
+12. **Los previews van detrás de Vercel SSO** (`all_except_custom_domains`), así que
+    un gate sin `x-vercel-protection-bypass` **sólo puede medir producción** — y
+    medir sólo producción fue lo que dejó pasar días con Preview mal cableado.
+13. ⭐⭐ **§12·2 no es un consejo: es el error que más veces se repitió el 08-10.**
+    Tres sondas seguidas midieron con el vocabulario equivocado y las tres
+    produjeron un diagnóstico FALSO que apuntaba al sistema:
+      · `workspaceId: "probe-ws"` → 401 «el puente rechaza» — era `_es_uuid()`;
+      · `main.default.diets` → `Forbidden (unknown-table)` «falta un grant» — el
+        nombre lógico **no existe en Iceberg**: el físico es `ds_<datasetId sin
+        guiones>`, y quien traduce es `buildDuckReadPlan`, no el motor;
+      · `sed` sobre un `.env` con CRLF → `\r` en la cabecera ⇒ 401 por longitud.
+    ⇒ **Cuando una sonda dice que el sistema está roto, sospechar de la sonda
+    primero.** Cuesta 30 s descartarla y horas perseguir el fantasma.
+
+### ⭐⭐⭐ 08-10 · LA CARA RESUELVE NOMBRES LÓGICOS — el patrón Unity Catalog
+
+Hasta hoy la cara exponía `ds_<uuid>` **como nombre de tabla**, y el nombre lógico
+(`diets`) sólo existía en Index. Funcionaba porque **duck-server lo resolvía con su
+propio AST** (M2c) — y se rompió en cuanto entró un segundo motor: Spark recibía
+`SELECT * FROM diets` y contestaba `TABLE_OR_VIEW_NOT_FOUND`, porque en su catálogo
+la tabla se llama `ds_6bfc4167…`.
+
+**Lo que dice el sector** (medido, no supuesto):
+
+> *«Clients reference the table **by name, not by path**, and use the catalog to
+> resolve the table's storage location.»* — Unity Catalog
+>
+> Y al crear una managed table, UC crea un directorio con **nombre generado al
+> azar**. Es exactamente nuestro `ds_<uuid>`… **sólo que ellos lo ponen en la
+> UBICACIÓN y nosotros lo pusimos en el NOMBRE.**
+
+En Iceberg el identificador (`namespace.tabla`) es **independiente** de la ubicación
+física: nada obligaba a meter el uuid en el nombre.
+
+⇒ La resolución se ha movido **al catálogo** (`lib/governance/catalog-names.ts`), que
+es donde el estándar la pone. Con eso vale para Spark, DuckDB, Karma y PyIceberg sin
+tocar ninguno, y **M2c deja de ser un requisito del motor**.
+
+⭐ Tres propiedades que se conservan a propósito:
+1. **No autoriza.** Traduce y ya; decide `catalog-authz`, después y sobre el nombre
+   ya físico. Un permiso decidido en dos sitios acaba divergiendo.
+2. **`ds_<hex>` sigue pasando intacto** — `warehouse-writer` no se toca.
+3. **Un nombre que no existe se reenvía tal cual** y muere con `NoSuchTable`. Un 403
+   diría «no puedes» cuando lo cierto es «no está».
+
+⚠️ **Límite dicho:** sólo se traduce el segmento de TABLA. Las tablas de metadata
+llevan la tabla base dentro del namespace y ahí no se traduce (hoy las usa el
+mantenimiento, que ya va en físico).
+
+⚠️ **Y los nombres, medidos:** de 89 datasets con tabla física, **54 son
+identificadores SQL válidos y 35 no** (6 llevan punto). Se expone el nombre **tal
+cual** —lo que hace Databricks— así que esos 35 hay que citarlos con backticks. Se
+descartó slugificar: introduciría una SEGUNDA traducción, que es el problema que
+esto viene a quitar.
+
+### 🏁 08-10 · el puente se autenticaba con el principal SIN lectura
+
+`CATALOG_CREDENTIAL` del deployment apuntaba a `secret/carbon-catalog-oauth-etl`
+(`lakekeeper-spark-etl`), cuyo ÚNICO privilegio es `CATALOG_MANAGE_CONTENT`. Por eso
+`SHOW NAMESPACES` pasaba y `loadTable` daba **Forbidden**: el principal podía gestionar
+contenido y **no leer datos**.
+
+Arreglado apuntando a `secret/carbon-catalog-oauth` (`lakekeeper-spark`), que tiene los
+**mismos 7 privilegios que `lakekeeper-duck-server`** — el motor al que sustituye.
+⭐ Ése es el criterio, y no «los que hagan falta»: **paridad exacta con el motor
+reemplazado**, ni un permiso más. El día que exista B4 (escritura), habrá que
+revisarlo: `lakekeeper-spark` no puede escribir a propósito.
+
+⚠️ Y la trampa que esto deja: **`SHOW NAMESPACES` verde NO prueba que se puedan leer
+datos.** Son privilegios distintos. Un gate de motor tiene que llegar al `SELECT *`.
 
 ---
 

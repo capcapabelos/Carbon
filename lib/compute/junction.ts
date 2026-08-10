@@ -1253,26 +1253,52 @@ export function classifyForRouting(sql: string): 'read' | 'write' {
  * inline en `runQuery`, es lo que hace que «¿qué motor sirve el editor?» tenga una
  * respuesta que se lee en vez de deducirse.
  *
- * Reglas, en orden:
+ * Reglas, y ahora son DOS:
  *
  *  1. **Un write va a DuckDB**, y no por precaución: el adaptador de Spark declara
  *     `write: false` porque el brazo de escritura del puente es B4. La política
  *     vive en el registry; aquí sólo se consulta.
- *  2. **Una lectura va a Spark SI está cableado** (`SPARK_BRIDGE_URL` +
- *     `SPARK_BRIDGE_JWT_SECRET`). `available` es un eje declarado y medible, no
- *     una suposición.
- *  3. **Si no, DuckDB**, que es lo que había.
+ *  2. **Una lectura va a Spark. Punto.** Si el puente no está cableado, la lectura
+ *     **NO SE SIRVE**: `getSqlEngine` lanza `EngineUnavailableError` diciendo qué
+ *     variable falta.
  *
- * ⛔ **NO hay `try { spark } catch { duckdb }`.** Un fallback por excepción
- * convierte «el puente está caído» en «la query salió por otro motor **con otro
- * dialecto**», en silencio. Y eso no es teórico: `timestamp-arithmetic` da
- * resultado DISTINTO sin lanzar (el hallazgo de F7). Degradar de motor es degradar
- * de semántica, y eso se decide arriba, no se improvisa en un `catch`.
+ * ── ⭐⭐ 2026-08-10 · POR QUÉ DESAPARECIÓ LA TERCERA REGLA ────────────────────
+ *
+ * Hasta hoy la regla 3 era «si Spark no está cableado, DuckDB, que es lo que
+ * había». Parecía prudente. Era lo que impedía ver el sistema.
+ *
+ * Lo que pasó: el puente llevaba días vivo y con 8/8 contra el dominio público, y
+ * el editor seguía respondiendo con DuckDB. Como respondía —con datos correctos,
+ * sin un solo error— **no había nada que investigar**: el síntoma de «Spark no
+ * está cableado aquí» y el de «todo va bien» son EL MISMO byte en la respuesta. Se
+ * fueron tres deploys, un revert de `vercel.json` y una sesión entera a buscar el
+ * fallo en el sitio equivocado. La causa real era trivial y estaba a un `env ls`:
+ * `SPARK_BRIDGE_*` existía en Production y **no en Preview**, que es donde se
+ * estaba probando. La degradación silenciosa no causó el problema — **impidió
+ * leerlo**, que sale más caro.
+ *
+ * Es el principio 1 del sustrato aplicado a la ELECCIÓN, no al resultado: *un
+ * veredicto no se calcula por ausencia*. «La query devolvió filas» no es «el motor
+ * que quería es el que sirvió».
+ *
+ * ⚠️ Y el precio es real y se paga a propósito: **sin puente no hay lecturas**. Un
+ * despliegue al que le falte una de las dos variables deja el editor sin leer, en
+ * vez de dejarlo leyendo con otro dialecto. Preferimos el editor caído y ruidoso
+ * al editor sano y mentiroso — porque el segundo ya nos costó una sesión.
+ *
+ * ⛔ Y sigue sin haber `try { spark } catch { duckdb }`, por la razón de siempre:
+ * un fallback por excepción convierte «el puente está caído» en «la query salió
+ * por otro motor **con otro dialecto**», en silencio. No es teórico —
+ * `timestamp-arithmetic` da resultado DISTINTO sin lanzar (hallazgo de F7).
+ * Degradar de motor es degradar de SEMÁNTICA, y eso se decide arriba.
  */
 export function elegirMotorDeLectura(esWrite: boolean) {
   if (esWrite) return getSqlEngine('duckdb');
-  const spark = getEngineAdapter('spark').capabilities();
-  return getSqlEngine(spark.available && spark.sql ? 'spark' : 'duckdb');
+  // Un solo destino. `getSqlEngine` ya distingue el porqué en el mensaje —falta la
+  // URL / falta el secreto—, así que aquí no se pre-comprueba `capabilities()`:
+  // sería un segundo sitio donde decidir lo mismo, y el día que discrepen ganaría
+  // el equivocado.
+  return getSqlEngine('spark');
 }
 
 /**
@@ -1360,9 +1386,26 @@ const runQueryInner: RunQuery = async (rawSql, principal, opts) => {
     throw new QueryRejectedError('no-tables', 'No hay datasets accesibles para este principal.');
   }
 
-  // 2 · PLAN FÍSICO — `buildDuckReadPlan` cualifica cada base a su FQN y expande las
-  //     vistas a CTEs (orden topológico, guard de ciclos). Ya existía: se REUSA.
-  const planResult = buildDuckReadPlan(sql, catalog);
+  // 2 · PLAN FÍSICO — `buildDuckReadPlan` cualifica cada base y expande las vistas a
+  //     CTEs (orden topológico, guard de ciclos). Ya existía: se REUSA.
+  //
+  // ⭐⭐ 2026-08-10 · EL MOTOR SE ELIGE **ANTES** DE PLANIFICAR, y no es un detalle
+  // de orden: la cualificación DEPENDE del motor. DuckDB resuelve el nombre pelado
+  // con su propio AST (M2c); Spark no, y recibía `FROM diets` → `UnresolvedRelation`.
+  // Planificar primero y elegir después obligaba a que un plan sirviera para dos
+  // dialectos distintos — que es justo lo que no se puede.
+  //
+  // Adelantarlo no cambia la decisión (`elegirMotorDeLectura` sólo mira el registro
+  // de motores y el entorno, nunca la query) y tiene un efecto bueno: si el motor no
+  // está disponible, se falla ANTES de resolver el catálogo y construir el plan.
+  // ⚠️ El criterio es `op === 'write'`, EXACTAMENTE el mismo del que se deriva
+  // `writeTarget` más abajo. Usar `opts.writeTarget` aquí sería otro criterio: un
+  // destino declarado sobre una query de lectura elegiría un motor arriba y otro
+  // abajo, y el plan saldría con el dialecto del que no ejecuta.
+  const motor = elegirMotorDeLectura(op === 'write');
+  const planResult = buildDuckReadPlan(sql, catalog, {
+    dialect: motor.engine === 'spark' ? 'spark' : 'duckdb',
+  });
   if (!planResult.ok) {
     // ⭐ M5 · N3 — «lo ves y no puedes leerlo» es un tercer motivo, y colapsarlo en
     // `unresolved-table` mentiría: el objeto SÍ existe en tu Warehouse. La acción del
@@ -1581,7 +1624,11 @@ const runQueryInner: RunQuery = async (rawSql, principal, opts) => {
   // con otro dialecto», en silencio y con `timestamp-arithmetic` esperando. Se
   // consulta `available`, que es un eje declarado y medible, y si Spark está
   // cableado se usa Spark.
-  const engine = elegirMotorDeLectura(Boolean(writeTarget));
+  // ⭐ Se REUSA la elección del paso 2, no se repite. Decidir dos veces el mismo
+  // hecho es cómo el plan y el ejecutor acaban con dialectos distintos — y el
+  // síntoma sería una query correcta ejecutada por el motor equivocado, que es
+  // exactamente el fallo silencioso que esta sesión vino a cerrar.
+  const engine = motor;
 
   // ⭐ OBSERVABILIDAD DE LA DECISIÓN — no es depuración temporal, se queda.
   //

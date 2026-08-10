@@ -41,6 +41,7 @@ import {
   tableLocationFromMetadata,
   withVendedCredential,
 } from '@/lib/governance/storage-vending';
+import { esNombreFisico, logicalFromPhysical, physicalFromLogical } from '@/lib/governance/catalog-names';
 import { vendCredential } from '@/lib/governance/credential-vending';
 
 export const dynamic = 'force-dynamic';
@@ -107,6 +108,53 @@ async function handle(req: NextRequest, path: string[]): Promise<NextResponse> {
   // se autoriza nada.
   const declarado = workspaceFromPrefix(prefix);
   let workspaceId = declarado ?? (routed.namespace ? workspaceFromNamespace(routed.namespace) : null);
+
+  // ⭐⭐ LA RESOLUCIÓN DE NOMBRES — `diets` → `ds_6bfc4167…`, AQUÍ Y NO ARRIBA.
+  //
+  // Es el patrón de Unity Catalog y de Polaris: el cliente pide la tabla POR
+  // NOMBRE y el catálogo resuelve la identidad física. Hasta hoy la hacía
+  // duck-server con su propio AST (M2c), y por eso Spark —que no tiene ese
+  // resolutor— respondía `TABLE_OR_VIEW_NOT_FOUND` a `SELECT * FROM diets`.
+  // Traducir aquí lo arregla para TODOS los motores a la vez.
+  //
+  // Tres cosas que esto NO cambia, y son deliberadas:
+  //   · `ds_<hex>` sigue pasando intacto — `warehouse-writer` lo usa;
+  //   · un nombre que no resuelve **se reenvía tal cual** y muere en el catálogo
+  //     destino con su `NoSuchTableException`. Convertirlo en 403 aquí diría «no
+  //     puedes» cuando lo cierto es «no está»;
+  //   · **no autoriza nada**: la decisión sigue siendo de `catalog-authz`, abajo y
+  //     sobre el nombre YA físico. Un permiso decidido en dos sitios acaba
+  //     divergiendo, y gana el equivocado.
+  //
+  // ⚠️ LÍMITE CONOCIDO: sólo se traduce el segmento de TABLA. Las tablas de
+  // metadata (`…/namespaces/main␟test␟ds_bc8c/tables/snapshots`) llevan la tabla
+  // base DENTRO del namespace, y ahí no se traduce: hoy quien las usa es el
+  // mantenimiento Iceberg, que ya trabaja con nombres físicos. Se dice en vez de
+  // dejarlo a medias.
+  let restFisico = rest;
+  if (routed.table && routed.namespace && workspaceId && !esNombreFisico(routed.table)) {
+    let fisico: string | null = null;
+    try {
+      fisico = await physicalFromLogical(workspaceId, routed.namespace, routed.table);
+    } catch (e) {
+      // Que Index no conteste NO es «esa tabla no existe»: es que la cara no puede
+      // resolver. Un 404 aquí mandaría a revisar el nombre, que está bien.
+      return NextResponse.json(
+        icebergError(502, 'ServiceUnavailable', `no se pudo resolver el nombre de la tabla: ${(e as Error).message}`),
+        { status: 502 },
+      );
+    }
+    if (fisico) {
+      routed.table = fisico;
+      // La URL de destino tiene que llevar YA el nombre físico. Se reescribe el
+      // segmento por POSICIÓN comprobada —`namespaces/{ns}/{kind}/{tabla}`— y no
+      // por búsqueda-y-reemplazo: un nombre lógico puede coincidir con `tables` o
+      // con el namespace, y sustituir a ciegas cambiaría el segmento equivocado.
+      if (restFisico.length === 4 && restFisico[0] === 'namespaces') {
+        restFisico = [restFisico[0]!, restFisico[1]!, restFisico[2]!, encodeURIComponent(fisico)];
+      }
+    }
+  }
 
   // ⭐ La tabla dice de quién es, y si contradice al prefijo se NIEGA. Sin esta
   // comprobación, un principal con permisos en su inquilino podría nombrar la
@@ -229,7 +277,8 @@ async function handle(req: NextRequest, path: string[]): Promise<NextResponse> {
   // destino. Son dos espacios de direcciones distintos —el nuestro nombra al
   // inquilino, el suyo al warehouse— y traducir entre ambos es precisamente lo
   // que hace que un motor configurado contra Index no sepa nada de Lakekeeper.
-  const upstream = upstreamUrl(base, prefijoDestino, rest, req.nextUrl.search);
+  // `restFisico`, no `rest`: el catálogo destino sólo conoce `ds_<hex>`.
+  const upstream = upstreamUrl(base, prefijoDestino, restFisico, req.nextUrl.search);
   const headers: Record<string, string> = {
     'content-type': 'application/json',
     authorization: `Bearer ${token}`,
@@ -260,6 +309,42 @@ async function handle(req: NextRequest, path: string[]): Promise<NextResponse> {
       // Un fallo al filtrar NO puede degradar en «te lo enseño todo».
       return NextResponse.json(
         icebergError(502, 'ServiceUnavailable', 'no se pudo acotar el listado al inquilino'),
+        { status: 502 },
+      );
+    }
+  }
+
+  // ⭐ `listTables` se devuelve con los nombres LÓGICOS.
+  //
+  // Es la otra mitad de la resolución de arriba, y sin ella el catálogo mentiría a
+  // medias: aceptaría `diets` al pedirla y contestaría `ds_6bfc4167…` al listarla,
+  // así que un `SHOW TABLES` seguido de un `SELECT` no casaría. Un catálogo tiene
+  // que nombrar las cosas igual en las dos direcciones.
+  //
+  // ⚠️ Las tablas físicas que Index NO conoce se dejan con su nombre físico, a
+  // propósito: son la DERIVA entre catálogo y almacenamiento (medida el
+  // 2026-08-10). Ocultarlas aquí las haría desaparecer del único sitio donde se
+  // notan, y esconder una deriva es peor que enseñarla fea.
+  if (routed.operation === 'listTables' && res.ok) {
+    try {
+      const cuerpo = parseLossless(text) as { identifiers?: { namespace?: unknown; name?: string }[] };
+      const fisicos = (cuerpo.identifiers ?? []).map((i) => i?.name ?? '').filter(Boolean);
+      const nombres = await logicalFromPhysical(workspaceId, fisicos);
+      return NextResponse.json(
+        {
+          ...cuerpo,
+          identifiers: (cuerpo.identifiers ?? []).map((i) => ({
+            ...i,
+            name: (i?.name && nombres.get(i.name)) || i?.name,
+          })),
+        },
+        { status: res.status },
+      );
+    } catch {
+      // No se degrada a «te lo doy en crudo»: un listado con ids físicos es un
+      // listado que el usuario no puede usar, y lo descubriría una query después.
+      return NextResponse.json(
+        icebergError(502, 'ServiceUnavailable', 'no se pudieron resolver los nombres del listado'),
         { status: 502 },
       );
     }

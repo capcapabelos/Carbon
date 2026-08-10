@@ -425,7 +425,13 @@ export async function POST(request: NextRequest) {
         columns: result.columns, // [{name, type}] TIPADO desde el schema Arrow
         executionTimeMs: execTime,
         mode: 'internal',
-        engine: result.engine ?? 'duckdb',
+        // ⭐ 2026-08-10 · antes: `result.engine ?? 'duckdb'`. El `??` era una
+        // MENTIRA por defecto: si el motor no se identificaba, la UI mostraba
+        // «duckdb» sin que nadie hubiera servido nada por DuckDB. Ahora que la
+        // lectura es de Spark, ese default habría hecho aún más difícil ver el
+        // cambio — el campo que responde «¿quién sirvió esto?» no puede tener una
+        // respuesta inventada. Sin motor identificado, se dice.
+        engine: result.engine ?? 'desconocido',
         explain: !!result.explain,
         // El envelope que la UI ya consumía, ahora derivado del CatalogBinding que
         // construye la puerta (antes se re-derivaba aquí del catálogo local).

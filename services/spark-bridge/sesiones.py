@@ -46,6 +46,11 @@ CATALOG_URI = os.environ.get("CATALOG_URI", "")
 CATALOG_OAUTH_URI = os.environ.get("CATALOG_OAUTH_URI", "")
 CATALOG_CREDENTIAL = os.environ.get("CATALOG_CREDENTIAL", "")
 CATALOG_NAME = os.environ.get("CATALOG_NAME", "carbon")
+# B8 · el AuthManager pluggable (Iceberg ≥ 1.9). Configurable por si cambia el
+# artefacto, pero el valor por defecto es el que va con el JAR del CR.
+AUTH_MANAGER = os.environ.get(
+    "CATALOG_AUTH_MANAGER", "com.dremio.iceberg.authmgr.oauth2.OAuth2Manager"
+)
 
 MAX_SESIONES = int(os.environ.get("MAX_SESIONES", "8"))
 INACTIVIDAD_S = float(os.environ.get("INACTIVIDAD_S", "1800"))  # 30 min
@@ -71,6 +76,18 @@ class PoolSesiones:
     def __init__(self) -> None:
         self._e: OrderedDict[str, Entrada] = OrderedDict()
         self._lock = threading.RLock()
+        # ⭐⭐ B8 · CUÁNTAS VECES SE TIRÓ UNA SESIÓN VIVA POR UN FALLO DE AUTH.
+        #
+        # No es una métrica decorativa: es la ÚNICA forma de distinguir «el
+        # AuthManager renovó» de «la red de seguridad lo tapó». Las dos devuelven
+        # el resultado correcto al usuario, así que sin este contador un sistema
+        # que se cae y se levanta cada cinco minutos aprueba igual que uno sano.
+        #
+        # El primer gate de B8 lo dedujo del TIEMPO de la query, y por poco da un
+        # veredicto equivocado: 4.879 ms no era una sesión nueva (≈8.000 ms), era
+        # una sesión caliente con la metadata Iceberg fría. Un umbral de tiempo es
+        # una inferencia; esto es un hecho.
+        self._recreaciones = 0
 
     # ── construcción ────────────────────────────────────────────────────────
     def _crear(self, prefijo: str):
@@ -90,9 +107,47 @@ class PoolSesiones:
         # principal tenga grants en ese inquilino, y NIEGA si la tabla pedida
         # pertenece a otro. Es el único campo que cambia entre inquilinos.
         c.set(f"spark.sql.catalog.{n}.warehouse", prefijo)
-        c.set(f"spark.sql.catalog.{n}.oauth2-server-uri", CATALOG_OAUTH_URI)
-        c.set(f"spark.sql.catalog.{n}.scope", "openid")
-        c.set(f"spark.sql.catalog.{n}.credential", CATALOG_CREDENTIAL)
+
+        # ── ⭐⭐ B8 · EL AUTH MANAGER, y por qué NO el OAuth2 nativo de Iceberg ──
+        #
+        # El nativo NO RENUEVA el token, y eso dejaba la sesión inservible a los
+        # **5 minutos** (medido: `expires_in: 300`). Toda operación —incluido
+        # `SHOW NAMESPACES`— devolvía `NotAuthorizedException`, y la sesión seguía
+        # viva en el LRU porque el pool sólo mira INACTIVIDAD, no validez.
+        #
+        # No es un fallo de configuración nuestro: es el issue **apache/iceberg
+        # #12363**, con este mismo stack (Spark + Lakekeeper + Keycloak + 5 min),
+        # **cerrado como «not planned»**. El reportante añade el dato que decide:
+        # *«a similar setup on Trino works correctly»* — el hueco es de Spark.
+        #
+        # Y hay dos razones más para no parchear el nativo:
+        #   · su endpoint OAuth2 está **DEPRECADO** desde Iceberg (Java) 1.6.0 y
+        #     **se elimina en Iceberg 2.0**;
+        #   · falla con proveedores de identidad externos por no cumplir el
+        #     estándar OAuth2 — que es exactamente nuestro caso (Keycloak).
+        #
+        # ⇒ Se usa el **AuthManager pluggable** (API de Iceberg ≥ 1.9; aquí 1.11.0)
+        # con la implementación de Dremio, que refresca EN SEGUNDO PLANO. El JAR
+        # entra por `--packages` en el CR `carbon-connect`.
+        #
+        # ⛔ Se descartó habilitar `token-exchange` en Keycloak: arreglaría hoy el
+        # mecanismo que Iceberg retira mañana. Y se descartó subir el TTL: 5 min no
+        # es el problema —OAuth2 recomienda tokens cortos PORQUE el cliente
+        # renueva—, y alargarlos empeora lo que ya está anotado como deuda
+        # («secretos por rotar»).
+        cid, _, csec = CATALOG_CREDENTIAL.partition(":")
+        c.set(f"spark.sql.catalog.{n}.rest.auth.type", AUTH_MANAGER)
+        c.set(f"spark.sql.catalog.{n}.rest.auth.oauth2.token-endpoint", CATALOG_OAUTH_URI)
+        c.set(f"spark.sql.catalog.{n}.rest.auth.oauth2.client-id", cid)
+        c.set(f"spark.sql.catalog.{n}.rest.auth.oauth2.client-secret", csec)
+        c.set(f"spark.sql.catalog.{n}.rest.auth.oauth2.scope", "openid")
+        # ⚠️ El `idle-timeout` por defecto es **PT30S**: el agente de refresco se
+        # duerme a los 30 s sin uso. Nuestras sesiones viven ociosas hasta
+        # `INACTIVIDAD_S` (30 min) — un editor SQL pasa minutos sin lanzar nada—,
+        # así que se alinea con la ventana REAL del pool en vez de confiar en que
+        # el agente se despierte a tiempo. Dos relojes distintos para la misma
+        # sesión es cómo se cuelan los fallos que sólo pasan «a veces».
+        c.set(f"spark.sql.catalog.{n}.rest.auth.oauth2.token-refresh.idle-timeout", f"PT{int(INACTIVIDAD_S)}S")
         c.set(f"spark.sql.catalog.{n}.header.X-Iceberg-Access-Delegation", "vended-credentials")
         c.set(f"spark.sql.catalog.{n}.io-impl", "org.apache.iceberg.aws.s3.S3FileIO")
         c.set("spark.sql.defaultCatalog", n)
@@ -140,6 +195,40 @@ class PoolSesiones:
             self._podar(ahora)
             return spark
 
+    def invalidar(self, workspace_id: str) -> bool:
+        """Tira la sesión de un inquilino. Devuelve si había alguna que tirar.
+
+        ⭐⭐ B8 · LA RED DE SEGURIDAD, y es SEPARADA del AuthManager a propósito.
+
+        El AuthManager cura la causa conocida (el token que no se renovaba). Esto
+        cura la CLASE: **una sesión con estado que no se recupera de un fallo de
+        autenticación es frágil por diseño**, venga el fallo de donde venga —un
+        secreto rotado, el IdP reiniciado, un reloj desfasado, o el próximo bug del
+        cliente. El pool caduca por INACTIVIDAD, que no tiene nada que ver con que
+        la sesión siga siendo válida; hasta hoy, las dos cosas se confundían.
+
+        ⚠️ Y el precio se paga a sabiendas: recrear cuesta el **47×** de la sesión
+        fría (5.832 ms vs 125 ms). Por eso esto NO es un reintento de propósito
+        general: se usa sólo ante un fallo de AUTENTICACIÓN y **una sola vez**. Si
+        se reintentara todo, un error de SQL del usuario costaría 6 segundos.
+        """
+        with self._lock:
+            e = self._e.pop(workspace_id, None)
+            if e is None:
+                return False
+            self._cerrar(workspace_id, e)
+            self._recreaciones += 1
+            # ⚠️ Y se DICE. Una recuperación silenciosa es un sistema que se cae y
+            # se levanta sin que nadie se entere: el usuario ve una query lenta y
+            # nadie sabe por qué. El prefijo sí; el workspace-id no (no se reparte
+            # el censo de inquilinos por un log).
+            print(
+                f"[b8] sesión invalidada por fallo de auth · prefijo={e.prefijo} "
+                f"· recreaciones={self._recreaciones}",
+                flush=True,
+            )
+            return True
+
     def estado(self) -> dict[str, Any]:
         ahora = time.monotonic()
         with self._lock:
@@ -147,6 +236,8 @@ class PoolSesiones:
                 "vivas": len(self._e),
                 "max": MAX_SESIONES,
                 "inactividad_s": INACTIVIDAD_S,
+                # B8 · lo que separa «renovó» de «se recuperó». Ver `invalidar`.
+                "recreaciones_por_auth": self._recreaciones,
                 # Se exponen los prefijos, NO los workspace-id: basta para operar
                 # y no reparte el censo de inquilinos por un endpoint de salud.
                 "sesiones": [

@@ -81,6 +81,24 @@ const isPublicRoute = createRouteMatcher([
   // P4-bis · la máquina de acuñar credenciales de almacenamiento. Mismo caso:
   // la llama `warehouse-writer` con su token de Keycloak, no un navegador.
   '/api/storage/credential',
+  // ⭐⭐ 2026-08-10 · EL DIAGNÓSTICO DE MOTOR, y esta línea ES la lección de arriba
+  // cobrada por segunda vez. `/api/diag/motor` se creó para responder «¿qué motor
+  // sirve el editor?» y respondió **404** — que se leyó como «el deploy no llega».
+  // Se fueron tres deploys y un revert de `vercel.json` a perseguir un fallo de
+  // despliegue que no existía: la ruta estaba compilada y viva, y quien devolvía
+  // 404 era `auth.protect()` de Clerk, exactamente como avisa el comentario de
+  // `/api/iceberg` doce líneas más arriba.
+  //
+  // ⇒ La regla, ahora explícita: **un endpoint de diagnóstico que no es público
+  // para Clerk no diagnostica nada** — miente con el mismo código de estado que
+  // usaría para decir «no existo», y es imposible distinguir los dos casos desde
+  // fuera. Cualquier `/api/diag/*` que se añada va aquí en el mismo commit.
+  //
+  // Y público para Clerk NO es abierto: la ruta compara `x-diag-key` contra
+  // `SPARK_BRIDGE_JWT_SECRET` en tiempo constante y **deniega si el secreto
+  // falta** — un diagnóstico que se abre solo cuando falta una variable sería peor
+  // que no tenerlo.
+  '/api/diag(.*)',
   // ⚠️ TEMPORAL — QA visual del SQL Editor (Carbon), ahora el editor real de
   // la app (WorkspaceShell ya lo monta en 'sql-editor'). Se retira junto con
   // `app/dev-sql-editor-carbon-preview/` en cuanto estén hechas las capturas.
