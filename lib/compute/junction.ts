@@ -104,6 +104,7 @@ import type {
   GovernanceContext,
   ResolvedTable,
   OrderBy,
+  Engine,
 } from './contract';
 
 /** Cap de seguridad del fallback PG cuando queda un post-filtro/aggregate en JS (los
@@ -522,14 +523,27 @@ interface DmlControlPlaneOutcome {
  *    nuestro, salvo que alguien escribiera y nosotros no (imposible: apareció uno).
  *  · `ambiguous` — aparecieron varios: alguien se interleavó y el `currentSnapshot`
  *    puede ser suyo. Se registra igual, pero DICIENDO que no es concluyente.
+ *  · ⭐ `none` — no apareció NINGUNO, y **no es lo mismo que ambiguo**. Ver abajo.
  *  · `unknown` — no se pudo leer alguno de los dos extremos.
+ *
+ * ⭐⭐ **W3·a · `none` existe porque su ausencia produciría una PÉRDIDA DE DATOS
+ * DE VISTA.** Un DML que no casa ninguna fila —`DELETE … WHERE 1 = 0`— es una
+ * escritura legítima que **no publica snapshot**, y Iceberg hace bien: un no-op no
+ * debe tocar el historial. Hasta W3·a eso caía en `ambiguous`, porque la condición
+ * era `aparecidos === 1 ? 'exclusive' : 'ambiguous'`.
+ *
+ * Colapsar los dos casos no era cosmético: en cuanto `attributable` pase a `true`
+ * (W3·c), `ratify` preguntaría al catálogo por una operación que **no dejó snapshot
+ * porque no tenía nada que dejar**, no la encontraría y la declararía **`aborted`** —
+ * un aborto FALSO sobre una escritura correcta, que es el peor fallo del protocolo y
+ * el que `ratify.ts` dice explícitamente evitar. Medido con un caso reproducible en
+ * `w3-b-gate-puerta-escribe.ts` ①.
  *
  * La diferencia con la marca de pyiceberg no es cosmética y no se disimula: aquélla
  * es una PRUEBA que viaja dentro del commit; esto es una INFERENCIA sobre dos
- * lecturas. Por eso la txn sigue `attributable:false`. Lo que se gana es que el
- * fallo pasa de silencioso a DETECTABLE.
+ * lecturas. Lo que se gana es que el fallo pasa de silencioso a DETECTABLE.
  */
-export type SnapshotAttribution = 'exclusive' | 'ambiguous' | 'unknown';
+export type SnapshotAttribution = 'exclusive' | 'ambiguous' | 'none' | 'unknown';
 
 /**
  * D·2 · Los verbos que la PUERTA admite sobre una tabla nativa, y por qué son
@@ -601,8 +615,35 @@ function ledgerTypeForSql(sql: string): 'SNAPSHOT' | 'APPEND' | 'UPDATE' | 'DELE
   return 'SNAPSHOT'; // CREATE TABLE AS / REPLACE
 }
 
+/**
+ * ⭐⭐ W3·a · ¿Puede `ratify` VERIFICAR esta escritura contra el catálogo?
+ *
+ * `ratify` lee `metadata.attributable` como una **declaración del escritor** y, si no
+ * es `true`, sale `unverifiable` **sin llegar a preguntarle al catálogo**. O sea que
+ * este booleano decide si una transacción es reconciliable o no lo será nunca.
+ *
+ * ⚠️ Por eso NO se deriva de «¿va firmado el commit?». Desde W2 **sí** va firmado —la
+ * cara inyecta `carbon.operation-id`— y aun así la respuesta correcta hoy es `false`,
+ * porque **la cara firma con un uuid propio** y `ratify` busca el snapshot cuyo id sea
+ * el `txn.id` del ledger. Nunca casarían.
+ *
+ * ⇒ La condición real es *«¿el snapshot lleva **este** identificador?»*, y hoy no lo
+ * lleva por ningún motor. Ponerlo a `true` antes de W3·c convertiría transacciones
+ * `unverifiable` (honestas) en `aborted` (falsas) — el riesgo nº1 de la spec, y el
+ * peor fallo posible del protocolo.
+ *
+ * Cuando W3·c cierre —la puerta pre-declara el id y la cara firma con él— esta
+ * función pasa a devolver `true` para el camino que lo haga, y **sólo para ése**.
+ */
+function esVerificable(_engine: Engine): boolean {
+  // Ningún camino de escritura estampa todavía el `txn.id` DENTRO del commit.
+  // Es un hecho del sistema, no una precaución: medido en `w3-b-gate-puerta-escribe.ts`
+  // (`getOperationStatus(dataset, txn.id).landed === false` tras un DML real).
+  return false;
+}
+
 async function withDmlControlPlane(
-  target: { datasetId: string; workspaceId: string | null; fqn: string; sql: string },
+  target: { datasetId: string; workspaceId: string | null; fqn: string; sql: string; engine: Engine },
   execute: () => Promise<DmlControlPlaneOutcome>,
 ): Promise<{ transactionId: string; rowsAffected: number }> {
   // Se construye UNA vez y se reusa en el commit: el veredicto de atribución sólo
@@ -610,12 +651,16 @@ async function withDmlControlPlane(
   // perdería los campos que el poller del espejo y `ratify` leen (`sink`, …).
   const ledgerMetadata: Record<string, unknown> = {
     sink: 'iceberg_native',
-    engine: 'duckdb',
+    // ⭐⭐ W3·a · EL MOTOR QUE ESCRIBIÓ, no el que escribía cuando esto se redactó.
+    //
+    // Era el literal `'duckdb'`, cierto hasta W2 y falso desde entonces: la puerta
+    // elige Spark y el ledger seguía apuntando DuckDB. No es un adorno — es la
+    // columna con la que se responde «¿qué motor produjo este dato?» en una
+    // auditoría, y un censo del ledger la habría leído como verdad.
+    engine: target.engine,
     writer: 'sql-editor.dml',
     write_target: target.fqn,
-    // Ver `SnapshotAttribution`: el motor NO puede marcar el snapshot — medido,
-    // no supuesto. Sigue siendo false aunque la observación sea `exclusive`.
-    attributable: false,
+    attributable: esVerificable(target.engine),
   };
 
   const { data: txn, error: txnErr } = await supabaseAdmin
@@ -1703,7 +1748,7 @@ const runQueryInner: RunQuery = async (rawSql, principal, opts) => {
   if (writeTarget) {
     const target = writeTarget;
     const { transactionId, rowsAffected } = await withDmlControlPlane(
-      { datasetId: target.datasetId, workspaceId, fqn: target.fqn, sql: planSql },
+      { datasetId: target.datasetId, workspaceId, fqn: target.fqn, sql: planSql, engine: engine.engine },
       async () => {
         // ANTES del commit: el estado del catálogo, para poder afirmar después
         // CUÁNTOS snapshots aparecieron. Es una lectura de metadata, no un escaneo.
@@ -1745,7 +1790,11 @@ const runQueryInner: RunQuery = async (rawSql, principal, opts) => {
             // nuestro. Varios ⇒ alguien se interleavó y no es concluyente.
             if (antes?.tableExists) {
               const aparecidos = st.snapshotCount - antes.snapshotCount;
-              snapshotAttribution = aparecidos === 1 ? 'exclusive' : 'ambiguous';
+              // ⭐ W3·a · CERO no es «ambiguo»: es «no había nada que commitear».
+              // Ver `SnapshotAttribution` — colapsarlos convertía un no-op legítimo
+              // en un `aborted` falso en cuanto `ratify` empezara a verificar.
+              snapshotAttribution =
+                aparecidos === 1 ? 'exclusive' : aparecidos === 0 ? 'none' : 'ambiguous';
             }
           }
         } catch {
@@ -1781,7 +1830,11 @@ const runQueryInner: RunQuery = async (rawSql, principal, opts) => {
       columns: [],
       rows: [],
       totalRows: rowsAffected,
-      engine: 'duckdb',
+      // ⭐ W3·a · el motor REAL. Era el literal `'duckdb'`, y desde W2 la escritura la
+      // sirve Spark: el editor mostraba un motor y el log de la puerta otro. Es la
+      // misma clase de mentira que §12·9 —«el fallback silencioso no causa el fallo:
+      // impide leerlo»— sólo que aquí ni siquiera había fallback que la explicara.
+      engine: engine.engine,
       bindings,
       commit: { sink: 'iceberg', rows: rowsAffected, transactionId, identifier: target.fqn },
     };

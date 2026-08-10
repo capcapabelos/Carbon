@@ -112,16 +112,33 @@ export async function ratifyTransaction(
   const mode = writeModeOf(txn);
   const declared = txn.metadata?.attributable;
   if (declared !== true || !isAttributable(mode)) {
-    return {
-      ...base,
-      verdict: 'unverifiable',
-      reason:
-        declared === undefined
-          ? `la txn no declara \`attributable\`: se escribió antes de que existiera la marca de operación. ` +
-            `Su snapshot no lleva identificador, así que el catálogo no puede confirmarla ni negarla.`
-          : `write_mode='${mode}': el motor no puede marcar la operación en el snapshot ` +
-            `(pyiceberg no acepta snapshot_properties en upsert). Requiere reconciliación manual.`,
-    };
+    // ⭐ W3·a · LAS TRES CAUSAS SE DISTINGUEN, y hasta hoy dos se confundían.
+    //
+    // La condición tiene dos partes (`declared !== true` y `!isAttributable(mode)`) y
+    // el mensaje sólo separaba `declared === undefined`. Con `declared === false` —el
+    // caso de TODAS las escrituras del editor— emitía el texto de la rama de `upsert`:
+    // *«pyiceberg no acepta snapshot_properties en upsert»* sobre transacciones cuyo
+    // `write_mode` es `replace`. Un operador que leyera eso iría a mirar pyiceberg, y
+    // el problema está en la puerta.
+    //
+    // §12·4 · el formato de salida es parte del gate: un diagnóstico que apunta al
+    // sitio equivocado cuesta más que no tenerlo.
+    // ⚠️ El ORDEN importa, y es de lo ESTRUCTURAL a lo TRANSITORIO. Un `upsert` no
+    // podrá marcarse nunca —es una limitación de pyiceberg, no un pendiente—, así que
+    // manda sobre `attributable:false`, que W3·c va a cerrar. Al revés, un merge
+    // acabaría diagnosticado como «falta W3·c» y alguien esperaría que se arreglara solo.
+    const engine = (txn.metadata?.engine as string) ?? 'desconocido';
+    const razon = !isAttributable(mode)
+      ? `write_mode='${mode}': el motor no puede marcar la operación en el snapshot ` +
+        `(pyiceberg no acepta snapshot_properties en upsert). Requiere reconciliación manual.`
+      : declared === undefined
+        ? `la txn no declara \`attributable\`: se escribió antes de que existiera la marca de operación. ` +
+          `Su snapshot no lleva identificador, así que el catálogo no puede confirmarla ni negarla.`
+        : `el escritor (engine='${engine}') declara que su commit NO lleva el id de ESTA transacción, ` +
+          `así que preguntar por él daría 'no está' sobre datos que sí pueden estar. ` +
+          `No es un fallo del motor ni de pyiceberg: es que el identificador del ledger todavía no ` +
+          `viaja dentro del commit (W3·c).`;
+    return { ...base, verdict: 'unverifiable', reason: razon };
   }
 
   let status: Awaited<ReturnType<typeof getOperationStatus>>;

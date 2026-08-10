@@ -76,18 +76,22 @@ vi.mock('./engines', () => ({
   }),
 }));
 
+/** Lo que se escribió en el ledger — el objeto del segundo describe. */
+const asientos: Array<{ table: string; op: 'insert' | 'update'; payload: any }> = [];
 vi.mock('@/lib/db/client', () => {
-  const from = () => {
+  const from = (table: string) => {
     const chain: any = {
       select() { return chain; },
       eq() { return chain; },
-      insert() {
+      insert(payload: any) {
+        asientos.push({ table, op: 'insert', payload });
         const p: any = Promise.resolve({ data: { id: 'txn-w3' }, error: null });
         p.select = () => p;
         p.single = async () => ({ data: { id: 'txn-w3' }, error: null });
         return p;
       },
-      update() {
+      update(payload: any) {
+        asientos.push({ table, op: 'update', payload });
         const p: any = Promise.resolve({ data: null, error: null });
         p.eq = () => p;
         return p;
@@ -115,7 +119,15 @@ async function sqlAlMotor(sql: string, writeTarget: string): Promise<string> {
 beforeEach(() => {
   motorActivo = 'spark';
   engineCalls.length = 0;
+  asientos.length = 0;
 });
+
+/** El metadata con el que se ABRIÓ la transacción de ledger. */
+function metadataDelLedger(): any {
+  const abre = asientos.find((a) => a.table === 'dataset_transactions' && a.op === 'insert');
+  if (!abre) throw new Error('no se abrió transacción de ledger');
+  return abre.payload.metadata;
+}
 
 describe('W3·a·0 · el destino se cualifica al dialecto del MOTOR', () => {
   it('⭐ UPDATE por Spark lleva la COORDENADA LÓGICA, no la FQN de DuckDB', async () => {
@@ -159,5 +171,44 @@ describe('W3·a·0 · el destino se cualifica al dialecto del MOTOR', () => {
   it('un destino YA cualificado no se toca dos veces', async () => {
     const sql = await sqlAlMotor('UPDATE main.test.`ventas` SET a = 1', 'ventas');
     expect(sql).not.toContain('main.test.`main.test`');
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════
+// W3·a · LA VERDAD EN EL LEDGER (D8)
+//
+// El ledger declaraba `engine:'duckdb'` y `attributable:false` con LITERALES —
+// ciertos hasta W2, falsos desde entonces. El primero es la columna con la que se
+// responde «¿qué motor produjo este dato?» en una auditoría; el segundo decide si
+// `ratify` puede reconciliar la transacción o no lo hará nunca.
+// ═══════════════════════════════════════════════════════════════════
+describe('W3·a · el ledger declara lo que PASÓ, no literales', () => {
+  it('⭐ el `engine` del asiento es el motor que escribió', async () => {
+    await sqlAlMotor('UPDATE ventas SET a = 1', 'ventas');
+    expect(metadataDelLedger().engine).toBe('spark');
+  });
+
+  it('⛔ el NEGATIVO · por DuckDB el asiento dice duckdb', async () => {
+    // Sin este par, «pon spark» pasaría por derivación sin serlo.
+    motorActivo = 'duckdb';
+    await sqlAlMotor('UPDATE ventas SET a = 1', 'ventas');
+    expect(metadataDelLedger().engine).toBe('duckdb');
+  });
+
+  it('⭐⭐ `attributable` sigue FALSE aunque el commit vaya firmado — y esto es el cerrojo', async () => {
+    // El riesgo nº1 de la spec: desde W2 el commit SÍ va firmado, pero la cara firma
+    // con un uuid propio y `ratify` busca el `txn.id`. Nunca casan. Poner `true`
+    // aquí convertiría 11 transacciones `unverifiable` (honestas) en `aborted`
+    // (falsas) — el peor fallo del protocolo, y el que `ratify.ts` dice evitar.
+    //
+    // ⇒ Este test se INVIERTE en W3·c, y a propósito: cuando el id del ledger viaje
+    // dentro del commit, que sea un cambio deliberado y no un efecto colateral.
+    await sqlAlMotor('UPDATE ventas SET a = 1', 'ventas');
+    expect(metadataDelLedger().attributable).toBe(false);
+  });
+
+  it('⭐ el destino registrado es la coordenada del motor, no la de otro', async () => {
+    await sqlAlMotor('UPDATE ventas SET a = 1', 'ventas');
+    expect(metadataDelLedger().write_target).toBe('main.test.`ventas`');
   });
 });
