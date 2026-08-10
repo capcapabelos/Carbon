@@ -123,7 +123,68 @@ una colisión de nombres que no existe.
 ⇒ **Lakekeeper NO admite registrar una tabla cuyos ficheros ya referencia otra.** El
 paso ③ —«registrar la copia reparada ANTES de tocar la original»— **no se puede hacer**.
 
-### ⇒ El procedimiento revisado: drop-primero, con la ventana
+### ⛔⛔⛔ Y EL DROP-PRIMERO **TAMPOCO FUNCIONA** — medido, con susto
+
+Se ejecutó sobre `censo_poblacional`. Resultado:
+
+```
+③ DROP purgeRequested=false        → 204   ✅
+④ REGISTER de la reparada          → 409 "same name already exists"
+🔄 ROLLBACK · register la ORIGINAL → 409 "same name already exists"   ⛔ TAMPOCO
+```
+
+**Durante unos minutos la tabla no estuvo en el catálogo.** Los datos nunca corrieron
+peligro (`purge=false`), pero **el rollback que estaba preparado no sirvió**.
+
+**La causa: Lakekeeper hace SOFT-DELETE.** Una tabla borrada va a una papelera y **sigue
+ocupando su nombre**:
+
+```
+GET /management/v1/warehouse/{wid}/deleted-tabulars
+   → ds_ce4901bbfbd642febaa14a4a43b04311   id 019f33ac-…   (ahí estaba)
+```
+
+⇒ Tras un `drop`, el nombre **no queda libre**, así que `register` es imposible — ni de
+la reparada ni de la original. El razonamiento de §3·bis («tras el drop la location está
+libre, así que el rollback está probado por construcción») **era falso**: liberaba la
+location, pero no el nombre.
+
+**Lo que salvó la situación no estaba en el plan:** el `undrop` de Lakekeeper.
+
+```
+POST /management/v1/warehouse/{wid}/deleted-tabulars/undrop
+     {"targets":[{"type":"table","id":"019f33ac-…"}]}      → 204 ✅
+SELECT count(*) FROM main.test.censo_poblacional           → 4   (intacta)
+```
+
+⭐ **La lección, y es cara:** un rollback que no se ha EJECUTADO no es un rollback, es
+una hipótesis. Éste estaba escrito, razonado y era falso — y sólo se supo al necesitarlo.
+
+### ⇒ El procedimiento CORREGIDO (③ pasa a ser un RENAME)
+
+El nombre se libera **renombrando**, no borrando: así nunca entra en la papelera.
+
+```
+① leer metadata → ② escribir la reparada           [ya hecho]
+③ RENAME  original → ds_<uuid>__w1old              ← el nombre bueno queda libre
+④ DROP    de __w1old con purgeRequested=FALSE      ← libera la LOCATION; el nombre
+                                                      que va a la papelera es el feo
+⑤ REGISTER de la reparada con el nombre ORIGINAL
+⑥ GATE: INSERT … WHERE 1=0 · count(*) idéntico
+```
+
+**Y el rollback ahora sí es ejecutable en cada punto:**
+
+| Falla en | Cómo se vuelve |
+|---|---|
+| ③ | nada que hacer, no se tocó |
+| ④ | `RENAME` de vuelta |
+| ⑤ | `undrop` de `__w1old` + `RENAME` de vuelta — **las dos operaciones ya probadas hoy** |
+
+⚠️ **Antes de ejecutarlo hay que probar que `rename` existe y funciona**, con el mismo
+control que destapó lo del `register`. No se da por bueno porque esté en la spec.
+
+### ~~El procedimiento revisado: drop-primero, con la ventana~~ (FALSADO arriba)
 
 ```
 ① leer metadata  →  ② escribir la reparada        [HECHO, y no toca nada]
