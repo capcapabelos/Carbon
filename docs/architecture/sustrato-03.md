@@ -351,6 +351,7 @@ namespace spark: carbon-connect-server-0 · 2 executors · spark-bridge
 | 🏁 | ⭐ **W0 · el editor tiene identidad propia y NO puede soltar tablas** (08-10) | 4/4: la lectura sigue · `ALTER` deja de dar `Forbidden` · **`DROP` → ForbiddenException** · otro inquilino → denegado |
 | 🏁 | ⭐⭐ **W1 · las tablas admiten escritura** (08-10) | barrido: **0 sort orders huérfanos en 119 tablas** · historial intacto (11 y 3 snapshots originales) |
 | 🏁 | ⭐⭐⭐ **W2 · la escritura del editor va FIRMADA** (08-10) | `w2-gate-escritura-firmada.ts` → el DML deja `carbon.operation-id` + `carbon.principal` en el summary · negativo: **una lectura no firma** |
+| 🏁 | ⭐⭐⭐ **W3·a·0 + W3·a · el camino del PRODUCTO escribe, y el ledger dice la verdad** (08-10) | `w3-b-gate-puerta-escribe.ts` salida **0**: `UPDATE` por la puerta **6 → 7 snapshots** (antes `ParseException`) · el no-op **no publica** y se marca `attribution=none` · el ledger declara `engine=spark` · `write_target` en la coordenada del motor. ⚠️ **Y es el primer gate que ejerce `runQuery`**: el de W2 mide puente→Spark→cara y se salta la puerta |
 
 ### ⚠️ Y lo que estos gates NO cubren
 
@@ -378,8 +379,7 @@ exactamente el hueco por el que nadie vio durante días qué motor servía las l
 | | |
 |---|---|
 | **B3 · resultados grandes** | hoy todo va INLINE. Falta `EXTERNAL_LINKS` a R2 con URLs prefirmadas |
-| ⛔⛔⛔ **EL DML DEL EDITOR ESTÁ ROTO** (medido 08-10, W3·b) | **2 de los 3 verbos permitidos LANZAN** y el tercero es dudoso. `UPDATE`/`MERGE` → `ParseException`: el destino se cualifica con `datasetFqn('lake', …)` (`junction.ts:1494`) mientras el plan ya es sensible al dialecto (`junction.ts:1421`) — B6 hizo el plan por motor y **la cualificación del destino se quedó en DuckDB**. Y `DELETE` se salva **por accidente** (su destino va tras `FROM`), pero el plan de Spark emite un **CTE homónimo** y está medido con control negativo que **el CTE resuelve el destino** ⇒ puede borrar de la copia y decir que sí. Ver [`w3-ledger-idempotencia.md`](w3-ledger-idempotencia.md) §2·bis |
-| ⭐ **W3 · idempotencia y el ledger** | **20 transacciones `open`** (no 10), en tres poblaciones: 11 del editor/DuckDB (inverificables por construcción), 5 de `sync.full`, 4 del gate de S5·1 — de las que **una casa por `txn.id`**, así que el mecanismo funciona. ⛔ **Y el bloqueante no es propagar el id**: `withDmlControlPlane` declara `attributable:false` y `engine:'duckdb'` con literales (`junction.ts:604`), así que `ratify` sale `unverifiable` **antes de preguntar**. Mini-spec: [`w3-ledger-idempotencia.md`](w3-ledger-idempotencia.md) |
+| ⭐ **W3 · cerrar el ledger** | **20 transacciones `open`** (no 10), en tres poblaciones: 11 del editor/DuckDB (**inverificables por construcción**), 5 de `sync.full`, 4 del gate de S5·1 — de las que **una casa por `txn.id`**, así que el mecanismo funciona. **Queda W3·c**: el identificador del ledger todavía no viaja dentro del commit, porque la cara firma con un uuid propio. Decidido cómo (pre-declarar, confirmado por Delta `txnAppId` y UC `statement_id`). Mini-spec: [`w3-ledger-idempotencia.md`](w3-ledger-idempotencia.md) |
 | **W4 · `CREATE TABLE` desde el editor** | hoy `unknown-table`: la cara exige que el dataset exista en Index. El flujo inverso —la cara lo crea— no existe |
 | **B7 · mantenimiento Iceberg** | ⚠️ **144 tablas sin compaction ni expiración de snapshots.** No llega con la escala: **llega con el tiempo** |
 | **ANSI de Spark 4** | `spark.sql.ansi.enabled=true` confirmado en vivo; el corpus de sondas **no lo cubre** |

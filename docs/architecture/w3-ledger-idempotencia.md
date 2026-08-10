@@ -398,9 +398,9 @@ por ausencia de error (§12·1).
 | | Fase | Qué entrega | Gate |
 |---|---|---|---|
 | 🏁 **W3·0** | **El censo** — HECHO | las 6 mediciones de §2 | `w3-0-censo-ledger.ts`, salida 0 y **20 txn enumeradas por población** |
-| 🏁 **W3·b** | ⭐⭐ **El e2e que faltaba** — HECHO | el camino del producto, ejercido por primera vez desde W2 | `w3-b-gate-puerta-escribe.ts` — **EN ROJO, y el rojo es el entregable**: destapó B1 y B2 (§2·bis) |
-| ⭐ **W3·a·0** | ⛔ **LA ESCRITURA, ARREGLADA** — nuevo, y va PRIMERO | ① el destino se cualifica al dialecto del motor elegido · ② la incógnita del CTE, cerrada | `w3-b-gate-puerta-escribe.ts` **en verde** (hoy falla en ② con `ParseException`) · y una sonda destructiva que demuestre que un `DELETE` que casa filas **las borra de la TABLA** |
-| **W3·a** | ⭐ **La verdad en el ledger** (D8) | `engine`/`attributable` derivados · el diagnóstico de `unverifiable` distingue sus dos causas · el verbo del asiento describe la operación | tests: una txn por Spark declara `engine=spark`; **y el negativo: por DuckDB sigue `attributable=false`** |
+| 🏁 **W3·b** | ⭐⭐ **El e2e que faltaba** — HECHO | el camino del producto, ejercido por primera vez desde W2 | `w3-b-gate-puerta-escribe.ts` — **salió EN ROJO, y el rojo fue el entregable**: destapó B1 y B2 (§2·bis) |
+| 🏁 **W3·a·0** | ⛔ **LA ESCRITURA, ARREGLADA** — HECHO | el destino se cualifica al dialecto del motor · el CTE deja de poder capturarlo | ✅ `UPDATE` por la puerta: snapshots **6 → 7 (+1)** (antes `ParseException`) · `type=UPDATE` (antes `SNAPSHOT`) · `write_target=main.default.\`censo_poblacional\`` |
+| 🏁 **W3·a** | ⭐ **La verdad en el ledger** (D8) — HECHO | `engine` derivado · `attributable` derivado **y sigue en `false`** · `snapshot_attribution: 'none'` · el diagnóstico de `unverifiable` distingue sus tres causas | ✅ **gate W3·b VERDE, salida 0** · 300/300 · y el censo mide `2 × engine=spark` en el ledger |
 | **W3·c** | ⭐⭐⭐ **El claim** (D9) | la puerta pre-declara · la cara consume | `getOperationStatus(dataset, txn.id).landed === true` · **y los dos negativos**: sin claim → uuid propio (no rompe); dos claims → anónimo y marcado ambiguo |
 | **W3·d** | **Dedup en la puerta** (D10) | re-ejecutar la misma txn no re-escribe | dos veces la misma operación → **una** fila añadida |
 | **W3·e** | **El cierre** (solapa con W5) | las 20 resueltas por población | `status='open'` → sólo lo que sea legítimamente reciente · las 11 de DuckDB **por reconciliación explícita, no por `ratify`** |
@@ -408,7 +408,7 @@ por ausencia de error (§12·1).
 ### ⛔ El orden, y qué tapa a qué
 
 ```
-W3·a·0 antes que todo →  hoy 2 de 3 verbos LANZAN y el tercero puede no escribir.
+W3·a·0 antes que todo →  2 de 3 verbos LANZABAN y el tercero podía no escribir.
                          Cerrar el ledger de escrituras que no ocurren no es cerrar nada.
 W3·a sin W3·c         →  attributable=true con id que no casa  →  11 `aborted` FALSOS
 W3·c sin W3·a         →  el id casa y `ratify` ni pregunta     →  cero cambios
@@ -417,7 +417,17 @@ W3·c sin W3·a         →  el id casa y `ratify` ni pregunta     →  cero cam
 ⭐ **W3·b fue delante de todo, y por eso existe W3·a·0.** No cambió una línea de
 producción: sólo ejerció el camino. Sin ese paso, W3·a y W3·c se habrían construido
 sobre una escritura rota — y sus gates habrían salido verdes midiendo un DML que
-lanza antes de llegar al catálogo.
+lanzaba antes de llegar al catálogo.
+
+### ⇒ Dónde queda W3 tras a·0 y a
+
+**El camino de escritura funciona y el ledger dice la verdad.** Lo que queda es que el
+ledger se pueda CERRAR, y eso es exactamente una cosa: **el identificador del ledger
+todavía no viaja dentro del commit**. Hoy `ratify` lo dice con esas palabras.
+
+⭐ Y `attributable: false` es ahora una **afirmación derivada** (`esVerificable()`), no
+un literal olvidado. W3·c la invierte para el camino que lleve el id — y hay un test
+que se invertirá con ella, para que sea un cambio deliberado y no un efecto colateral.
 
 ---
 
