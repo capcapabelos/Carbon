@@ -9,6 +9,63 @@
 
 ---
 
+---
+
+## 🏁 0 · RESUELTO (2026-08-10) — y el camino salió a la CUARTA
+
+**Las 10 tablas reparadas. Barrido final: 0 huérfanos en 119 tablas. Historial intacto.**
+
+```
+tablas inspeccionadas : 119   ·   CON SORT ORDER HUÉRFANO: 0
+animal_events  12 snapshots · 11 ANTERIORES a hoy (los originales)  🏁
+caretakers      4 snapshots ·  3 ANTERIORES a hoy                   🏁
+```
+(el +1 de cada una es el snapshot vacío que commitea el propio `INSERT … WHERE 1=0`
+del gate — no es una pérdida, es el gate dejando huella)
+
+### ⭐ El procedimiento final: DOS pasos, sin ventana de riesgo
+
+```
+① escribir en R2 una metadata SIN el sort order huérfano    (fichero suelto)
+② POST …/register  { name, metadata-location, overwrite: true }   ← atómico
+```
+
+`scripts/governance/w1-repair-cycle.ts`. **No hay drop, no hay rename, no hay
+papelera, y no hay rollback que ejecutar** — porque no existe un instante en el que
+la tabla no exista.
+
+### Las tres hipótesis que hubo que falsar para llegar aquí
+
+| Intento | Por qué NO |
+|---|---|
+| `ALTER TABLE … WRITE UNORDERED` | **SUCCEEDED y no hizo nada**: las tablas ya estaban en `default-sort-order-id: 0`. El por defecto nunca fue el problema |
+| registrar la copia con nombre temporal | **409** — Lakekeeper rechaza registrar sobre una **location ya referenciada**, y lo reporta como *«same name»*. Sólo un control con nombre imposible de colisionar lo distingue de una colisión real |
+| `drop` (purge=false) + `register` | **409 otra vez** — Lakekeeper hace **SOFT-DELETE**: la borrada sigue ocupando nombre **y location** desde la papelera. Y el rollback por `register` tampoco funcionaba. Costó tener una tabla fuera del catálogo unos minutos; la salvó `undrop`, que no estaba en el plan |
+
+### ⭐⭐ Las tres lecciones, y las tres son del mismo tipo
+
+1. **Un rollback que no se ha EJECUTADO no es un rollback: es una hipótesis.** El de
+   la 3ª vía estaba escrito y razonado —*«tras el drop la location queda libre»*— y
+   era falso: liberaba la location, no el nombre. Se supo al necesitarlo.
+2. **Un comando que no falla no ha hecho necesariamente nada.** `WRITE UNORDERED`
+   devolvió `SUCCEEDED` sobre una operación vacía.
+3. ⭐ **El gate midió en el momento equivocado y dio CUATRO rojos falsos.** La sesión
+   del puente es **caliente y cachea la metadata**: tras el `register`, el catálogo
+   ya apuntaba al fichero nuevo y la sesión seguía con el viejo. Cuatro tablas
+   correctamente reparadas se dieron por fallidas. ⇒ El gate hace `REFRESH TABLE`
+   **antes** de medir. Es la tercera vez en la misma jornada que el *momento* de la
+   sonda decide el veredicto.
+
+### ⚠️ Lo que queda abierto de W1
+
+- **La causa sigue viva**: `drop-legacy-identity-columns.ts` volvería a producirlo.
+  Hay que corregirlo para que **primero** cambie el sort order y **después** suelte
+  la columna — la secuencia que Iceberg sí admite.
+- **Los otros 7 inquilinos no se han barrido** (el censo fue del workspace con datos).
+- **10 snapshots vacíos** nuevos, uno por tabla, cortesía del gate. Los limpia B7.
+
+---
+
 ## 1 · El problema, en una línea y con su prueba
 
 **Diez tablas no admiten escritura de Spark** porque su metadata conserva un sort order

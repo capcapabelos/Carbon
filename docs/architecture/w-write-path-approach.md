@@ -253,7 +253,7 @@ ausencia de error (§12·1 del sustrato).
 | | Fase | Gate |
 |---|---|---|
 | 🏁 **W0** | ⭐ **Principal `lakekeeper-spark-editor`** (D2) — **HECHO 2026-08-10** | ✅ 4/4: la lectura no se rompió · `ALTER` deja de dar `Forbidden` · **el editor NO puede `DROP`** · sigue sin ver otro inquilino |
-| **W1** | ⛔ **Reparar los 10 sort orders** — **NO es un `ALTER`** (ver abajo) | el barrido de las 119 tablas da **0 huérfanos** · y un `INSERT … WHERE 1=0` pasa en las 10 |
+| 🏁 **W1** | ⭐ **Los 10 sort orders reparados** — **HECHO 2026-08-10** | ✅ barrido: **0 huérfanos en 119 tablas** · historial intacto (11 y 3 snapshots originales) · las 10 admiten `INSERT` |
 | **W2** | **El brazo de escritura del puente** — `sparkEngine.write`, `elegirMotorDeLectura(write)` → spark | un `INSERT` real por el editor deja un snapshot **con `carbon.operation-id`** · y `attributable: true` en el ledger |
 | **W3** | **Idempotencia** — `carbon.operation-id` como `WAP.id` (D3) | ejecutar **dos veces** la misma operación deja **UNA** fila · las txn `open` se cierran solas |
 | **W4** | **`CREATE TABLE` por la cara** (D4) | crear desde el editor produce dataset en Index **y** tabla física, con el nombre lógico del usuario · y el negativo: sin permiso en el schema, denegado |
