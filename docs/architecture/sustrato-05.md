@@ -314,6 +314,9 @@ ledger a 0, `CREATE TABLE` y CTAS).
 | **B3 · resultados grandes · time travel · vistas materializadas · `INSERT … SELECT`** | ⭐ este último **ya sin obstáculo**: el plan da fuente y destino por separado |
 | ⚠️ **La sombra del auditor NO está encendida en producción** | `PLAN_AUDITOR` existe en Vercel pero su valor **no es legible** (`vercel env pull` vacía las sensibles) y **cero latidos** en `access_events` ⇒ el reloj de los 14 días **no ha arrancado**. Es la acción que desbloquea P·4·bis |
 | ⚠️ **Los 7 interruptores 🔴 NO están pinneados: casan por DEFECTO** | el `sparkConf` del CR `carbon-connect` **no contiene ninguno** (verificado 08-11). El contrato los **detecta** (`c0-pinneo`), nada los **impone**, y el gate sólo corre a mano ⇒ un bump del operador los mueve en silencio |
+| ⛔⛔ **Un catálogo/esquema creado por el usuario NO EXISTE en el lakehouse** | `app/api/dataspace/schemas/route.ts` hace un `INSERT` en Postgres y **nada más** ⇒ `CREATE TABLE test.test1.x` → `NoSuchNamespaceException`. Es el mismo defecto que produjo el fantasma `main.my_first_project`. Medido: `scripts/governance/n3-namespace-nuevo.ts`. Approach completo en [`namespace-paradigm-approach.md`](namespace-paradigm-approach.md) |
+| ⚠️ **La coordenada `catalog.schema` se TIRA, no se valida** | `rewriteDottedFromRefs` colapsa `FROM a.b.c` → `FROM c` y se resuelve por nombre dentro del workspace ⇒ `test.test1.item` y `otro.cosa.item` resuelven al **mismo** dataset. El tercer nivel es **decorativo** en el camino de lectura (N·5) |
+| ⚠️ **N·1 está hecho y APAGADO, y encenderlo tal cual no basta** | `opaqueNamespaceFor` tiene **un solo llamante** (`iceberg-native-write.ts:132`): cubre ingesta y pipelines, **no el `CREATE TABLE` del editor**. Y `LAKEHOUSE_ENV` está en Railway (`prod`) pero **no en Vercel**, con el token **divergiendo** de lo provisionado (`carbon-test-w-…`) |
 | ⚠️ **El `writeTarget` del editor lo decide el SEGUNDO PARSER, ANTES de la puerta** | `app/api/sql-editor/execute/route.ts:33,352` llama a `extractDmlTarget` y se lo pasa a `runQuery`. Aunque `runQuery` pasara al plan al 100 %, **el destino de escritura seguiría saliendo de un escáner de texto**. Y no es un find&replace: el plan se pide sobre `planSql` (vistas expandidas, P·4·0) pero el `writeTarget` hace falta **antes** de construirlo ⇒ hay que reordenar quién pregunta qué |
 
 ### Deuda de sustrato
@@ -419,6 +422,7 @@ Las 25 del 04 siguen vigentes. **Lo que añadió el 08-11:**
 |---|---|
 | ⭐ **este** | la foto completa. Manda sobre todo lo demás |
 | ⭐⭐⭐ [`parser-plan-motor-approach.md`](parser-plan-motor-approach.md) | **que parsee el motor** · P·0-P·7 con sus mediciones |
+| ⭐⭐⭐ [`namespace-paradigm-approach.md`](namespace-paradigm-approach.md) | **el paradigma de nombres**: por qué es difuso, el norte (nombre ≠ ubicación), y N·3-N·6 con sus gates |
 | ⭐⭐⭐ [`carbon-sql-contract-approach.md`](carbon-sql-contract-approach.md) | el contrato + los corpus (C0-C5) |
 | ⭐⭐ [`carbon-sql-contract-v1.md`](../warehouse-sql/carbon-sql-contract-v1.md) | **la superficie publicada — se GENERA** |
 | ⭐⭐ [`federated-catalog-wedge.md`](federated-catalog-wedge.md) | la cuña, **por COPIA** |
