@@ -4,7 +4,7 @@
  *
  * v5.0 CHANGES:
  * - Scheduler is now sync-file-centric instead of credential-centric.
- * - Each `project_files` row of type='sync' carries its own
+ * - Each `file_items` row of kind='sync' carries its own
  *   `metadata.schedule.enabled` + `metadata.nextSyncAt`. The cycle reads
  *   due sync files via `workerDb.getDueSyncFiles()` and enqueues exactly
  *   one job per due sync. After enqueuing, `metadata.nextSyncAt` is bumped
@@ -63,7 +63,7 @@ const CREDENTIAL_SERVICE_TYPES = Object.keys(SERVICE_QUEUE_MAP);
 
 /**
  * Camino Z (v5.0): services that extend BasePollingWorker and read per-sync
- * config from project_files.metadata. These are scheduled per-sync via
+ * config from file_items.metadata. These are scheduled per-sync via
  * `getDueSyncFiles()`.
  *
  * Hubspot is intentionally NOT in this set — it has its own dedicated worker
@@ -400,8 +400,8 @@ export async function initializeNextSyncTimestamps(): Promise<number> {
   try {
     const { rows } = await workerDb.query<{ id: string; metadata: Record<string, any> }>(
       `SELECT id, metadata
-       FROM project_files
-       WHERE type = 'sync'
+       FROM file_items
+       WHERE kind = 'sync'
          AND trash_status = 'active'
          AND COALESCE((metadata->'schedule'->>'enabled')::boolean, false) = true
          AND (metadata->>'nextSyncAt') IS NULL`
@@ -519,19 +519,19 @@ export async function triggerDiscovery(userId: string, credentialId: string): Pr
 export async function triggerFullSync(userId: string, syncFileId: string): Promise<string> {
   // Resolve the sync file → credential → service_type
   const { data: syncFile } = await supabaseAdmin
-    .from('project_files')
-    .select('source_id, metadata, type, created_by, trash_status')
+    .from('file_items')
+    .select('metadata, kind, created_by, trash_status')
     .eq('id', syncFileId)
     .single();
 
-  if (!syncFile || syncFile.type !== 'sync' || syncFile.trash_status !== 'active') {
+  if (!syncFile || syncFile.kind !== 'sync' || syncFile.trash_status !== 'active') {
     throw new Error('Sync file not found or not active');
   }
   if (syncFile.created_by !== userId) {
     throw new Error('Sync file does not belong to user');
   }
 
-  const credentialId = syncFile.source_id || (syncFile.metadata as any)?.credentialId;
+  const credentialId = (syncFile.metadata as any)?.credentialId;
   if (!credentialId) throw new Error('Sync file has no credentialId');
 
   const { data: cred } = await supabaseAdmin

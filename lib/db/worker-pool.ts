@@ -296,13 +296,16 @@ async function updateCredentialMetadata(
 // ============================================================================
 // SYNC FILE HELPERS
 //
-// In Camino Z, a "sync" is a row in `project_files` with type='sync'. Its
+// A "sync" is a row in `file_items` with kind='sync' — no project wrapper,
+// `parent_id` (nullable — null = workspace root) is the only location
+// pointer. There is no `source_id` column either: the credential pointer
+// lives inside the jsonb metaobject as `metadata.credentialId`. Its
 // `metadata` jsonb holds the entire sync configuration:
 //   {
 //     credentialId, sourceFileId, service,
 //     selectedTables: [...],
 //     syncConfig: { tableName: { rowLimit, ... } },
-//     outputFolder: { projectId, folderId, folderPath, projectName },
+//     outputFolder: { folderId, folderPath },
 //     scheduleStatus, lastFullSync, lastIncrementalSync,
 //     adaptiveIntervalMinutes, syncStreak, lastSyncStats, ...
 //   }
@@ -311,14 +314,16 @@ async function updateCredentialMetadata(
 // from here (instead of from credential metadata) and writes back per-sync
 // state (lastFullSync, etc.) here as well. The credential is only consulted
 // for `tables` discovery cache and the encrypted credentials themselves.
+//
+// See supabase/migrations/20261272_file_items.sql (table) and
+// 20261273_file_items_sources.sql (kind CHECK extended to 'source'/'sync' +
+// the metadata->>'credentialId' partial index).
 // ============================================================================
 
 interface SyncFileRow {
   id: string;
   user_id: string;
-  project_id: string;
   parent_id: string | null;
-  source_id: string;
   metadata: Record<string, any>;
 }
 
@@ -327,10 +332,10 @@ async function getSyncFile(syncFileId: string): Promise<SyncFileRow | null> {
   // by the workspaces migration). We alias it back to `user_id` in the
   // result shape so downstream consumers keep their existing types.
   const { rows } = await query<SyncFileRow>(
-    `SELECT id, created_by AS user_id, project_id, parent_id, source_id, metadata
-     FROM project_files
+    `SELECT id, created_by AS user_id, parent_id, metadata
+     FROM file_items
      WHERE id = $1
-       AND type = 'sync'
+       AND kind = 'sync'
        AND trash_status = 'active'`,
     [syncFileId],
   );
@@ -340,13 +345,15 @@ async function getSyncFile(syncFileId: string): Promise<SyncFileRow | null> {
 /**
  * Find all active sync files for a credential.
  * Used by the scheduler to enqueue one job per sync when a credential is due.
+ * `credentialId` is a jsonb metaobject key now, not a column — filtered via
+ * the ->> arrow operator (backed by the partial expression index).
  */
 async function getSyncFilesByCredential(credentialId: string): Promise<SyncFileRow[]> {
   const { rows } = await query<SyncFileRow>(
-    `SELECT id, created_by AS user_id, project_id, parent_id, source_id, metadata
-     FROM project_files
-     WHERE source_id = $1
-       AND type = 'sync'
+    `SELECT id, created_by AS user_id, parent_id, metadata
+     FROM file_items
+     WHERE metadata->>'credentialId' = $1
+       AND kind = 'sync'
        AND trash_status = 'active'
      ORDER BY created_at ASC`,
     [credentialId],
@@ -362,11 +369,11 @@ async function updateSyncFileMetadata(
   syncFileId: string, updates: Record<string, any>,
 ): Promise<void> {
   await query(
-    `UPDATE project_files
+    `UPDATE file_items
      SET metadata = COALESCE(metadata, '{}'::jsonb) || $1::jsonb,
          updated_at = NOW()
      WHERE id = $2
-       AND type = 'sync'`,
+       AND kind = 'sync'`,
     [JSON.stringify(updates), syncFileId],
   );
 }
@@ -389,9 +396,9 @@ async function updateSyncFileMetadata(
 // Indexing note: at very large fleet sizes, add a partial expression
 // index to keep the WHERE clause fast:
 //
-//   CREATE INDEX idx_sync_files_due ON project_files
+//   CREATE INDEX idx_sync_files_due ON file_items
 //     ((metadata->>'nextSyncAt'))
-//     WHERE type = 'sync' AND trash_status = 'active';
+//     WHERE kind = 'sync' AND trash_status = 'active';
 //
 // Until then, the scheduler runs every 5 min over a few thousand sync
 // files at most — a sequential scan is fine.
@@ -400,7 +407,7 @@ async function updateSyncFileMetadata(
 interface DueSyncFileRow {
   id: string;
   user_id: string;
-  source_id: string;       // credential id
+  source_id: string;       // credential id — read from metadata.credentialId (metaobject), no source_id column
   service_type: string;    // joined from user_credentials
   metadata: Record<string, any>;
 }
@@ -414,28 +421,30 @@ interface DueSyncFileRow {
  * — important when the scheduler has been down for a while.
  */
 async function getDueSyncFiles(limit: number): Promise<DueSyncFileRow[]> {
-  // NOTE: project_files.source_id is TEXT (it can hold credential ids, api
-  // connection keys, OAuth resource ids, etc.) while user_credentials.id is
-  // UUID. Postgres won't auto-coerce across those types, so the JOIN needs
+  // NOTE: metadata->>'credentialId' is TEXT (jsonb, can hold credential ids,
+  // api connection keys, OAuth resource ids, etc.) while user_credentials.id
+  // is UUID. Postgres won't auto-coerce across those types, so the JOIN needs
   // an explicit cast. We cast TEXT → UUID rather than the other way around
-  // because UUID is the stricter type — if a non-UUID source_id slips in,
+  // because UUID is the stricter type — if a non-UUID credentialId slips in,
   // the cast errors loudly instead of silently dropping rows. Bad rows are
-  // filtered upstream by `pf.type = 'sync'` so the cast only sees credential
-  // ids in practice.
+  // filtered upstream by `fi.kind = 'sync'` so the cast only sees credential
+  // ids in practice. Aliased back to `source_id` in the SELECT list so
+  // downstream consumers (polling-scheduler.ts) keep reading the same field
+  // name they always have — only where the id comes FROM changed.
   const { rows } = await query<DueSyncFileRow>(
-    `SELECT pf.id,
-            pf.created_by AS user_id,
-            pf.source_id,
+    `SELECT fi.id,
+            fi.created_by AS user_id,
+            fi.metadata->>'credentialId' AS source_id,
             uc.service_type,
-            pf.metadata
-     FROM project_files pf
-     JOIN user_credentials uc ON uc.id = pf.source_id::uuid
-     WHERE pf.type = 'sync'
-       AND pf.trash_status = 'active'
-       AND COALESCE((pf.metadata->'schedule'->>'enabled')::boolean, false) = true
-       AND (pf.metadata->>'nextSyncAt') IS NOT NULL
-       AND (pf.metadata->>'nextSyncAt')::timestamptz <= NOW()
-     ORDER BY (pf.metadata->>'nextSyncAt')::timestamptz ASC
+            fi.metadata
+     FROM file_items fi
+     JOIN user_credentials uc ON uc.id = (fi.metadata->>'credentialId')::uuid
+     WHERE fi.kind = 'sync'
+       AND fi.trash_status = 'active'
+       AND COALESCE((fi.metadata->'schedule'->>'enabled')::boolean, false) = true
+       AND (fi.metadata->>'nextSyncAt') IS NOT NULL
+       AND (fi.metadata->>'nextSyncAt')::timestamptz <= NOW()
+     ORDER BY (fi.metadata->>'nextSyncAt')::timestamptz ASC
      LIMIT $1`,
     [limit],
   );
@@ -458,21 +467,21 @@ async function setSyncFileNextSyncAt(
 ): Promise<void> {
   if (nextSyncAt === null) {
     await query(
-      `UPDATE project_files
+      `UPDATE file_items
        SET metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{nextSyncAt}', 'null'::jsonb, true),
            updated_at = NOW()
        WHERE id = $1
-         AND type = 'sync'`,
+         AND kind = 'sync'`,
       [syncFileId],
     );
     return;
   }
   await query(
-    `UPDATE project_files
+    `UPDATE file_items
      SET metadata = jsonb_set(COALESCE(metadata, '{}'::jsonb), '{nextSyncAt}', to_jsonb($1::text), true),
          updated_at = NOW()
      WHERE id = $2
-       AND type = 'sync'`,
+       AND kind = 'sync'`,
     [nextSyncAt.toISOString(), syncFileId],
   );
 }

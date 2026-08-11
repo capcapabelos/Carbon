@@ -118,8 +118,11 @@ export interface WriteResult {
 
 interface DatasetMeta {
   id: string;
-  fileId: string;
-  projectId: string;
+  /** null when the sync's output folder is a file_items location (new
+   *  paradigm, no legacy project) — no Files-plane pointer was created. */
+  fileId: string | null;
+  /** null when there's no legacy project to anchor the pointer to. */
+  projectId: string | null;
   storageBackend: StorageBackendType;
 }
 
@@ -793,6 +796,10 @@ export class DatasetWriter {
   private syncFileId: string | null;
   private projectId: string | null = null;
   private folderId: string | null = null;
+  // Set by init()/initDirect() — distinguishes "not yet configured" from
+  // "configured, output folder is the workspace root" (folderId === null is
+  // valid: file_items has no project wrapper, root just means parent_id IS NULL).
+  private initialized = false;
   // Warehouse destination schema for this source, resolved lazily from the
   // credential's `metadata.warehouse_destination.schemaId` (set by the connect
   // endpoint). Stamped onto `datasets.schema_id` at dataset-birth so synced
@@ -917,27 +924,36 @@ export class DatasetWriter {
   // INIT (unchanged API — zero changes in consumers)
   // ============================================================================
 
-  /** Init from credential metadata (DB services via BasePollingWorker) */
+  /** Init from credential metadata (legacy per-credential callers: oracle table-profile, hubspot) */
   async init(metadata: Record<string, any> | null): Promise<void> {
     const of = metadata?.output_folder;
     if (of) {
       this.projectId = of.projectId || of.project_id || null;
       this.folderId = of.folderId || of.folder_id || null;
     }
+    this.initialized = true;
     if (!this.projectId) {
       workerLogger.warn({ userId: this.userId, service: this.serviceType },
         `⚠️ [DatasetWriter] No output_folder — datasets won't be created`);
     }
   }
 
-  /** Init with explicit projectId/folderId (OAuth services: Notion, Drive) */
-  async initDirect(projectId: string, folderId: string | null): Promise<void> {
-    this.projectId = projectId;
+  /**
+   * Init with an explicit folder (Camino Z per-sync path, via
+   * BasePollingWorker.loadSyncContext). `folderId` is a file_items id — null
+   * means the workspace root, which is a valid destination (no legacy
+   * project wrapper required). When there's no legacy project, dataset
+   * creation skips the Files-plane pointer (see findOrCreateDataset) but
+   * still lands the table in the Warehouse — the two planes are decoupled
+   * (see docs/architecture/warehouse-reorg.md).
+   */
+  async initDirect(folderId: string | null): Promise<void> {
     this.folderId = folderId;
+    this.initialized = true;
   }
 
   get hasOutputFolder(): boolean {
-    return !!this.projectId;
+    return this.initialized;
   }
 
   // ============================================================================
@@ -1445,8 +1461,8 @@ export class DatasetWriter {
 
     const meta: DatasetMeta = {
       id: created.datasetId,
-      fileId: created.fileId as string,
-      projectId: this.projectId!,
+      fileId: created.fileId,
+      projectId: this.projectId,
       storageBackend: 'postgres',
     };
     this.datasetCache.set(datasetName, meta);
@@ -1476,8 +1492,8 @@ export class DatasetWriter {
     }
     const meta: DatasetMeta = {
       id: existing.id,
-      fileId: existing.file_id as string,
-      projectId: existing.project_id as string,
+      fileId: existing.file_id,
+      projectId: existing.project_id,
       storageBackend: (existing.storage_backend || 'postgres') as DatasetMeta['storageBackend'],
     };
     this.datasetCache.set(datasetName, meta);
@@ -1573,7 +1589,11 @@ export class DatasetWriter {
     // Lo que la puerta aporta aquí: satélite + fila en UNA transacción. Hoy son
     // dos round-trips con compensación a mano (`delete project_files` si el
     // segundo falla), que no cubre una caída del proceso entre los dos.
-    if (process.env.INDEX_BIRTH_DOOR_POLLING === 'true') {
+    // The index door (createDatasetArtifact) still requires a legacy
+    // projectId — untouched here, out of scope for the file_items migration.
+    // A sync whose output folder is a file_items location (no legacy
+    // project) always takes the path below, which tolerates a null projectId.
+    if (this.projectId && process.env.INDEX_BIRTH_DOOR_POLLING === 'true') {
       return this.createViaIndexDoor({
         workspaceId, datasetName, displayName, fileType, contentType,
         targetSchemaId, seedCols: ensurePrimaryKey(columns), foreignKeys,
@@ -1581,23 +1601,33 @@ export class DatasetWriter {
       });
     }
 
-    // ── Create project_file ──
-    const { data: file, error: fileErr } = await supabaseAdmin
-      .from('project_files')
-      .insert({
-        project_id: this.projectId!,
-        workspace_id: workspaceId,
-        created_by: this.userId,
-        parent_id: this.folderId || null,
-        name: displayName || datasetName,
-        type: fileType,
-        source_id: this.credentialId || '',
-        metadata: satelliteCarrier,
-      })
-      .select('id')
-      .single();
+    // ── Create project_file (Files-plane pointer) — only when this sync's
+    // output folder is a legacy project. A file_items-based output folder
+    // (this.projectId === null) has nowhere valid to anchor a project_files
+    // row, so the dataset is created without one: it still lands in the
+    // Warehouse (schema_id-driven, decoupled from Files — see
+    // docs/architecture/warehouse-reorg.md) but won't show up as a
+    // navigable file under Files. ──
+    let file: { id: string } | null = null;
+    if (this.projectId) {
+      const { data: createdFile, error: fileErr } = await supabaseAdmin
+        .from('project_files')
+        .insert({
+          project_id: this.projectId,
+          workspace_id: workspaceId,
+          created_by: this.userId,
+          parent_id: this.folderId || null,
+          name: displayName || datasetName,
+          type: fileType,
+          source_id: this.credentialId || '',
+          metadata: satelliteCarrier,
+        })
+        .select('id')
+        .single();
 
-    if (fileErr) throw new Error(`File creation failed: ${fileErr.message}`);
+      if (fileErr) throw new Error(`File creation failed: ${fileErr.message}`);
+      file = createdFile;
+    }
 
     // ── Create dataset ──
     // foreign_keys is only included when the adapter actually
@@ -1614,8 +1644,8 @@ export class DatasetWriter {
     const insertPayload: Record<string, any> = {
       workspace_id: workspaceId,
       created_by: this.userId,
-      project_id: this.projectId!,
-      file_id: file!.id,
+      project_id: this.projectId,
+      file_id: file?.id ?? null,
       credential_id: this.credentialId,
       sync_file_id: this.syncFileId,
       service: this.serviceType,
@@ -1643,8 +1673,8 @@ export class DatasetWriter {
       .single();
 
     if (dsErr) {
-      // Rollback the just-created file.
-      await supabaseAdmin.from('project_files').delete().eq('id', file!.id);
+      // Rollback the just-created file (only exists when this.projectId was set).
+      if (file) await supabaseAdmin.from('project_files').delete().eq('id', file.id);
       // Coordinate race: a concurrent writer created the same
       // (workspace_id, schema_id, name) between our lookup and INSERT, and the
       // partial UNIQUE (idx_datasets_source_coordinate) rejected ours. Refetch
@@ -1674,8 +1704,8 @@ export class DatasetWriter {
 
     const meta: DatasetMeta = {
       id: dataset!.id,
-      fileId: file!.id,
-      projectId: this.projectId!,
+      fileId: file?.id ?? null,
+      projectId: this.projectId,
       storageBackend: 'postgres',
     };
     this.datasetCache.set(datasetName, meta);

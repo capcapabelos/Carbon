@@ -170,7 +170,7 @@ export interface PollingJobData {
   connectionId?: string;
   credentialId?: string;
   /**
-   * Camino Z: identifies the specific `project_files` row of type='sync'
+   * Camino Z: identifies the specific `file_items` row of kind='sync'
    * that this job should process. The worker reads selectedTables, syncConfig,
    * and outputFolder from the sync file's metadata. When omitted, the job is
    * legacy and the worker logs a warn + skip (we no longer fall back to
@@ -911,7 +911,7 @@ export abstract class BasePollingWorker {
   // ============================================================================
   // SYNC CONTEXT — Camino Z
   //
-  // Loads the per-sync configuration from a project_files row of type='sync'.
+  // Loads the per-sync configuration from a file_items row of kind='sync'.
   // Every job that processes data (full_sync, incremental_sync, initial_load,
   // incremental_poll) requires a syncFileId in its payload — that file is the
   // single source of truth for what tables to sync, with what config, into
@@ -925,7 +925,9 @@ export abstract class BasePollingWorker {
     syncFileId: string;
     selectedTables: string[];
     syncConfig: Record<string, any>;
-    outputFolder: { projectId: string; folderId: string | null; folderPath?: string; projectName?: string } | null;
+    // file_items has no project wrapper — folderId (nullable, null = workspace
+    // root) is the only location pointer. No more projectId/projectName.
+    outputFolder: { folderId: string | null; folderPath?: string } | null;
     syncMetadata: Record<string, any>;
   } | null> {
     const syncFileId = job.data.syncFileId;
@@ -952,10 +954,8 @@ export abstract class BasePollingWorker {
       syncConfig: (meta.syncConfig as Record<string, any>) || {},
       outputFolder: rawOutput
         ? {
-            projectId: rawOutput.projectId,
             folderId: rawOutput.folderId || null,
             folderPath: rawOutput.folderPath,
-            projectName: rawOutput.projectName,
           }
         : null,
       syncMetadata: meta,
@@ -1171,7 +1171,7 @@ export abstract class BasePollingWorker {
   protected async handleFullSync(
     userId: string, connectionId: string, job: Job<PollingJobData>
   ): Promise<void> {
-    // Camino Z: per-sync config comes from project_files row of type='sync'
+    // Camino Z: per-sync config comes from file_items row of kind='sync'
     const ctx = await this.loadSyncContext(job);
     if (!ctx) return;
 
@@ -1187,8 +1187,8 @@ export abstract class BasePollingWorker {
     // distinct datasets (one per sync), and deleting a sync cascades to its
     // datasets via the FK constraint.
     const writer = new DatasetWriter(userId, connectionId, this.serviceType, syncFileId);
-    if (outputFolder?.projectId) {
-      await writer.initDirect(outputFolder.projectId, outputFolder.folderId || null);
+    if (outputFolder) {
+      await writer.initDirect(outputFolder.folderId);
     } else {
       workerLogger.warn({ userId, syncFileId },
         `⚠️ [${this.serviceType}] Sync has no outputFolder — datasets won't be persisted.`);
@@ -1782,8 +1782,8 @@ export abstract class BasePollingWorker {
     // Capa 4: pass syncFileId so incremental updates target THIS sync's datasets,
     // not whichever dataset another sync of the same credential happens to own.
     const writer = new DatasetWriter(userId, connectionId, this.serviceType, syncFileId);
-    if (outputFolder?.projectId) {
-      await writer.initDirect(outputFolder.projectId, outputFolder.folderId || null);
+    if (outputFolder) {
+      await writer.initDirect(outputFolder.folderId);
     } else {
       workerLogger.warn({ userId, syncFileId },
         `⚠️ [${this.serviceType}] Sync has no outputFolder — datasets won't be persisted.`);
@@ -2047,8 +2047,8 @@ export abstract class BasePollingWorker {
     const credMetadata = await this.getCredentialMetadata(connectionId);
 
     const writer = new DatasetWriter(userId, connectionId, this.serviceType);
-    if (outputFolder?.projectId) {
-      await writer.initDirect(outputFolder.projectId, outputFolder.folderId || null);
+    if (outputFolder) {
+      await writer.initDirect(outputFolder.folderId);
     } else {
       workerLogger.warn({ userId, syncFileId: ctx.syncFileId },
         `⚠️ [${this.serviceType}] Sync has no outputFolder — datasets won't be persisted.`);
@@ -2206,8 +2206,8 @@ export abstract class BasePollingWorker {
 
     // Write via DatasetWriter — UPSERT mode
     const writer = new DatasetWriter(userId, connectionId, this.serviceType);
-    if (outputFolder?.projectId) {
-      await writer.initDirect(outputFolder.projectId, outputFolder.folderId || null);
+    if (outputFolder) {
+      await writer.initDirect(outputFolder.folderId);
     } else {
       workerLogger.warn({ userId, syncFileId: ctx.syncFileId, tableName },
         `⚠️ [${this.serviceType}] Sync has no outputFolder — incremental_poll won't persist data.`);

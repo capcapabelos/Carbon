@@ -204,11 +204,12 @@ async function dispatchSyncedDataset(ctx: DispatchCtx, node: BuildPlanNode, sync
   if (!service || !POLLING_SERVICES.has(service)) {
     return { ok: false, errorCode: 'unbuildable_type', errorMessage: `no polling queue for service '${service ?? 'unknown'}'` };
   }
-  // The sync file (project_files type='sync') carries the credential + owner.
+  // The sync file (file_items kind='sync') carries the credential + owner —
+  // the credential id is a metaobject key (metadata.credentialId), not a column.
   const { data: syncFile } = await supabaseAdmin
-    .from('project_files').select('source_id, created_by').eq('id', syncFileId).maybeSingle();
+    .from('file_items').select('metadata, created_by').eq('id', syncFileId).maybeSingle();
   if (!syncFile) return { ok: false, errorCode: 'unbuildable_type', errorMessage: 'synced dataset has no sync file' };
-  const credentialId = (syncFile as any).source_id as string | null;
+  const credentialId = ((syncFile as any).metadata?.credentialId as string | undefined) ?? null;
   const userId = (syncFile as any).created_by as string | null;
   if (!credentialId) return { ok: false, errorCode: 'unbuildable_type', errorMessage: 'sync is missing its credential' };
 
