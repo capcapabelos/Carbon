@@ -22,6 +22,10 @@
 > 4. ⭐ El namespace de resolución pasa a ser **del inquilino**.
 > 5. ⚠️⚠️ **La lección de la jornada no es de código: es de MEDICIÓN.** Nueve
 >    instrumentos mintieron antes que el sistema (§12·26).
+> 6. ⛔⛔ **Y el décimo, por la tarde: el criterio de salida del auditor era
+>    INSATISFACIBLE** — sólo arrancaba su ventana cuando algo fallaba, así que con la
+>    sombra funcionando perfecto no llegaba a verde nunca. Arreglado con el **latido**
+>    (§9, §12·34).
 
 ---
 
@@ -289,8 +293,9 @@ ledger a 0, `CREATE TABLE` y CTAS).
 | 🏁 | **P·5·a · la 3ª ruta del mismo fallo** | `qualifyWriteTarget` callándose cuando el destino venía cualificado |
 | 🏁 | ⭐ **P·6 · el guardián del `DELETE`** | ① rechaza con el arreglo exacto · ② el rodeo funciona · ③ **el control demuestra que sin él se pierde la fila** |
 | 🏁 | **P·5·b · namespace por inquilino** | lo adopta **en 706 ms ⇒ caliente**, sin recrear la sesión |
+| 🏁 | ⭐⭐⭐ **P·4·bis·1 · el latido** — el criterio de salida era **INSATISFACIBLE** | el auditor sólo escribía al discrepar y la ventana se anclaba en su primera escritura ⇒ *con la sombra funcionando perfecto, jamás se cumplía*. Latido con **deltas** · ⓪ distingue `off` de `shadow` sano · ③ mide **queries auditadas** (los 500 declarados **no los leía nadie**). **8 tests, verificados en rojo con la reversión confirmada** |
 
-**533 tests · `tsc` sin errores nuevos · W3·b y W4 verdes tras todo.**
+**541 tests · `tsc` sin errores nuevos · W3·b y W4 verdes tras todo.**
 
 ---
 
@@ -307,6 +312,9 @@ ledger a 0, `CREATE TABLE` y CTAS).
 | **`rowsAffected` siempre 0** | el arreglo honesto: el conteo del **ledger**, que ya lo sabe |
 | **B7 · mantenimiento Iceberg** | tablas sin compactar ni expirar. **Llega con el TIEMPO** |
 | **B3 · resultados grandes · time travel · vistas materializadas · `INSERT … SELECT`** | ⭐ este último **ya sin obstáculo**: el plan da fuente y destino por separado |
+| ⚠️ **La sombra del auditor NO está encendida en producción** | `PLAN_AUDITOR` existe en Vercel pero su valor **no es legible** (`vercel env pull` vacía las sensibles) y **cero latidos** en `access_events` ⇒ el reloj de los 14 días **no ha arrancado**. Es la acción que desbloquea P·4·bis |
+| ⚠️ **Los 7 interruptores 🔴 NO están pinneados: casan por DEFECTO** | el `sparkConf` del CR `carbon-connect` **no contiene ninguno** (verificado 08-11). El contrato los **detecta** (`c0-pinneo`), nada los **impone**, y el gate sólo corre a mano ⇒ un bump del operador los mueve en silencio |
+| ⚠️ **El `writeTarget` del editor lo decide el SEGUNDO PARSER, ANTES de la puerta** | `app/api/sql-editor/execute/route.ts:33,352` llama a `extractDmlTarget` y se lo pasa a `runQuery`. Aunque `runQuery` pasara al plan al 100 %, **el destino de escritura seguiría saliendo de un escáner de texto**. Y no es un find&replace: el plan se pide sobre `planSql` (vistas expandidas, P·4·0) pero el `writeTarget` hace falta **antes** de construirlo ⇒ hay que reordenar quién pregunta qué |
 
 ### Deuda de sustrato
 
@@ -377,6 +385,19 @@ Las 25 del 04 siguen vigentes. **Lo que añadió el 08-11:**
 33. ⭐ **La condición tiene que ser LOCAL.** Saltarse el prólogo «cuando hay namespace de
     sesión» habría resuelto la tabla equivocada; «cuando el namespace **de esa tabla**
     coincide» es siempre correcto.
+34. ⭐⭐⭐ **UN CRITERIO DE SALIDA HAY QUE PROBARLO CONTRA SU CASO DE ÉXITO, NO SÓLO
+    CONTRA EL DE FALLO.** El de P·4 sólo podía arrancar su ventana **cuando algo fallaba**
+    ⇒ era insatisfacible justo cuando el sistema iba bien. Un criterio que no se puede
+    cumplir gobierna igual de poco que uno que no se puede evaluar — y lo cometió el
+    mismo fichero que arreglaba la versión anterior del mismo fallo. **La pregunta que lo
+    caza: *«si todo sale perfecto, ¿esto llega alguna vez a verde?»***
+35. ⭐⭐ **Elige la ARITMÉTICA para que el lector no tenga que ser listo.** Un latido con
+    contadores acumulados obliga a quien suma a saber qué runtime escribió cada fila; con
+    **deltas**, la suma de las filas ES el total. Cuando el dato se puede emitir de forma
+    que el agregado trivial sea correcto, emitirlo de la otra es sembrar un error futuro.
+36. ⭐ **Un número declarado que ningún lector lee es decoración.** `queriesSinDiscrepancia:
+    500` estaba en `CRITERIO_DE_SALIDA` desde P·4 y **el gate nunca lo miraba**. Un
+    criterio se audita entero: cada campo, ¿quién lo evalúa?
 
 ---
 

@@ -69,6 +69,69 @@ export const CRITERIO_DE_SALIDA = {
   discrepanciasSinExplicar: 0,
 } as const;
 
+// ── ⭐⭐⭐ EL LATIDO — lo que hace que el criterio se pueda CUMPLIR ───────────
+//
+// P·4·bis·0 persistió los desacuerdos y dio el hueco por cerrado. **No lo cerró**, y
+// al correr el gate se vio por qué:
+//
+//   · `registrarDiscrepancia` sale antes de escribir cuando el veredicto es `acuerdo`
+//     —correcto, un acuerdo no es información—, así que **un auditor que funciona no
+//     escribe NUNCA**;
+//   · y el gate anclaba su ventana en el PRIMER evento del auditor.
+//
+// ⇒ Si la sombra funciona **perfecto**, la ventana no arranca jamás y el criterio es
+// **INSATISFACIBLE justo en el caso que se quería alcanzar**. El instrumento escrito
+// para que la sombra no fuera eterna la hacía eterna.
+//
+// Y había un segundo agujero del mismo tamaño: sin ninguna escritura, un auditor
+// `off` y un auditor `shadow` de acuerdo con todo producen **la misma salida exacta**.
+// La exposición se medía con el tráfico **del sistema**, que no dice nada sobre si el
+// auditor llegó a mirar algo. Es §12·30 —*cero discrepancias con cero tráfico no es
+// evidencia, es silencio*— reintroducida un nivel más arriba, por el propio
+// instrumento que existía para cerrarla.
+//
+// ── QUÉ ES ───────────────────────────────────────────────────────────────────
+//
+// Un evento **barato y periódico** que dice *«el auditor está mirando, y lleva N
+// veredictos»*. Con él la ventana arranca **cuando se enciende la sombra**, no cuando
+// algo falla; y la exposición se cuenta en **queries auditadas**, que es lo que el
+// criterio siempre quiso decir con sus 500 — un número que hasta hoy estaba declarado
+// y **no lo evaluaba nadie**.
+//
+// ⚠️ Barato de verdad: **NO una fila por query**. Un contador en proceso, una fila al
+// primer veredicto de cada runtime —que en serverless es la señal de que ese runtime
+// existe— y otra cada `LATIDO_CADA`. Coste ≈ 1/50 de contar acuerdos de uno en uno.
+//
+// ⭐ Y cuenta APARTE los veredictos que no lo son (`ilegible`/`no-medido`): un auditor
+// roto en silencio produciría 500 «mediciones» sin haber medido nada, y el gate tiene
+// que poder verlo. Aprobar por volumen sin mirar la calidad del volumen es la misma
+// trampa otra vez.
+export const LATIDO_CADA = 50;
+
+/** El prefijo que distingue un latido de una discrepancia dentro de `access_events`. */
+export const LATIDO_PREFIJO = 'latido:';
+
+/**
+ * La forma del latido, en UN solo sitio.
+ *
+ * Escribirla aquí y leerla aquí es la lección de `ident.ts` (C1): el día que el emisor
+ * y el lector la escriben cada uno por su lado, divergen — y el que se entera es el
+ * gate, dando un verde que no significa nada.
+ */
+export function formatearLatido(modo: ModoAuditor, veredictos: number, sinVeredicto: number): string {
+  return `${LATIDO_PREFIJO}${modo} veredictos=${veredictos} sinVeredicto=${sinVeredicto}`;
+}
+
+export interface Latido { modo: string; veredictos: number; sinVeredicto: number }
+
+/** Lee un latido. `null` si la línea no lo es —o si no se puede leer, que no es lo mismo
+ *  que un cero: un latido ilegible se cuenta como ausencia, nunca como aprobado. */
+export function leerLatido(reason: string | null | undefined): Latido | null {
+  if (!reason || !reason.startsWith(LATIDO_PREFIJO)) return null;
+  const m = /^latido:(\w+) veredictos=(\d+) sinVeredicto=(\d+)$/.exec(reason.trim());
+  return m ? { modo: m[1]!, veredictos: Number(m[2]), sinVeredicto: Number(m[3]) } : null;
+}
+
 /** `off` no mide · `shadow` mide y NO decide · `enforce` rechaza (el destino). */
 export type ModoAuditor = 'off' | 'shadow' | 'enforce';
 
@@ -258,21 +321,51 @@ export async function auditarPlan(e: EntradaAuditor): Promise<Veredicto> {
  * iba a leer algo que la puerta no miró. Va donde ya viven los demás, con
  * `surface='plan-auditor'`, y sin migración.
  *
- * ⚠️ Con una concesión declarada: `outcome` tiene un CHECK que sólo admite
- * `ok | denied` (probado). En **shadow** no se deniega nada, así que se escribe `ok`
- * —que es la verdad de lo que le pasó a la petición— y el hallazgo va en
- * `denied_reason` con el prefijo del modo. Un tercer valor (`divergence`) sería más
- * limpio y exige migración; se anota en vez de forzarlo.
+ * ⚠️ Con una concesión declarada: se escribe `outcome='ok'` —que es la verdad de lo
+ * que le pasó a la petición, porque en shadow no se deniega nada— y el hallazgo va en
+ * `denied_reason` con el prefijo del modo.
+ *
+ * ⚠️⚠️ **CORRECCIÓN (2026-08-11, medida).** Aquí ponía que el CHECK «sólo admite
+ * `ok | denied` (probado)». **Es falso**: la sonda contra la BD desplegada insertó los
+ * tres valores de la migración 20261267 —`ok`, `denied` y **`error`**— sin error. La
+ * decisión de escribir `ok` **no cambia** (una discrepancia en sombra no es un error
+ * de la petición, y `error` significaría otra cosa), pero el MOTIVO que la justificaba
+ * estaba mal medido, y un motivo falso envejece peor que una decisión discutible. Lo
+ * que sí sigue siendo cierto es que **no hay un valor para «divergencia»** y añadirlo
+ * exige migración.
  */
-async function registrarDiscrepancia(
-  v: Veredicto,
-  modo: ModoAuditor,
-  workspaceId: string | null,
-  sqlEjecutado: string,
+/**
+ * El cliente, importado **una vez**.
+ *
+ * La importación es dinámica a propósito —no arrastrar el cliente de BD a todo bundle
+ * que toque el auditor—, pero pedirla en cada escritura era gratuito sólo en apariencia.
+ * ⚠️ Y el fallo se destapó midiendo: dos escrituras emitidas en el mismo tick dejaban
+ * **una sola** fila, porque el segundo `import()` concurrente no llegaba a resolver.
+ * En Node el registro de módulos lo habría deduplicado solo; aquí se hace explícito, que
+ * es lo que además permite que un test pueda ver lo que de verdad pasa.
+ *
+ * Si la importación falla, **no se cachea el fallo**: se olvida y se reintenta la
+ * próxima. Cachear un error transitorio lo volvería permanente — la misma regla que
+ * hace que la idempotencia del editor sólo guarde los éxitos.
+ */
+let _cliente: Promise<{ from: (t: string) => { insert: (f: unknown) => Promise<unknown> } }> | null = null;
+function cliente() {
+  if (!_cliente) {
+    _cliente = import('../db/client')
+      .then((m) => m.default as never)
+      .catch((e) => { _cliente = null; throw e; });
+  }
+  return _cliente;
+}
+
+async function escribirEvento(
+  workspaceId: string,
+  outcome: 'ok' | 'denied',
+  denied_reason: string,
+  query_hash?: string,
 ): Promise<void> {
-  if (v.estado === 'acuerdo' || !workspaceId) return;
   try {
-    const { default: supabaseAdmin } = await import('../db/client');
+    const supabaseAdmin = await cliente();
     await supabaseAdmin.from('access_events').insert({
       workspace_id: workspaceId,
       actor_kind: 'service',
@@ -282,15 +375,65 @@ async function registrarDiscrepancia(
       operation: 'resolve',
       surface: 'plan-auditor',
       engine: 'spark',
-      outcome: modo === 'enforce' && v.estado === 'no-vista' ? 'denied' : 'ok',
-      denied_reason: `${modo}:${v.estado}${v.estado === 'no-vista' ? ` faltan=[${v.faltan.join(',')}]` : ''}`.slice(0, 300),
-      query_hash: createHash('sha256').update(sqlEjecutado).digest('hex').slice(0, 64),
+      outcome,
+      denied_reason: denied_reason.slice(0, 300),
+      ...(query_hash ? { query_hash } : {}),
     });
   } catch {
     // ⚠️ Registrar NUNCA puede tumbar una query. Un instrumento que se convierte en
     // modo de fallo deja de ser un instrumento — la misma regla que hace que el
     // auditor no espere en sombra.
   }
+}
+
+async function registrarDiscrepancia(
+  v: Veredicto,
+  modo: ModoAuditor,
+  workspaceId: string | null,
+  sqlEjecutado: string,
+): Promise<void> {
+  if (v.estado === 'acuerdo' || !workspaceId) return;
+  await escribirEvento(
+    workspaceId,
+    modo === 'enforce' && v.estado === 'no-vista' ? 'denied' : 'ok',
+    `${modo}:${v.estado}${v.estado === 'no-vista' ? ` faltan=[${v.faltan.join(',')}]` : ''}`,
+    createHash('sha256').update(sqlEjecutado).digest('hex').slice(0, 64),
+  );
+}
+
+// ── Los contadores del latido ────────────────────────────────────────────────
+//
+// Viven en el proceso a propósito. En serverless eso significa «por runtime», y es
+// justo lo que se quiere medir: cada runtime que arranca deja constancia de que el
+// auditor está encendido **en él**. Sumar entre runtimes es trabajo del gate.
+//
+// ⭐⭐ Y el latido lleva un **DELTA**, no un acumulado. Con acumulados, el gate suma
+// filas y cuenta de más —un runtime que emite `1`, `50`, `100` sumaría 151 por 100
+// veredictos reales—, y corregirlo exigiría meter una identidad de runtime en la fila
+// para poder tomar el máximo por cada una. Con deltas, **la suma de las filas ES el
+// total**, exacta y sin identidad que transportar. La aritmética se elige para que el
+// lector no tenga que ser listo.
+let _veredictos = 0;
+let _sinVeredicto = 0;
+let _marcaV = 0;
+let _marcaS = 0;
+let _emitidos = 0;
+
+/** Sólo para tests. */
+export function reiniciarLatido() { _veredictos = 0; _sinVeredicto = 0; _marcaV = 0; _marcaS = 0; _emitidos = 0; }
+export function estadoLatido() { return { veredictos: _veredictos, sinVeredicto: _sinVeredicto, emitidos: _emitidos }; }
+
+/**
+ * ¿Toca latir? Al **primer** veredicto de este runtime y cada `LATIDO_CADA` después.
+ *
+ * El primero no es un capricho: sin él, un runtime que sirve 3 queries y muere no
+ * dejaría rastro, y el gate no podría distinguir «la sombra está encendida y hay poco
+ * tráfico» de «la sombra está apagada». Son cosas distintas y tienen que verse
+ * distintas.
+ */
+function tocaLatir(): boolean {
+  const total = _veredictos + _sinVeredicto;
+  return total === 1 || total % LATIDO_CADA === 0;
 }
 
 /** La línea que sale al log. Un veredicto que no se lee no mide nada. */
@@ -301,7 +444,22 @@ export function anotarVeredicto(
   sqlEjecutado: string,
 ): void {
   console.log(lineaDeAuditoria(v, modo));
+
+  // ⭐ `ilegible` y `no-medido` NO son veredictos: son la ausencia de uno. Contarlos
+  // aparte es lo que impide que un auditor roto en silencio apruebe por volumen.
+  if (v.estado === 'acuerdo' || v.estado === 'no-vista') _veredictos++;
+  else _sinVeredicto++;
+
   void registrarDiscrepancia(v, modo, workspaceId, sqlEjecutado);
+
+  if (workspaceId && tocaLatir()) {
+    const dV = _veredictos - _marcaV;
+    const dS = _sinVeredicto - _marcaS;
+    _marcaV = _veredictos;
+    _marcaS = _sinVeredicto;
+    _emitidos++;
+    void escribirEvento(workspaceId, 'ok', formatearLatido(modo, dV, dS));
+  }
 }
 
 export function lineaDeAuditoria(v: Veredicto, modo: ModoAuditor): string {

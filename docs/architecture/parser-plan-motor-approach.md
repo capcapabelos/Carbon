@@ -226,8 +226,9 @@ qué es lo que convierte 373 ms en un coste de primera vez.
 | **P·3** | ⭐ **diferencial contra los escáneres viejos** | 🏁 `npm run check:plan-diferencial` · **7 discrepancias, las 7 estudiadas** — ver §6·quater |
 | **P·4·0** | ⭐ **sobre qué SQL se pide el plan** | 🏁 `p4-0-gate-sobre-que-sql.ts` salida **0** — sobre **el SQL que se ejecuta**. Ver §6·quinquies |
 | **P·4** | ⭐ el plan **AUDITA** a la puerta *(reformulada por P·4·0)* | 🏁 `plan-auditor.ts` · 12 tests · **en vivo `acuerdo` en escritura y CTAS**, con W3·b y W4 verdes — ver §6·sexies |
-| **P·4·bis·0** | ⭐⭐ hacer el criterio **EVALUABLE** | 🏁 el auditor **persiste sus desacuerdos** + `p4bis-criterio-de-salida.ts` — ver §6·duodecies |
-| **P·4·bis** | ⭐ **retirar el segundo parser** — el DESTINO, no una posibilidad | ⏳ **abierto y MEDIBLE**: hoy falta la ventana (0 de 14 días) |
+| **P·4·bis·0** | ⭐⭐ hacer el criterio **EVALUABLE** | 🏁 el auditor **persiste sus desacuerdos** + `p4bis-criterio-de-salida.ts` — ver §6·duodecies. ⚠️ **no bastaba**: ver P·4·bis·1 |
+| **P·4·bis·1** | ⭐⭐⭐ el criterio era **INSATISFACIBLE** — el latido | 🏁 la ventana ya no exige un fallo para arrancar · ⓪ distingue `off` de `shadow` sano · ③ mide **queries auditadas** — ver §6·terdecies |
+| **P·4·bis** | ⭐ **retirar el segundo parser** — el DESTINO, no una posibilidad | ⏳ **abierto y por fin ALCANZABLE**: falta **encender la sombra en producción**, luego la ventana |
 | **P·5·a** | ⭐⭐ **el destino cualificado, tras el colapso** | 🏁 la tercera ruta del mismo fallo · **desbloquea P·6** — ver §6·octies |
 | **P·6** | ⭐ **el guardián del `DELETE`** | 🏁 **VERDE**: bloquea · el rodeo funciona · y el control demuestra el daño |
 | **P·5·b·1** | ⭐ el puente fija el **namespace de sesión** | 🏁 desplegado y verificado **en frío** — ver §6·nonies |
@@ -916,6 +917,82 @@ y el instrumento tenía que saber distinguirlo.
 
 ⇒ **P·4·bis deja de ser «cuando toque» y pasa a tener una condición comprobable con un
 comando.** Que era lo único que le faltaba para no quedarse en sombra para siempre.
+
+---
+
+## 6·terdecies · ⛔⛔ P·4·bis·1 — el criterio era INSATISFACIBLE, y el latido lo arregla
+
+> **2026-08-11, tarde.** Al correr el instrumento de §6·duodecies con la cabeza fría
+> apareció que **no cerraba el hueco que decía cerrar**. Tres defectos, no uno.
+
+### El fallo, en dos líneas de código que no se miraron juntas
+
+```
+plan-auditor.ts   registrarDiscrepancia: if (v.estado === 'acuerdo') return;   ← no escribe si acierta
+p4bis…ts:86       dias = ahora − (PRIMER evento del auditor)                   ← la ventana arranca al fallar
+```
+
+⇒ **Con la sombra funcionando PERFECTO, el auditor no escribe nunca, la ventana no
+arranca nunca y el criterio no se cumple JAMÁS.** Es insatisfacible exactamente en el
+caso que se quería alcanzar. El instrumento escrito para que la sombra no fuera eterna
+**la hacía eterna**, y lo hizo pasando por el mismo sitio dos veces: §6·duodecies
+advierte del fallo clásico del patrón *y lo comete en la línea 86*.
+
+### Y otros dos del mismo tamaño, que sólo se ven al tirar del primero
+
+| | |
+|---|---|
+| ⓪ | un auditor `off` y uno `shadow` **de acuerdo con todo** producían **la misma salida exacta**. El gate no podía decir si estaba midiendo |
+| ③ | la exposición se medía con el tráfico **del sistema** —que no dice nada sobre si el auditor miró algo— y los **500 queries** del criterio **no los evaluaba nadie**: estaban declarados en `CRITERIO_DE_SALIDA` y ningún lector los leía |
+
+### ⭐ El latido
+
+Un evento **barato y periódico**: *«estoy mirando, y llevo N veredictos»*. Al primer
+veredicto de cada runtime —que en serverless es la señal de que ese runtime existe— y
+luego cada `LATIDO_CADA = 50`. **No una fila por query**: el coste es el argumento.
+
+⭐⭐ **Y lleva DELTAS, no acumulados.** Con acumulados, un runtime que emite `1`, `50`,
+`100` sumaría 151 por 100 veredictos, y corregirlo obligaría a transportar una identidad
+de runtime en la fila para tomar el máximo por cada una. Con deltas **la suma de las
+filas ES el total**, exacta y sin nada que transportar. *La aritmética se elige para que
+el lector no tenga que ser listo.*
+
+⭐ **`ilegible` y `no-medido` se cuentan APARTE** y no suman a ③: un auditor roto en
+silencio produciría 500 «mediciones» sin haber medido nada. Aprobar por volumen sin
+mirar la calidad del volumen es la misma trampa un nivel más abajo.
+
+### El gate, ahora
+
+```
+⓪ el auditor ESTÁ midiendo ... NO ⛔ (sin latidos: la sombra está apagada…)
+① sin no-vista ............... SÍ ✅
+② ventana de 14 días ......... NO ⏳ (llevan 0.0)
+③ 500 queries con veredicto . NO ⏳ (0)
+⏳ TODAVÍA NO. Y lo primero que falta es ENCENDER la sombra en producción.
+```
+
+⇒ La diferencia que importa: antes decía *«llevan 0.0 días»* **sin salida**; ahora dice
+**qué acción lo desbloquea**.
+
+### Lo verificado
+
+- **8 tests nuevos** (541 en total), y **en rojo**: revertido el latido a *«sólo escribe
+  si discrepa»* —con `grep` que **confirma que la reversión se aplicó**, §12·28— caen
+  **exactamente los 4** que fijan el defecto, y los 16 restantes siguen verdes.
+- ⚠️ **Un cambio de código lo destapó el harness**: dos escrituras en el mismo tick
+  dejaban **una sola fila**, porque el segundo `import()` dinámico concurrente no
+  resolvía. En Node el registro de módulos lo deduplica solo, pero pedir la importación
+  en cada escritura sobraba de todos modos ⇒ **se memoiza** (y el fallo de importación
+  **no se cachea**: cachear un error transitorio lo vuelve permanente).
+
+### ⚠️ Y una afirmación del código que estaba MAL MEDIDA
+
+El docblock decía que `access_events.outcome` *«sólo admite `ok | denied` (probado
+insertando)»*. **Falso**: la sonda contra la BD desplegada insertó los **tres** valores
+de la migración `20261267` —`ok`, `denied` y **`error`**— sin error. La decisión de
+escribir `ok` no cambia (una discrepancia en sombra no es un error de la petición), pero
+**el motivo que la justificaba estaba mal medido**, y un motivo falso envejece peor que
+una decisión discutible. Corregido en el mismo commit.
 
 ---
 

@@ -11,8 +11,19 @@
 // Y la regla que hace útil el modo sombra: **el auditor nunca lanza**. Un instrumento
 // de medida que puede tumbar la query deja de ser un instrumento.
 
-import { describe, expect, it, beforeEach } from 'vitest';
-import { auditarPlan, limpiarCacheAuditor, modoDelAuditor, CRITERIO_DE_SALIDA } from './plan-auditor';
+import { describe, expect, it, beforeEach, vi } from 'vitest';
+import {
+  auditarPlan, limpiarCacheAuditor, modoDelAuditor, CRITERIO_DE_SALIDA,
+  anotarVeredicto, reiniciarLatido, estadoLatido, formatearLatido, leerLatido,
+  LATIDO_CADA, LATIDO_PREFIJO,
+} from './plan-auditor';
+
+// El auditor escribe en `access_events` por importación dinámica. Aquí se sustituye
+// para poder AFIRMAR qué fila sale — no basta con que no reviente.
+const escritas: any[] = [];
+vi.mock('../db/client', () => ({
+  default: { from: () => ({ insert: async (fila: any) => { escritas.push(fila); return { error: null }; } }) },
+}));
 
 /** Un motor de mentira que devuelve el plan que se le diga. */
 const motor = (plan: string | Error) => ({
@@ -141,5 +152,92 @@ describe('P·4 · el modo y el criterio de salida', () => {
     expect(CRITERIO_DE_SALIDA.queriesSinDiscrepancia).toBeGreaterThan(0);
     expect(CRITERIO_DE_SALIDA.diasDeTrafico).toBeGreaterThan(0);
     expect(CRITERIO_DE_SALIDA.discrepanciasSinExplicar).toBe(0);
+  });
+});
+
+// ── ⭐⭐⭐ EL LATIDO — lo que hace que el criterio se pueda CUMPLIR ───────────
+//
+// El defecto que estos tests fijan es de LÓGICA, no de fontanería: el auditor sólo
+// escribía al discrepar y el gate anclaba su ventana en la primera escritura ⇒ con la
+// sombra funcionando perfecto el criterio era INSATISFACIBLE. Cada test de aquí abajo
+// corresponde a una pata de ese fallo.
+
+const WS = '11111111-2222-3333-4444-555555555555';
+const acuerdo = { estado: 'acuerdo' as const, referencias: ['a'] };
+
+/**
+ * ⚠️ Hay que esperar de verdad, y el motivo es una PROPIEDAD, no una molestia del test:
+ * la escritura del auditor está fuera del camino de la query a propósito —`void` + una
+ * importación dinámica—, porque registrar nunca puede tumbar una consulta. Un
+ * `await Promise.resolve()` no cruza esa importación, y el test daba cero escrituras
+ * mientras el código funcionaba. El instrumento otra vez antes que el sistema.
+ */
+const vaciar = () => new Promise((r) => setTimeout(r, 0));
+
+describe('P·4·bis · el latido', () => {
+  beforeEach(() => { escritas.length = 0; reiniciarLatido(); });
+
+  it('⭐ LATE aunque TODO sean acuerdos — que es el caso en el que antes callaba', async () => {
+    anotarVeredicto(acuerdo, 'shadow', WS, 'SELECT 1');
+    await vaciar();
+    const latidos = escritas.filter((f) => String(f.denied_reason).startsWith(LATIDO_PREFIJO));
+    expect(latidos).toHaveLength(1);
+    expect(estadoLatido().veredictos).toBe(1);
+  });
+
+  it('late al PRIMERO de cada runtime · sin él un runtime corto no dejaría rastro', async () => {
+    anotarVeredicto(acuerdo, 'shadow', WS, 'q');
+    await vaciar();
+    expect(escritas).toHaveLength(1);
+  });
+
+  it(`y luego cada ${LATIDO_CADA}, no una fila por query`, async () => {
+    for (let i = 0; i < LATIDO_CADA; i++) anotarVeredicto(acuerdo, 'shadow', WS, `q${i}`);
+    await vaciar();
+    // el nº1 (arranque) y el nº LATIDO_CADA. Ni uno más: el coste es el argumento.
+    expect(escritas.filter((f) => String(f.denied_reason).startsWith(LATIDO_PREFIJO))).toHaveLength(2);
+  });
+
+  it('⭐⭐ lleva DELTAS, así que la suma de las filas es el total exacto', async () => {
+    for (let i = 0; i < LATIDO_CADA; i++) anotarVeredicto(acuerdo, 'shadow', WS, `q${i}`);
+    await vaciar();
+    const suma = escritas
+      .map((f) => leerLatido(f.denied_reason))
+      .filter(Boolean)
+      .reduce((a, l) => a + l!.veredictos, 0);
+    // Con acumulados esto habría dado 1 + LATIDO_CADA. Con deltas da el número real.
+    expect(suma).toBe(LATIDO_CADA);
+  });
+
+  it('⭐ `ilegible` y `no-medido` NO cuentan como veredicto — el volumen sin calidad no aprueba', async () => {
+    anotarVeredicto({ estado: 'no-medido', motivo: 'motor caído' }, 'shadow', WS, 'q1');
+    anotarVeredicto({ estado: 'ilegible', motivo: 'forma-desconocida' }, 'shadow', WS, 'q2');
+    await vaciar();
+    expect(estadoLatido()).toMatchObject({ veredictos: 0, sinVeredicto: 2 });
+    // El latido va DESPUÉS de la discrepancia en la misma llamada: se busca, no se
+    // asume la posición. Un índice fijo mediría el orden de escritura, no el contenido.
+    const latidos = escritas.map((f) => leerLatido(f.denied_reason)).filter(Boolean);
+    expect(latidos[0]).toMatchObject({ veredictos: 0, sinVeredicto: 1 });
+  });
+
+  it('un `no-vista` sigue escribiéndose como discrepancia, aparte del latido', async () => {
+    anotarVeredicto({ estado: 'no-vista', faltan: ['x'], referencias: ['x'] }, 'shadow', WS, 'q');
+    await vaciar();
+    expect(escritas.filter((f) => String(f.denied_reason).includes('no-vista'))).toHaveLength(1);
+    expect(escritas.filter((f) => String(f.denied_reason).startsWith(LATIDO_PREFIJO))).toHaveLength(1);
+  });
+
+  it('sin workspace no se inventa una fila', async () => {
+    anotarVeredicto(acuerdo, 'shadow', null, 'q');
+    await vaciar();
+    expect(escritas).toHaveLength(0);
+  });
+
+  it('⭐ el emisor y el lector comparten la forma — el día que divergen, el gate miente', () => {
+    expect(leerLatido(formatearLatido('shadow', 7, 2))).toEqual({ modo: 'shadow', veredictos: 7, sinVeredicto: 2 });
+    // Y lo que NO es un latido no se lee como uno vacío: se lee como nada.
+    expect(leerLatido('shadow:no-vista faltan=[a]')).toBeNull();
+    expect(leerLatido('latido:shadow malformado')).toBeNull();
+    expect(leerLatido(null)).toBeNull();
   });
 });

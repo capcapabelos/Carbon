@@ -5,39 +5,61 @@
  *
  * ── POR QUÉ EXISTE ───────────────────────────────────────────────────────────
  *
- * P·4 escribió `CRITERIO_DE_SALIDA` en el código —bien— pero **no el instrumento para
- * comprobarlo**. Un criterio que no se puede evaluar no gobierna nada: el modo sombra
- * se queda permanente por omisión, que es **el fallo clásico del patrón** y el que este
- * approach había advertido. Esto lo cierra.
+ * P·4 escribió `CRITERIO_DE_SALIDA` en el código —bien— pero no el instrumento para
+ * comprobarlo. Un criterio que no se puede evaluar no gobierna nada: el modo sombra se
+ * queda permanente por omisión, que es **el fallo clásico del patrón**.
  *
- * ── QUÉ MIDE, Y POR QUÉ ASÍ ──────────────────────────────────────────────────
+ * ── ⚠️⚠️ Y LA PRIMERA VERSIÓN DE ESTE INSTRUMENTO NO LO CERRÓ ──────────────
  *
- * El auditor persiste **sólo los desacuerdos** en `access_events` con
- * `surface='plan-auditor'`. Un acuerdo no es información —son la inmensa mayoría— y
- * escribir una fila por query costaría más que el propio auditor. ⇒ **el criterio se
- * evalúa por la AUSENCIA de discrepancias durante una ventana**, no contando éxitos.
+ * Anclaba la ventana en el **primer evento del auditor**, y el auditor **sólo escribía
+ * cuando discrepaba**. ⇒ con la sombra funcionando perfecto —cero discrepancias— la
+ * ventana no arrancaba nunca y **el criterio era insatisfacible justo en el caso que se
+ * quería alcanzar**. Corrido el 2026-08-11 daba, literalmente:
  *
- * ⚠️ Y por eso hay una tercera condición que no se puede saltar: **exposición**. Cero
- * discrepancias con cero tráfico no es evidencia de nada, es silencio. Se mide con los
- * eventos que el resto del sistema ya escribe (`iceberg-rest`), que son la señal de que
- * el editor se está usando de verdad.
+ *     primer evento del auditor ....... — NUNCA HA ESCRITO —
+ *     ② ventana de 14 días ......... NO ⏳ (llevan 0.0)
+ *
+ * …y ese «0.0» no iba a moverse jamás. Tres defectos, no uno:
+ *
+ *   ⓪ un auditor `off` y uno `shadow` de acuerdo con todo daban **la misma salida**;
+ *   ② la ventana no podía arrancar sin un fallo;
+ *   ③ la exposición se medía con el tráfico **del sistema** —que no dice nada sobre si
+ *      el auditor miró algo— y los **500 queries** del criterio declarado **no los
+ *      evaluaba nadie**: estaban escritos y nunca se leían.
+ *
+ * ── CÓMO SE MIDE AHORA ───────────────────────────────────────────────────────
+ *
+ * Con el **latido** (`plan-auditor.ts`): un evento barato y periódico que dice «estoy
+ * mirando, y llevo N veredictos» — con **deltas**, de modo que la suma de las filas es
+ * el total exacto. Así:
+ *
+ *   ⓪ **¿está midiendo?**  hay latidos ⇒ la sombra está encendida de verdad.
+ *   ①  cero discrepancias `no-vista`.
+ *   ②  la ventana cuenta desde el **primer latido**, es decir desde que se encendió.
+ *   ③  **queries con VEREDICTO**, no tráfico ajeno — y contra el número declarado.
+ *
+ * ⚠️ `ilegible` y `no-medido` se cuentan aparte y **no suman** a ③: un auditor roto en
+ * silencio produciría 500 «mediciones» sin haber medido nada, y aprobar por volumen sin
+ * mirar la calidad del volumen es la misma trampa un nivel más abajo.
  */
 import supabaseAdmin from '../../lib/db/client';
-import { CRITERIO_DE_SALIDA, modoDelAuditor } from '../../lib/compute/plan-auditor';
+import { CRITERIO_DE_SALIDA, modoDelAuditor, leerLatido } from '../../lib/compute/plan-auditor';
 
 const DIA_MS = 86_400_000;
 
 async function main() {
   console.log('\n⭐⭐ P·4·bis · ¿se puede retirar el segundo parser?\n');
-  console.log(`   modo del auditor en este entorno: ${modoDelAuditor()}`);
+  console.log(`   modo del auditor en ESTE entorno: ${modoDelAuditor()}`);
+  console.log('   ⚠️ el que decide es el de PRODUCCIÓN, y eso lo dicen los latidos, no esta variable.');
   console.log(`   criterio declarado: ${CRITERIO_DE_SALIDA.diasDeTrafico} días · `
-    + `${CRITERIO_DE_SALIDA.queriesSinDiscrepancia} queries · `
+    + `${CRITERIO_DE_SALIDA.queriesSinDiscrepancia} queries con veredicto · `
     + `${CRITERIO_DE_SALIDA.discrepanciasSinExplicar} sin explicar\n`);
 
   const desde = new Date(Date.now() - CRITERIO_DE_SALIDA.diasDeTrafico * DIA_MS).toISOString();
 
-  // ① las discrepancias del auditor en la ventana
-  const { data: difs, error } = await supabaseAdmin
+  // Todo lo que el auditor ha escrito en la ventana: latidos y discrepancias juntos.
+  // Una sola lectura — se separan aquí, que es donde vive la forma.
+  const { data: eventos, error } = await supabaseAdmin
     .from('access_events')
     .select('occurred_at, outcome, denied_reason, query_hash')
     .eq('surface', 'plan-auditor')
@@ -45,30 +67,33 @@ async function main() {
     .order('occurred_at', { ascending: false });
   if (error) { console.error(`⛔ no se pudo leer access_events: ${error.message}`); process.exit(2); }
 
-  // ② desde cuándo hay auditor: su primer evento CUALQUIERA (o ninguno)
-  const { data: primero } = await supabaseAdmin
+  const filas = eventos ?? [];
+  const latidos = filas.map((f: any) => leerLatido(f.denied_reason)).filter(Boolean) as NonNullable<ReturnType<typeof leerLatido>>[];
+  const discrepancias = filas.filter((f: any) => !leerLatido(f.denied_reason));
+  const noVista = discrepancias.filter((d: any) => String(d.denied_reason ?? '').includes('no-vista'));
+
+  // ⭐ La suma es exacta PORQUE el latido lleva deltas. Con acumulados habría que
+  // saber qué runtime escribió cada fila para tomar el máximo — un dato que no está
+  // ahí. La aritmética se eligió para que este lector no tenga que ser listo.
+  const conVeredicto = latidos.reduce((a, l) => a + l.veredictos, 0);
+  const sinVeredicto = latidos.reduce((a, l) => a + l.sinVeredicto, 0);
+  const modosVistos = [...new Set(latidos.map((l) => l.modo))];
+
+  // ② el ancla: el primer LATIDO de siempre (no el primer evento, no el de la ventana).
+  const { data: primerLatido } = await supabaseAdmin
     .from('access_events')
-    .select('occurred_at')
+    .select('occurred_at, denied_reason')
     .eq('surface', 'plan-auditor')
+    .like('denied_reason', 'latido:%')
     .order('occurred_at', { ascending: true })
     .limit(1);
 
-  // ③ EXPOSICIÓN — ¿se ha usado el sistema en la ventana? Cero discrepancias con cero
-  //    tráfico no es un aprobado: es silencio.
-  const { count: trafico } = await supabaseAdmin
-    .from('access_events')
-    .select('*', { count: 'exact', head: true })
-    .neq('surface', 'plan-auditor')
-    .gte('occurred_at', desde);
-
-  const n = (difs ?? []).length;
-  const noVista = (difs ?? []).filter((d: any) => String(d.denied_reason ?? '').includes('no-vista'));
-  const otras = n - noVista.length;
-
   console.log(`  ── la ventana (${CRITERIO_DE_SALIDA.diasDeTrafico} días) ─────────────────────────────────`);
-  console.log(`   discrepancias del auditor ....... ${n}   (⛔ no-vista ${noVista.length} · otras ${otras})`);
-  console.log(`   tráfico del sistema ............. ${trafico ?? 0} eventos`);
-  console.log(`   primer evento del auditor ....... ${primero?.[0]?.occurred_at ?? '— NUNCA HA ESCRITO —'}`);
+  console.log(`   latidos ......................... ${latidos.length}${modosVistos.length ? `   (modo en prod: ${modosVistos.join(', ')})` : ''}`);
+  console.log(`   queries CON veredicto ........... ${conVeredicto}`);
+  console.log(`   sin veredicto (ilegible/no-med) . ${sinVeredicto}${sinVeredicto > conVeredicto ? '   ⚠️ más ceguera que medición' : ''}`);
+  console.log(`   discrepancias ................... ${discrepancias.length}   (⛔ no-vista ${noVista.length} · otras ${discrepancias.length - noVista.length})`);
+  console.log(`   primer latido ................... ${primerLatido?.[0]?.occurred_at ?? '— EL AUDITOR NO HA LATIDO NUNCA —'}`);
 
   if (noVista.length) {
     console.log('\n  ⛔ NO-VISTA — el motor iba a leer algo que la puerta no miró:\n');
@@ -79,27 +104,33 @@ async function main() {
 
   // ── el veredicto ──────────────────────────────────────────────────────────
   //
-  // ⚠️ Las tres condiciones se evalúan por SEPARADO y se dice cuál falta. Un «todavía
-  // no» sin decir qué falta es lo que hace que una fase se quede parada sin que nadie
-  // sepa qué la desbloquea.
-  const hayAuditor = !!primero?.[0];
-  const dias = hayAuditor
-    ? (Date.now() - new Date(primero![0]!.occurred_at as string).getTime()) / DIA_MS
+  // ⚠️ Las condiciones se evalúan por SEPARADO y se dice cuál falta. Un «todavía no»
+  // sin decir qué falta es lo que hace que una fase se quede parada sin que nadie sepa
+  // qué la desbloquea.
+  const hayLatido = !!primerLatido?.[0];
+  const dias = hayLatido
+    ? (Date.now() - new Date(primerLatido![0]!.occurred_at as string).getTime()) / DIA_MS
     : 0;
-  const cExposicion = (trafico ?? 0) > 0;
-  const cVentana = dias >= CRITERIO_DE_SALIDA.diasDeTrafico;
+
+  const cMidiendo = latidos.length > 0;
   const cLimpio = noVista.length === CRITERIO_DE_SALIDA.discrepanciasSinExplicar;
+  const cVentana = cMidiendo && dias >= CRITERIO_DE_SALIDA.diasDeTrafico;
+  const cVolumen = conVeredicto >= CRITERIO_DE_SALIDA.queriesSinDiscrepancia;
 
   console.log(`\n${'─'.repeat(72)}`);
+  console.log(`  ⓪ el auditor ESTÁ midiendo ... ${cMidiendo ? 'SÍ ✅' : 'NO ⛔ (sin latidos: la sombra está apagada, o no se ha desplegado)'}`);
   console.log(`  ① sin no-vista ............... ${cLimpio ? 'SÍ ✅' : `NO ⛔ (${noVista.length})`}`);
   console.log(`  ② ventana de ${String(CRITERIO_DE_SALIDA.diasDeTrafico).padStart(2)} días ......... ${cVentana ? 'SÍ ✅' : `NO ⏳ (llevan ${dias.toFixed(1)})`}`);
-  console.log(`  ③ hay exposición real ........ ${cExposicion ? 'SÍ ✅' : 'NO ⚠️  (cero tráfico: el silencio no es evidencia)'}`);
+  console.log(`  ③ ${String(CRITERIO_DE_SALIDA.queriesSinDiscrepancia).padStart(3)} queries con veredicto . ${cVolumen ? 'SÍ ✅' : `NO ⏳ (${conVeredicto})`}`);
   console.log(`${'─'.repeat(72)}`);
 
-  const listo = cLimpio && cVentana && cExposicion;
+  // ⭐ ① pasa VACUAMENTE cuando no hay mediciones —cero discrepancias porque cero
+  // miradas—, y por eso ⓪ existe y va primero: sin él, el silencio se lee como salud.
+  // §12·30, que este mismo fichero llegó a incumplir.
+  const listo = cMidiendo && cLimpio && cVentana && cVolumen;
   console.log(listo
     ? '  🏁 CRITERIO CUMPLIDO — P·4·bis puede retirar el segundo parser.\n'
-    : '  ⏳ TODAVÍA NO. El auditor sigue en sombra, y arriba está QUÉ falta.\n');
+    : `  ⏳ TODAVÍA NO.${cMidiendo ? ' Arriba está QUÉ falta.' : ' Y lo primero que falta es ENCENDER la sombra en producción.'}\n`);
   process.exit(listo ? 0 : 1);
 }
 
