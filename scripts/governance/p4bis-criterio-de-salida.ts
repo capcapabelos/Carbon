@@ -34,9 +34,13 @@
  * el total exacto. Así:
  *
  *   ⓪ **¿está midiendo?**  hay latidos ⇒ la sombra está encendida de verdad.
- *   ①  cero discrepancias `no-vista`.
- *   ②  la ventana cuenta desde el **primer latido**, es decir desde que se encendió.
- *   ③  **queries con VEREDICTO**, no tráfico ajeno — y contra el número declarado.
+ *   ①  cero discrepancias `no-vista` **SIN EXPLICAR** — el registro está en
+ *      `p4bis-discrepancias.ts`, en código, para que lo lea el gate y no una persona.
+ *   ②  **cobertura**: las formas del corpus pasadas por la puerta (`p4bis-arnes-corpus`).
+ *      Sustituye a los 14 días de calendario, que medían cobertura por un proxy malo.
+ *   ③  **queries de USUARIO con veredicto**. ⚠️ Los latidos del arnés van marcados
+ *      (`origen=arnes`) y **no cuentan**: si contaran, correr el arnés diez veces
+ *      aprobaría «300 queries de usuario» sin un solo usuario.
  *
  * ⚠️ `ilegible` y `no-medido` se cuentan aparte y **no suman** a ③: un auditor roto en
  * silencio produciría 500 «mediciones» sin haber medido nada, y aprobar por volumen sin
@@ -44,6 +48,7 @@
  */
 import supabaseAdmin from '../../lib/db/client';
 import { CRITERIO_DE_SALIDA, modoDelAuditor, leerLatido, leerCobertura } from '../../lib/compute/plan-auditor';
+import { estaExplicada } from '../../lib/compute/p4bis-discrepancias';
 
 const DIA_MS = 86_400_000;
 
@@ -73,7 +78,12 @@ async function main() {
   const latidos = filas.map((f: any) => leerLatido(f.denied_reason)).filter(Boolean) as NonNullable<ReturnType<typeof leerLatido>>[];
   const coberturas = filas.map((f: any) => leerCobertura(f.denied_reason)).filter(Boolean) as NonNullable<ReturnType<typeof leerCobertura>>[];
   const discrepancias = filas.filter((f: any) => !leerLatido(f.denied_reason) && !leerCobertura(f.denied_reason));
-  const noVista = discrepancias.filter((d: any) => String(d.denied_reason ?? '').includes('no-vista'));
+  const noVistaTodas = discrepancias.filter((d: any) => String(d.denied_reason ?? '').includes('no-vista'));
+  // ⭐ El criterio no pide «cero jamás»: pide que las que haya estén EXPLICADAS por
+  // escrito. Sin un registro que el gate pueda leer, esa cláusula no se podía evaluar
+  // — el mismo fallo que P·4·bis·1 arregló en la ventana.
+  const noVista = noVistaTodas.filter((d: any) => !estaExplicada(String(d.denied_reason ?? ''), String(d.occurred_at)));
+  const explicadas = noVistaTodas.length - noVista.length;
 
   // ⭐ De la cobertura manda la MEJOR corrida, no la suma: pasar el corpus dos veces no
   // es más cobertura, es la misma dos veces. Sumar convertiría repetir en progreso.
@@ -85,15 +95,21 @@ async function main() {
   // ⭐ La suma es exacta PORQUE el latido lleva deltas. Con acumulados habría que
   // saber qué runtime escribió cada fila para tomar el máximo — un dato que no está
   // ahí. La aritmética se eligió para que este lector no tenga que ser listo.
-  const conVeredicto = latidos.reduce((a, l) => a + l.veredictos, 0);
-  const sinVeredicto = latidos.reduce((a, l) => a + l.sinVeredicto, 0);
+  // ⭐⭐ ③ mide EXPOSICIÓN REAL, así que los latidos del ARNÉS no cuentan. Si contaran,
+  // correr el arnés diez veces satisfaría «300 queries de usuario» SIN UN SOLO USUARIO:
+  // el criterio se aprobaría a sí mismo. Se separa por el marcador `origen=`.
+  const deUsuario = latidos.filter((l) => !l.origen);
+  const delArnes = latidos.filter((l) => l.origen);
+  const conVeredicto = deUsuario.reduce((a, l) => a + l.veredictos, 0);
+  const conVeredictoArnes = delArnes.reduce((a, l) => a + l.veredictos, 0);
+  const sinVeredicto = deUsuario.reduce((a, l) => a + l.sinVeredicto, 0);
   const modosVistos = [...new Set(latidos.map((l) => l.modo))];
 
   console.log('  ── lo escrito por el auditor (últimos 30 días) ──────────────────');
   console.log(`   latidos ......................... ${latidos.length}${modosVistos.length ? `   (modo en prod: ${modosVistos.join(', ')})` : ''}`);
-  console.log(`   queries CON veredicto ........... ${conVeredicto}`);
+  console.log(`   queries CON veredicto (usuario) . ${conVeredicto}   (+${conVeredictoArnes} del arnés, que NO cuentan)`);
   console.log(`   sin veredicto (ilegible/no-med) . ${sinVeredicto}${sinVeredicto > conVeredicto ? '   ⚠️ más ceguera que medición' : ''}`);
-  console.log(`   discrepancias ................... ${discrepancias.length}   (⛔ no-vista ${noVista.length} · otras ${discrepancias.length - noVista.length})`);
+  console.log(`   discrepancias ................... ${discrepancias.length}   (⛔ no-vista SIN explicar ${noVista.length} · explicadas ${explicadas} · otras ${discrepancias.length - noVistaTodas.length})`);
   console.log(`   corridas del arnés del corpus ... ${coberturas.length}   (mejor: ${mejorCobertura.formas}/${CRITERIO_DE_SALIDA.formasDelCorpus} formas)`);
 
   if (noVista.length) {

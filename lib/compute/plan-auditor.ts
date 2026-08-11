@@ -46,23 +46,6 @@ import type { SqlEngineAdapter } from './engine-adapter';
 import { leerPlan } from '../warehouse/query/plan-reader';
 import type { HechosDelPlan } from '../warehouse/query/plan-facts';
 
-/**
- * ⭐ EL CRITERIO DE SALIDA — cuándo el auditor deja de auditar y pasa a decidir.
- *
- * Escrito aquí, en el código, y no sólo en un documento: es lo que impide que la etapa
- * de sombra se vuelva permanente por comodidad.
- *
- *   ① CERO discrepancias de clase `no-vista` en **500 queries reales** consecutivas.
- *      (`no-vista` = el motor iba a leer algo que la puerta no miró. Es la única clase
- *       que representa un agujero; las demás son ruido de forma.)
- *   ② Al menos **dos semanas** de tráfico, para que entren formas que un día suelto no
- *      trae (vistas, `information_schema`, multi-namespace, escrituras).
- *   ③ Las discrepancias que queden, **todas explicadas por escrito** — como las 7 de
- *      P·3. Una sin explicar bloquea el paso: no se promueve lo que no se entiende.
- *
- * Cumplidos los tres ⇒ `enforce`, y después **P·4·bis retira el segundo parser**. Que
- * es el destino declarado, no una posibilidad.
- */
 // ── ⚠️⚠️ POR QUÉ YA NO HAY «14 DÍAS» ────────────────────────────────────────
 //
 // P·4 pedía **14 días de tráfico**, con este motivo escrito: *«para que entren formas
@@ -102,9 +85,24 @@ export const CRITERIO_DE_SALIDA = {
   /** Exposición real: queries de usuario auditadas con veredicto. No bloquea la
    *  cobertura; demuestra que el auditor vive en el camino caliente. */
   queriesConVeredicto: 300,
-  /** ⭐ Lo que sustituye a los 14 días: **todas** las formas de `plan-corpus.ts`
-   *  pasadas por la puerta. Es un número derivado del corpus, no elegido a ojo. */
-  formasDelCorpus: 31,
+  /**
+   * ⭐ Lo que sustituye a los 14 días: las formas del corpus pasadas POR LA PUERTA.
+   *
+   * ⚠️ **17, no 31, y el porqué es parte del criterio.** El arnés corre 21 de las 31
+   * formas de `plan-corpus.ts` —omite `sintaxis-rota` (el motor la rechaza antes de
+   * que haya nada que auditar), `tvf-prohibida` (la mide el corpus de lectura) y
+   * `create-table`/`ctas` (dejarían una huérfana por corrida)—, y de esas 21 la puerta
+   * rechaza 4 **por política suya, no por el auditor**:
+   *
+   *   · `tvf-permitida`      — exige al menos una tabla del Warehouse
+   *   · `nombre-inexistente` — correcto: no existe
+   *   · `insert-values` · `insert-select` — el editor no admite `INSERT` (B3, abierto)
+   *
+   * ⇒ 17 es **lo auditable hoy**, y el día que `INSERT` entre subirá a 19. Poner 31
+   * sería un criterio que nadie puede cumplir; poner un número sin explicar de dónde
+   * sale sería peor. La lista de exclusiones vive con el número, no en otro sitio.
+   */
+  formasDelCorpus: 17,
   discrepanciasSinExplicar: 0,
 } as const;
 
@@ -157,11 +155,36 @@ export const LATIDO_PREFIJO = 'latido:';
  * y el lector la escriben cada uno por su lado, divergen — y el que se entera es el
  * gate, dando un verde que no significa nada.
  */
-export function formatearLatido(modo: ModoAuditor, veredictos: number, sinVeredicto: number): string {
-  return `${LATIDO_PREFIJO}${modo} veredictos=${veredictos} sinVeredicto=${sinVeredicto}`;
+export function formatearLatido(
+  modo: ModoAuditor,
+  veredictos: number,
+  sinVeredicto: number,
+  origen = origenDelAuditor(),
+): string {
+  const suf = origen ? ` origen=${origen}` : '';
+  return `${LATIDO_PREFIJO}${modo} veredictos=${veredictos} sinVeredicto=${sinVeredicto}${suf}`;
 }
 
-export interface Latido { modo: string; veredictos: number; sinVeredicto: number }
+// ── ⭐⭐ DE DÓNDE VIENE EL VEREDICTO, Y POR QUÉ HAY QUE SABERLO ──────────────
+//
+// El criterio de salida tiene DOS condiciones que miden cosas distintas:
+//   ② COBERTURA — las formas del corpus, que las produce un ARNÉS a propósito;
+//   ③ EXPOSICIÓN — queries de USUARIO, que demuestran que el auditor vive en el
+//      camino caliente.
+//
+// ⛔ Si los latidos del arnés fueran indistinguibles, correr el arnés diez veces
+// satisfaría ③ **sin un solo usuario**: el criterio se aprobaría a sí mismo. Es la
+// misma clase de trampa que §12·30 (silencio leído como salud), sólo que al revés —
+// ruido propio leído como tráfico ajeno.
+//
+// ⇒ El arnés se DECLARA (`PLAN_AUDITOR_ORIGEN=arnes`) y el gate cuenta por separado.
+// Un latido sin origen es tráfico real, que es el defecto correcto: lo que se marca
+// es lo artificial, no lo genuino.
+export function origenDelAuditor(): string {
+  return (process.env.PLAN_AUDITOR_ORIGEN ?? '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+}
+
+export interface Latido { modo: string; veredictos: number; sinVeredicto: number; origen: string | null }
 
 // ── El sello de COBERTURA que deja el arnés del corpus ───────────────────────
 //
@@ -187,8 +210,10 @@ export function leerCobertura(reason: string | null | undefined): Cobertura | nu
  *  que un cero: un latido ilegible se cuenta como ausencia, nunca como aprobado. */
 export function leerLatido(reason: string | null | undefined): Latido | null {
   if (!reason || !reason.startsWith(LATIDO_PREFIJO)) return null;
-  const m = /^latido:(\w+) veredictos=(\d+) sinVeredicto=(\d+)$/.exec(reason.trim());
-  return m ? { modo: m[1]!, veredictos: Number(m[2]), sinVeredicto: Number(m[3]) } : null;
+  // El sufijo `origen=` es OPCIONAL: los latidos escritos antes de existir no lo
+  // llevan, y tratarlos como ilegibles borraría medición ya hecha.
+  const m = /^latido:(\w+) veredictos=(\d+) sinVeredicto=(\d+)(?: origen=([a-z0-9_-]+))?$/.exec(reason.trim());
+  return m ? { modo: m[1]!, veredictos: Number(m[2]), sinVeredicto: Number(m[3]), origen: m[4] ?? null } : null;
 }
 
 /** `off` no mide · `shadow` mide y NO decide · `enforce` rechaza (el destino). */
@@ -346,7 +371,30 @@ export async function auditarPlan(e: EntradaAuditor): Promise<Veredicto> {
     cachear(clave, hechos);
   }
 
-  const vistos = new Set(e.vioLaPuerta.map(norm));
+  // ⭐⭐ LA COMPARACIÓN ES SIMÉTRICA, y N·3 es quien lo destapó.
+  //
+  // `cubierta()` ya probaba las dos formas legítimas **del lado del PLAN** (coordenada
+  // entera o último segmento). Faltaba hacerlo del lado de LA PUERTA, y mientras el
+  // namespace físico espejaba la taxonomía no se notaba: los dos lados escribían la
+  // misma cadena.
+  //
+  // Con el namespace OPACO dejan de coincidir — medido por el arnés:
+  //   la puerta anotó  `main.default.p4_fx_a`   (la coordenada LÓGICA)
+  //   el plan devolvió `prod.w_<hex>.p4_fx_a`   (la FÍSICA)
+  // …y el auditor cantó `no-vista` sobre una tabla que la puerta SÍ autorizó. Un
+  // falso positivo en `enforce` habría rechazado la query de un usuario legítimo.
+  //
+  // ⇒ Cada token visto entra por su forma entera Y por su último segmento. Comparar
+  // sólo una forma mide el instrumento, no el sistema — la lección de P·3, que aquí
+  // faltaba aplicar en el otro sentido.
+  const vistos = new Set<string>();
+  for (const t of e.vioLaPuerta) {
+    const n = norm(t);
+    if (!n) continue;
+    vistos.add(n);
+    const ultimo = n.split('.').pop();
+    if (ultimo) vistos.add(ultimo);
+  }
   const referencias = hechos.referencias.map((r) => r.join('.'));
   const faltan = hechos.referencias.filter((r) => !cubierta(r, vistos)).map((r) => r.join('.'));
 
@@ -493,6 +541,31 @@ export function estadoLatido() { return { veredictos: _veredictos, sinVeredicto:
 function tocaLatir(): boolean {
   const total = _veredictos + _sinVeredicto;
   return total === 1 || total % LATIDO_CADA === 0;
+}
+
+/**
+ * ⭐⭐ CIERRA el latido emitiendo lo que quede pendiente.
+ *
+ * ⚠️ Sin esto, **todo proceso que sirva menos de `LATIDO_CADA` veredictos reporta 1**:
+ * el latido salta al primero y luego cada 50, así que los 16 restantes de una corrida
+ * de 17 se pierden al morir el proceso. Medido con el arnés: 17 formas → `veredictos=1`.
+ *
+ * ⛔ Y no es sólo cosa del arnés: en serverless **cada runtime es un proceso corto**,
+ * así que la condición ③ del criterio (300 queries con veredicto) subcontaría del
+ * orden de 50× y no llegaría nunca. Un contador que sólo publica en múltiplos de 50
+ * mide bien la carga alta y miente en la baja, que es justo la que tenemos.
+ *
+ * ⚠️ Lo que este cierre NO resuelve: un runtime serverless que se congela sin avisar
+ * tampoco lo llamará. Se declara en vez de fingir que está cubierto.
+ */
+export async function cerrarLatido(workspaceId: string | null, modo: ModoAuditor = modoDelAuditor()): Promise<void> {
+  const dV = _veredictos - _marcaV;
+  const dS = _sinVeredicto - _marcaS;
+  if (!workspaceId || (dV === 0 && dS === 0)) return;
+  _marcaV = _veredictos;
+  _marcaS = _sinVeredicto;
+  _emitidos++;
+  await escribirEvento(workspaceId, 'ok', formatearLatido(modo, dV, dS));
 }
 
 /** La línea que sale al log. Un veredicto que no se lee no mide nada. */

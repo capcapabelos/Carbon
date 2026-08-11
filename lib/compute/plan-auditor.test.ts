@@ -161,8 +161,11 @@ describe('P·4 · el modo y el criterio de salida', () => {
     // Que no haya campo de días es la decisión, y este test la fija: si alguien lo
     // reintroduce, tiene que discutirlo aquí.
     expect(CRITERIO_DE_SALIDA).not.toHaveProperty('diasDeTrafico');
-    // ⚠️ Y el número de formas se DERIVA del corpus, no se elige a ojo.
-    expect(CRITERIO_DE_SALIDA.formasDelCorpus).toBe(PLAN_CORPUS.length);
+    // ⚠️ El número de formas sale del CORPUS, no de la nada — pero es un SUBCONJUNTO:
+    // el arnés omite 10 por diseño y la puerta rechaza 4 por política suya. Lo que este
+    // test impide es que alguien lo suba por encima de lo que existe, o lo ponga a 0.
+    expect(CRITERIO_DE_SALIDA.formasDelCorpus).toBeGreaterThan(0);
+    expect(CRITERIO_DE_SALIDA.formasDelCorpus).toBeLessThanOrEqual(PLAN_CORPUS.length);
   });
 });
 
@@ -245,10 +248,46 @@ describe('P·4·bis · el latido', () => {
   });
 
   it('⭐ el emisor y el lector comparten la forma — el día que divergen, el gate miente', () => {
-    expect(leerLatido(formatearLatido('shadow', 7, 2))).toEqual({ modo: 'shadow', veredictos: 7, sinVeredicto: 2 });
+    expect(leerLatido(formatearLatido('shadow', 7, 2, ''))).toEqual({ modo: 'shadow', veredictos: 7, sinVeredicto: 2, origen: null });
+    // ⭐ Y con origen: es lo que impide que el arnés se cuente como tráfico de usuario.
+    expect(leerLatido(formatearLatido('shadow', 7, 2, 'arnes'))).toEqual({ modo: 'shadow', veredictos: 7, sinVeredicto: 2, origen: 'arnes' });
     // Y lo que NO es un latido no se lee como uno vacío: se lee como nada.
     expect(leerLatido('shadow:no-vista faltan=[a]')).toBeNull();
     expect(leerLatido('latido:shadow malformado')).toBeNull();
     expect(leerLatido(null)).toBeNull();
+  });
+});
+
+describe('P·4·bis · la comparación es SIMÉTRICA (lo destapó N·3)', () => {
+  const conPlan2 = (p: string) => `== Parsed Logical Plan ==\n${p}\n\n== Analyzed Logical Plan ==\nx`;
+  const motor2 = (plan: string) => ({
+    engine: 'spark' as const,
+    capabilities: () => ({ substrate: 'iceberg' as const, sql: true }) as never,
+    runQuery: async () => ({ columns: [{ name: 'p' }], rows: [{ p: plan }] }) as never,
+  });
+
+  it('⭐ la puerta anota la coordenada LÓGICA y el plan devuelve la FÍSICA → acuerdo', async () => {
+    // El caso exacto que midió el arnés: con el namespace opaco los dos lados escriben
+    // cadenas distintas para la MISMA tabla. Antes daba `no-vista` — un falso positivo
+    // que en `enforce` habría rechazado la query de un usuario legítimo.
+    limpiarCacheAuditor();
+    const v = await auditarPlan({
+      engine: motor2(conPlan2("'UpdateTable\n+- 'UnresolvedRelation [prod, w_abc123, p4_fx_a], [__required_write_privileges__=UPDATE], false")) as never,
+      sqlEjecutado: 'UPDATE prod.w_abc123.p4_fx_a SET v = v',
+      vioLaPuerta: ['main.default.p4_fx_a'],
+      session: {} as never,
+    });
+    expect(v.estado).toBe('acuerdo');
+  });
+
+  it('⛔ y sigue cazando lo que la puerta NO vio — la severidad no se afloja', async () => {
+    limpiarCacheAuditor();
+    const v = await auditarPlan({
+      engine: motor2(conPlan2("'Project [*]\n+- 'UnresolvedRelation [prod, w_abc123, secreta], [], false")) as never,
+      sqlEjecutado: 'SELECT * FROM prod.w_abc123.secreta',
+      vioLaPuerta: ['main.default.p4_fx_a'],
+      session: {} as never,
+    });
+    expect(v.estado).toBe('no-vista');
   });
 });
