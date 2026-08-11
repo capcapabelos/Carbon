@@ -134,7 +134,7 @@ fallando igual**. Es la razón por la que este documento existe en vez de un `ve
 | **N·3·d** | ⚠️ **el control negativo**: un workspace SIN canary sigue naciendo en el espejo, sin regresión | dos corridas de N·3, una por régimen |
 | **N·4** | **retirar la fórmula del espejo** + trinquete que impida reintroducirla | `check:` propio, en frío |
 | **N·5** | ⭐ **la coordenada lógica pasa a GOBERNARSE** | 🟡 **mecanismo hecho, INERTE** — y el gate encontró por qué. Ver §5·ter |
-| **N·6** | *(horizonte)* `catalog = warehouse`, el mapeo canónico | reabrir con ⑫ medido: el coste **no** es el obstáculo; la mudanza sí |
+| **N·6** | ⭐ **cambió de significado** — ya no es naming (lo cerraron N·1/N·4), es **aislamiento de almacenamiento** | 🟡 **mitad hecha**: 7 de 8 inquilinos servidos por SU warehouse. El 8º exige mudanza. Ver §5·quater |
 
 ⭐ **N·3·a va primero y no se puede saltar.** El resto son reversibles; **el token no**:
 `datasets.iceberg_namespace` se pinea al commitear, así que un token mal elegido es
@@ -266,6 +266,68 @@ después: SELECT * FROM n3_item_…
 ⇒ Los dos frentes de esta sesión —el parser del motor y el paradigma de nombres— **no
 eran paralelos: son el mismo**. Gobernar el tercer nivel del nombre exige dejar de
 tratar el SQL como texto, que es exactamente lo que P·4·bis retira.
+
+---
+
+## 5·quater · 🟡 N·6 — y por qué dejó de ser la fase que parecía
+
+### ⭐ N·6 cambió de significado bajo nuestros pies
+
+Se planteó como *«adoptar el mapeo canónico: el catálogo del usuario ES un warehouse
+de Lakekeeper»*. Era una pregunta de **nombres**.
+
+**N·1 y N·4 ya resolvieron los nombres**: el namespace físico es `{env}.w_{workspace}`
+y la taxonomía vive en Index. La tenencia **ya está expresada en el namespace**, y
+OpenFGA hereda jerárquicamente sobre namespaces.
+
+⇒ Lo que queda de N·6 **no es naming: es aislamiento de ALMACENAMIENTO** — prefijo
+propio en R2, credencial propia, residencia. Que es exactamente lo que el código ya
+modelaba como opt-in con motivo declarado (`dedicated_storage`, `jurisdiction`).
+**No era una fase pendiente: era una capacidad ya diseñada y sin encender.**
+
+### ⛔ Y no hay versión incremental — medido, no razonado
+
+La cara resuelve el warehouse **por inquilino y por petición**, no por tabla:
+
+```ts
+prefijoDestino = tenantUpstreamPrefix(workspaceId) ?? upstreamPrefix()
+```
+
+⇒ En cuanto `isDedicated` es cierto, **todas** las peticiones de ese inquilino van a su
+warehouse, y lo que siga en el compartido **deja de ser alcanzable**. No es teoría: ya
+le pasó a **15 tablas** en `carbon-test-w-*` — existen, y la puerta no llega.
+
+### El reparto, medido (`n6-coste-de-la-mudanza.ts`)
+
+```
+7 inquilinos → encender es GRATIS (0 tablas)
+1 inquilino  → 123 tablas / 128.012 filas quedarían INALCANZABLES
+```
+
+### 🏁 N·6·a — hecho: la mitad que no cuesta
+
+`n6a-encender-warehouse-propio.ts --aplicar`: **7 de 8 encendidos y verificados**
+releyendo la fila (la lección del falso verde de N·3·a). El script **se niega** a tocar
+un inquilino con datos: un flag que parece un interruptor y es una mudanza no se aplica
+a ciegas.
+
+Verificado: `n2-que-es-w-uuid` dice **«la cara le sirve: SU warehouse»** en 7 de 8, y
+`n3e-regresion-espejo` sigue verde para el que se quedó en el compartido.
+
+⇒ Cada inquilino nuevo **nace ya en el mapeo canónico** —su warehouse, su prefijo, su
+credencial— sin mover un byte. Lo que no se haga hoy sólo cuesta más mañana.
+
+### Lo que queda, y es del owner
+
+El inquilino con 123 tablas exige **copiar bytes** (Lakekeeper valida el `key-prefix`
+antes de leer la metadata ⇒ `register_table` no adopta cross-warehouse). Tres salidas,
+y ninguna es obviamente la buena:
+
+| | |
+|---|---|
+| **copiar** | 128.012 filas, una vez. Honesto y acotado |
+| **enrutar por TABLA en la cara** | permitiría estar a caballo — pero el warehouse es un concepto de CONEXIÓN, y hacerlo por tabla lo desnaturaliza |
+| **no hacerlo** | ⭐ defendible: tras N·1/N·4 la tenencia ya está en el namespace. El warehouse propio sólo añade **aislamiento de almacenamiento**, que es una necesidad de cliente (residencia), no de arquitectura |
 
 ---
 
