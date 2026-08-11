@@ -305,7 +305,7 @@ ledger a 0, `CREATE TABLE` y CTAS).
 
 | | |
 |---|---|
-| ⛔⛔ **`DELETE` borra las filas cuyo predicado es UNKNOWN** | **GUARDADO en el editor** (`DELETE_NULL_GUARD=reject` en prod) — ⚠️ pero **los pipelines no pasan por la puerta**, así que ahí sigue vivo |
+| ⛔⛔ **`DELETE` borra las filas cuyo predicado es UNKNOWN** | ⛔⛔ **CORRECCIÓN 08-11 tarde: NO estaba guardado en producción.** Aquí ponía *«GUARDADO en el editor (`DELETE_NULL_GUARD=reject` en prod)»* y era **falso por partida doble** — el último deploy de producción es del **10-ago 22:22** y el código del guardián se commiteó el **11-ago 16:09**, 18 h después; y la variable, puesta 2 h antes de medirlo, es **posterior al deploy**, así que ese runtime no la lee. El defecto lleva **todo el día vivo también en el editor**. Se cierra con el despliegue, no estaba cerrado |
 | ⛔⛔ **Un BIGINT pierde precisión al llegar al cliente** | no es dialecto: es **transporte**. El `DECIMAL` sí viaja como texto ⇒ el arreglo es hacer lo mismo con los enteros de 64 bits |
 | ⚠️ **El contrato cubre las sesiones del PUENTE** | notebooks, pipelines e ingesta corren Spark **con su propia configuración**: sin medir si tienen los mismos interruptores |
 | ⚠️ **`LAKEHOUSE_NAMESPACE` no apunta a donde está el dato** | `main.test` (9 datasets) vs `main.default` (84). Y los **20 con namespace NULL** podrían ser los **20 fantasmas** del censo de deriva — **por medir** |
@@ -398,6 +398,18 @@ Las 25 del 04 siguen vigentes. **Lo que añadió el 08-11:**
 36. ⭐ **Un número declarado que ningún lector lee es decoración.** `queriesSinDiscrepancia:
     500` estaba en `CRITERIO_DE_SALIDA` desde P·4 y **el gate nunca lo miraba**. Un
     criterio se audita entero: cada campo, ¿quién lo evalúa?
+37. ⛔⛔⛔ **UNA VARIABLE PUESTA NO ES UNA VARIABLE VIGENTE, Y UN COMMIT NO ES UN
+    DESPLIEGUE.** Este documento afirmaba que el `DELETE` estaba guardado *en producción*
+    con la única prueba de que la variable **existía en Vercel**. El deploy vivo era
+    **18 h anterior al código del guardián** y **2 h anterior a la variable** ⇒ el
+    guardián llevaba todo el día apagado mientras el doc decía lo contrario. Es la
+    hermana de la lección de `legacy-plane-removal` (*un health-check dice que el proceso
+    vive, no que el camino exista*): **la prueba de que algo está activo es una medición
+    contra el runtime desplegado, jamás la existencia de su configuración.**
+    ⇒ Corolario operativo: **el deploy de producción sale del working tree local** (no
+    hay integración con git: `vercel inspect` no trae metadata de commit), así que
+    desplegar con el árbol sucio embarcaría trabajo a medias. Se despliega **desde un
+    `git worktree` limpio del commit**, nunca desde el directorio de trabajo.
 
 ---
 
