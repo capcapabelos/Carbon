@@ -128,7 +128,7 @@ fallando igual**. Es la razón por la que este documento existe en vez de un `ve
 | | Qué | Gate |
 |---|---|---|
 | **N·3** | ⭐ **medir si un catálogo/esquema nuevo funciona** | 🏁 `n3-namespace-nuevo.ts` — **NO**, y el punto de rotura es un `INSERT` sin efecto físico (hecho ⑤) |
-| **N·3·a** | ⭐⭐ **el token de entorno, decidido y ÚNICO** — resolver la divergencia ⑪ **antes** de acuñar nada | una sonda que afirme que Vercel, Railway y lo provisionado dicen **lo mismo**. ⚠️ Bloquea todo lo demás: el token se acuña **permanente** en cada tabla nueva |
+| **N·3·a** | ⭐⭐ **el token de entorno, decidido y ÚNICO** | 🏁 **CERRADA** — `n3a-token-de-entorno.ts` salida **0**. Token = **`prod`**, declarado (no derivado). Ver §5·bis |
 | **N·3·b** | **cubrir el SEGUNDO camino de nacimiento**: `opaqueNamespaceFor` en `table-materialise.ts` | `n3-namespace-nuevo.ts` **en verde**: `CREATE` + `UPDATE` + `SELECT` sobre `test.test1` |
 | **N·3·c** | **encender el canary sobre UN workspace** (`LAKEHOUSE_OPAQUE_NS_WORKSPACES=<id>`, nunca `*`) | el mismo N·3, contra ese workspace, **más** el censo físico enseñando `{env}.w_<hex>` recién creado |
 | **N·3·d** | ⚠️ **el control negativo**: un workspace SIN canary sigue naciendo en el espejo, sin regresión | dos corridas de N·3, una por régimen |
@@ -145,6 +145,71 @@ nivel del nombre es **decorativo en el camino de lectura**. Con el namespace opa
 coordenada deja de tener respaldo físico y pasa a depender **enteramente** de que Index la
 valide. Si N·5 no entra, `catalog.schema` es un adorno con aspecto de frontera — que es
 peor que no tenerlo.
+
+---
+
+## 5·bis · 🏁 N·3·a, cerrada — y la corrección que destapó
+
+### El token es **`prod`**, y por qué ése
+
+Lo que dicen los referentes: **el entorno es una FRONTERA, no un prefijo.** Unity
+Catalog usa **un catálogo por entorno**, con su propia ubicación de almacenamiento y un
+**ISOLATED binding** que hace la producción inalcanzable desde dev *«even if an identity
+is misconfigured»*. Lakekeeper ofrece **Project → Warehouse** para lo mismo.
+
+⚠️ **Y nuestro código ya está de acuerdo**: `carbon-<env>-w-<hex>` + key-prefix
+`<env>/w_<hex>`. El token dentro del namespace es **redundante con el warehouse**…
+
+…salvo que hoy es **portante**, y por tres hechos que se combinan: los 8 inquilinos caen
+al warehouse **compartido** (⑧), dev y prod comparten **el mismo control-plane** (los
+scripts con `.env.local` leen los mismos 84 datasets que sirve producción) ⇒ **los mismos
+UUID de workspace**, y comparten warehouse y credencial. **Sin token, un write de dev
+caería en el mismo namespace que producción.**
+
+⇒ `prod` en Vercel Production y Railway; `test` en local. **Declarado TRANSITORIO**: el
+norte es que el entorno sea el warehouse y el namespace quede en `w_{workspace}` a secas.
+Mientras el token viva en el nombre, *el aislamiento entre entornos es una convención que
+una errata derrota*.
+
+### ⛔ La corrección: los warehouses **no** estaban todos vacíos
+
+Este documento decía (⑦/⑧) que los 8 estaban vacíos. **Falso, y por medir en un solo
+sitio**: se miró el warehouse compartido y se concluyó sobre el sistema.
+
+```
+carbon-test-w-cccc70a5…   main.test 10 · test.p3_gate 1
+carbon-test-w-7b500f4d…   main.my_first_project 1 · main.default 1 · main.test 1
+```
+
+⭐⭐ **Y con ello `main.my_first_project` deja de ser un fantasma**: existe — en el
+warehouse del inquilino. Lo que le pasa es peor y más interesante: **es inalcanzable por
+ENRUTADO**, porque `isDedicated()` es falso y la cara sirve el compartido. El dato está y
+la puerta no llega. **15 tablas** en esa situación.
+
+### ⚠️ Y el reconciliador dio un FALSO VERDE antes de acertar
+
+`provisionTenantWarehouse` es **idempotente por workspace, no por token**: lleva un
+early-return —*«si ya está activo, no se toca nada»*— y **devuelve la fila vieja sin
+mirar el token que se le pase**. La primera corrida imprimió `🏁 reapuntado` **cuatro
+veces sin cambiar nada**, y sólo se cazó porque se volvió a correr el gate.
+
+⇒ Dos arreglos, y el segundo es el que vale: sacar la fila de `active` para que el
+provisionador vuelva a trabajar (estado intermedio **seguro**: con `state != active`,
+`isDedicated` es falso y la cara sigue sirviendo el compartido, que es lo que ya hacía),
+y **que el script COMPRUEBE el resultado releyendo la fila** en vez de fiarse de que la
+llamada no lanzara.
+
+### El estado tras reconciliar
+
+```
+② prod  8 inquilinos  ✅        ③ los 8 warehouses, 0 tablas ✅
+④ control · sin token NO acuña ✅
+🏁 COHERENTE — se puede acuñar con el token "prod".
+```
+
+⚠️ **`LAKEHOUSE_ENV=prod` puesto en Vercel Production**, pero *una variable puesta no es
+una variable vigente* (§12·37): **entra en vigor con el próximo despliegue**. No corre
+prisa — la acuñación sigue apagada hasta que exista `LAKEHOUSE_OPAQUE_NS_WORKSPACES`.
 
 ---
 
