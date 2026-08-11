@@ -1752,12 +1752,36 @@ const runQueryInner: RunQuery = async (rawSql, principal, opts) => {
     // (`main.default.` y `default.`), que es como la gente cualifica a medias. Lo que no
     // case se deja intacto: hay nombres lógicos CON PUNTO (6 de 89 medidos), y recortar
     // por el último punto se los comería.
+    // ⭐⭐⭐ N·3·b · EL NOMBRE LÓGICO SE PREGUNTA, NO SE RECORTA.
+    //
+    // Aquí había cirugía de cadenas: quitarle al token el prefijo del namespace
+    // probando sus sufijos. Funcionaba mientras el namespace físico ESPEJABA la
+    // taxonomía —token y namespace compartían prefijo— y **dejó de funcionar en el
+    // instante en que N·3·b rompió el espejo**: el token trae la coordenada LÓGICA
+    // (`test.test1.item`) y `nsDestino` es la FÍSICA (`prod.w_<hex>`), así que ningún
+    // sufijo casa, el bucle cae en `return token` y el nombre lógico se queda entero:
+    //
+    //   TABLE_OR_VIEW_NOT_FOUND: `prod`.`w_7b50…`.`test.test1.n3_item_…`   ⛔ medido
+    //
+    // ⚠️ Es la CUARTA aparición de la misma familia que P·5·a documentó con tres:
+    // una des-cualificación que no casa y **se calla**. La lección de entonces fue
+    // «que el caso mudo se registre»; la de ahora es más fuerte: **no recortar**.
+    //
+    // ⭐ `entry.name` es el nombre lógico que Index ya resolvió — y es exactamente el
+    // que la cara va a buscar (`physicalFromLogical` casa contra `datasets.name`).
+    // Preguntar al catálogo en vez de trocear el texto mata la familia entera.
     const nombreLogico = ((): string => {
+      const deIndex = typeof (entry as { name?: unknown }).name === 'string'
+        ? String((entry as { name?: unknown }).name).trim() : '';
+      if (deIndex) return deIndex;
+      // Sin nombre en el catálogo se recorta como antes — pero **se dice**: un
+      // camino silencioso es lo que hizo falta medir tres veces para encontrar.
       const partes = nsDestino.split('.').filter(Boolean);
       for (let i = 0; i < partes.length; i++) {
         const prefijo = `${partes.slice(i).join('.')}.`;
         if (token.toLowerCase().startsWith(prefijo.toLowerCase())) return token.slice(prefijo.length);
       }
+      console.log(`[write-target] sin nombre en Index y ningún prefijo casó · token=${token} ns=${nsDestino}`);
       return token;
     })();
     const fqn =

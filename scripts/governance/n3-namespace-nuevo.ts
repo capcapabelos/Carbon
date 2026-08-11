@@ -33,6 +33,7 @@
 import supabaseAdmin from '../../lib/db/client';
 import { runQuery, QueryRejectedError } from '../../lib/compute/junction';
 import { datasetTableName } from '../../lib/warehouse/query/fqn';
+import { opaqueNamespaceFor } from '../../lib/lakehouse/opaque-namespace';
 
 const CAT = process.env.N3_CATALOGO ?? 'test';
 const SCH = process.env.N3_ESQUEMA ?? 'test1';
@@ -97,16 +98,28 @@ async function main(): Promise<void> {
     fallos.push('① el CREATE no pasó');
   }
 
-  // ── ② el dataset en Index, con el ns NUEVO ───────────────────────────────
+  // ── ② el dataset en Index, con el namespace que TOCA según el régimen ────
+  //
+  // ⚠️⚠️ La primera versión exigía `ns === NS` (`test.test1`) SIEMPRE, y eso medía el
+  // régimen VIEJO: con N·3·b encendido lo correcto es justo lo contrario — el
+  // namespace estampado debe ser el OPACO. El gate marcaba ⛔ un sistema que hacía
+  // exactamente lo que se le había pedido. ⇒ **lo esperado se deriva del régimen**,
+  // preguntándole al mismo acuñador que usa la cara, no de una constante.
+  //
+  // ⚠️ Y se compara contra lo que acuñaría el ENTORNO DE LA CARA (`prod`), no el mío
+  // (`test` en .env.local): el que estampa es el runtime desplegado.
+  const nsEsperado = opaqueNamespaceFor(ref.workspace_id, {
+    ...process.env, LAKEHOUSE_ENV: 'prod', LAKEHOUSE_OPAQUE_NS_WORKSPACES: ref.workspace_id,
+  } as never) ?? NS;
   {
     const { data } = (await supabaseAdmin
       .from('datasets').select('id, iceberg_namespace')
       .eq('workspace_id', ref.workspace_id).eq('name', nombre).maybeSingle()) as any;
     datasetId = data?.id ?? null;
     const ns = data?.iceberg_namespace ?? null;
-    const ok = Boolean(datasetId) && ns === NS;
-    console.log(`  ② el dataset nace con iceberg_namespace=${JSON.stringify(ns)} ${ok ? '✅' : '⛔'}`);
-    if (!ok) fallos.push(`② el namespace estampado es ${JSON.stringify(ns)}, no ${NS}`);
+    const ok = Boolean(datasetId) && ns === nsEsperado;
+    console.log(`  ② el dataset nace con iceberg_namespace=${JSON.stringify(ns)} ${ok ? '✅' : '⛔'}   (esperado ${JSON.stringify(nsEsperado)})`);
+    if (!ok) fallos.push(`② el namespace estampado es ${JSON.stringify(ns)}, no ${nsEsperado}`);
   }
 
   // ── ③ + ④ lo FÍSICO: la tabla y el namespace ─────────────────────────────
@@ -114,13 +127,13 @@ async function main(): Promise<void> {
     const { listarNamespacesFisicos, existeTablaFisica } = await import('./n3-lib');
     const nss = await listarNamespacesFisicos().catch((e) => { console.log(`  (censo físico falló: ${e.message})`); return null; });
     if (nss) {
-      const existeNs = nss.some((n) => n.join('.') === NS);
-      console.log(`  ④ el namespace ${NS} existe FÍSICAMENTE ......... ${existeNs ? '✅' : '⛔'}`);
+      const existeNs = nss.some((n) => n.join('.') === nsEsperado);
+      console.log(`  ④ el namespace ${nsEsperado} existe FÍSICAMENTE ... ${existeNs ? '✅' : '⛔'}`);
       if (!existeNs) fallos.push('④ el namespace no se creó en el catálogo Iceberg');
     }
     if (datasetId) {
       const fisico = datasetTableName(datasetId);
-      const hay = await existeTablaFisica(NS, fisico).catch(() => false);
+      const hay = await existeTablaFisica(nsEsperado, fisico).catch(() => false);
       console.log(`  ③ la tabla física ${fisico} existe ......... ${hay ? '✅' : '⛔'}`);
       if (!hay) fallos.push('③ la tabla física no existe (fantasma)');
     }
