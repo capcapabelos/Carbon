@@ -110,13 +110,17 @@ async function main() {
   // que N ejecuciones de la misma query son UNA medición repetida N veces — y el
   // criterio se cumpliría sin haber visto una forma nueva. Se deduplica AQUÍ porque
   // cada runtime serverless vuelve a ver todas las formas como nuevas.
+  // ⚠️ Sólo `forma:usuario` cuenta — es decir, la que NO lleva marca de origen. Filtrar
+  // «todo menos arnes» dejaba colar cualquier otro origen (una validación mía, por
+  // ejemplo) como si fuera tráfico de usuario. La regla correcta es la estricta: se
+  // marca lo artificial, y **lo marcado nunca cuenta**, venga de donde venga.
   const formasUsuario = new Set(
-    filas.filter((f: any) => String(f.denied_reason ?? '').startsWith('forma:')
-      && !String(f.denied_reason).includes('arnes'))
+    filas.filter((f: any) => String(f.denied_reason ?? '').trim() === 'forma:usuario')
       .map((f: any) => String(f.query_hash ?? '')).filter(Boolean),
   );
-  const formasArnes = new Set(
-    filas.filter((f: any) => String(f.denied_reason ?? '').includes('forma:arnes'))
+  const formasMarcadas = new Set(
+    filas.filter((f: any) => String(f.denied_reason ?? '').startsWith('forma:')
+      && String(f.denied_reason).trim() !== 'forma:usuario')
       .map((f: any) => String(f.query_hash ?? '')).filter(Boolean),
   );
   const conVeredictoArnes = delArnes.reduce((a, l) => a + l.veredictos, 0);
@@ -125,7 +129,7 @@ async function main() {
 
   console.log('  ── lo escrito por el auditor (últimos 30 días) ──────────────────');
   console.log(`   latidos ......................... ${latidos.length}${modosVistos.length ? `   (modo en prod: ${modosVistos.join(', ')})` : ''}`);
-  console.log(`   formas DISTINTAS de usuario ..... ${formasUsuario.size}   (+${formasArnes.size} del arnés, que NO cuentan)
+  console.log(`   formas DISTINTAS de usuario ..... ${formasUsuario.size}   (+${formasMarcadas.size} marcadas, que NO cuentan)
    veredictos totales (usuario) .... ${conVeredicto}   (repeticiones incluidas)`);
   console.log(`   sin veredicto (ilegible/no-med) . ${sinVeredicto}${sinVeredicto > conVeredicto ? '   ⚠️ más ceguera que medición' : ''}`);
   console.log(`   discrepancias ................... ${discrepancias.length}   (⛔ no-vista SIN explicar ${noVista.length} · explicadas ${explicadas} · otras ${discrepancias.length - noVistaTodas.length})`);
