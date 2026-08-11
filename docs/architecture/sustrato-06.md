@@ -263,6 +263,12 @@ MISMO nodo.
 `vercel --prod` embarca el árbol sucio. **Se despliega desde un `git worktree` limpio.**
 Y `vercel env pull` **no devuelve valores**: 160 de 169 vacías.
 
+⭐ **Y el 08-12 se vio el reverso de esa regla, que es peor:** el arreglo que impide
+subir los 800 MB de `.claude/` **vivía sólo en el working tree** desde el 08-09. Es
+decir: desplegar desde un worktree limpio habría dejado fuera precisamente el arreglo
+que hace que el deploy funcione. ⇒ **un árbol sucio no sólo mete lo que no quieres:
+también esconde lo que sí necesitas.** Commiteado en `360b2d8`.
+
 ---
 
 ## 9 · Lo que está PROBADO — con su gate
@@ -283,6 +289,29 @@ Vigentes: Spark arranca · lee por la cara · vending acotado · 8/8 de aislamie
 | 🏁 | ⭐ **Una tabla con datos, rescatada**: `animals` era ilegible por CUALQUIER nombre | `SELECT nickname, weight_kg FROM animals` → 5 filas |
 
 **740 tests · `tsc` sin errores nuevos · 22 commits desde el 05.**
+
+### ⭐ Y el 08-12 (madrugada): **desplegado**
+
+`d12ff92` está **en producción** — `dpl_HGmb1FbfBkChpVUN4kfcorgh6y9p`, `READY`,
+`target: production`, y `vercel inspect https://app.paladio.io` confirma que es ese
+deployment el que sirve el alias. Es la primera vez que sale el arreglo de `e965102`
+(el `PLAN_AUDITOR` que se apagaba en silencio), así que **el auditor ya está midiendo
+en prod con el modo visible**.
+
+⚠️ **Lo que el árbol escondía**, encontrado al pasarle el check antes de commitear:
+
+| | |
+|---|---|
+| **28.227 líneas** de UI sin commitear, 118 ficheros *untracked* | **En ningún commit de ninguna rama** (`git log --all -S`). Un `git clean` se las llevaba, y cualquier `vercel --prod` desde el root las embarcaba sin revisar. Commiteado en `d12ff92` |
+| el `.vercelignore` con `/.claude/` | Ver §8. Commiteado en `360b2d8` |
+| las 4 sondas de nombres + el filtro estricto de `p4bis` | Commiteado en `516d5a1` |
+
+⚠️ **Y una trampa de medición que hay que anotar antes de que muerda otra vez:** en
+producción, **una ruta que no está en `isPublicRoute` de `proxy.ts` devuelve 404, no
+401**. `/api/health` y `/api/files` dan 404 igual que `/dev-workspace-home-preview`
+⇒ **un 404 no es prueba de que la ruta no se haya desplegado.** El control correcto es
+comparar contra una ruta pública del mismo build: `/dev-sql-editor-carbon-preview` y
+`/dev-files-carbon-preview` dan 200. (Next 16: el `middleware.ts` se llama `proxy.ts`.)
 
 ### El criterio de P·4·bis, hoy
 
@@ -424,6 +453,13 @@ npx dotenv -e .env.local -- npx tsx scripts/warehouse/ns-fisicos.ts
 
 **Doce queries distintas por el SQL Editor**, y correr `p4bis-criterio-de-salida.ts`.
 Están escritas y validadas 17/17 en `scripts/governance/p4bis-queries.ts`.
+
+⭐ **Ya está desplegado** (`d12ff92`, §9), así que no hay nada que esperar.
+
+⚠️ **Y esto no lo puede cerrar un script.** El origen lo pone `PLAN_AUDITOR_ORIGEN` y
+el gate sólo cuenta `forma:usuario` —la que **no** lleva marca—, así que un arnés se
+marca solo y no suma, y correrlo sin marcar sería falsificar el gate (regla 42). **Las
+12 tienen que entrar tecleadas en el SQL Editor.**
 
 ⚠️ **Y si ③ sigue en 0 tras hacerlo, no es que falten queries**: sería la hipótesis
 abierta desde el principio — que en serverless la escritura del auditor no sobrevive a la
