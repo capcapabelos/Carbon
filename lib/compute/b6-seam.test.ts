@@ -130,9 +130,16 @@ describe('B5 · el adaptador de Spark corta las divergencias silenciosas', () =>
     ).rejects.toThrow(/datediff/);
   });
 
-  it('⛔ un ORDER BY sin NULLS se rechaza — la divergencia más transversal', async () => {
+  it('✅ un ORDER BY sin NULLS YA NO se rechaza — Spark es el único motor', async () => {
     conSpark();
-    await expect(sparkEngine.runQuery(peticion('SELECT x FROM t ORDER BY x'))).rejects.toThrow(/NULLS LAST/);
+    // ⚠️ Este test AFIRMABA lo contrario, y el cambio es deliberado. `null-ordering`
+    // bloqueaba porque la misma query podía ir a DuckDB o a Spark y dar otro orden.
+    // `elegirMotorDeLectura` devuelve `spark` en sus dos ramas ⇒ ese peligro no puede
+    // ocurrir, y el precio era bloquear la cláusula más común de SQL tras `WHERE`.
+    // Fallará por RED (no hay puente en el test), no por dialecto: eso es lo que se fija.
+    await expect(
+      sparkEngine.runQuery(peticion('SELECT x FROM t ORDER BY x')),
+    ).rejects.not.toThrow(EngineCapabilityError);
   });
 
   it('✅ y con NULLS LAST explícito NO se rechaza por dialecto', async () => {

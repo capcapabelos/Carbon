@@ -72,18 +72,25 @@ describe('divergencias de dialecto DuckDB ↔ Spark (B5·b)', () => {
     expect(blockingForSpark('SELECT n FROM t ORDER BY n NULLS LAST LIMIT 1 OFFSET 1')).toEqual([]);
     expect(blockingForSpark("SELECT json_extract_string('{}', '$.a')")).toEqual([]);
 
-    // capacidad ⇒ bloquea. Y arrastra `null-ordering` porque el ORDER BY de la
-    // ventana no declara NULLS: sobre-detectar es la decisión, no el descuido.
+    // capacidad ⇒ bloquea. ⚠️ Y YA NO arrastra `null-ordering`: seguía detectándose
+    // —el ORDER BY de la ventana no declara NULLS— pero dejó de BLOQUEAR al quedar
+    // Spark como único motor. Se sigue detectando; lo que cambia es la consecuencia.
     const q = blockingForSpark('SELECT n FROM t QUALIFY row_number() OVER (ORDER BY n) = 1');
-    expect(q.map((d) => d.feature).sort()).toEqual(['null-ordering', 'qualify']);
+    expect(q.map((d) => d.feature).sort()).toEqual(['qualify']);
+    expect(detectDivergentFeatures('SELECT n FROM t QUALIFY row_number() OVER (ORDER BY n) = 1'))
+      .toContain('null-ordering');
 
     // ⛔ semántica ① — corre y devuelve "P1D" en vez de 1
     const ts = blockingForSpark("SELECT DATE '2026-01-02' - DATE '2026-01-01' AS d");
     expect(ts.map((d) => d.feature)).toEqual(['timestamp-arithmetic']);
 
-    // ⛔⛔ semántica ② — la más transversal: un ORDER BY pelado basta.
+    // ⚠️⚠️ semántica ② — `null-ordering` YA NO BLOQUEA, y es un cambio deliberado:
+    // era divergencia sólo mientras DuckDB y Spark pudieran servir la misma query, y
+    // hoy `elegirMotorDeLectura` devuelve `spark` en sus dos ramas. Se sigue
+    // DETECTANDO (el conocimiento no se borra); lo que cambia es la consecuencia.
     const ord = blockingForSpark('SELECT x FROM t ORDER BY x');
-    expect(ord.map((d) => d.feature)).toEqual(['null-ordering']);
+    expect(ord.map((d) => d.feature)).toEqual([]);
+    expect(detectDivergentFeatures('SELECT x FROM t ORDER BY x')).toContain('null-ordering');
   });
 
   it('⚠️⚠️ las DOS `semantica` son las silenciosas, y NINGUNA se traduce', () => {
@@ -165,5 +172,40 @@ describe('coherencia con la whitelist medida del adaptador', () => {
     }
     delete process.env.SPARK_BRIDGE_URL;
     delete process.env.SPARK_BRIDGE_JWT_SECRET;
+  });
+});
+
+// ── ⭐⭐ EL `ORDER BY`, DESBLOQUEADO — y por qué ─────────────────────────────
+//
+// `null-ordering` bloqueaba CUALQUIER `ORDER BY` sin `NULLS` explícito, y su propio
+// comentario declaraba la condición de retirada: «rechazar MIENTRAS CONVIVAN DOS
+// MOTORES […] el día que Spark sea el único, esto deja de ser divergencia y pasa a ser,
+// sencillamente, el comportamiento». `elegirMotorDeLectura` devuelve `spark` en sus dos
+// ramas, así que ese día llegó.
+describe('null-ordering · la divergencia que dejó de serlo', () => {
+  it('⭐ un ORDER BY normal YA NO bloquea a Spark', () => {
+    expect(blockingForSpark('SELECT * FROM t ORDER BY x DESC')).toEqual([]);
+    expect(blockingForSpark('SELECT a, COUNT(*) FROM t GROUP BY a ORDER BY 2 DESC')).toEqual([]);
+  });
+
+  it('sigue DETECTÁNDOSE — se retira el bloqueo, no la medición', () => {
+    // La divergencia es real y sigue documentada: lo que cambia es que con un solo
+    // motor no puede producir dos resultados distintos. Borrarla del catálogo sería
+    // perder el conocimiento; el día que entre un 2º motor vuelve a bloquear sola.
+    expect(detectDivergentFeatures('SELECT * FROM t ORDER BY x')).toContain('null-ordering');
+  });
+
+  it('⛔ y las divergencias que NO son de convivencia siguen bloqueando', () => {
+    // El control: si esto pasara a vacío, el arreglo habría desarmado el guardián
+    // entero en vez de una entrada suya.
+    const otras = DIVERGENCES.filter((x) => x.resolution === 'rechazar' && !x.soloConDosMotores);
+    expect(otras.length).toBeGreaterThan(0);
+    // ⚠️ El SQL de prueba no se inventa: se toma de la sonda de cada feature, que es
+    // la que el corpus ya usa. Inventarlo aquí mediría mi ejemplo, no la regla.
+    for (const x of otras) {
+      const sonda = PROBE_BY_FEATURE.get(x.feature)?.sql;
+      if (!sonda) continue;
+      expect(blockingForSpark(sonda).map((b) => b.feature)).toContain(x.feature);
+    }
   });
 });

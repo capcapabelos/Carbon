@@ -87,6 +87,13 @@ export interface Divergence {
   /** El equivalente en Spark SQL, o null si no lo hay. */
   spark: string | null;
   resolution: Resolution;
+  /**
+   * ⭐ La divergencia sólo existe **mientras dos motores puedan servir la misma
+   * query**. Si sólo hay uno, su comportamiento no es «divergente»: es EL
+   * comportamiento, y bloquear por él le quita al usuario una cláusula por un peligro
+   * que ya no puede darse.
+   */
+  soloConDosMotores?: boolean;
   why: string;
   /** Marcador léxico. Sobre-detecta a propósito (ver cabecera). */
   detect: RegExp;
@@ -223,6 +230,13 @@ export const DIVERGENCES: readonly Divergence[] = [
     // divergencia y pasa a ser, sencillamente, el comportamiento.
     feature: 'null-ordering',
     kind: 'semantica',
+    // ⭐⭐ Y ESE DÍA LLEGÓ. `elegirMotorDeLectura` devuelve `spark` en SUS DOS RAMAS
+    // (lectura y escritura): DuckDB ya no puede servir una query de usuario. ⇒ el
+    // peligro que justificaba `rechazar` —la misma query a un motor o a otro según una
+    // variable de entorno— **no puede ocurrir**, y el precio que se pagaba era bloquear
+    // CUALQUIER `ORDER BY` sin `NULLS` explícito: la cláusula más común de SQL después
+    // de `WHERE`. Medido con las queries del owner: 4 de 15 rechazadas por esto.
+    soloConDosMotores: true,
     duckdb: 'ORDER BY x           →  [1, 2, null]   (NULLS LAST por defecto)',
     spark: 'ORDER BY x NULLS LAST →  [1, 2, null]   (explícito; su defecto es FIRST)',
     resolution: 'rechazar',
@@ -252,7 +266,12 @@ export function detectDivergentFeatures(sql: string): SqlFeature[] {
 export function blockingForSpark(sql: string): Divergence[] {
   return detectDivergentFeatures(sql)
     .map((f) => BY_FEATURE.get(f)!)
-    .filter((d) => d.resolution !== 'traducir');
+    .filter((d) => d.resolution !== 'traducir')
+    // ⭐ Y las que sólo eran divergencia por CONVIVENCIA de motores dejan de bloquear:
+    // con un único motor, su comportamiento ES el comportamiento. La entrada NO se
+    // borra del catálogo —el conocimiento se conserva— y el día que entre un segundo
+    // motor vuelve a bloquear sola, sin que nadie tenga que acordarse.
+    .filter((d) => !d.soloConDosMotores);
 }
 
 /** Mensaje accionable: qué usa, por qué no va, y con qué se sustituye. */

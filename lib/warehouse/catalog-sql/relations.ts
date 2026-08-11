@@ -303,12 +303,28 @@ export function catalogoDesde(objs: ObjetoWarehouse[]): CatalogoWarehouse {
       ...(l.legible ? {} : { motivoNoLegible: l.explicacion }),
       ...(o.viewDefinition ? { viewSql: o.viewDefinition, viewBindings: o.viewBindings } : {}),
     };
-    // Nombres DUPLICADOS: gana el MÁS RECIENTE. `leerWarehouse` viene en
-    // `updated_at DESC`, así que NO se sobreescribe una clave ya puesta.
+    // ── ⭐⭐ NOMBRES DUPLICADOS: la LEGIBILIDAD manda sobre la fecha ──────────
+    //
+    // Antes ganaba el MÁS RECIENTE a secas, y eso destapó un daño real: el owner
+    // tiene DOS datasets llamados `animals` —uno con 5 filas y otro sin materializar
+    // (`ns=null`, 0 filas)— y el fantasma, por ser más reciente, se quedaba con el
+    // nombre. Resultado: **sus 5 filas eran ilegibles por CUALQUIER nombre**, y
+    // escribir la coordenada tampoco rescataba (se colapsa antes de resolver).
+    //
+    // ⇒ La recencia sólo desempata entre candidatos IGUAL de legibles. Uno legible
+    // siempre desplaza a uno que no lo es: entre dos tablas con el mismo nombre, la
+    // que tiene datos es la que el usuario quiere decir. Casi siempre, y desde luego
+    // más que «la que se tocó última».
+    //
+    // ⚠️ No sustituye a N·5 (gobernar la coordenada): esto desempata cuando el nombre
+    // es ambiguo, no impide que lo sea. Pero convierte un dato inalcanzable en uno
+    // alcanzable, que es lo urgente.
     const put = (k: string | null) => {
       if (!k) return;
       const clave = k.toLowerCase();
-      if (!catalogo.has(clave)) catalogo.set(clave, entrada);
+      const previo = catalogo.get(clave);
+      if (!previo) { catalogo.set(clave, entrada); return; }
+      if (!previo.legible && entrada.legible) catalogo.set(clave, entrada);
     };
     put(o.name);
     if (o.displayName.toLowerCase() !== o.name.toLowerCase()) put(o.displayName);
