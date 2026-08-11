@@ -226,7 +226,8 @@ qué es lo que convierte 373 ms en un coste de primera vez.
 | **P·3** | ⭐ **diferencial contra los escáneres viejos** | 🏁 `npm run check:plan-diferencial` · **7 discrepancias, las 7 estudiadas** — ver §6·quater |
 | **P·4·0** | ⭐ **sobre qué SQL se pide el plan** | 🏁 `p4-0-gate-sobre-que-sql.ts` salida **0** — sobre **el SQL que se ejecuta**. Ver §6·quinquies |
 | **P·4** | ⭐ el plan **AUDITA** a la puerta *(reformulada por P·4·0)* | 🏁 `plan-auditor.ts` · 12 tests · **en vivo `acuerdo` en escritura y CTAS**, con W3·b y W4 verdes — ver §6·sexies |
-| **P·4·bis** | ⭐ **retirar el segundo parser** — el DESTINO, no una posibilidad | se abre al cumplirse `CRITERIO_DE_SALIDA` |
+| **P·4·bis·0** | ⭐⭐ hacer el criterio **EVALUABLE** | 🏁 el auditor **persiste sus desacuerdos** + `p4bis-criterio-de-salida.ts` — ver §6·duodecies |
+| **P·4·bis** | ⭐ **retirar el segundo parser** — el DESTINO, no una posibilidad | ⏳ **abierto y MEDIBLE**: hoy falta la ventana (0 de 14 días) |
 | **P·5·a** | ⭐⭐ **el destino cualificado, tras el colapso** | 🏁 la tercera ruta del mismo fallo · **desbloquea P·6** — ver §6·octies |
 | **P·6** | ⭐ **el guardián del `DELETE`** | 🏁 **VERDE**: bloquea · el rodeo funciona · y el control demuestra el daño |
 | **P·5·b·1** | ⭐ el puente fija el **namespace de sesión** | 🏁 desplegado y verificado **en frío** — ver §6·nonies |
@@ -868,6 +869,53 @@ siendo válido, así que los dos despliegues no tienen que ser simultáneos.
 
 > Ninguna de las cuatro se hizo para esto. Es la propiedad que tiene ir cerrando piezas
 > con gate: **la siguiente sale más barata que la anterior.**
+
+---
+
+## 6·duodecies · 🏁 P·4·bis·0 — el criterio, por fin **evaluable**
+
+### ⚠️ El hueco que P·4 dejó, cometido por quien lo había advertido
+
+P·4 escribió `CRITERIO_DE_SALIDA` **en el código** —bien— pero **no el instrumento para
+comprobarlo**: el veredicto iba a `console.log`, y en un runtime **serverless** eso es
+efímero. Sin contador ni historial, **el criterio no se puede evaluar** ⇒ la sombra se
+vuelve permanente por omisión. Es *exactamente* el fallo clásico del patrón, y lo cometió
+el mismo documento que lo advierte dos secciones más arriba.
+
+### Cómo se cierra
+
+- **Sólo se persiste el DESACUERDO.** Un acuerdo no es información —son la inmensa
+  mayoría— y una fila por query costaría más que el propio auditor. ⇒ **el criterio se
+  evalúa por la AUSENCIA de discrepancias en una ventana**, no contando éxitos.
+- **En `access_events`, sin tabla nueva ni migración**: una discrepancia del auditor **es
+  un evento de gobernanza** —dice que el motor iba a leer algo que la puerta no miró—,
+  así que va donde ya viven los demás, con `surface='plan-auditor'`.
+- ⚠️ **Con una concesión declarada**: `outcome` tiene un CHECK que sólo admite
+  `ok | denied` (probado insertando). En sombra no se deniega nada ⇒ se escribe `ok`
+  —la verdad de lo que le pasó a la petición— y el hallazgo va en `denied_reason` con el
+  prefijo del modo. Un tercer valor (`divergence`) sería más limpio y **exige migración**;
+  se anota en vez de forzarlo.
+- **Registrar nunca puede tumbar una query** — misma regla que hace que el auditor no
+  espere en sombra: un instrumento que se vuelve modo de fallo deja de ser instrumento.
+
+### ⭐ Y la tercera condición, que es la que impide un aprobado vacío
+
+`p4bis-criterio-de-salida.ts` evalúa las tres **por separado, diciendo cuál falta**:
+
+```
+① sin no-vista ............... SÍ ✅
+② ventana de 14 días ......... NO ⏳ (llevan 0.0)
+③ hay exposición real ........ SÍ ✅   (3.961 eventos de tráfico)
+⏳ TODAVÍA NO.
+```
+
+⭐ **① pasa VACUAMENTE** —cero discrepancias porque cero mediciones— y aun así el
+veredicto es correcto, porque ② cuenta los días **desde el primer evento del auditor**,
+que nunca ha escrito. *Cero discrepancias con cero tráfico no es evidencia: es silencio*,
+y el instrumento tenía que saber distinguirlo.
+
+⇒ **P·4·bis deja de ser «cuando toque» y pasa a tener una condición comprobable con un
+comando.** Que era lo único que le faltaba para no quedarse en sombra para siempre.
 
 ---
 

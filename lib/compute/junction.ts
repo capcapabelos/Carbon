@@ -75,7 +75,7 @@ import {
 } from '@/lib/warehouse/query/sql-parse';
 import { datasetFqn, defaultIcebergNamespace } from '@/lib/warehouse/query/fqn';
 import type { PlanDialect } from '@/lib/warehouse/query/ident';
-import { auditarPlan, modoDelAuditor, lineaDeAuditoria, hechosDelPlan } from './plan-auditor';
+import { auditarPlan, modoDelAuditor, anotarVeredicto, hechosDelPlan } from './plan-auditor';
 import { namespaceDeLectura } from '@/lib/warehouse/query/workspace-namespace';
 import {
   modoDelGuardian, riesgoDeBorradoConNulos, explicarRiesgo,
@@ -1943,7 +1943,7 @@ const runQueryInner: RunQuery = async (rawSql, principal, opts) => {
     if (modoAuditor === 'enforce') {
       // El destino: se decide ANTES de ejecutar, y se rechaza el agujero.
       const v = await auditarPlan(entradaAuditor);
-      console.log(lineaDeAuditoria(v, modoAuditor));
+      anotarVeredicto(v, modoAuditor, principalWorkspaceId, planSql);
       if (v.estado === 'no-vista') {
         throw new QueryRejectedError(
           'plan-failed',
@@ -1955,7 +1955,7 @@ const runQueryInner: RunQuery = async (rawSql, principal, opts) => {
       // fallo del auditor no puede ser un fallo de la query — sería convertir un
       // instrumento de medida en un modo de fallo.
       void auditarPlan(entradaAuditor)
-        .then((v) => console.log(lineaDeAuditoria(v, modoAuditor)))
+        .then((v) => anotarVeredicto(v, modoAuditor, principalWorkspaceId, planSql))
         .catch((e) => console.log(`[auditor:${modoAuditor}] no-medido · ${e?.message ?? e}`));
     }
   }

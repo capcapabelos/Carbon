@@ -233,7 +233,77 @@ export async function auditarPlan(e: EntradaAuditor): Promise<Veredicto> {
     : { estado: 'no-vista', faltan, referencias };
 }
 
+/**
+ * ⭐⭐ P·4·bis·0 · PERSISTIR LA DISCREPANCIA — porque si no, el criterio no se puede
+ * evaluar y la sombra es para siempre.
+ *
+ * ── EL HUECO QUE ESTO CIERRA ─────────────────────────────────────────────────
+ *
+ * P·4 escribió el criterio de salida (`CRITERIO_DE_SALIDA`) pero **no el instrumento
+ * para comprobarlo**: el veredicto iba a `console.log`, y en un runtime serverless eso
+ * es efímero — no hay contador ni historial. Un criterio que no se puede evaluar no
+ * gobierna nada, y el modo sombra se vuelve permanente por omisión. Es exactamente el
+ * fallo clásico del patrón, cometido por quien lo había advertido.
+ *
+ * ── SÓLO SE PERSISTE EL DESACUERDO ──────────────────────────────────────────
+ *
+ * Un acuerdo no es información: son la inmensa mayoría y escribir una fila por query
+ * costaría más que el propio auditor. **Una discrepancia sí es un evento**, y raro. El
+ * criterio se evalúa por su AUSENCIA durante una ventana, que es la forma barata y
+ * correcta de medir esto.
+ *
+ * ── POR QUÉ EN `access_events` Y NO EN UNA TABLA NUEVA ──────────────────────
+ *
+ * Porque **una discrepancia del auditor ES un evento de gobernanza**: dice que el motor
+ * iba a leer algo que la puerta no miró. Va donde ya viven los demás, con
+ * `surface='plan-auditor'`, y sin migración.
+ *
+ * ⚠️ Con una concesión declarada: `outcome` tiene un CHECK que sólo admite
+ * `ok | denied` (probado). En **shadow** no se deniega nada, así que se escribe `ok`
+ * —que es la verdad de lo que le pasó a la petición— y el hallazgo va en
+ * `denied_reason` con el prefijo del modo. Un tercer valor (`divergence`) sería más
+ * limpio y exige migración; se anota en vez de forzarlo.
+ */
+async function registrarDiscrepancia(
+  v: Veredicto,
+  modo: ModoAuditor,
+  workspaceId: string | null,
+  sqlEjecutado: string,
+): Promise<void> {
+  if (v.estado === 'acuerdo' || !workspaceId) return;
+  try {
+    const { default: supabaseAdmin } = await import('../db/client');
+    await supabaseAdmin.from('access_events').insert({
+      workspace_id: workspaceId,
+      actor_kind: 'service',
+      actor_id: 'plan-auditor',
+      securable_kind: 'workspace',
+      securable_id: workspaceId,
+      operation: 'resolve',
+      surface: 'plan-auditor',
+      engine: 'spark',
+      outcome: modo === 'enforce' && v.estado === 'no-vista' ? 'denied' : 'ok',
+      denied_reason: `${modo}:${v.estado}${v.estado === 'no-vista' ? ` faltan=[${v.faltan.join(',')}]` : ''}`.slice(0, 300),
+      query_hash: createHash('sha256').update(sqlEjecutado).digest('hex').slice(0, 64),
+    });
+  } catch {
+    // ⚠️ Registrar NUNCA puede tumbar una query. Un instrumento que se convierte en
+    // modo de fallo deja de ser un instrumento — la misma regla que hace que el
+    // auditor no espere en sombra.
+  }
+}
+
 /** La línea que sale al log. Un veredicto que no se lee no mide nada. */
+export function anotarVeredicto(
+  v: Veredicto,
+  modo: ModoAuditor,
+  workspaceId: string | null,
+  sqlEjecutado: string,
+): void {
+  console.log(lineaDeAuditoria(v, modo));
+  void registrarDiscrepancia(v, modo, workspaceId, sqlEjecutado);
+}
+
 export function lineaDeAuditoria(v: Veredicto, modo: ModoAuditor): string {
   switch (v.estado) {
     case 'acuerdo': return `[auditor:${modo}] acuerdo · refs=${v.referencias.length}`;
