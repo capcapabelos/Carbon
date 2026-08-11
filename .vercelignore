@@ -4,6 +4,16 @@
 # OJO: el `/` inicial ancla al root para NO matchear lib/services/.
 /services/
 
+# ⛔ Datos de sesión de Claude Code. Medido el 2026-08-09: **800 MB**, y creciendo
+# con cada sesión. Tumbó el deploy con `Error: Upload aborted` (×4 reintentos, y
+# la CLI sale con **código 0**, así que el fallo pasa por bueno si sólo se mira
+# el exit code). Los deploys de horas antes funcionaban: cruzó el umbral hoy.
+#
+# Y la razón de peso no es el tamaño: **las transcripciones pueden contener
+# secretos pegados en el chat**, y no tienen nada que hacer en un bundle de
+# producción.
+/.claude/
+
 # Operación / herramientas que Vercel no necesita compilar
 /monitoring/
 /docs/
