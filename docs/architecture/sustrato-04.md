@@ -1,5 +1,17 @@
 # Sustrato · 04 — la arquitectura entera, de una pieza
 
+> # 🧊 CONGELADO el 2026-08-11
+>
+> **Sucedido por [`sustrato-05.md`](sustrato-05.md)**, que es la foto vigente.
+>
+> ⚠️ Este documento se quedó **a mitad de camino** entre dos estados: nació el 08-10 por
+> la noche y durante el 08-11 se le fueron añadiendo las filas de la jornada. Sirve como
+> registro de esa transición —y por eso no se limpia—, pero **no es la foto de ningún
+> momento concreto**, que es justo lo que un `sustrato-NN` debe ser.
+>
+> ⇒ Para saber qué es verdad HOY: el 05. Para saber qué era verdad el 08-10 por la
+> noche: **este, ignorando las filas marcadas 08-11**.
+
 > **Fecha de la medición: 2026-08-10 (noche).** Sucede a
 > [`sustrato-03.md`](sustrato-03.md) (08-10, mañana), [`sustrato-02.md`](sustrato-02.md)
 > (08-09) y [`sustrato-01.md`](sustrato-01.md) (08-08), que **se conservan sin editar**:
