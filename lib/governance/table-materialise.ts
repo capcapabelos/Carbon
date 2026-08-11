@@ -39,6 +39,7 @@ import { createDatasetArtifact } from '@/lib/workers/pipelines/dataset-output-ma
 import { datasetTableName } from '@/lib/warehouse/query/fqn';
 import { baseSchemaFromIcebergSchema } from '@/lib/types/iceberg-types';
 import { normalizeNamespace } from './catalog-names';
+import { opaqueNamespaceFor } from '@/lib/lakehouse/opaque-namespace';
 
 /**
  * El `schema_id` de Index que le corresponde a un namespace Iceberg.
@@ -98,6 +99,11 @@ export interface MaterializeResult {
   datasetId: string;
   /** El nombre con el que hay que reenviar el commit a Lakekeeper. */
   physicalName: string;
+  /** ⭐ N·3·b · El namespace con el que hay que reenviarlo. Con el canary APAGADO es
+   *  el mismo que pidió el motor; con él ENCENDIDO es el opaco del inquilino, y la
+   *  cara tiene que reescribir la ruta ANTES de reenviar — si no, crearía la tabla
+   *  donde Index no la va a buscar. */
+  physicalNamespace: string;
 }
 
 export class MaterializeError extends Error {
@@ -125,6 +131,21 @@ export class MaterializeError extends Error {
 export async function materializeTable(input: MaterializeInput): Promise<MaterializeResult> {
   const ns = normalizeNamespace(input.namespace);
   const nombre = input.logicalName.trim();
+
+  // ── ⭐⭐ N·3·b · EL SEGUNDO CAMINO DE NACIMIENTO ─────────────────────────
+  //
+  // N·1 rompió el espejo **sólo en el camino nativo** (`iceberg-native-write.ts`, su
+  // único llamante). El `CREATE TABLE` del SQL Editor entra por aquí, y estampaba el
+  // namespace que venía en el SQL — es decir, seguía espejando la taxonomía aunque el
+  // canary estuviera encendido. Dos caminos de nacimiento con dos regímenes distintos
+  // es cómo un canary aprueba sin cubrir la mitad del sistema.
+  //
+  // ⭐ `ns` (lo que el usuario nombró) y `nsFisico` (dónde viven los bytes) dejan de
+  // ser la misma cosa **aquí, y sólo aquí**: la coordenada lógica sigue gobernando la
+  // resolución en Index —`schemaIdFromNamespace` y la colisión se comprueban sobre
+  // `ns`— y lo físico se decide por separado. Es literalmente la separación que este
+  // approach persigue, aplicada en el punto donde nace la tabla.
+  const nsFisico = opaqueNamespaceFor(input.workspaceId) ?? ns;
 
   const schemaId = await schemaIdFromNamespace(input.workspaceId, ns);
   if (!schemaId) {
@@ -172,7 +193,7 @@ export async function materializeTable(input: MaterializeInput): Promise<Materia
       service: 'sql_editor.create_table',
       schemaId,
       schema: columnas as never,
-      metadata: { origin: 'sql_editor.create_table', iceberg_namespace: ns },
+      metadata: { origin: 'sql_editor.create_table', iceberg_namespace: nsFisico },
     }),
   );
 
@@ -182,11 +203,11 @@ export async function materializeTable(input: MaterializeInput): Promise<Materia
   // recién creada: nacería invisible para el motor que acaba de pedirla.
   const { error: errNs } = await supabaseAdmin
     .from('datasets')
-    .update({ iceberg_namespace: ns })
+    .update({ iceberg_namespace: nsFisico })
     .eq('id', datasetId);
   if (errNs) throw new Error(`materialise: no se pudo estampar el namespace: ${errNs.message}`);
 
-  return { datasetId, physicalName: datasetTableName(datasetId) };
+  return { datasetId, physicalName: datasetTableName(datasetId), physicalNamespace: nsFisico };
 }
 
 /**

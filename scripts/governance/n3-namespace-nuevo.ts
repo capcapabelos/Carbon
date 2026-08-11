@@ -55,6 +55,35 @@ async function main(): Promise<void> {
 
   let datasetId: string | null = null;
 
+  // ── ⓪ EL CATÁLOGO Y EL ESQUEMA, EN INDEX ─────────────────────────────────
+  //
+  // ⚠️⚠️ La primera versión de este gate NO hacía esto, y por eso midió mal: el error
+  // `«el namespace test.test1 no existe en este Warehouse»` **no venía de Lakekeeper**,
+  // lo produce `materializeTable` cuando `schemaIdFromNamespace` no encuentra el
+  // esquema **en Index**. Sin crear las filas, el gate se paraba un paso ANTES del
+  // interesante y se concluyó que el fallo era físico cuando era de metadata.
+  // ⇒ crear catálogo y esquema **es parte del escenario del owner**, no un preámbulo.
+  {
+    const { data: cat } = await supabaseAdmin
+      .from('catalogs').select('id').eq('workspace_id', ref.workspace_id).eq('name', CAT).maybeSingle() as any;
+    let catId = cat?.id ?? null;
+    if (!catId) {
+      const { data, error } = await supabaseAdmin
+        .from('catalogs').insert({ workspace_id: ref.workspace_id, name: CAT, created_by: ref.created_by })
+        .select('id').single() as any;
+      if (error) { console.error(`⛔ no se pudo crear el catálogo ${CAT}: ${error.message}`); process.exit(3); }
+      catId = data.id;
+    }
+    const { data: sch } = await supabaseAdmin
+      .from('schemas').select('id').eq('catalog_id', catId).eq('name', SCH).maybeSingle() as any;
+    if (!sch?.id) {
+      const { error } = await supabaseAdmin
+        .from('schemas').insert({ catalog_id: catId, workspace_id: ref.workspace_id, name: SCH, created_by: ref.created_by });
+      if (error) { console.error(`⛔ no se pudo crear el esquema ${SCH}: ${error.message}`); process.exit(3); }
+    }
+    console.log(`  ⓪ catálogo ${CAT} + esquema ${SCH} existen en Index ....... ✅`);
+  }
+
   // ── ① CREATE en el namespace NUEVO ───────────────────────────────────────
   try {
     await runQuery(

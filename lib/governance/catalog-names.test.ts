@@ -32,7 +32,7 @@ vi.mock('@/lib/db/client', () => {
   return { default: client, supabaseAdmin: client };
 });
 
-import { esNombreFisico, logicalFromPhysical, normalizeNamespace, physicalFromLogical } from './catalog-names';
+import { esNombreFisico, logicalFromPhysical, normalizeNamespace, namespaceToSegment, physicalFromLogical } from './catalog-names';
 
 const WS = '7b500f4d-cd7b-44be-8850-f44eaae192d7';
 const DIETS_ID = '6bfc4167-19ac-413f-92fb-a7219f4ab206';
@@ -125,5 +125,33 @@ describe('físico → lógico (los listados)', () => {
   it('⛔ si la BD falla LANZA — el listado no se degrada a ids crudos', async () => {
     fallo = { message: 'timeout' };
     await expect(logicalFromPhysical(WS, [DIETS_FIS])).rejects.toThrow(/timeout/);
+  });
+});
+
+// ── ⭐ N·3·b · EL CODIFICADOR DE NAMESPACE, Y SU INVERSO ─────────────────────
+//
+// El bug que estos tests impiden estuvo a punto de entrar: la primera versión
+// concatenaba con `.split('.').join('')`, produciendo `maindefault` — un namespace de
+// UN nivel con un nombre que nadie escribió. El catálogo contesta `NoSuchNamespace` y
+// manda a buscar el fallo en el sitio equivocado.
+describe('N·3·b · namespaceToSegment', () => {
+  const US = String.fromCharCode(31);
+
+  it('usa el UNIT SEPARATOR, no el punto ni la concatenación', () => {
+    expect(decodeURIComponent(namespaceToSegment('main.default'))).toBe(`main${US}default`);
+  });
+
+  it('⭐ ida y vuelta con su inverso — es lo único que garantiza que no divergen', () => {
+    for (const ns of ['main.default', 'prod.w_7b500f4d', 'test.test1', 'uno.dos.tres']) {
+      expect(normalizeNamespace(decodeURIComponent(namespaceToSegment(ns)))).toBe(ns);
+    }
+  });
+
+  it('un solo nivel no lleva separador', () => {
+    expect(decodeURIComponent(namespaceToSegment('main'))).toBe('main');
+  });
+
+  it('los segmentos vacíos no crean niveles fantasma', () => {
+    expect(decodeURIComponent(namespaceToSegment('main..default'))).toBe(`main${US}default`);
   });
 });

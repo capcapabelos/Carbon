@@ -7,6 +7,12 @@
  * contestaría lo que CREEMOS; esto contesta lo que HAY. La deriva entre los dos es el
  * censo de huérfanas/fantasmas que este repo ya persigue.
  */
+// ⚠️ Sin un solo `import`/`export`, TypeScript trata el fichero como un SCRIPT y sus
+// `const` viven en el ámbito GLOBAL — donde chocan con las de cualquier otro gate que
+// declare `URI` o `CRED`. Da `TS2451` en ficheros que nadie ha tocado, que es de los
+// errores que más despistan. Un `export {}` lo convierte en módulo y se acabó.
+export {};
+
 const URI = (process.env.LAKEHOUSE_REST_URI ?? '').replace(/\/$/, '');
 const WAREHOUSE = process.env.LAKEHOUSE_REST_WAREHOUSE ?? '';
 const CRED = process.env.LAKEHOUSE_CATALOG_CREDENTIAL ?? '';

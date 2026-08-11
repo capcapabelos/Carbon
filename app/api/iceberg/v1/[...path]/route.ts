@@ -41,7 +41,7 @@ import {
   tableLocationFromMetadata,
   withVendedCredential,
 } from '@/lib/governance/storage-vending';
-import { esNombreFisico, logicalFromPhysical, physicalFromLogical } from '@/lib/governance/catalog-names';
+import { esNombreFisico, logicalFromPhysical, physicalFromLogical, normalizeNamespace, namespaceToSegment } from '@/lib/governance/catalog-names';
 import { añadeSnapshot, firmarCommit } from '@/lib/governance/commit-signature';
 import { operacionEnVuelo } from '@/lib/governance/write-claim';
 import { materializeTable, compensateMaterialise, MaterializeError } from '@/lib/governance/table-materialise';
@@ -81,6 +81,46 @@ function config(req: NextRequest) {
     // el 403 de la primera operación repetirá exactamente lo mismo.
     ...(ws ? {} : { 'index-catalog': 'declara el inquilino con `warehouse=w_<workspace sin guiones>`' }),
   });
+}
+
+
+// ── ⭐ N·3·b · LOS DOS AYUDANTES DE LA TRADUCCIÓN DE NAMESPACE ───────────────
+//
+// La cara ya traducía el NOMBRE de tabla; esto es lo mismo para el otro segmento.
+
+
+/**
+ * Asegura que el namespace existe en el catálogo destino, **con sus padres**.
+ *
+ * ⭐ No es defensivo: es lo que hace que N·3·b resuelva el caso del owner. El motor
+ * pide `test.test1`, Index decide que los bytes van al opaco del inquilino, y ese
+ * namespace puede no existir todavía — la primera tabla de un workspace lo estrena.
+ *
+ * Se crean también los niveles PADRE, igual que `_ensure_namespace` del writer
+ * (`writer.py:908`): Iceberg no los crea implícitamente, y sin ellos el hijo falla.
+ *
+ * ⚠️ Un 409 es ÉXITO —ya existía—, y cualquier otro fallo **se ignora a propósito**:
+ * si el namespace de verdad no se puede crear, el `createTable` que viene detrás
+ * fallará con el error del estándar, que es más preciso que uno inventado aquí.
+ */
+async function asegurarNamespace(
+  base: string,
+  prefijo: string,
+  ns: string,
+  headers: Record<string, string>,
+): Promise<void> {
+  const partes = ns.split('.').filter(Boolean);
+  for (let i = 1; i <= partes.length; i++) {
+    try {
+      await fetch(upstreamUrl(base, prefijo, ['namespaces'], ''), {
+        method: 'POST',
+        headers: { 'content-type': headers['content-type']!, authorization: headers.authorization! },
+        body: JSON.stringify({ namespace: partes.slice(0, i), properties: {} }),
+      });
+    } catch {
+      // ver el docblock: el error preciso lo dará el createTable.
+    }
+  }
 }
 
 async function handle(req: NextRequest, path: string[]): Promise<NextResponse> {
@@ -313,7 +353,11 @@ async function handle(req: NextRequest, path: string[]): Promise<NextResponse> {
   // inquilino, el suyo al warehouse— y traducir entre ambos es precisamente lo
   // que hace que un motor configurado contra Index no sepa nada de Lakekeeper.
   // `restFisico`, no `rest`: el catálogo destino sólo conoce `ds_<hex>`.
-  const upstream = upstreamUrl(base, prefijoDestino, restFisico, req.nextUrl.search);
+  // ⚠️ `let`, no `const`: N·3·b puede tener que RECALCULARLA. La materialización pasa
+  // más abajo (necesita el body ya leído) y es la que decide el namespace físico; si
+  // esta URL se congelara aquí, el `createTable` se reenviaría al namespace que pidió
+  // el motor mientras Index apunta a otro — una huérfana instantánea.
+  let upstream = upstreamUrl(base, prefijoDestino, restFisico, req.nextUrl.search);
   const headers: Record<string, string> = {
     'content-type': 'application/json',
     authorization: `Bearer ${token}`,
@@ -361,7 +405,26 @@ async function handle(req: NextRequest, path: string[]): Promise<NextResponse> {
         materializado = r.datasetId;
         cuerpo.name = r.physicalName;
         body = JSON.stringify(cuerpo);
-        console.log(`[w4] tabla materializada · ${routed.namespace}.${nombre} → ${r.physicalName} (ds=${r.datasetId})`);
+
+        // ── ⭐⭐ N·3·b · Y EL NAMESPACE TAMBIÉN SE TRADUCE ──────────────────
+        //
+        // La cara ya traducía el NOMBRE (`diets` → `ds_<hex>`). Esto es la misma
+        // idea aplicada al otro segmento: el motor pide `test.test1`, Index decide
+        // dónde viven los bytes, y la ruta de destino se reescribe. Sin esto, con el
+        // canary encendido la tabla nacería en el namespace que tecleó el usuario
+        // mientras Index apunta al opaco — **una huérfana en el mismo commit**.
+        //
+        // ⭐ Y desaparece el motivo por el que `CREATE TABLE test.test1.x` fallaba:
+        // el namespace de destino ya no es el que el usuario inventó, sino uno que
+        // existe (o que se asegura justo debajo).
+        if (r.physicalNamespace && r.physicalNamespace !== normalizeNamespace(routed.namespace)) {
+          await asegurarNamespace(base, prefijoDestino, r.physicalNamespace, headers);
+          if (restFisico.length >= 2 && restFisico[0] === 'namespaces') {
+            restFisico = [restFisico[0]!, namespaceToSegment(r.physicalNamespace), ...restFisico.slice(2)];
+            upstream = upstreamUrl(base, prefijoDestino, restFisico, req.nextUrl.search);
+          }
+        }
+        console.log(`[w4] tabla materializada · ${routed.namespace}.${nombre} → ${r.physicalNamespace}.${r.physicalName} (ds=${r.datasetId})`);
       }
     } catch (e) {
       // Los errores del estándar se devuelven CON SU TIPO: el cliente decide por el

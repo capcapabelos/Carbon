@@ -50,6 +50,21 @@ import { datasetIdFromTableName } from './catalog-authz';
  * ⚠️ El 0x1F SIEMPRE con `String.fromCharCode(31)`: el literal escrito a mano no
  * sobrevive a guardarse en un fichero. Ya mordió tres veces en este repo.
  */
+/**
+ * `main.default` → `maindefault` — el INVERSO de `normalizeNamespace`.
+ *
+ * ⚠️ El separador de Iceberg REST es el **UNIT SEPARATOR (0x1F)**, no el punto.
+ * Concatenar sin él produce un namespace de UN nivel con un nombre imposible, y el
+ * catálogo contesta `NoSuchNamespace` sobre algo que nadie escribió nunca — un error
+ * que manda a buscar el fallo donde no está.
+ *
+ * ⭐ Vive **pegado a su inverso**, y a propósito: es la lección de `ident.ts` (C1). El
+ * día que el que codifica y el que decodifica se escriben en ficheros distintos,
+ * divergen; y quien se entera es un usuario con un `NoSuchNamespace` inexplicable.
+ */
+export function namespaceToSegment(ns: string): string {
+  return encodeURIComponent(ns.split('.').filter(Boolean).join(String.fromCharCode(31)));
+}
 export function normalizeNamespace(ns: string): string {
   return ns.split(String.fromCharCode(31)).join('.').trim();
 }
