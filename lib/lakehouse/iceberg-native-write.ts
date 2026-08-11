@@ -126,22 +126,35 @@ async function deriveTargetNamespace(
   schemaId: string,
   workspaceId: string | null,
 ): Promise<string | null> {
-  // N·1 · el régimen opaco gana cuando procede. `opaqueNamespaceFor` devuelve null
-  // si el canary está apagado, y LANZA si está encendido con config inválida — un
-  // fallback silencioso aquí acuñaría basura de forma permanente.
+  // ── ⭐⭐⭐ N·4 · EL ESPEJO, RETIRADO ───────────────────────────────────────
+  //
+  // Aquí vivía la fórmula `{catalog.slug}.{schema.slug}`: el namespace físico como
+  // COPIA del nombre editable. Era el origen de todo lo que el paradigma de nombres
+  // vino a arreglar — el nombre decidía dónde viven los bytes, dos sistemas se
+  // declaraban autoridad del namespace, la fórmula había que mantenerla en DOS
+  // lenguajes (y ya se rompió una vez, F3), y la tenencia no era aplicable en el
+  // catálogo porque OpenFGA hereda por jerarquía de namespace.
+  //
+  // ⚠️ Se retira SÓLO ahora, y con dos hechos medidos detrás:
+  //   · el canary cubre `*` (todos los workspaces);
+  //   · los 123 datasets que existen están TODOS en un workspace ya cubierto, y los
+  //     otros siete están vacíos ⇒ retirar la fórmula no deja a nadie sin namespace.
+  //
+  // ⭐ Y se queda FAIL-CLOSED: sin régimen opaco no se acuña nada. La alternativa
+  // —volver al espejo cuando falte configuración— es exactamente cómo una fórmula
+  // retirada regresa por descuido, y el namespace se PINEA de forma permanente en
+  // cada tabla que nazca. Un fallback silencioso aquí acuñaría basura para siempre.
+  //
+  // ⛔ Que no vuelva lo vigila `npm run check:sin-espejo`.
   const opaque = opaqueNamespaceFor(workspaceId);
-  if (opaque) return opaque;
-
-  const { data } = await supabaseAdmin
-    .from('schemas')
-    .select('slug, catalogs(slug)')
-    .eq('id', schemaId)
-    .maybeSingle();
-  if (!data) return null;
-  const schemaSlug = (data as any).slug as string | undefined;
-  const catRel = (data as any).catalogs;
-  const catalogSlug = (Array.isArray(catRel) ? catRel[0]?.slug : catRel?.slug) as string | undefined;
-  return catalogSlug && schemaSlug ? `${catalogSlug}.${schemaSlug}` : null;
+  if (!opaque) {
+    console.log(
+      `[n4] sin namespace opaco para workspace=${workspaceId ?? 'null'} (schema=${schemaId}): `
+      + 'no se acuña. Revisa LAKEHOUSE_ENV y LAKEHOUSE_OPAQUE_NS_WORKSPACES.',
+    );
+    return null;
+  }
+  return opaque;
 }
 
 /** Resolve the PHYSICAL namespace to write into. Pure for anything already pinned; only a

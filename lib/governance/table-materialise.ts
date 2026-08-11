@@ -145,7 +145,23 @@ export async function materializeTable(input: MaterializeInput): Promise<Materia
   // resolución en Index —`schemaIdFromNamespace` y la colisión se comprueban sobre
   // `ns`— y lo físico se decide por separado. Es literalmente la separación que este
   // approach persigue, aplicada en el punto donde nace la tabla.
-  const nsFisico = opaqueNamespaceFor(input.workspaceId) ?? ns;
+  // ⭐⭐⭐ N·4 · Y AQUÍ TAMPOCO HAY ESPEJO. Antes era `opaqueNamespaceFor(...) ?? ns`,
+  // es decir: «si no hay régimen opaco, usa el namespace que mandó el motor» — que es
+  // el nombre que tecleó el usuario, o sea el espejo por otra puerta.
+  //
+  // ⚠️ Se queda FAIL-CLOSED por el mismo motivo que el camino nativo: el namespace se
+  // PINEA permanente al commitear, así que un fallback silencioso no produce un error,
+  // produce una tabla mal colocada **para siempre**. Mejor un `CREATE TABLE` que falla
+  // con un motivo legible que una coordenada que nadie eligió.
+  const nsFisico = opaqueNamespaceFor(input.workspaceId);
+  if (!nsFisico) {
+    throw new MaterializeError(
+      'no hay namespace físico para este inquilino: el régimen opaco no está activo '
+      + '(revisa LAKEHOUSE_ENV y LAKEHOUSE_OPAQUE_NS_WORKSPACES). No se crea la tabla '
+      + 'en una coordenada provisional porque el namespace se pinea de forma permanente.',
+      'no-namespace',
+    );
+  }
 
   const schemaId = await schemaIdFromNamespace(input.workspaceId, ns);
   if (!schemaId) {
