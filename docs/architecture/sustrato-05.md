@@ -1,3 +1,15 @@
+# 🧊 CONGELADO — sucedido por [`sustrato-06.md`](sustrato-06.md)
+
+> **Este documento es una FOTO del 2026-08-11 (noche) y ya no se actualiza.** Se
+> conserva porque la gracia de numerarlos es ver qué era verdad en qué momento.
+> **Para el estado vigente, ir a [`sustrato-06.md`](sustrato-06.md).**
+>
+> ⚠️ **Y lleva al menos un error que el 06 corrige, dicho aquí para que nadie lo cite:**
+> §10 afirmaba que el defecto del `DELETE` estaba *«GUARDADO en producción»*. **No lo
+> estaba** — el deploy vivo era 18 h anterior al código del guardián. La corrección está
+> dentro, pero se avisa arriba: un lector que sólo mire la tabla no llega a ella.
+
+---
 # Sustrato · 05 — la arquitectura entera, de una pieza
 
 > **Fecha de la medición: 2026-08-11 (noche).** Sucede a
