@@ -133,7 +133,7 @@ fallando igual**. Es la razón por la que este documento existe en vez de un `ve
 | **N·3·c** | **encender el canary sobre UN workspace** (`LAKEHOUSE_OPAQUE_NS_WORKSPACES=<id>`, nunca `*`) | el mismo N·3, contra ese workspace, **más** el censo físico enseñando `{env}.w_<hex>` recién creado |
 | **N·3·d** | ⚠️ **el control negativo**: un workspace SIN canary sigue naciendo en el espejo, sin regresión | dos corridas de N·3, una por régimen |
 | **N·4** | **retirar la fórmula del espejo** + trinquete que impida reintroducirla | `check:` propio, en frío |
-| **N·5** | ⭐ **la coordenada lógica pasa a GOBERNARSE** — hoy se tira (hecho ⑥): `test.test1.item` y `otro.cosa.item` resuelven al mismo dataset | un gate que exija que una coordenada equivocada **falle**, no que resuelva |
+| **N·5** | ⭐ **la coordenada lógica pasa a GOBERNARSE** | 🟡 **mecanismo hecho, INERTE** — y el gate encontró por qué. Ver §5·ter |
 | **N·6** | *(horizonte)* `catalog = warehouse`, el mapeo canónico | reabrir con ⑫ medido: el coste **no** es el obstáculo; la mudanza sí |
 
 ⭐ **N·3·a va primero y no se puede saltar.** El resto son reversibles; **el token no**:
@@ -210,6 +210,62 @@ llamada no lanzara.
 ⚠️ **`LAKEHOUSE_ENV=prod` puesto en Vercel Production**, pero *una variable puesta no es
 una variable vigente* (§12·37): **entra en vigor con el próximo despliegue**. No corre
 prisa — la acuñación sigue apagada hasta que exista `LAKEHOUSE_OPAQUE_NS_WORKSPACES`.
+
+---
+
+## 5·ter · 🟡 N·5 — el mecanismo está, y **descubre que depende de P·4·bis**
+
+### Lo medido primero, que es lo que ordenó el resto
+
+`n5-coordenada-gobernada.ts`, contra el sistema vivo, con una tabla de `test.test1`:
+
+```
+① su propia coordenada        RESUELVE     ② OTRA coordenada       RESUELVE
+③ una coordenada INVENTADA    RESUELVE     ④ el nombre pelado      RESUELVE
+```
+
+⇒ **El tercer nivel del nombre es DECORATIVO.** Y no era un bug: la caída al segmento
+pelado está **documentada como deliberada** en `catalog.ts` — hace que una FQN estilo
+Databricks cuyo catálogo/esquema no casen con los de Carbon siga resolviendo.
+
+⭐ **Pero el suelo se movió bajo esa decisión.** Mientras el namespace físico espejaba
+la taxonomía, una coordenada equivocada fallaba **de rebote**: el namespace no existía.
+Con N·3 el namespace es opaco y todas las coordenadas de un workspace apuntan al mismo
+sitio ⇒ **ya nada la comprueba.** La permisividad dejó de ser una comodidad y pasó a ser
+el único motivo por el que `catalog.schema` no es una frontera.
+
+### Lo entregado
+
+`RegimenCoordenada = 'permisiva' | 'estricta'` (`NS_COORDENADA`), **`permisiva` por
+defecto** para no romper nada al desplegar. En estricta, una referencia **cualificada**
+sólo casa por su clave exacta; el nombre pelado sigue resolviendo igual — *la severidad
+es sobre lo que el usuario AFIRMA, no sobre lo que omite*. **6 tests en frío.**
+
+### ⛔⛔ Y el hallazgo: en vivo, la estricta **no cambia nada**
+
+Los tests en frío pasan y en vivo las cuatro siguen resolviendo. La diferencia entre
+*«el régimen está roto»* y *«al régimen no le llega nada»* la contesta ⑤ del gate:
+
+```
+antes  : SELECT * FROM noexiste.tampoco.n3_item_…
+después: SELECT * FROM n3_item_…
+```
+
+⇒ **`rewriteDottedFromRefs` destruye la coordenada en `duck-plan.ts:214`, ANTES de que
+`resolveCatalogRef` vea nada** — y el propio código lo dice: *«colapsa TODA coordenada al
+último segmento»*. El régimen estricto guarda una puerta por la que nadie pasa.
+
+### ⭐⭐⭐ La conclusión, que es de arquitectura y no de esta fase
+
+> **N·5 depende de P·4·bis.** La coordenada no se pierde al resolver: se pierde al
+> **REESCRIBIR TEXTO**. Y lo que la conserva ya existe — es el **lector del plan**, que
+> devuelve `referencias: string[][]`, coordenadas enteras. P·3 lo midió y lo escribió sin
+> saber que aquí haría falta: *«los 4 empates esconden una pérdida: coinciden sólo porque
+> el viejo TIRÓ la coordenada; el lector la CONSERVA»*.
+
+⇒ Los dos frentes de esta sesión —el parser del motor y el paradigma de nombres— **no
+eran paralelos: son el mismo**. Gobernar el tercer nivel del nombre exige dejar de
+tratar el SQL como texto, que es exactamente lo que P·4·bis retira.
 
 ---
 

@@ -51,17 +51,49 @@ function unquoteIdent(s: string): string {
 }
 
 /**
- * Resuelve una referencia tecleada → entrada del catálogo. Prueba la clave exacta
- * (nombre pelado o `catalog.schema.tabla`, ambos en minúsculas) y cae al SEGMENTO
- * de tabla pelado — así una FQN estilo Databricks cuyo catálogo/schema no coincidan
- * con la coordenada real de Carbon (p.ej. `workspace.public.ventas`) sigue
- * resolviendo.
+ * ⭐⭐⭐ N·5 · EL RÉGIMEN DE LA COORDENADA.
+ *
+ * `permisiva` (por defecto, el comportamiento histórico) · `estricta`.
+ *
+ * ── POR QUÉ ESTO ES UNA DECISIÓN Y NO UN ARREGLO ───────────────────────────
+ *
+ * La caída al segmento pelado **es deliberada** y está documentada arriba: hace que
+ * una FQN estilo Databricks cuyo catálogo/esquema no casen con la coordenada real de
+ * Carbon (`workspace.public.ventas`) siga resolviendo. Cambiarlo **rompe queries que
+ * hoy funcionan**, así que no se cambia a la brava.
+ *
+ * ── PERO EL SUELO SE MOVIÓ BAJO ESA DECISIÓN ───────────────────────────────
+ *
+ * Mientras el namespace físico ESPEJABA la taxonomía, una coordenada equivocada
+ * fallaba de rebote: el namespace no existía. Con N·3 el namespace es OPACO y todas
+ * las coordenadas de un workspace apuntan al mismo sitio ⇒ **ya nada la comprueba**.
+ * Medido (`n5-coordenada-gobernada.ts`): `noexiste.tampoco.<tabla>` RESUELVE.
+ *
+ * ⇒ En `permisiva`, `catalog.schema` es **un adorno con aspecto de frontera**. Se deja
+ * como defecto para no romper nada al desplegar, y se dice qué significa dejarlo así.
  */
-export function resolveCatalogRef(catalog: WarehouseCatalog, ref: string): DatasetCatalogEntry | null {
-  let entry = catalog.get(ref.toLowerCase());
-  if (!entry) {
-    const bare = ref.split('.').map(unquoteIdent).filter(Boolean).pop();
-    if (bare) entry = catalog.get(bare.toLowerCase());
-  }
-  return entry ?? null;
+export type RegimenCoordenada = 'permisiva' | 'estricta';
+
+export function regimenDeCoordenada(): RegimenCoordenada {
+  return (process.env.NS_COORDENADA ?? '').toLowerCase() === 'estricta' ? 'estricta' : 'permisiva';
+}
+
+export function resolveCatalogRef(
+  catalog: WarehouseCatalog,
+  ref: string,
+  regimen: RegimenCoordenada = regimenDeCoordenada(),
+): DatasetCatalogEntry | null {
+  const entry = catalog.get(ref.toLowerCase());
+  if (entry) return entry;
+
+  const partes = ref.split('.').map(unquoteIdent).filter(Boolean);
+
+  // ⭐ En ESTRICTA, una referencia CUALIFICADA sólo casa por su clave exacta: si el
+  // usuario escribió una coordenada, esa coordenada tiene que ser la suya. Un nombre
+  // pelado sigue resolviendo igual — la severidad es sobre lo que el usuario AFIRMA,
+  // no sobre lo que omite.
+  if (regimen === 'estricta' && partes.length > 1) return null;
+
+  const bare = partes.pop();
+  return (bare ? catalog.get(bare.toLowerCase()) : null) ?? null;
 }
