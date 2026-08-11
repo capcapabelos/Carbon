@@ -44,10 +44,9 @@ export interface SyncItem {
   row_count?: number | null;
   last_sync_at?: string | null;
   created_at?: string | null;
-  /** Project & Files navigation targets — populated from
-   *  metadata.outputFolder so the Location row can deep-link
-   *  to the exact folder where the sync writes its output. */
-  projectId?: string | null;
+  /** Files navigation target — populated from metadata.outputFolder so the
+   *  Location row can deep-link to the exact folder where the sync writes
+   *  its output. null = the workspace root (no project wrapper anymore). */
   folderId?: string | null;
 }
 
@@ -669,7 +668,6 @@ export default function EditSyncsTab({
                                 type: 'files',
                                 label: 'Files',
                                 deepState: {
-                                  ...(focusedSync.projectId ? { projectId: focusedSync.projectId } : {}),
                                   ...(focusedSync.folderId ? { folderId: focusedSync.folderId } : {}),
                                 },
                               });

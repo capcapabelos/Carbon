@@ -6,7 +6,7 @@
 // de Carbon para TopBarButton, en vez de las clases a mano.
 'use client';
 
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Button } from '@carbon/react';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import styles from './AppTopBar.module.css';
@@ -46,10 +46,21 @@ export default function AppTopBar({
   const bg = iconBg ?? `${iconColor}24`;
   const barClass = `${styles.bar}${flush ? ` ${styles.barFlush}` : ''}${strongBorder ? ` ${styles.barStrong}` : ''}${multiRow ? ` ${styles.barMultiRow}` : ''}`;
 
+  // The icon block renders as a <button> only once mounted — before that it's
+  // always the plain <span>, matching what the server rendered. `onIconClick`
+  // itself is stable across server/client for every current caller, but this
+  // removes the whole class of "callers whose click-handler depends on
+  // something not available at SSR time" as a future hydration-mismatch
+  // source, for the cost of a one-frame delay before the icon becomes
+  // clickable — imperceptible, and every existing caller's end state is
+  // unchanged.
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+
   return (
     <div className={barClass}>
       <div className={styles.left}>
-        {onIconClick ? (
+        {mounted && onIconClick ? (
           <button
             type="button"
             className={`${styles.iconBlock} ${styles.iconBlockBtn}`}

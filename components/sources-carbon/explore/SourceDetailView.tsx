@@ -27,9 +27,6 @@ import {
 import { Add, Renew, CloudUpload, Webhook, Export as ExportIcon, DataViewAlt, MediaLibrary, Compare } from '@carbon/icons-react';
 import { renderDatasetIcon } from '@/lib/icons/dataset';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
-import { useRouter } from 'next/navigation';
-import { useWorkspaceSlug } from '@/lib/workspace/useWorkspaceSlug';
-import { buildWorkspacePath } from '@/lib/workspace/url';
 import { toast } from 'sonner';
 import styles from '@/app/(app)/[slug]/integraciones/integrations.module.css';
 import dstyles from './sourceDetail.module.css';
@@ -229,8 +226,6 @@ export default function SourceDetailView({
   initialExportFileId,
 }: SourceDetailViewProps) {
   const isExisting = !!existingCredentialId;
-  const router = useRouter();
-  const slug = useWorkspaceSlug();
   const { navigateTo, trackRecent } = useWorkspace();
   const [activeTab, setActiveTab] = useState<DetailTab>(
     initialTab ?? (isExisting ? 'overview' : 'explore'),
@@ -315,13 +310,13 @@ export default function SourceDetailView({
   }>>([]);
 
   // Resolved output folder info — populated by the Camino Z effect that fetches
-  // the source file via /api/projects?scope=source_by_credential.
+  // the source item via /api/files?scope=source_by_credential. No more
+  // `projectId`/`projectName` — file_items has no project wrapper, `folderId`
+  // (nullable — null means the workspace root) is the only location pointer.
   const [resolvedOutputFolder, setResolvedOutputFolder] = useState<{
-    projectId: string;
-    folderId: string;
+    folderId: string | null;
     folderPath: string;
     folderName?: string;
-    projectName?: string;
   } | null>(null);
 
   // Warehouse destination coordinate (catalog.schema) this source's synced
@@ -334,7 +329,7 @@ export default function SourceDetailView({
     : null;
 
   // Update output folder — persist to credential metadata or api_connections
-  const handleOutputFolderChange = useCallback(async (folder: { projectId: string; folderId: string; folderPath: string; folderName?: string; projectName?: string }) => {
+  const handleOutputFolderChange = useCallback(async (folder: { folderId: string | null; folderPath: string; folderName?: string }) => {
     setResolvedOutputFolder(folder as typeof resolvedOutputFolder);
     const isDatabase = integration.category === 'database';
     const cid = credentialIdRef.current;
@@ -576,20 +571,20 @@ export default function SourceDetailView({
   }, [userId]);
 
   // ============================================================================
-  // v4.0: Navigate to Projects & Files at the source output folder
+  // Navigate to Files at the source's output folder — the in-app SPA
+  // navigation (navigateTo + deepState), same mechanism EditSyncsTab's
+  // "Location" link uses. Files (FilesTab.tsx) resolves deepState.folderId
+  // into a breadcrumb via GET /api/files?scope=path. folderId null/absent
+  // just lands on the Files root, same as "no location yet".
   // ============================================================================
 
   const handleNavigateToSourceFolder = useCallback(() => {
-    if (resolvedOutputFolder?.projectId) {
-      // Navigate to the project + folder in Projects & Files
-      const params = new URLSearchParams({ tab: 'projects', projectId: resolvedOutputFolder.projectId });
-      if (resolvedOutputFolder.folderId) params.set('folderId', resolvedOutputFolder.folderId);
-      router.push(buildWorkspacePath(slug, `/dashboard?${params.toString()}`));
-    } else {
-      // No resolved location yet — fall back to project files root
-      router.push(buildWorkspacePath(slug, '/dashboard?tab=projects'));
-    }
-  }, [resolvedOutputFolder, router, slug]);
+    navigateTo({
+      type: 'files',
+      label: 'Files',
+      deepState: resolvedOutputFolder?.folderId ? { folderId: resolvedOutputFolder.folderId } : undefined,
+    } as any);
+  }, [resolvedOutputFolder, navigateTo]);
 
   // ============================================================================
   // INITIATE CONNECTION + FETCH RESOURCES
@@ -613,8 +608,8 @@ export default function SourceDetailView({
           // ── Only POST /connect for NEW sources (with real credentials) ──
           if (!credentialId) {
             const loc = sourceConfig.projectLocation;
-            if (!loc?.projectId) {
-              throw new Error('Project location is required to connect a source.');
+            if (!loc) {
+              throw new Error('A location is required to connect a source.');
             }
             const connectResp = await fetch(`/api/integrations/${serviceId}/connect`, {
               method: 'POST',
@@ -623,9 +618,9 @@ export default function SourceDetailView({
                 userId,
                 credentials: sourceConfig.credentials,
                 sourceName: sourceConfig.sourceName,
-                projectId: loc.projectId,
-                projectName: loc.projectName,
-                parentFolderId: loc.folderId,
+                // file_items has no project wrapper — parentId null/absent
+                // is a valid destination (the workspace root).
+                parentId: loc.folderId || null,
                 folderPath: loc.folderPath,
               }),
             });
@@ -640,9 +635,9 @@ export default function SourceDetailView({
               setCredentialIdState(credentialId);
               onCredentialIdChange?.(credentialId);
             }
-            // Camino Z: the connect endpoint already created the source file
+            // Camino Z: the connect endpoint already created the source item
             // (with metadata.location). The Camino Z effect picks it up via
-            // /api/projects?scope=source_by_credential and populates
+            // /api/files?scope=source_by_credential and populates
             // resolvedOutputFolder from there. No legacy persist needed.
           }
 
@@ -726,9 +721,9 @@ export default function SourceDetailView({
 
     const fetchSourceAndSyncs = async () => {
       try {
-        // Source file
+        // Source item (file_items — see supabase/migrations/20261272_file_items.sql)
         const srcResp = await fetch(
-          `/api/projects?scope=source_by_credential&userId=${userId}&credentialId=${credentialIdState}`
+          `/api/files?scope=source_by_credential&credentialId=${credentialIdState}`
         );
         if (srcResp.ok && !cancelled) {
           const data = await srcResp.json();
@@ -743,23 +738,24 @@ export default function SourceDetailView({
             setSourceFileMetadata(meta);
 
             // If we don't already have a resolved output folder, derive it
-            // from the source file's location. This is the elegant default:
-            // a fresh sync goes wherever the source itself lives.
+            // from the source item's location. This is the elegant default:
+            // a fresh sync goes wherever the source itself lives. Unlike the
+            // legacy project_files path there's no projectId to gate on —
+            // file_items has no project wrapper, so even a source sitting at
+            // the workspace root (folderId: null) is a fully resolved location.
             const loc = meta.location;
-            if (loc?.projectId) {
+            if (loc) {
               setResolvedOutputFolder(prev => prev || {
-                projectId: loc.projectId,
-                folderId: loc.folderId || '',
+                folderId: loc.folderId || null,
                 folderPath: loc.folderPath || '',
-                projectName: loc.projectName || undefined,
               });
             }
           }
         }
 
-        // Sync files for this credential
+        // Sync items for this credential
         const syncsResp = await fetch(
-          `/api/projects?scope=syncs_by_credential&userId=${userId}&credentialId=${credentialIdState}`
+          `/api/files?scope=syncs_by_credential&credentialId=${credentialIdState}`
         );
         if (syncsResp.ok && !cancelled) {
           const data = await syncsResp.json();
@@ -810,10 +806,8 @@ export default function SourceDetailView({
         last_sync_at: meta.lastFullSync ?? meta.lastIncrementalSync ?? null,
         created_at: meta.createdAt ?? sf.created_at ?? null,
         schedule,
-        // Project & Files deep-link targets — same shape we save at
-        // PUT /tables (see handleCreateSync). When missing, EditSyncsTab
-        // falls back to the projects root.
-        projectId: meta.outputFolder?.projectId ?? null,
+        // Files deep-link target — same shape we save at PUT /tables (see
+        // handleCreateSync). null = workspace root (no project wrapper).
         folderId: meta.outputFolder?.folderId ?? null,
       };
     });
@@ -1060,9 +1054,9 @@ export default function SourceDetailView({
         // to the bare name only when the source didn't report a schema).
         const tableNames = selectedResources.map(r => r.path || r.name);
 
-        // Camino Z: PUT /tables creates a new project_files row of type='sync'
+        // Camino Z: PUT /tables creates a new file_items row of kind='sync'
         // (no syncFileId in body → create). The server will derive outputFolder
-        // from the source file's location if we don't pass one explicitly.
+        // from the source item's location if we don't pass one explicitly.
         //
         // Capa 1: NO hardcoded rowLimit. The server applies its DEFAULT_ROWS_PER_TABLE
         // (10K) when the field is omitted. Users who need different limits configure

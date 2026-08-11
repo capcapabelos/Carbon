@@ -39,7 +39,7 @@ function FamilyGlyph({ icon, color, format, label, size }: { icon: string; color
           {format}
         </span>
       ) : (
-        <span style={{ fontSize: 11.5, color: 'var(--ws-text-tertiary)' }}>
+        <span style={{ fontSize: 11.5, color: 'var(--cds-text-secondary)' }}>
           {label || 'File'}
         </span>
       )}

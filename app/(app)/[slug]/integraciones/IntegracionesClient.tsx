@@ -22,7 +22,7 @@ import { useDarkMode } from '@/context/DarkModeContext';
 import { useUser, useAuth } from '@clerk/nextjs';
 import { useIntegrationStatus } from '@/hooks/useIntegrationStatus';
 import { Button, IconButton } from '@carbon/react';
-import { Add, ArrowLeft } from '@carbon/icons-react';
+import { Add, ArrowLeft, DataBase } from '@carbon/icons-react';
 
 import { IntegrationRegistry, IntegrationDefinition } from './lib/registry';
 import ConnectionOverview from '@/components/sources-carbon/ConnectionOverview';
@@ -33,6 +33,11 @@ import SourceSetupWizard from '@/components/sources-carbon/newsource/SourceSetup
 import type { SourceConfig } from '@/components/sources-carbon/newsource/SourceSetupWizard';
 import SourceDetailView from '@/components/sources-carbon/explore/SourceDetailView';
 import AppTopBar from '@/components/workspace-carbon/shared/AppTopBar';
+import PlatformSidebar, { PLATFORM_SIDEBAR_WIDTH, PLATFORM_SIDEBAR_WIDTH_COLLAPSED } from '@/components/platform-shell/PlatformSidebar';
+import { usePersistedSidebarExpanded } from '@/components/platform-shell/usePersistedSidebarExpanded';
+import { useWorkspaceSlug } from '@/lib/workspace/useWorkspaceSlug';
+import { buildWorkspacePath } from '@/lib/workspace/url';
+import { workspaceShellViewPath } from '@/lib/workspace/openInWorkspaceShell';
 
 // ============================================================================
 // TYPES
@@ -50,6 +55,11 @@ interface IntegracionesClientProps {
   initialFocusSyncId?: string | null;
   /** Deep-link: open this table export's detail view (its project_files id). */
   initialOpenExportFileId?: string | null;
+  /** `true` cuando quien monta este componente YA aporta el chrome de la
+   *  plataforma — hoy sólo `IntegrationsTab`, dentro de `WorkspaceShell`.
+   *  Ver la nota de `chrome` en el cuerpo del componente: sin esto se pintan
+   *  DOS `PlatformSidebar` superpuestos y la navegación se rompe. */
+  embedded?: boolean;
   onViewChange?: (view: string, integrationId?: string | null, credentialId?: string | null) => void;
   /** "Subir datos estáticos" overview card → open Data Pipeline's create
    *  flow. Provided by IntegrationsTab (inside the workspace shell); omitted on
@@ -76,6 +86,7 @@ export default function IntegracionesClient({
   initialDetailTab,
   initialFocusSyncId,
   initialOpenExportFileId,
+  embedded = false,
   onViewChange,
   onUploadStatic,
   onGenerateTestData,
@@ -86,6 +97,44 @@ export default function IntegracionesClient({
   const userId = user?.id;
   const searchParams = useSearchParams();
   const router = useRouter();
+  const slug = useWorkspaceSlug();
+  // PlatformSidebar mounted at the top level here too (same as Data Prep) —
+  // this route has no shared layout with Data Prep (moving it under one
+  // would touch dozens of legacy import paths), so each standalone Carbon
+  // page mounts its own instance the same way, rather than the sidebar
+  // disappearing entirely on this one.
+  //
+  // ⚠️ …pero SÓLO en la ruta suelta. Este componente tiene DOS anfitriones:
+  // `/[slug]/integraciones/page.tsx` (sin chrome, lo pone él) y, dentro de
+  // WorkspaceShell, `components/workspace/tabs/IntegrationsTab.tsx` — donde
+  // el shell YA montó su PlatformSidebar. Montar el nuestro allí pintaba dos
+  // `.cds--side-nav` (Carbon los fija en `left:0` con el mismo z-index: gana
+  // el último del DOM y tapa al otro), sumaba las dos reservas de margen
+  // —256 del shell + 48 nuestro = 304px, con 48px de hueco muerto entre nav
+  // y contenido— y, lo peor, se comía los clics: `handleSidebarNavigate`
+  // sólo conoce 5 de los 7 destinos, así que Files no abría nada (Warehouse
+  // Explorer y SQL Editor ya están cubiertos). `embedded` es el interruptor
+  // de ese chrome.
+  const chrome = !embedded;
+  const [sidebarExpanded, setSidebarExpanded] = usePersistedSidebarExpanded();
+  // Sin chrome no reservamos margen: el shell ya desplazó su panel de
+  // contenido por su propio rail.
+  const contentOffset = chrome
+    ? (sidebarExpanded ? PLATFORM_SIDEBAR_WIDTH : PLATFORM_SIDEBAR_WIDTH_COLLAPSED)
+    : undefined;
+  const handleSidebarNavigate = useCallback((id: string) => {
+    if (id === 'home') {
+      router.push(buildWorkspacePath(slug, '/dashboard'));
+    } else if (id === 'catalog.warehouse-explorer') {
+      router.push(buildWorkspacePath(slug, '/warehouse'));
+    } else if (id === 'sql.sql-editor') {
+      router.push(workspaceShellViewPath(slug, 'sql-editor'));
+    } else if (id === 'projects.workspaces') {
+      router.push(workspaceShellViewPath(slug, 'workspace-home'));
+    } else if (id === 'data.ingestion') {
+      router.push(workspaceShellViewPath(slug, 'integrations'));
+    }
+  }, [router, slug]);
 
   // ── Navigation ──
   const canRestoreDeep = initialView === 'source-detail' && initialIntegrationId && initialCredentialId;
@@ -509,17 +558,29 @@ export default function IntegracionesClient({
 
   if (!isLoaded || (isSignedIn && !userId)) {
     return (
-      <div className={`${styles.pageContainer} ${darkMode ? styles.dark : ''}`}>
-        <div className={styles.loadingState}><div className={styles.spinner} /><p>Cargando…</p></div>
-      </div>
+      <>
+        {chrome && <PlatformSidebar activeId="data.ingestion" expanded={sidebarExpanded} onExpandedChange={setSidebarExpanded} onNavigate={handleSidebarNavigate} />}
+        <div
+          className={`${styles.pageContainer} ${darkMode ? styles.dark : ''}`}
+          style={{ marginInlineStart: contentOffset }}
+        >
+          <div className={styles.loadingState}><div className={styles.spinner} /><p>Cargando…</p></div>
+        </div>
+      </>
     );
   }
 
   if (!userId) {
     return (
-      <div className={`${styles.pageContainer} ${darkMode ? styles.dark : ''}`}>
-        <div className={styles.loadingState}><p className={styles.loginPrompt}>Inicia sesión para gestionar tus conexiones</p></div>
-      </div>
+      <>
+        {chrome && <PlatformSidebar activeId="data.ingestion" expanded={sidebarExpanded} onExpandedChange={setSidebarExpanded} onNavigate={handleSidebarNavigate} />}
+        <div
+          className={`${styles.pageContainer} ${darkMode ? styles.dark : ''}`}
+          style={{ marginInlineStart: contentOffset }}
+        >
+          <div className={styles.loadingState}><p className={styles.loginPrompt}>Inicia sesión para gestionar tus conexiones</p></div>
+        </div>
+      </>
     );
   }
 
@@ -549,12 +610,16 @@ export default function IntegracionesClient({
   }
 
   return (
-    <div className={`${styles.pageContainer} ${darkMode ? styles.dark : ''}`}>
+    <>
+      {chrome && <PlatformSidebar activeId="data.ingestion" expanded={sidebarExpanded} onExpandedChange={setSidebarExpanded} onNavigate={handleSidebarNavigate} />}
+      <div
+        className={`${styles.pageContainer} ${darkMode ? styles.dark : ''}`}
+        style={{ marginInlineStart: contentOffset }}
+      >
       {/* ── NAV BAR (normalized AppTopBar) ── */}
       <AppTopBar
-        icon="database"
+        iconNode={<DataBase size={24} style={{ fill: '#2D8659' }} />}
         iconColor="#2D8659"
-        shadedIcon
         content={
           <>
             {activeView !== 'overview' && activeView !== 'sources' && (
@@ -618,6 +683,7 @@ export default function IntegracionesClient({
           <SourceDetailView integration={selectedIntegration} sourceConfig={sourceConfig} userId={userId} existingCredentialId={existingCredentialId} initialTab={detailInitialTab ?? undefined} initialFocusSyncId={canRestoreDeep ? initialFocusSyncId ?? null : null} initialExportFileId={canRestoreDeep ? initialOpenExportFileId ?? null : null} onBack={handleBackFromDetail} onSyncComplete={() => statusData.refetch()} hideHeader onSubViewChange={setSubView} subView={subView} onCredentialIdChange={(cid) => setExistingCredentialId(cid)} />
         )}
       </div>
-    </div>
+      </div>
+    </>
   );
 }

@@ -87,8 +87,10 @@ export default function NewSourceSelector({
   const [search, setSearch] = useState('');
 
   // `getOfferable()`, NO `getAll()`: esta rejilla es la OFERTA de fuentes nuevas, y
-  // el catálogo se acotó a lo que Trino sabe federar nativamente (decisión del
-  // owner 2026-08-07 — docs/architecture/federated-catalog-wedge.md §5·bis·A).
+  // el catálogo se acotó a lo que Trino sabía federar nativamente (decisión del
+  // owner 2026-08-07). ⚠️ Trino se demolió (2026-08-09) y ese criterio caducó con
+  // él; sigue aplicándose pendiente de revisión — ver `deprecated?` en
+  // `app/(app)/[slug]/integraciones/lib/registry.ts`.
   // Las retiradas siguen en el registro para que las conexiones YA EXISTENTES de
   // esos tipos conserven su nombre y su logo; lo que no hacen es volver a ofrecerse.
   const allIntegrations = useMemo(() => IntegrationRegistry.getOfferable(), []);

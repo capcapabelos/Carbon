@@ -82,6 +82,10 @@ export default function IntegrationsTab() {
   return (
     <div style={{ height: '100%', overflow: 'auto' }}>
       <IntegracionesClient
+        // El chrome de la plataforma lo pone el shell (PlatformSidebar en
+        // WorkspaceShell), no la página. Sin esto se montan dos sidebars
+        // superpuestos y el de la página se come los clics de navegación.
+        embedded
         initialView={initial?.activeView}
         initialIntegrationId={initial?.integrationId}
         initialCredentialId={initial?.credentialId}

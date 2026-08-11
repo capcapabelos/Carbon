@@ -10,11 +10,12 @@
 import { useState, useEffect, type ComponentType, type MouseEvent, type ReactElement, type ReactNode } from 'react';
 import { useUser, useOrganization, UserButton } from '@clerk/nextjs';
 import { SideNav, SideNavItems, SideNavLink, SideNavMenu, SideNavMenuItem, IconButton } from '@carbon/react';
-import { Home, Folder, Db2Database, Flow, Code, DataBase, Activity, SidePanelClose, SidePanelOpen, Enterprise, ChevronRight, Sun, Moon } from '@carbon/icons-react';
+import { Home, Folder, Db2Database, MachineLearningModel, Flow, Code, DataBase, Activity, SidePanelClose, SidePanelOpen, Enterprise, ChevronRight, Sun, Moon } from '@carbon/icons-react';
 import IoMark from '@/components/brand/IoMark';
 import { BRAND_NAME, wordmarkFontPx, wordmarkGapPx } from '@/lib/brand/wordmark';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { getAppRootUrl } from '@/lib/workspace/url';
+import { usePersistedExpandedSections } from './usePersistedExpandedSections';
 import styles from './PlatformSidebar.module.css';
 
 // `SideNavLink`/`SideNavMenuItem` son polimórficos (genéricos sobre el
@@ -54,7 +55,16 @@ export const PLATFORM_SIDEBAR_WIDTH_COLLAPSED = 48;
 const MARK_PX = 20;
 
 type NavLeaf = { id: string; label: string };
-type NavSection = { id: string; label: string; icon: ComponentType; children: NavLeaf[] };
+type NavGroup = { label: string; children: NavLeaf[] };
+// A section is either a flat list of leaves, or (Open Graph only, so far)
+// a couple of labeled sub-groups within the same expandable menu.
+type NavSection =
+  | { id: string; label: string; icon: ComponentType; children: NavLeaf[] }
+  | { id: string; label: string; icon: ComponentType; groups: NavGroup[] };
+
+function sectionLeaves(section: NavSection): NavLeaf[] {
+  return 'groups' in section ? section.groups.flatMap((g) => g.children) : section.children;
+}
 
 // Estructura completa, visible siempre. Sólo Catalog>Warehouse Explorer,
 // SQL>SQL Editor y Data>Ingestion tienen un destino real en WorkspaceShell
@@ -81,18 +91,41 @@ const SECTIONS: NavSection[] = [
     ],
   },
   {
+    id: 'ai-ml',
+    label: 'AI/ML',
+    icon: MachineLearningModel,
+    children: [
+      { id: 'ai-ml.models', label: 'Models' },
+      { id: 'ai-ml.features', label: 'Features' },
+      { id: 'ai-ml.functions', label: 'Functions' },
+      { id: 'ai-ml.experiments', label: 'Experiments' },
+    ],
+  },
+  {
     id: 'open-graph',
     label: 'Open Graph',
     icon: Flow,
-    children: [
-      { id: 'open-graph.explorer', label: 'Explorer' },
-      { id: 'open-graph.query', label: 'Query' },
-      { id: 'open-graph.designer', label: 'Designer' },
-      { id: 'open-graph.studio', label: 'Studio' },
-      { id: 'open-graph.monitoring', label: 'Monitoring' },
-      { id: 'open-graph.deployments', label: 'Deployments' },
-      { id: 'open-graph.sandboxes', label: 'Sandboxes' },
-      { id: 'open-graph.evaluation-queues', label: 'Evaluation Queues' },
+    groups: [
+      {
+        label: 'Graph',
+        children: [
+          { id: 'open-graph.explorer', label: 'Explorer' },
+          { id: 'open-graph.query', label: 'Query' },
+          { id: 'open-graph.designer', label: 'Designer' },
+          { id: 'open-graph.monitoring', label: 'Monitoring' },
+        ],
+      },
+      {
+        label: 'AI',
+        children: [
+          { id: 'open-graph.ai-studio', label: 'AI Studio' },
+          { id: 'open-graph.agents', label: 'Agents' },
+          { id: 'open-graph.ai-functions', label: 'AI functions' },
+          { id: 'open-graph.deployments', label: 'Deployments' },
+          { id: 'open-graph.sandboxes', label: 'Sandboxes' },
+          { id: 'open-graph.evaluation-queues', label: 'Evaluation Queues' },
+        ],
+      },
     ],
   },
   {
@@ -102,7 +135,6 @@ const SECTIONS: NavSection[] = [
     children: [
       { id: 'sql.sql-editor', label: 'SQL Editor' },
       { id: 'sql.query-history', label: 'Query History' },
-      { id: 'sql.agents', label: 'Agents' },
     ],
   },
   {
@@ -167,6 +199,7 @@ export default function PlatformSidebar({
   const activeId = controlledActiveId ?? internalActiveId;
   const [internalExpanded, setInternalExpanded] = useState(true);
   const expanded = controlledExpanded ?? internalExpanded;
+  const { expandedSections, toggleSection, hydrated: sectionsHydrated } = usePersistedExpandedSections();
 
   // ── Pie: organización activa, tema, cuenta — todo real, mismos hooks que
   // ya usa el resto de la app (CatalogTree, WarehouseCatalogSidebar). ──
@@ -234,18 +267,40 @@ export default function PlatformSidebar({
         </NavLink>
 
         {SECTIONS.map((section) => {
-          const sectionIsActive = section.children.some((c) => c.id === activeId);
+          const sectionIsActive = sectionLeaves(section).some((c) => c.id === activeId);
           return (
             <SideNavMenu
-              key={section.id}
+              // Remounts once localStorage finishes loading (post-mount
+              // effect in usePersistedExpandedSections) so `defaultExpanded`
+              // — only read by Carbon on mount — picks up the restored
+              // value. See that hook for why this can't just be a prop update.
+              key={`${section.id}-${sectionsHydrated ? 'hydrated' : 'initial'}`}
               title={section.label}
               renderIcon={section.icon}
               isActive={sectionIsActive}
-              defaultExpanded={sectionIsActive}
+              defaultExpanded={sectionIsActive || expandedSections.has(section.id)}
+              onClick={(e) => {
+                // SideNavMenu has no onToggle — its own expand/collapse
+                // button lives inside this <li> and the click bubbles up
+                // here. Only persist on that button, not on a leaf link
+                // (<a>) navigation click, which also bubbles through.
+                if ((e.target as HTMLElement).closest('button')) toggleSection(section.id);
+              }}
             >
-              {section.children.map((child) => (
-                <NavLeafItem key={child.id} child={child} activeId={activeId} onSelect={navigate} />
-              ))}
+              {'groups' in section
+                ? section.groups.map((group) => (
+                    <li key={group.label} className={styles.navGroup}>
+                      <span className={styles.navGroupLabel}>{group.label}</span>
+                      <ul className={styles.navGroupList}>
+                        {group.children.map((child) => (
+                          <NavLeafItem key={child.id} child={child} activeId={activeId} onSelect={navigate} />
+                        ))}
+                      </ul>
+                    </li>
+                  ))
+                : section.children.map((child) => (
+                    <NavLeafItem key={child.id} child={child} activeId={activeId} onSelect={navigate} />
+                  ))}
             </SideNavMenu>
           );
         })}

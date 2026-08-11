@@ -3,7 +3,7 @@
 // terminar. Monta la nueva vista Files (Carbon) con datos de muestra.
 import { useState } from 'react';
 import { useDarkMode } from '@/context/DarkModeContext';
-import FilesTab from '@/components/workspace-carbon/files/FilesTab';
+import FilesTab, { SAMPLE_ENTRIES } from '@/components/workspace-carbon/files/FilesTab';
 import FolderPickerModal from '@/components/workspace-carbon/files/FolderPickerModal';
 
 export default function DevFilesCarbonPreview() {
@@ -43,6 +43,7 @@ export default function DevFilesCarbonPreview() {
       </button>
 
       <FilesTab
+        entries={SAMPLE_ENTRIES}
         onOpenEntry={(e) => setLastAction(`open ${e.name}`)}
         onCreate={(kind) => setLastAction(`create ${kind}`)}
         onShare={() => setLastAction('share')}

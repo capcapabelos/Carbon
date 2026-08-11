@@ -729,16 +729,19 @@ export async function POST(
     const {
       credentials,
       sourceName,
-      projectId,
-      parentFolderId,
+      // Files (Carbon) location — a file_items folder id, or omitted/null
+      // for the workspace root. file_items has no "project" wrapper (see
+      // supabase/migrations/20261272_file_items.sql), so unlike the legacy
+      // project_files path this has no required projectId: saving a source
+      // straight at the workspace root is a valid destination.
+      parentId,
       // Optional but recommended: lets us cache the human-readable folder
       // path on the source file metadata so the SyncPanel can show it without
       // an extra path-resolution hop.
       folderPath,
-      projectName,
       // Warehouse destination (catalog + schema) chosen in Step 2 of the wizard.
-      // The Source ITEM lives in Project & Files; the DATA (tables synced from
-      // this source) lands in the Warehouse, addressed `catalog.schema.<table>`.
+      // The Source ITEM lives in Files; the DATA (tables synced from this
+      // source) lands in the Warehouse, addressed `catalog.schema.<table>`.
       // We persist this on the credential metadata as the connection-level
       // default; the sync worker (DatasetWriter) reads it via credentialId to
       // stamp `datasets.schema_id` at dataset-birth time.
@@ -755,13 +758,6 @@ export async function POST(
       // preview until real credentials are added).
       allowUnverified,
     } = body;
-
-    if (!projectId) {
-      return NextResponse.json(
-        { success: false, error: 'projectId is required' },
-        { status: 400 }
-      );
-    }
 
     if (!credentials || typeof credentials !== 'object') {
       return NextResponse.json(
@@ -867,43 +863,40 @@ export async function POST(
       }
     }
 
-    // ─── CREATE source FILE in project_files ─────────────────────────
-    // The source file is the navigable representation of this credential
-    // inside Project & Files. Its parent_id determines the default location
-    // where new syncs/datasets created from this source will live.
+    // ─── CREATE source ITEM in file_items ─────────────────────────────
+    // The source item is the navigable representation of this credential
+    // inside Files. Its parent_id determines the default location where new
+    // syncs created from this source will live. Unlike the legacy
+    // project_files path there's no project wrapper to require — parentId
+    // omitted/null is a valid destination (the workspace root).
     //
-    // This insert is best-effort: if the project_files schema isn't ready
-    // (e.g. constraint not yet applied), we log and continue — the connect
-    // itself succeeds and the user can still use the source. The wizard
-    // and project & files frontend gracefully handle missing source files.
+    // This insert is best-effort: if it fails, we log and continue — the
+    // connect itself succeeds and the user can still use the source. Files
+    // and the source detail view gracefully handle a missing source item.
     let sourceFileId: string | null = null;
-    if (sourceName && projectId) {
+    if (sourceName) {
       try {
         const { data: srcFile, error: srcErr } = await supabaseAdmin
-          .from('project_files')
+          .from('file_items')
           .insert({
-            project_id: projectId,
             workspace_id: workspaceId,
             created_by: userId,
-            parent_id: parentFolderId || null,
+            parent_id: parentId || null,
             name: String(sourceName).trim(),
-            type: 'source',
-            source_id: credential.id,
+            kind: 'source',
             metadata: {
               service,
               credentialId: credential.id,
               connectedAt: new Date().toISOString(),
               // Saved without a passing connection test → no live preview.
               unverified,
-              // Cached location of this source file in project & files.
-              // This is the default `outputFolder` for any sync created from
-              // this source — readers should treat the source's parent as the
+              // Cached location of this source item in Files. This is the
+              // default `outputFolder` for any sync created from this
+              // source — readers should treat the source's parent as the
               // canonical location, but this cache avoids repeated lookups.
               location: {
-                projectId,
-                folderId: parentFolderId || null,
+                folderId: parentId || null,
                 folderPath: folderPath || null,
-                projectName: projectName || null,
               },
               // Warehouse destination (catalog.schema) where this source's
               // synced tables land. Mirrors credential.metadata.warehouse_destination;
@@ -922,13 +915,13 @@ export async function POST(
           .single();
 
         if (srcErr) {
-          console.warn(`[API] ${service} connect — source file insert failed (non-fatal):`, srcErr.message);
+          console.warn(`[API] ${service} connect — source item insert failed (non-fatal):`, srcErr.message);
         } else {
           sourceFileId = srcFile.id;
-          console.log(`[API] ${service} connect — created source file ${sourceFileId} for credential ${credential.id}`);
+          console.log(`[API] ${service} connect — created source item ${sourceFileId} for credential ${credential.id}`);
         }
       } catch (fileErr: any) {
-        console.warn(`[API] ${service} connect — source file insert exception (non-fatal):`, fileErr.message);
+        console.warn(`[API] ${service} connect — source item insert exception (non-fatal):`, fileErr.message);
       }
     }
 

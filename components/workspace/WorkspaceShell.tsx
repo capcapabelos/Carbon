@@ -72,6 +72,7 @@ import React, {
   createContext, useContext, useState, useCallback, useMemo,
   useEffect, useRef, type ReactNode,
 } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useUser, UserButton, useOrganization } from '@clerk/nextjs';
 import { useDarkMode } from '@/context/DarkModeContext';
 import {
@@ -85,7 +86,8 @@ import LineageIcon from '@/components/workspace/shared/LineageIcon';
 import { prepareIntegrationsDeepLink } from '@/components/workspace/tabs/integrationsNav';
 import IoMark from '@/components/brand/IoMark';
 import { BRAND_NAME } from '@/lib/brand/wordmark';
-import { getAppRootUrl } from '@/lib/workspace/url';
+import { getAppRootUrl, buildWorkspacePath } from '@/lib/workspace/url';
+import { useWorkspaceSlug } from '@/lib/workspace/useWorkspaceSlug';
 import { renderDatasetIcon, DATASET_COLOR } from '@/lib/icons/dataset';
 import { BI_COLOR, BI_ICON, BI_LABEL } from '@/lib/icons/bi';
 import dynamic from 'next/dynamic';
@@ -93,6 +95,7 @@ import PlatformSidebar, {
   PLATFORM_SIDEBAR_WIDTH,
   PLATFORM_SIDEBAR_WIDTH_COLLAPSED,
 } from '@/components/platform-shell/PlatformSidebar';
+import { usePersistedSidebarExpanded } from '@/components/platform-shell/usePersistedSidebarExpanded';
 
 const ObjectTab         = dynamic(() => import('./tabs/ObjectTab'),                  { loading: () => <ViewLoader />, ssr: false });
 const ExplorerTab       = dynamic(() => import('./tabs/ExplorerTab'),                { loading: () => <ViewLoader />, ssr: false });
@@ -100,6 +103,7 @@ const WorkflowsTab      = dynamic(() => import('./tabs/canvas/WorkflowsTab'),   
 const IntegrationsTab   = dynamic(() => import('./tabs/IntegrationsTab'),            { loading: () => <ViewLoader />, ssr: false });
 const SettingsTab       = dynamic(() => import('./tabs/SettingsTab'),                { loading: () => <ViewLoader />, ssr: false });
 const FilesTab          = dynamic(() => import('@/components/workspace-carbon/files/FilesTab'), { loading: () => <ViewLoader />, ssr: false });
+const WorkspaceHomeTab  = dynamic(() => import('@/components/workspace-carbon/home/WorkspaceHomeTab'), { loading: () => <ViewLoader />, ssr: false });
 const ModelTab          = dynamic(() => import('./tabs/modelmanager/ModelTab'),      { loading: () => <ViewLoader />, ssr: false });
 const LineageTab        = dynamic(() => import('./tabs/lineage/LineageTab'),          { loading: () => <ViewLoader />, ssr: false });
 const GraphsTab         = dynamic(() => import('./tabs/graphs/GraphTab'),            { loading: () => <ViewLoader />, ssr: false });
@@ -116,7 +120,6 @@ const DataAssetView     = dynamic(() => import('./tabs/mediaset/DataAssetView'),
 const CodeFileView      = dynamic(() => import('./tabs/codefile/CodeFileView'),         { loading: () => <ViewLoader />, ssr: false });
 const OrganizationTab   = dynamic(() => import('./tabs/organization/OrganizationTab'), { loading: () => <ViewLoader />, ssr: false });
 const CiroPanel         = dynamic(() => import('./tabs/ciro/CiroPanel'),              { ssr: false });
-const WarehouseTab      = dynamic(() => import('./tabs/warehouse/WarehouseTab'),       { loading: () => <ViewLoader />, ssr: false });
 const BITab             = dynamic(() => import('./tabs/bi/BITab'),                      { loading: () => <ViewLoader />, ssr: false });
 const SemanticGraphTab  = dynamic(() => import('./tabs/semantic/SemanticGraphTab'),      { loading: () => <ViewLoader />, ssr: false });
 const OpenMetadataEnclave = dynamic(() => import('./tabs/semantic/OpenMetadataEnclave'),  { loading: () => <ViewLoader />, ssr: false });
@@ -132,7 +135,6 @@ export type { AppDefinition };
 // ============================================================================
 
 const APP_VIEW_MAP: Record<string, TabType> = {
-  'warehouse': 'warehouse',
   'model-manager': 'model',
   'node-graph': 'graph',
   'twin': 'twin',
@@ -218,7 +220,11 @@ export type TabType =
   | 'settings' | 'files' | 'model' | 'twin' | 'studio' | 'dashboards'
   | 'sql-editor' | 'pages' | 'datasets' | 'organization' | 'jupyter'
   | 'pipelines' | 'map' | 'object-explorer' | 'media-set'
-  | 'warehouse' | 'code-file' | 'bi' | 'semantic-graph' | 'openmetadata' | 'observability';
+  | 'code-file' | 'bi' | 'semantic-graph' | 'openmetadata' | 'observability'
+  // Home de Workspaces (launcher de aplicaciones sobre el catálogo). Es un
+  // tipo propio y NO reutiliza 'home': 'home' renderiza `children` —la página
+  // del dashboard— y el launcher cuelga de Projects › Workspaces.
+  | 'workspace-home';
 
 export interface WorkspaceTab {
   id: string;
@@ -381,7 +387,6 @@ const C: Record<string, string> = {
   pipelines: '#3b82f6',
   map: '#15803d',
   'object-explorer': '#6366f1',
-  'warehouse': '#a0522d',
   'sql-editor': '#8E8E93',
   'code-file': '#0078D4',
   'bi': BI_COLOR,
@@ -405,12 +410,12 @@ const VIEW_ICONS: Record<TabType, any> = {
   map: Network,
   'object-explorer': Search,
   'media-set': Layers,
-  'warehouse': Network,
   'code-file': Layers,
   'bi': Layers,
   'semantic-graph': Network,
   'openmetadata': Layers,
   'observability': Layers,
+  'workspace-home': Home,
 };
 
 const VIEW_LABELS: Record<TabType, string> = {
@@ -430,12 +435,12 @@ const VIEW_LABELS: Record<TabType, string> = {
   map: 'Map',
   'object-explorer': 'Object Explorer',
   'media-set': 'Media set',
-  'warehouse': 'Data Warehouse',
   'code-file': 'Code file',
   'bi': BI_LABEL,
   'semantic-graph': 'Semantic Context Graph',
   'openmetadata': 'OpenMetadata',
   'observability': 'Observabilidad del dato',
+  'workspace-home': 'Workspaces',   // mismo label que `openWorkspaceHome`
 };
 
 // ============================================================================
@@ -762,7 +767,7 @@ function ToolRail({
   onOpenGraph, onOpenWorkflows, onOpenIntegrations,
   onOpenTwin, onOpenStudio, onOpenDashboards,
   onOpenPages, onOpenDatasets, onOpenOrganization, onOpenJupyter,
-  onOpenPipelines, onOpenMap, onOpenObjectExplorer, onOpenWarehouse, onOpenOpenMetadata,
+  onOpenPipelines, onOpenMap, onOpenObjectExplorer, onOpenOpenMetadata,
   onOpenSqlEditor, onOpenBI, onOpenVSCode,
   onToggleRecents, onOpenGlobalSearch, onOpenAskCiro,
   onOpenAppsModal, onOpenApp,
@@ -788,7 +793,6 @@ function ToolRail({
   onOpenPipelines: () => void;
   onOpenMap: () => void;
   onOpenObjectExplorer: () => void;
-  onOpenWarehouse: () => void;
   onOpenOpenMetadata: () => void;
   onOpenSqlEditor: () => void;
   onOpenBI: () => void;
@@ -926,8 +930,6 @@ function ToolRail({
         {/* ── Fixed: Files (always visible, like Palantir's "Files") ── */}
         <Label text="Files" />
         <Btn label="Files" active={currentView.type === 'files'} color={C.files} onClick={onOpenFiles} noActiveBg customIcon={<BpIcon name="folder-open" size={18} color={currentView.type === 'files' ? C.files : undefined} />} />
-        {/* ── Fixed: Warehouse (the source of truth over the data lake) — sits right under Files ── */}
-        <Btn label="Data Warehouse" active={currentView.type === 'warehouse'} color={C['warehouse']} onClick={onOpenWarehouse} noActiveBg customIcon={<BpIcon name="cloud-server" size={18} color={currentView.type === 'warehouse' ? C['warehouse'] : undefined} />} />
         {/* ── El ENCLAVE: OpenMetadata entero, embebido. Zona de aterrizaje desde
             la que se van migrando piezas a superficies nativas de Carbon. Cuando
             no quede ninguna por migrar, este botón desaparece. ── */}
@@ -1028,11 +1030,11 @@ const HOME_VIEW: WorkspaceTab = { id: 'home', type: 'home', label: 'Home', pinne
 function mapViewTypeToPlatformNavId(type: TabType): string | undefined {
   switch (type) {
     case 'home': return 'home';
-    case 'warehouse': return 'catalog.warehouse-explorer';
     case 'sql-editor': return 'sql.sql-editor';
     case 'integrations': return 'data.ingestion';
     case 'organization': return 'organization';
     case 'files': return 'projects.files';
+    case 'workspace-home': return 'projects.workspaces';
     default: return undefined;
   }
 }
@@ -1041,6 +1043,9 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   const { darkMode, toggleDarkMode } = useDarkMode();
   const { user: clerkUser } = useUser();
   const clerkUserId = clerkUser?.id || '';
+  const searchParams = useSearchParams();
+  const router = useRouter();
+  const slug = useWorkspaceSlug();
 
   // ── ALWAYS start with HOME_VIEW to match server render ──
   // Session restore happens in useEffect to avoid hydration mismatch
@@ -1053,7 +1058,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   // the flyout's caret can point straight back at it.
   const [recentsAnchorY, setRecentsAnchorY] = useState<number | null>(null);
   const [activePanel, setActivePanel] = useState<PanelType>(null);
-  const [railExpanded, setRailExpanded] = useState(false);
+  const [railExpanded, setRailExpanded] = usePersistedSidebarExpanded();
   const [showGlobalSearch, setShowGlobalSearch] = useState(false);
   const [showAppsModal, setShowAppsModal] = useState(false);
   const [favorites, setFavorites] = useState<string[]>([]);
@@ -1344,6 +1349,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   const openWorkflows    = useCallback(() => navigateTo({ id: 'workflows', type: 'workflows', label: 'Workflow Builder' }), [navigateTo]);
   const openIntegrations = useCallback(() => navigateTo({ id: 'integrations', type: 'integrations', label: 'Data Gateway' }), [navigateTo]);
   const openFiles        = useCallback(() => navigateTo({ id: 'files', type: 'files', label: 'Files' }), [navigateTo]);
+  const openWorkspaceHome = useCallback(() => navigateTo({ id: 'workspace-home', type: 'workspace-home', label: 'Workspaces' }), [navigateTo]);
   const openModel        = useCallback(() => navigateTo({ id: 'model', type: 'model', label: 'Ontology Manager' }), [navigateTo]);
   const openTwin         = useCallback(() => navigateTo({ id: 'twin', type: 'twin', label: 'Graph Designer' }), [navigateTo]);
   const openStudio       = useCallback(() => navigateTo({ type: 'studio', label: 'Training Studio' }), [navigateTo]);
@@ -1356,7 +1362,6 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   const openPipelines    = useCallback(() => navigateTo({ id: 'pipelines', type: 'pipelines', label: 'Data Pipeline' }), [navigateTo]);
   const openMap          = useCallback(() => navigateTo({ id: 'map', type: 'map', label: 'Map' }), [navigateTo]);
   const openObjectExplorer = useCallback(() => navigateTo({ id: 'object-explorer', type: 'object-explorer', label: 'Object Explorer' }), [navigateTo]);
-  const openWarehouse      = useCallback(() => navigateTo({ id: 'warehouse', type: 'warehouse', label: 'Data Warehouse' }), [navigateTo]);
   const openOpenMetadata   = useCallback(() => navigateTo({ id: 'openmetadata', type: 'openmetadata', label: 'OpenMetadata' }), [navigateTo]);
   const openBI             = useCallback(() => navigateTo({ id: 'bi', type: 'bi', label: BI_LABEL }), [navigateTo]);
   const openVSCode         = useCallback(() => navigateTo({ id: 'vscode', type: 'code-file', label: 'VS Code' }), [navigateTo]);
@@ -1376,6 +1381,28 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
 
   const openGlobalSearch = useCallback(() => setShowGlobalSearch(true), []);
   const openApplicationsModal = useCallback(() => setShowAppsModal(true), []);
+
+  // ── Deep-link: ?ws_view=<type> — standalone Carbon pages outside this
+  // shell (Data Prep, Integraciones — see lib/workspace/openInWorkspaceShell.ts)
+  // send the user here to open a SPECIFIC internal view instead of landing
+  // on Home. Driven by `useSearchParams()` rather than a mount-only read of
+  // `window.location.search` (contrast the `?open=` deep-link above): Next's
+  // client-side router cache can reuse an already-mounted WorkspaceShell
+  // instance when navigating back to /dashboard, in which case a mount-only
+  // effect never reruns. `searchParams` stays reactive across that reuse, so
+  // this effect fires either way.
+  useEffect(() => {
+    const wsView = searchParams.get('ws_view');
+    if (!wsView) return;
+    try {
+      const u = new URL(window.location.href);
+      u.searchParams.delete('ws_view');
+      window.history.replaceState({}, '', u.toString());
+    } catch {}
+    if (wsView === 'workspace-home') openWorkspaceHome();
+    else if (wsView === 'integrations') openIntegrations();
+    else if (wsView === 'sql-editor') openSqlEditor();
+  }, [searchParams, openWorkspaceHome, openIntegrations, openSqlEditor]);
 
   const openAskCiro = useCallback(() => { setActivePanel(prev => prev === 'ciro' ? null : 'ciro'); setShowRecents(false); }, []);
 
@@ -1442,22 +1469,24 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
           onExpandedChange={setRailExpanded}
           onNavigate={(id) => {
             if (id === 'home') openHome();
-            else if (id === 'catalog.warehouse-explorer') openWarehouse();
+            else if (id === 'catalog.warehouse-explorer') router.push(buildWorkspacePath(slug, '/warehouse'));
             else if (id === 'sql.sql-editor') openSqlEditor();
             else if (id === 'data.ingestion') openIntegrations();
             else if (id === 'organization') openOrganization();
             else if (id === 'projects.files') openFiles();
+            else if (id === 'projects.workspaces') openWorkspaceHome();
           }}
         />
         <div style={{ marginLeft: railW, flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', height: '100vh', transition: `margin-left 0.25s ${EASE}, margin-right 0.25s ${EASE}`, marginRight: hasPanel ? panelW : 0 }}>
-          <div style={{ flex: 1, overflow: (currentView.type === 'graph' || currentView.type === 'twin' || currentView.type === 'pages' || currentView.type === 'datasets' || currentView.type === 'map' || currentView.type === 'object-explorer' || currentView.type === 'media-set' || currentView.type === 'code-file' || currentView.type === 'warehouse' || currentView.type === 'semantic-graph' || currentView.type === 'openmetadata' || currentView.type === 'observability') ? 'hidden' : 'auto', position: 'relative' }}>
+          <div style={{ flex: 1, overflow: (currentView.type === 'graph' || currentView.type === 'twin' || currentView.type === 'pages' || currentView.type === 'datasets' || currentView.type === 'map' || currentView.type === 'object-explorer' || currentView.type === 'media-set' || currentView.type === 'code-file' || currentView.type === 'semantic-graph' || currentView.type === 'openmetadata' || currentView.type === 'observability') ? 'hidden' : 'auto', position: 'relative' }}>
             {currentView.type === 'home'         && <div style={{ height: '100%' }}>{children}</div>}
             {currentView.type === 'object'       && <ObjectTab tab={currentView} />}
             {currentView.type === 'explorer'     && <ExplorerTab tab={currentView} />}
             {currentView.type === 'workflows'    && <WorkflowsTab />}
             {currentView.type === 'integrations' && <IntegrationsTab />}
             {currentView.type === 'settings'     && <SettingsTab />}
-            {currentView.type === 'files'        && <FilesTab />}
+            {currentView.type === 'files'        && <FilesTab deepState={currentView.deepState} />}
+            {currentView.type === 'workspace-home' && <WorkspaceHomeTab />}
             {currentView.type === 'model'        && <ModelTab />}
             {currentView.type === 'graph'        && <LineageTab />}
             {currentView.type === 'twin'         && <GraphsTab deepState={currentView.deepState} />}
@@ -1481,7 +1510,6 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
             {currentView.type === 'object-explorer' && <ObjectExplorerTab deepState={currentView.deepState} />}
             {currentView.type === 'media-set'    && <DataAssetView deepState={currentView.deepState} />}
             {currentView.type === 'code-file'    && <CodeFileView deepState={currentView.deepState} />}
-            {currentView.type === 'warehouse'   && <WarehouseTab deepState={currentView.deepState} />}
             {currentView.type === 'bi'          && <BITab deepState={currentView.deepState} />}
             {currentView.type === 'semantic-graph' && <SemanticGraphTab deepState={currentView.deepState} />}
             {currentView.type === 'openmetadata'   && <OpenMetadataEnclave deepState={currentView.deepState} />}

@@ -92,6 +92,16 @@ export const keys = {
     list: ['api-keys', 'list'] as const,
   },
 
+  // ── Warehouse (catalog explorer) ───────────────────────────────
+  warehouse: {
+    all: ['warehouse'] as const,
+    tree: ['warehouse', 'tree'] as const,
+    item: (datasetId: string) => ['warehouse', 'item', datasetId] as const,
+    sample: (datasetId: string, limit: number) =>
+      ['warehouse', 'sample', datasetId, limit] as const,
+    favorites: ['warehouse', 'favorites'] as const,
+  },
+
   // ── Future: datasets, ontology, libraries ─────────────────────
   // Uncomment and extend as panels migrate to React Query.
   // datasets: {

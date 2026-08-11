@@ -25,9 +25,15 @@ export interface WarehouseDestination {
 interface Props {
   value: WarehouseDestination | null;
   onChange: (v: WarehouseDestination | null) => void;
+  /** Flyout direction for the Catalog/Schema dropdowns. Defaults to 'bottom'
+   *  (the wizard's own placement, plenty of room below); pass 'top' for
+   *  callers that sit near the bottom of their own scroll container — e.g.
+   *  DataPrep's ExploreSourceStage, where this card renders right above a
+   *  pinned footer. */
+  direction?: 'top' | 'bottom';
 }
 
-export default function WarehouseDestinationCard({ value, onChange }: Props) {
+export default function WarehouseDestinationCard({ value, onChange, direction = 'bottom' }: Props) {
   const [catalogs, setCatalogs] = useState<CatalogNode[] | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [catalogId, setCatalogId] = useState<string | null>(value?.catalogId ?? null);
@@ -116,6 +122,7 @@ export default function WarehouseDestinationCard({ value, onChange }: Props) {
               id="warehouse-catalog"
               titleText="Catalog"
               label="Select catalog"
+              direction={direction}
               items={catalogs}
               itemToString={(c: CatalogNode | null) => c?.name ?? ''}
               selectedItem={selectedCatalog}
@@ -125,6 +132,7 @@ export default function WarehouseDestinationCard({ value, onChange }: Props) {
               id="warehouse-schema"
               titleText="Schema"
               label="Select schema"
+              direction={direction}
               items={schemas}
               itemToString={(s: SchemaNode | null) => s?.name ?? ''}
               selectedItem={selectedSchema}

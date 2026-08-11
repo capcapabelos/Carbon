@@ -1,14 +1,36 @@
 // components/workspace-carbon/files/FolderPickerModal.tsx
 // Modal de navegacion de la topologia de Files para elegir una carpeta
-// destino — "Guardar N items en X carpeta". Vista nueva construida desde
-// cero sobre Carbon (Modal + Breadcrumb + lista navegable), sin reutilizar
-// ningun picker de carpetas existente. Datos de muestra mientras no se
-// conecta a la topologia real de Files.
+// destino — "Guardar N items en X carpeta". Carbon (Modal + Breadcrumb +
+// lista navegable), sin reutilizar ningun picker de carpetas existente.
+//
+// Persistencia: cuando el caller NO pasa `root`, el modal entra en modo
+// "live" y navega un backend real carpeta por carpeta — fetch perezoso al
+// entrar en cada carpeta, "Nueva carpeta" hace un POST real y refresca.
+// Pasar `root` sigue sirviendo para preview/testing estatico, sin red (ver
+// SAMPLE_ROOT).
+//
+// Dos backends live, seleccionables via `mode` — NO son intercambiables,
+// cada uno es la fuente de verdad de un destino distinto:
+//
+//   mode="files"    (default) → /api/files (file_items, el Files nuevo).
+//   mode="projects"           → /api/projects (user_projects/project_files,
+//                                el backend legacy). Necesario donde el
+//                                consumidor final del id elegido sigue
+//                                siendo project_files — hoy eso es
+//                                /api/integrations/*/connect, que exige un
+//                                projectId real y hace
+//                                `.insert({project_id: projectId, ...})`.
+//                                Pasarle un id de file_items ahi rompe el
+//                                insert (o peor, guarda basura). En este
+//                                modo el nivel superior lista PROYECTOS
+//                                (user_projects) en vez de carpetas sueltas;
+//                                entrar en uno navega sus project_files.
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Modal, Breadcrumb, BreadcrumbItem, Search, TextInput, IconButton, Tag,
+  InlineLoading, ActionableNotification,
 } from '@carbon/react';
 import { Folder, FolderAdd, ChevronRight, Checkmark, Close } from '@carbon/icons-react';
 import styles from './folderPicker.module.css';
@@ -24,10 +46,13 @@ export interface FolderNode {
 }
 
 export interface FolderPickerResult {
-  id: string;
+  /** null = the destination's root (no parent folder) — file_items has no
+   *  row representing "root" (parent_id IS NULL), and picking a project's
+   *  root in "projects" mode has no project_files row either. */
+  id: string | null;
   name: string;
   path: string;
-  breadcrumb: { id: string; name: string }[];
+  breadcrumb: { id: string | null; name: string }[];
 }
 
 interface FolderPickerModalProps {
@@ -38,17 +63,19 @@ interface FolderPickerModalProps {
   itemLabel?: string;
   /** Text on the primary action button. Defaults to "Save here". */
   confirmLabel?: string;
-  /** Folder tree to browse. Falls back to sample data. */
+  /** Which live backend to navigate — see the file header. Ignored when `root` is set. */
+  mode?: 'files' | 'projects';
+  /** Static/offline folder tree — when provided, disables live fetching. */
   root?: FolderNode;
   onCancel: () => void;
   onConfirm: (folder: FolderPickerResult) => void;
 }
 
 // ============================================================================
-// SAMPLE DATA
+// SAMPLE DATA — only used when the caller explicitly passes `root`
 // ============================================================================
 
-const SAMPLE_ROOT: FolderNode = {
+export const SAMPLE_ROOT: FolderNode = {
   id: 'root',
   name: 'Files',
   children: [
@@ -91,6 +118,9 @@ function findPath(root: FolderNode, pathIds: string[]): FolderNode[] {
   return nodes;
 }
 
+// A path entry navigable in any mode: id is null only at the virtual root.
+interface PathEntry { id: string | null; name: string }
+
 // ============================================================================
 // COMPONENT
 // ============================================================================
@@ -100,65 +130,215 @@ export default function FolderPickerModal({
   itemCount = 1,
   itemLabel = 'item',
   confirmLabel = 'Save here',
-  root = SAMPLE_ROOT,
+  mode = 'files',
+  root,
   onCancel,
   onConfirm,
 }: FolderPickerModalProps) {
-  const [pathIds, setPathIds] = useState<string[]>([root.id]);
+  const isLive = root === undefined;
+
+  // ── Static/offline mode — unchanged from before ──
+  const [pathIds, setPathIds] = useState<string[]>(root ? [root.id] : []);
+  const [tree, setTree] = useState<FolderNode | undefined>(root);
+  const staticPathNodes = useMemo(() => (tree ? findPath(tree, pathIds) : []), [tree, pathIds]);
+
+  // ── Live mode — one stack shape, two possible backends behind it ──
+  const [liveStack, setLiveStack] = useState<PathEntry[]>([{ id: null, name: 'Files' }]);
+  const [liveChildren, setLiveChildren] = useState<FolderNode[]>([]);
+  const [liveLoading, setLiveLoading] = useState(isLive);
+  const [liveError, setLiveError] = useState<string | null>(null);
+
+  // "projects" mode's virtual root (index 0) lists projects, not folders —
+  // saving there has no valid destination yet, so the confirm button is
+  // gated until at least a project is chosen.
+  const atUnselectableRoot = isLive && mode === 'projects' && liveStack.length === 1;
+
+  const fetchLiveChildren = useCallback(async (stack: PathEntry[]) => {
+    if (!isLive) return;
+    setLiveLoading(true);
+    setLiveError(null);
+    try {
+      if (mode === 'projects') {
+        if (stack.length === 1) {
+          const resp = await fetch('/api/projects');
+          const data = await resp.json().catch(() => ({}));
+          if (!resp.ok) throw new Error(data?.message || data?.error || 'No se pudieron cargar los proyectos.');
+          setLiveChildren((data.projects ?? []).map((p: any) => ({ id: p.id, name: p.name })));
+        } else {
+          const projectId = stack[1].id as string;
+          const parentId = stack.length > 2 ? stack[stack.length - 1].id : null;
+          const qs = new URLSearchParams({ projectId });
+          if (parentId) qs.set('parentId', parentId);
+          const resp = await fetch(`/api/projects?${qs.toString()}`);
+          const data = await resp.json().catch(() => ({}));
+          if (!resp.ok) throw new Error(data?.message || data?.error || 'No se pudieron cargar las carpetas.');
+          const folders: FolderNode[] = (data.files ?? [])
+            .filter((f: any) => f.type === 'folder')
+            .map((f: any) => ({ id: f.id, name: f.name }));
+          setLiveChildren(folders);
+        }
+      } else {
+        const parentId = stack[stack.length - 1].id;
+        const qs = parentId ? `?parentId=${encodeURIComponent(parentId)}` : '';
+        const resp = await fetch(`/api/files${qs}`);
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(data?.message || data?.error || 'No se pudieron cargar las carpetas.');
+        const folders: FolderNode[] = (data.items ?? [])
+          .filter((r: any) => r.kind === 'folder')
+          .map((r: any) => ({ id: r.id, name: r.name }));
+        setLiveChildren(folders);
+      }
+    } catch (err: any) {
+      setLiveError(err.message || 'No se pudieron cargar las carpetas.');
+      setLiveChildren([]);
+    } finally {
+      setLiveLoading(false);
+    }
+  }, [isLive, mode]);
+
+  // Reset to the virtual root every time the modal (re)opens.
+  useEffect(() => {
+    if (open && isLive) setLiveStack([{ id: null, name: 'Files' }]);
+  }, [open, isLive]);
+
+  useEffect(() => {
+    if (open && isLive) fetchLiveChildren(liveStack);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, isLive, liveStack, fetchLiveChildren]);
+
+  // ── Shared UI state ──
   const [search, setSearch] = useState('');
   const [creating, setCreating] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
-  const [tree, setTree] = useState<FolderNode>(root);
+  const [createError, setCreateError] = useState('');
+  const [isSavingFolder, setIsSavingFolder] = useState(false);
 
-  const pathNodes = useMemo(() => findPath(tree, pathIds), [tree, pathIds]);
-  const currentNode = pathNodes[pathNodes.length - 1];
+  const displayPath: PathEntry[] = isLive ? liveStack : staticPathNodes;
+  const current = displayPath[displayPath.length - 1];
 
   const childFolders = useMemo(() => {
-    const kids = currentNode.children ?? [];
+    const kids = isLive ? liveChildren : (staticPathNodes[staticPathNodes.length - 1]?.children ?? []);
     if (!search.trim()) return kids;
     const q = search.trim().toLowerCase();
     return kids.filter((k) => k.name.toLowerCase().includes(q));
-  }, [currentNode, search]);
+  }, [isLive, liveChildren, staticPathNodes, search]);
 
-  const enterFolder = (id: string) => {
-    setPathIds((prev) => [...prev, id]);
+  const enterFolder = (id: string, name: string) => {
+    if (isLive) setLiveStack((prev) => [...prev, { id, name }]);
+    else setPathIds((prev) => [...prev, id]);
     setSearch('');
     setCreating(false);
+    setCreateError('');
   };
 
   const jumpTo = (index: number) => {
-    setPathIds((prev) => prev.slice(0, index + 1));
+    if (isLive) setLiveStack((prev) => prev.slice(0, index + 1));
+    else setPathIds((prev) => prev.slice(0, index + 1));
     setSearch('');
     setCreating(false);
+    setCreateError('');
   };
 
-  const addFolder = () => {
+  const addFolder = async () => {
     const name = newFolderName.trim();
-    if (!name) return;
-    const newNode: FolderNode = { id: `new-${Date.now().toString(36)}`, name, children: [] };
+    if (!name || isSavingFolder) return;
 
-    const insertInto = (node: FolderNode): FolderNode => {
-      if (node.id === currentNode.id) {
-        return { ...node, children: [...(node.children ?? []), newNode] };
+    if (!isLive) {
+      const newNode: FolderNode = { id: `new-${Date.now().toString(36)}`, name, children: [] };
+      const currentId = staticPathNodes[staticPathNodes.length - 1].id;
+      const insertInto = (node: FolderNode): FolderNode => {
+        if (node.id === currentId) return { ...node, children: [...(node.children ?? []), newNode] };
+        if (!node.children) return node;
+        return { ...node, children: node.children.map(insertInto) };
+      };
+      setTree((prev) => (prev ? insertInto(prev) : prev));
+      setNewFolderName('');
+      setCreating(false);
+      return;
+    }
+
+    setIsSavingFolder(true);
+    setCreateError('');
+    try {
+      let resp: Response;
+      if (mode === 'projects') {
+        resp = liveStack.length === 1
+          // At the virtual root — "new folder" here means a new top-level
+          // project (project_files has nothing to attach to yet).
+          ? await fetch('/api/projects', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ type: 'project', name }),
+            })
+          : await fetch('/api/projects', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                projectId: liveStack[1].id,
+                parentId: liveStack.length > 2 ? liveStack[liveStack.length - 1].id : null,
+                name,
+                fileType: 'folder',
+              }),
+            });
+      } else {
+        resp = await fetch('/api/files', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name, kind: 'folder', parentId: current.id }),
+        });
       }
-      if (!node.children) return node;
-      return { ...node, children: node.children.map(insertInto) };
-    };
-    setTree((prev) => insertInto(prev));
-    setNewFolderName('');
-    setCreating(false);
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        setCreateError(data?.error === 'name_in_use'
+          ? `Ya existe una carpeta llamada "${name}" aquí.`
+          : (data?.message || data?.error || 'No se pudo crear.'));
+        return;
+      }
+      setNewFolderName('');
+      setCreating(false);
+      await fetchLiveChildren(liveStack);
+    } catch (err: any) {
+      setCreateError(err.message || 'No se pudo crear.');
+    } finally {
+      setIsSavingFolder(false);
+    }
   };
 
   const handleConfirm = () => {
+    if (atUnselectableRoot) return;
+
+    if (isLive && mode === 'projects') {
+      // breadcrumb[0] is always the project (the virtual "Files" entry is
+      // dropped — folderPath conventions elsewhere in the app start at the
+      // project name, never a synthetic root).
+      const projectEntry = liveStack[1];
+      const folderEntry = liveStack.length > 2 ? liveStack[liveStack.length - 1] : null;
+      const rest = liveStack.slice(1);
+      onConfirm({
+        id: folderEntry ? folderEntry.id : null,
+        name: (folderEntry ?? projectEntry).name,
+        path: rest.map((n) => n.name).join(' / '),
+        breadcrumb: rest.map((n) => ({ id: n.id, name: n.name })),
+      });
+      return;
+    }
+
+    // mode="files" live path also drops the synthetic "Files" root entry —
+    // same reasoning as "projects" mode above, so a picked root folder's
+    // `path`/`breadcrumb` don't carry a fake leading segment. Static mode
+    // (a `root` prop) is unaffected — its root is a real, meaningful node.
+    const confirmPath = isLive && mode === 'files' ? displayPath.slice(1) : displayPath;
     onConfirm({
-      id: currentNode.id,
-      name: currentNode.name,
-      path: pathNodes.map((n) => n.name).join(' / '),
-      breadcrumb: pathNodes.map((n) => ({ id: n.id, name: n.name })),
+      id: current.id,
+      name: current.name,
+      path: confirmPath.map((n) => n.name).join(' / '),
+      breadcrumb: confirmPath.map((n) => ({ id: n.id, name: n.name })),
     });
   };
 
   const itemNoun = itemCount === 1 ? itemLabel : `${itemLabel}s`;
+  const isEmpty = childFolders.length === 0 && !creating && !(isLive && liveLoading);
+  const newFolderLabel = atUnselectableRoot ? 'Nuevo proyecto' : 'Nueva carpeta';
 
   return (
     <Modal
@@ -166,6 +346,7 @@ export default function FolderPickerModal({
       modalLabel="Choose a destination folder"
       modalHeading={`Save ${itemCount} ${itemNoun}`}
       primaryButtonText={confirmLabel}
+      primaryButtonDisabled={atUnselectableRoot}
       secondaryButtonText="Cancel"
       size="sm"
       onRequestClose={onCancel}
@@ -174,10 +355,10 @@ export default function FolderPickerModal({
     >
       <div className={styles.body}>
         <Breadcrumb noTrailingSlash className={styles.breadcrumb}>
-          {pathNodes.map((node, i) => (
+          {displayPath.map((node, i) => (
             <BreadcrumbItem
-              key={node.id}
-              isCurrentPage={i === pathNodes.length - 1}
+              key={node.id ?? 'root'}
+              isCurrentPage={i === displayPath.length - 1}
               href="#"
               onClick={(e: React.MouseEvent) => { e.preventDefault(); jumpTo(i); }}
             >
@@ -186,21 +367,47 @@ export default function FolderPickerModal({
           ))}
         </Breadcrumb>
 
+        {atUnselectableRoot && (
+          <p className={styles.emptyHint} style={{ textAlign: 'left', padding: 0 }}>
+            Elige un proyecto para guardar aquí, o crea uno nuevo.
+          </p>
+        )}
+
         <Search
           size="sm"
           labelText="Filtrar carpetas"
-          placeholder="Filtrar carpetas…"
+          placeholder={mode === 'projects' && liveStack.length === 1 ? 'Filtrar proyectos…' : 'Filtrar carpetas…'}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           className={styles.search}
         />
 
         <div className={styles.list}>
-          {childFolders.length === 0 && !creating && (
-            <p className={styles.emptyHint}>Esta carpeta no tiene subcarpetas.</p>
+          {isLive && liveLoading && (
+            <div className={styles.loadingRow}><InlineLoading description="Cargando…" /></div>
           )}
-          {childFolders.map((f) => (
-            <button key={f.id} type="button" className={styles.row} onClick={() => enterFolder(f.id)}>
+
+          {isLive && liveError && !liveLoading && (
+            <ActionableNotification
+              inline
+              kind="error"
+              lowContrast
+              hideCloseButton
+              title="No se pudo cargar."
+              subtitle={liveError}
+              actionButtonLabel="Reintentar"
+              onActionButtonClick={() => fetchLiveChildren(liveStack)}
+            />
+          )}
+
+          {isEmpty && !liveError && (
+            <p className={styles.emptyHint}>
+              {atUnselectableRoot ? 'Todavía no hay proyectos.' : 'Esta carpeta no tiene subcarpetas.'}
+            </p>
+          )}
+
+          {!(isLive && liveLoading) && childFolders.map((f) => (
+            <button key={f.id} type="button" className={styles.row} onClick={() => enterFolder(f.id, f.name)}>
               <Folder size={18} className={styles.rowIcon} />
               <span className={styles.rowLabel}>{f.name}</span>
               {!!f.children?.length && <Tag type="gray" size="sm">{f.children.length}</Tag>}
@@ -217,16 +424,18 @@ export default function FolderPickerModal({
                 hideLabel
                 size="sm"
                 autoFocus
-                placeholder="Nombre de la carpeta"
+                placeholder={atUnselectableRoot ? 'Nombre del proyecto' : 'Nombre de la carpeta'}
                 value={newFolderName}
-                onChange={(e) => setNewFolderName(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter') addFolder(); if (e.key === 'Escape') setCreating(false); }}
+                invalid={!!createError}
+                invalidText={createError}
+                onChange={(e) => { setNewFolderName(e.target.value); setCreateError(''); }}
+                onKeyDown={(e) => { if (e.key === 'Enter') addFolder(); if (e.key === 'Escape') { setCreating(false); setCreateError(''); } }}
                 className={styles.newFolderInput}
               />
-              <IconButton kind="ghost" size="sm" label="Confirmar" disabled={!newFolderName.trim()} onClick={addFolder}>
+              <IconButton kind="ghost" size="sm" label="Confirmar" disabled={!newFolderName.trim() || isSavingFolder} onClick={addFolder}>
                 <Checkmark size={16} />
               </IconButton>
-              <IconButton kind="ghost" size="sm" label="Cancelar" onClick={() => { setCreating(false); setNewFolderName(''); }}>
+              <IconButton kind="ghost" size="sm" label="Cancelar" onClick={() => { setCreating(false); setNewFolderName(''); setCreateError(''); }}>
                 <Close size={16} />
               </IconButton>
             </div>
@@ -236,16 +445,18 @@ export default function FolderPickerModal({
         {!creating && (
           <button type="button" className={styles.newFolderBtn} onClick={() => setCreating(true)}>
             <FolderAdd size={16} />
-            Nueva carpeta
+            {newFolderLabel}
           </button>
         )}
 
-        <div className={styles.destination}>
-          <span className={styles.destinationLabel}>Ubicación seleccionada</span>
-          <span className={styles.destinationPath} title={pathNodes.map((n) => n.name).join(' / ')}>
-            {pathNodes.map((n) => n.name).join(' / ')}
-          </span>
-        </div>
+        {!atUnselectableRoot && (
+          <div className={styles.destination}>
+            <span className={styles.destinationLabel}>Ubicación seleccionada</span>
+            <span className={styles.destinationPath} title={displayPath.map((n) => n.name).join(' / ')}>
+              {displayPath.map((n) => n.name).join(' / ')}
+            </span>
+          </div>
+        )}
       </div>
     </Modal>
   );

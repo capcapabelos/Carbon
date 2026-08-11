@@ -1,0 +1,2782 @@
+/*
+ * Data Prep — new curation shell, independent of the legacy pipeline
+ * builder (no shared classes, no shared file). Every non-Carbon-primitive
+ * value reads from `--cds-*` tokens, same discipline as sources-carbon /
+ * workspace-carbon/shared / the Home rebuild.
+ */
+
+.shell {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  background: var(--cds-background);
+  color: var(--cds-text-primary);
+  font-family: var(--font-ibm-plex-sans, sans-serif);
+  overflow: hidden;
+  /* Compensates for PlatformSidebar, which is fixed-position (Carbon
+     SideNav) rather than a flex sibling — see DataPrepClient.tsx, same
+     margin-reserve technique the rest of the app uses (dev-platform-
+     sidebar-preview, the pre-merge Home draft). */
+  transition: margin-inline-start 110ms cubic-bezier(0.2, 0, 0.38, 0.9);
+}
+
+/* ── Top bar ─────────────────────────────────────────────────────────────
+   The real thing: components/workspace-carbon/shared/AppTopBar, the same
+   50px bar + icon band used across the app (integraciones, the carbon
+   preview routes). No hand-rolled lookalike here — just its `flowName`
+   field width and the icon band's colour. ────────────────────────────── */
+
+.flowNameInput {
+  /* AppTopBar's `.content` is `flex: 1`, and Carbon's own form-item class
+     on TextInput is flex-grow by default — a plain `width` alone loses to
+     that and stretches to fill the bar. Pin flex-basis so it doesn't. */
+  flex: 0 0 220px;
+  width: 220px;
+}
+
+/* AppTopBar is a shared component (components/workspace-carbon/shared) with
+   no className/background prop — its `.bar` reads `var(--cds-layer-01)`
+   internally. Redefining that custom property on this wrapper is the only
+   way to retint it without forking the component or touching its module,
+   which every other AppTopBar consumer in the app also uses. Scoped to
+   just this wrapper, so nothing else inherits the override. */
+.topBarTint {
+  --cds-layer-01: var(--cds-background);
+}
+
+/* ── Body: palette + canvas area ────────────────────────────────────── */
+
+.body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.canvasArea {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+}
+
+/* ── Palette ─────────────────────────────────────────────────────────── */
+
+/* Same element in both states (see PaletteSidebar.tsx) so `width` can
+   actually transition instead of the collapsed rail popping in as a
+   different element — the exact recipe Carbon's own SideNav uses for its
+   expand/collapse (@carbon/styles components/ui-shell/side-nav/_side-nav.scss). */
+.palette {
+  display: flex;
+  flex-direction: column;
+  width: 288px;
+  flex-shrink: 0;
+  overflow: hidden;
+  border-inline-end: 1px solid var(--cds-border-subtle-01);
+  background: var(--cds-background);
+  transition: width 0.11s cubic-bezier(0.2, 0, 1, 0.9);
+}
+
+/* Icons-only rail — just wide enough for .paletteItem's existing horizontal
+   padding (2 * --cds-spacing-04) plus the 28px icon column, so operator rows
+   need no width overrides of their own when their title span disappears. */
+.paletteRailCollapsed {
+  width: 60px;
+}
+
+.paletteSearch {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-02);
+  flex-shrink: 0;
+  padding: var(--cds-spacing-03);
+  border-block-end: 1px solid var(--cds-border-subtle-01);
+}
+
+.paletteSearchField {
+  flex: 1;
+  min-width: 0;
+}
+
+.paletteList {
+  flex: 1;
+  overflow-y: auto;
+  padding-block: var(--cds-spacing-02);
+}
+
+.paletteGroup {
+  margin-block-end: var(--cds-spacing-02);
+}
+
+.paletteGroupHeader {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-02);
+  width: 100%;
+  padding: var(--cds-spacing-03) var(--cds-spacing-04);
+  border: 0;
+  background: transparent;
+  color: var(--cds-text-secondary);
+  font-family: inherit;
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.32px;
+  cursor: pointer;
+}
+
+.paletteGroupHeader:hover {
+  color: var(--cds-text-primary);
+}
+
+.paletteGroupBody {
+  display: flex;
+  flex-direction: column;
+}
+
+.paletteItem {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-03);
+  padding: var(--cds-spacing-03) var(--cds-spacing-04);
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+.paletteItem:hover {
+  background: var(--cds-layer-hover-01);
+}
+
+/* Fixed-footprint column so every row lines up regardless of the shape
+   inside — the shape itself (color + clip) lives on .paletteItemIconShape,
+   sized to fit this same 28x28 box even when it rotates or clips. */
+.paletteItemIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  color: var(--cds-text-on-color, #ffffff);
+}
+
+/* Default shape: rounded square — I/O reads as this, unstyled. */
+.paletteItemIconShape {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+}
+
+/* Preparation. */
+.shapeCircle {
+  border-radius: 50%;
+}
+
+/* Join. Shrunk before rotating so the 45° bounding box still fits the
+   28px column instead of growing past it; the icon rotates back so it
+   stays upright inside the diamond. */
+.shapeDiamond {
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  transform: rotate(45deg);
+}
+
+.shapeDiamond svg {
+  transform: rotate(-45deg);
+}
+
+/* Transformation — a price-tag point on the trailing edge. */
+.shapeTag {
+  width: 28px;
+  height: 20px;
+  border-radius: 3px;
+  clip-path: polygon(0 0, 76% 0, 100% 50%, 76% 100%, 0 100%);
+}
+
+/* Parse — a tag mirrored: same point, leading (left) edge instead of trailing. */
+.shapeFlag {
+  width: 28px;
+  height: 20px;
+  border-radius: 3px;
+  clip-path: polygon(24% 0, 100% 0, 100% 100%, 24% 100%, 0 50%);
+}
+
+.paletteItemTitle {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--cds-text-primary);
+  font-size: var(--cds-body-compact-01-font-size);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.paletteEmpty {
+  padding: var(--cds-spacing-05);
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  text-align: center;
+}
+
+/* ── Operator hover preview card ──────────────────────────────────────── */
+/* Same shape as the Warehouse tree's .hoverCard family (warehouse.module.css)
+   — title + full (untruncated) description, no action buttons. Elevation,
+   border and motion follow Carbon's own Popover recipe — see the "Carbon-
+   accurate surface" note in OperatorHoverPreview.tsx for why Tile alone
+   isn't enough once this is floated above the canvas via portal. */
+
+.operatorHoverWrap {
+  z-index: 6000; /* Carbon's own z-index scale reserves this tier for floating content (utilities/_z-index.scss → floating: 6000) */
+  animation: operatorHoverIn 110ms cubic-bezier(0, 0, 0.38, 0.9); /* duration fast-02 + entrance/productive — @carbon/motion tokens */
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .operatorHoverWrap {
+    animation: none;
+  }
+}
+
+@keyframes operatorHoverIn {
+  from {
+    opacity: 0;
+    transform: translateY(2px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.operatorHoverCard {
+  padding: var(--cds-spacing-04);
+  display: flex;
+  flex-direction: column;
+  gap: var(--cds-spacing-03);
+  border: 1px solid var(--cds-border-subtle);
+  border-radius: 2px; /* Popover's own radius (components/popover/_popover.scss → $popover-border-radius) */
+  box-shadow: 0 2px 6px var(--cds-shadow); /* Carbon's box-shadow utility mixin, verbatim */
+}
+
+.operatorHoverHeader {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-03);
+}
+
+.operatorHoverIconPlate {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  flex-shrink: 0;
+  color: var(--cds-text-on-color, #ffffff);
+}
+
+.operatorHoverTitle {
+  font-size: var(--cds-body-compact-01-font-size, 0.875rem);
+  font-weight: 600;
+  color: var(--cds-text-primary);
+}
+
+.operatorHoverDesc {
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  color: var(--cds-text-secondary);
+  line-height: 1.4;
+}
+
+/* ── Canvas viewport ─────────────────────────────────────────────────── */
+
+.canvasViewport {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background-color: var(--cds-layer-01);
+  cursor: grab;
+  touch-action: none;
+}
+
+/* While actively panning, DataPrepClient sets this on <body> directly
+   rather than toggling a class here — a fast drag can carry the pointer
+   outside this element mid-gesture, and a body-level cursor keeps showing
+   "grabbing" regardless of what's underneath. */
+
+.canvasContent {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+}
+
+.edgeLayer {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  overflow: visible;
+  pointer-events: none;
+  /* .node has no z-index of its own (auto), so without this the two sit at
+     the same stacking level and DOM order alone decides paint order — this
+     svg comes first in canvasContent's markup, so every node painted after
+     it would win and cover any line passing behind/near a node's own box.
+     Above .nodePort (2) so a connection reads as plugging into the port,
+     below .nodeDragging (20) so a lifted node still isn't see-through. */
+  z-index: 4;
+}
+
+.edgePath {
+  fill: none;
+  stroke: var(--cds-border-strong-01);
+  stroke-width: 1.5;
+}
+
+.edgeDraft {
+  fill: none;
+  stroke: var(--cds-support-info, #0f62fe);
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+}
+
+.edgeArrowHead {
+  fill: var(--cds-border-strong-01);
+}
+
+.edgeChip {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  margin-inline-start: -8px;
+  margin-block-start: -8px;
+  border: 1px solid var(--cds-border-subtle-01);
+  border-radius: 50%;
+  background: var(--cds-layer-02);
+  color: var(--cds-icon-secondary);
+  cursor: pointer;
+  opacity: 0.55;
+  transition: opacity 100ms ease, background 100ms ease;
+}
+
+.edgeChip:hover {
+  opacity: 1;
+  background: var(--cds-layer-hover-02, var(--cds-layer-hover-01));
+  color: var(--cds-icon-primary);
+}
+
+/* ── Node — a bare artifact icon + label, not a bordered card. The icon
+   glyph sits in a square "zone" that carries all the contextual chrome
+   (hover backdrop, overflow affordance, ports); the label is plain text
+   below it, matching the reference's iconography-first flow canvas. ──── */
+
+.node {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--cds-spacing-02);
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+  /* Only `transform`/`filter` — both compositor-only, no layout or paint
+     work — so this stays smooth even while RAF-batched position updates
+     land every frame during a drag. */
+  transition: transform 100ms ease, filter 100ms ease;
+}
+
+/* Applied only to the node actively being repositioned (DataPrepClient
+   tracks exactly one at a time) — lifts it above its neighbours so it
+   reads as "picked up" while dragging, dropped back down on release. */
+.nodeDragging {
+  z-index: 20;
+  cursor: grabbing;
+  transform: scale(1.04);
+  filter: drop-shadow(0 10px 20px rgba(0, 0, 0, 0.22));
+}
+
+.nodeIconZone {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  flex-shrink: 0;
+  border-radius: 12px;
+}
+
+/* The artifact's color lives on this shape now, not on the glyph — a
+   solid-fill badge (background set inline from op.color) with the icon
+   punched out in white, "like a button" rather than a bare colored icon. */
+.nodeBackdrop {
+  position: absolute;
+  inset: 2px;
+  border-radius: 10px;
+  /* Shape classes below set this custom property instead of `transform`
+     directly, so the hover/selected rule can compose its own lift on top
+     of it without one rule clobbering the other's `transform`. */
+  transform: var(--node-shape-rotate, none);
+  transition: box-shadow 100ms ease, transform 100ms ease;
+}
+
+.node:hover .nodeBackdrop,
+.nodeSelected .nodeBackdrop {
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.24);
+  transform: var(--node-shape-rotate, none) translateY(-1px);
+}
+
+/* Preparation. */
+.nodeShapeCircle {
+  border-radius: 50%;
+}
+
+/* Join. `inset` shrunk (instead of the default 2px) so the 45°-rotated
+   diagonal still lands inside the 56px icon zone instead of overflowing it. */
+.nodeShapeDiamond {
+  --node-shape-rotate: rotate(45deg);
+  inset: 9px;
+  border-radius: 6px;
+}
+
+/* Transformation — a price-tag point on the trailing edge. */
+.nodeShapeTag {
+  border-radius: 5px;
+  clip-path: polygon(0 0, 78% 0, 100% 50%, 78% 100%, 0 100%);
+}
+
+/* Parse — a tag mirrored: same point, leading (left) edge instead of trailing. */
+.nodeShapeFlag {
+  border-radius: 5px;
+  clip-path: polygon(22% 0, 100% 0, 100% 100%, 22% 100%, 0 50%);
+}
+
+.nodeSelected .nodeBackdrop {
+  outline: 2px solid var(--cds-background);
+  outline-offset: -2px;
+  box-shadow: 0 0 0 2px var(--cds-support-info, #0f62fe), 0 4px 12px rgba(0, 0, 0, 0.24);
+}
+
+.nodeGlyph {
+  position: relative;
+  z-index: 1;
+  color: var(--cds-text-on-color, #ffffff);
+}
+
+/* .nodeGlyph's white is for a bold color fill backdrop — wrong on the light
+   .nodeBackdropLogo chip an untiered Dataset node renders on (same chip
+   Python/SQL use, but their icons are <img>-based and ignore color
+   entirely, so they never needed this). Declared after .nodeGlyph so equal
+   specificity resolves in its favor when both classes are present. */
+.nodeGlyphMuted {
+  color: var(--cds-icon-secondary);
+}
+
+/* A source artifact created from a real connected source (see
+   FromSourceStage's Save flow) skips the flat op.color fill entirely — its
+   brand logo already carries its own color, so the shell is a plain light
+   chip instead, same treatment FromSourceStage's own connector rows use. */
+.nodeBackdropLogo {
+  background: var(--cds-layer-01);
+  border: 1px solid var(--cds-border-subtle-01);
+}
+
+/* `border` only follows border-radius rounding, not a `clip-path` cut — on
+   the tag shape it stops right at the notch instead of tracing its diagonal
+   edge. Two identically-clipped layers fake a border that actually does:
+   outer filled with the border color, inner inset 1px and filled with the
+   chip color — the clip-path is percentage-based so it scales itself to
+   each layer's own (slightly smaller) box, tracing the same notch either way. */
+.nodeBackdropLogoTagBorder {
+  background: var(--cds-border-subtle-01);
+}
+
+.nodeBackdropLogoTagFill {
+  position: absolute;
+  inset: 1px;
+  background: var(--cds-layer-01);
+}
+
+.nodeLogo {
+  position: relative;
+  z-index: 1;
+  object-fit: contain;
+}
+
+.nodeLabel {
+  max-width: 130px;
+  overflow: hidden;
+  color: var(--cds-text-primary);
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  font-weight: 500;
+  line-height: 1.3;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: normal;
+  word-break: break-word;
+}
+
+/* Overflow (⋮) affordance — decorative in this visual pass, appears with
+   the rest of the contextual chrome on hover/selection. */
+.nodeOverflow {
+  position: absolute;
+  top: -8px;
+  right: -2px;
+  z-index: 2;
+  display: flex;
+  color: var(--cds-icon-secondary);
+  opacity: 0;
+  transition: opacity 100ms ease;
+}
+
+.node:hover .nodeOverflow,
+.nodeSelected .nodeOverflow {
+  opacity: 1;
+}
+
+/* Ports — a fixed geometric mark, same size and shape at rest, hover, and
+   selected (no grow-on-hover — the crosshair cursor alone signals
+   interactivity). Not circles: input is a "socket" (a square with a notch
+   cut all the way from its top-left to bottom-left corner, pointing inward)
+   and output is a "plug" (a point on the trailing edge — literally
+   .nodeShapeTag's own clip-path, Transformation's shape) — a plug visually
+   continues into the socket it connects to. */
+.nodePort {
+  position: absolute;
+  top: 50%;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  background: var(--cds-icon-secondary);
+  transform: translateY(-50%);
+  cursor: crosshair;
+}
+
+/* left/right (the gap from the icon's edge — PORT_REACH) come from PrepCanvas's
+   inline style, not here, so the CSS value and the edge-line math in
+   edgeGeometry/PORT_CENTER_OFFSET can never drift out of sync. */
+.nodePortIn {
+  /* Corner-to-corner notch (not a mid-edge bite) — its two prongs land
+     exactly on the square's own top-left and bottom-left points. */
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%, 45% 50%);
+}
+
+.nodePortOut {
+  clip-path: polygon(0 0, 55% 0, 100% 50%, 55% 100%, 0 100%);
+}
+
+.nodePortChevron {
+  fill: var(--cds-text-on-color, #ffffff);
+}
+
+.nodeOutputLabels {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.nodeOutputLabel {
+  position: absolute;
+  /* Clears the port's own outer edge (PORT_REACH = 20px past the icon,
+     see PrepCanvas.tsx) plus a small gap of its own. */
+  left: calc(100% + 26px);
+  transform: translateY(-50%);
+  color: var(--cds-text-secondary);
+  font-size: 9px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+/* Mirrors .nodeOutputLabels/.nodeOutputLabel on the leading edge instead —
+   Append columns' Target/Source labels. */
+.nodeInputLabels {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.nodeInputLabel {
+  position: absolute;
+  right: calc(100% + 26px);
+  transform: translateY(-50%);
+  color: var(--cds-text-secondary);
+  font-size: 9px;
+  line-height: 1;
+  white-space: nowrap;
+  text-align: right;
+}
+
+/* A named-input node (Append columns) that isn't fully wired up yet — one
+   persistent badge, not a hover affordance like .nodeOverflow, since it's
+   flagging a real (if only visual) incompleteness rather than offering an
+   action. */
+.nodeWarningBadge {
+  position: absolute;
+  top: -8px;
+  left: -2px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--cds-support-warning, #f1c21b);
+  color: #000000;
+  cursor: default;
+}
+
+/* ── Empty state ─────────────────────────────────────────────────────── */
+
+.emptyState {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--cds-spacing-03);
+  padding: var(--cds-spacing-07);
+  text-align: center;
+}
+
+.emptyIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  margin-block-end: var(--cds-spacing-02);
+  border-radius: 50%;
+  background: var(--cds-layer-02);
+  color: var(--cds-icon-secondary);
+}
+
+.emptyTitle {
+  margin: 0;
+  color: var(--cds-text-primary);
+  font-size: var(--cds-heading-04-font-size, 1.75rem);
+  font-weight: 400;
+}
+
+.emptySubtitle {
+  max-width: 480px;
+  margin: 0;
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-body-01-font-size);
+}
+
+.promptBox {
+  display: flex;
+  width: 100%;
+  max-width: 560px;
+  flex-direction: column;
+  gap: var(--cds-spacing-03);
+  margin-block-start: var(--cds-spacing-05);
+  padding: var(--cds-spacing-04);
+  border: 1px solid var(--cds-border-subtle-01);
+  border-radius: 12px;
+  background: var(--cds-background);
+  text-align: start;
+}
+
+.promptInput {
+  width: 100%;
+  resize: none;
+  border: 0;
+  background: transparent;
+  color: var(--cds-text-primary);
+  font-family: inherit;
+  font-size: var(--cds-body-01-font-size);
+  outline: none;
+}
+
+.promptInput::placeholder {
+  color: var(--cds-text-placeholder);
+}
+
+.promptActions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.emptyActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--cds-spacing-03);
+  margin-block-start: var(--cds-spacing-02);
+}
+
+.emptyActionBtn {
+  padding: 8px 16px;
+  border: 1px solid var(--cds-border-subtle-01);
+  border-radius: 999px;
+  background: var(--cds-layer-01);
+  color: var(--cds-text-primary);
+  font-family: inherit;
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.emptyActionBtn:hover {
+  background: var(--cds-layer-hover-01);
+}
+
+/* ── Zoom cluster ────────────────────────────────────────────────────── */
+
+.zoomCluster {
+  position: absolute;
+  right: var(--cds-spacing-04);
+  bottom: var(--cds-spacing-04);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--cds-border-subtle-01);
+  border-radius: 8px;
+  background: var(--cds-layer-01);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+}
+
+.zoomLabel {
+  width: 40px;
+  color: var(--cds-text-secondary);
+  font-family: var(--font-ibm-plex-mono, monospace);
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  text-align: center;
+}
+
+/* ── Top tool cluster ────────────────────────────────────────────────── */
+/* No box chrome (unlike .zoomCluster) — the icons float directly on the
+   canvas, grouped only by the dividers between them. */
+
+.topToolCluster {
+  position: absolute;
+  top: var(--cds-spacing-04);
+  left: var(--cds-spacing-04);
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.topToolDivider {
+  width: 1px;
+  height: 16px;
+  margin-inline: 2px;
+  background: var(--cds-border-subtle-01);
+}
+
+.topToolStarActive {
+  fill: var(--cds-support-warning, #f1c21b);
+}
+
+/* ── Preview panel ───────────────────────────────────────────────────── */
+
+.previewPanel {
+  flex-shrink: 0;
+  height: 40px;
+  overflow: hidden;
+  border-block-start: 1px solid var(--cds-border-subtle-01);
+  background: var(--cds-layer-01);
+  transition: height 150ms ease;
+}
+
+.previewPanelExpanded {
+  height: 220px;
+}
+
+.previewHeader {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-03);
+  width: 100%;
+  height: 40px;
+  padding-inline: var(--cds-spacing-05);
+  border: 0;
+  background: transparent;
+  color: var(--cds-text-primary);
+  cursor: pointer;
+  font-family: inherit;
+  font-size: var(--cds-body-compact-01-font-size);
+  font-weight: 600;
+}
+
+.previewSubject {
+  color: var(--cds-text-secondary);
+  font-weight: 400;
+}
+
+.previewBody {
+  height: calc(220px - 40px);
+  overflow-y: auto;
+  padding: 0 var(--cds-spacing-05) var(--cds-spacing-05);
+}
+
+.previewHint {
+  margin: 0;
+  padding-block-start: var(--cds-spacing-03);
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+}
+
+.previewSkeleton {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cds-spacing-03);
+  padding-block-start: var(--cds-spacing-02);
+}
+
+.previewSkeletonHeader {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-02);
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+}
+
+.previewSkeletonIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  flex-shrink: 0;
+  color: var(--cds-text-on-color, #ffffff);
+}
+
+/* ── Ghost drag preview ──────────────────────────────────────────────── */
+
+.ghostChip {
+  position: fixed;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-02);
+  padding: 6px 10px;
+  border: 1px solid var(--cds-border-subtle-01);
+  border-radius: 8px;
+  background: var(--cds-layer-02);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.18);
+  color: var(--cds-text-primary);
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  font-weight: 600;
+  pointer-events: none;
+  transform: translate(-50%, -140%);
+}
+
+.ghostIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  border-radius: 6px;
+}
+
+/* ── Artifact inspector (right sidebar) ─────────────────────────────────
+   Opens when a node is selected. Every operator has its own field schema
+   (nodeConfig.ts) — this module only lays the schema out; it has no
+   opinion on what fields a given artifact shows. ─────────────────────── */
+
+/* .inspector itself stays a fixed 460px (see below) — this wrapper is what
+   actually animates, clipping it down to 0 the same way .palette's own
+   collapse does (same Carbon SideNav transition recipe), while
+   DataPrepClient keeps rendering the last-selected node's content through
+   the close so there's something to see mid-shrink instead of a blank gap. */
+.inspectorWrap {
+  width: 0;
+  flex-shrink: 0;
+  overflow: hidden;
+  transition: width 0.11s cubic-bezier(0.2, 0, 1, 0.9);
+}
+
+.inspectorWrapOpen {
+  width: 460px;
+}
+
+.inspector {
+  /* Containing block for the footer, which is pinned via `position: absolute`
+     (see .inspectorFooter) so it stays put at the panel's bottom edge
+     regardless of how much content .inspectorScroll holds or how far it's
+     scrolled — a plain `position: sticky` inside the scroll area only
+     reaches the bottom once scrolled there, and floats above short content
+     otherwise. */
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 460px;
+  min-width: 460px;
+  flex-shrink: 0;
+  height: 100%;
+  border-inline-start: 1px solid var(--cds-border-subtle-01);
+  background: var(--cds-background);
+}
+
+.inspectorScroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  /* Reserves room equal to the footer's height so scrolled content never
+     ends up hidden behind it (footer height is 48px — see .inspectorCancel /
+     .inspectorSave below; kept in sync with that, not derived, since both
+     are fixed on purpose). Panels with no footer (list views, SourceStage)
+     just get a harmless bit of extra bottom whitespace. */
+  padding-block-end: 48px;
+}
+
+.inspectorHeader {
+  flex-shrink: 0;
+  padding: var(--cds-spacing-06) var(--cds-spacing-06) var(--cds-spacing-05);
+  border-block-end: 1px solid var(--cds-border-subtle-01);
+}
+
+.inspectorKindRow {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-02);
+  margin-block-end: var(--cds-spacing-03);
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-body-compact-01-font-size);
+}
+
+/* Now the only way to dismiss the panel without applying — the footer's
+   own Cancel used to double as a close button when the form was clean
+   (`dirty ? handleCancel : onClose`), but that reading doesn't hold once
+   Cancel is disabled-when-clean like every other button here, so a plain,
+   always-enabled close lives in the header instead. */
+.inspectorCloseButton {
+  margin-inline-start: auto;
+}
+
+.inspectorKindIcon {
+  position: relative; /* anchors .inspectorKindTagFill's inset:1px in the tag+logo case */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  flex-shrink: 0;
+  color: var(--cds-text-on-color, #ffffff);
+}
+
+.inspectorKindIconLogo {
+  background: var(--cds-layer-01);
+  border: 1px solid var(--cds-border-subtle-01);
+}
+
+/* Same per-category shapes as PaletteSidebar (.shape*) and PrepCanvas
+   (.nodeShape*), sized for this 24px header badge. */
+
+.inspectorKindCircle {
+  border-radius: 50%;
+}
+
+.inspectorKindDiamond {
+  width: 17px;
+  height: 17px;
+  border-radius: 4px;
+  transform: rotate(45deg);
+}
+
+.inspectorKindDiamond svg {
+  transform: rotate(-45deg);
+}
+
+.inspectorKindTag {
+  border-radius: 3px;
+  clip-path: polygon(0 0, 78% 0, 100% 50%, 78% 100%, 0 100%);
+}
+
+/* Parse — a tag mirrored: same point, leading (left) edge instead of trailing. */
+.inspectorKindFlag {
+  border-radius: 3px;
+  clip-path: polygon(22% 0, 100% 0, 100% 100%, 22% 100%, 0 50%);
+}
+
+/* `border` doesn't follow a clip-path cut (see .nodeBackdropLogoTagBorder/
+   Fill in the canvas section) — same two-layer fix, scaled to this badge. */
+.inspectorKindTagBorder {
+  background: var(--cds-border-subtle-01);
+}
+
+.inspectorKindTagFill {
+  position: absolute;
+  inset: 1px;
+  background: var(--cds-layer-01);
+}
+
+.inspectorName {
+  margin: 0;
+  color: var(--cds-text-primary);
+  font-size: var(--cds-heading-04-font-size, 1.75rem);
+  font-weight: 400;
+  word-break: break-word;
+}
+
+.inspectorTabs {
+  padding-inline: var(--cds-spacing-06);
+}
+
+.inspectorTabPanel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cds-spacing-03);
+  padding: var(--cds-spacing-06);
+}
+
+.connectionRow {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cds-spacing-03);
+  padding-block-end: var(--cds-spacing-06);
+  border-block-end: 1px solid var(--cds-border-subtle-01);
+}
+
+.connectionControl {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-03);
+}
+
+.connectionDropdown {
+  flex: 1;
+  min-width: 0;
+}
+
+.propertiesToggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding-block: var(--cds-spacing-04);
+  border: 0;
+  border-block-end: 1px solid var(--cds-border-subtle-01);
+  background: transparent;
+  color: var(--cds-text-primary);
+  cursor: pointer;
+  font-family: inherit;
+  font-size: var(--cds-body-01-font-size);
+  font-weight: 600;
+}
+
+.configSection {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cds-spacing-05);
+  padding-block-start: var(--cds-spacing-05);
+}
+
+.configSectionTitle {
+  margin: 0;
+  color: var(--cds-text-primary);
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  font-weight: 600;
+}
+
+.fieldRow {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cds-spacing-03);
+}
+
+/* Tighter than .fieldRow's gap — a stack of plain checkboxes reads better
+   snug than spaced out like labeled field rows do. */
+.checkboxStack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cds-spacing-03);
+}
+
+/* ── Create samples stage — row allocation ──────────────────────────────
+   CreateSamplesStage.tsx. Two .configSection blocks (Row allocation,
+   Random seed), each reusing the same field-row primitives the generic
+   form uses so a custom stage still reads like the rest of the panel. */
+
+.createSamples {
+  display: flex;
+  flex-direction: column;
+}
+
+.createSamplesHoldout {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--cds-spacing-03) var(--cds-spacing-04);
+  border: 1px solid var(--cds-border-subtle-01);
+  border-radius: 6px;
+  background: var(--cds-layer-02);
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-body-compact-01-font-size);
+}
+
+.createSamplesHoldoutValue {
+  color: var(--cds-text-primary);
+  font-weight: 600;
+}
+
+/* ── Data cleansing stage ────────────────────────────────────────────── */
+
+.dataCleansing {
+  display: flex;
+  flex-direction: column;
+}
+
+/* ── Imputation stage ────────────────────────────────────────────────── */
+
+.imputation {
+  display: flex;
+  flex-direction: column;
+}
+
+/* ── Multi column binning stage ──────────────────────────────────────── */
+
+.multiColumnBinning {
+  display: flex;
+  flex-direction: column;
+}
+
+/* ── Multi row formula stage ─────────────────────────────────────────── */
+/* Reuses ExpressionStage's .expressionBlock/.expressionFormula for its own
+   formula card, and AutoColumns/Imputation's .autoColumnsList family for
+   its Group by picker — same primitives, no new ones needed. */
+
+.multiRowFormula {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cds-spacing-05);
+}
+
+/* ── Rank stage ───────────────────────────────────────────────────────── */
+
+.rankStage {
+  display: flex;
+  flex-direction: column;
+}
+
+.rankSortList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cds-spacing-03);
+  margin-block-end: var(--cds-spacing-03);
+}
+
+.rankSortRow {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-03);
+}
+
+.rankSortRow > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.rankSortRow > :nth-child(2) {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ── Row ID stage ─────────────────────────────────────────────────────── */
+
+.rowIdStage {
+  display: flex;
+  flex-direction: column;
+}
+
+/* ── Sample stage ─────────────────────────────────────────────────────── */
+
+.sampleStage {
+  display: flex;
+  flex-direction: column;
+}
+
+/* "N=" sits to the left of the input as a flex sibling — not a label row
+   above it. (An earlier attempt absolutely-positioned the prefix inside the
+   input's own padding, but Carbon's own field-wrapper sets position:
+   relative internally and painted over it — this flex-row version has no
+   such fight to lose.) */
+.sampleNField {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-03);
+}
+
+.sampleNPrefix {
+  flex-shrink: 0;
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-body-compact-01-font-size);
+}
+
+.sampleNInput {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ── Select stage ─────────────────────────────────────────────────────── */
+
+.selectStage {
+  display: flex;
+  flex-direction: column;
+}
+
+.selectColumnTypeDropdown {
+  flex-shrink: 0;
+  inline-size: 160px;
+}
+
+/* ── Sort stage ───────────────────────────────────────────────────────── */
+/* Reuses RankStage's .rankSortList/.rankSortRow for its own column list —
+   same primitive, no new one needed. */
+
+.sortStage {
+  display: flex;
+  flex-direction: column;
+}
+
+/* ── Unique stage ─────────────────────────────────────────────────────── */
+
+.uniqueStage {
+  display: flex;
+  flex-direction: column;
+}
+
+/* ── Append columns stage ─────────────────────────────────────────────── */
+/* Reuses .autoColumnsListHeader for the select-all row, but the rows
+   themselves need a 3-column layout (Input | Column name | Type) instead
+   of .autoColumnsRow's checkbox+Tag pair, so they get their own classes. */
+
+.appendColumnsStage {
+  display: flex;
+  flex-direction: column;
+}
+
+.appendColumnsList {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--cds-border-subtle-01);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.appendColumnsHeadingRow {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-03);
+  padding: var(--cds-spacing-02) var(--cds-spacing-04);
+  border-block-end: 1px solid var(--cds-border-subtle-01);
+}
+
+.appendColumnsHeading {
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+}
+
+.appendColumnsHeading:first-child {
+  inline-size: 84px;
+  flex-shrink: 0;
+}
+
+.appendColumnsHeading:last-child {
+  margin-inline-start: auto;
+}
+
+.appendColumnsRow {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-03);
+  padding: var(--cds-spacing-02) var(--cds-spacing-04);
+}
+
+.appendColumnsRow:not(:last-child) {
+  border-block-end: 1px solid var(--cds-border-subtle-01);
+}
+
+.appendColumnsRow :global(.cds--checkbox-wrapper) {
+  margin: 0;
+}
+
+.appendColumnsInputTag {
+  inline-size: 84px;
+  flex-shrink: 0;
+  justify-content: center;
+}
+
+.appendColumnsName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── Union stage ──────────────────────────────────────────────────────── */
+
+.unionStage {
+  display: flex;
+  flex-direction: column;
+}
+
+.unionOutputHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.unionOutputNav {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-02);
+}
+
+.unionOutputTableWrap {
+  overflow-x: auto;
+  border: 1px solid var(--cds-border-subtle-01);
+  border-radius: 8px;
+}
+
+.unionOutputTable {
+  display: flex;
+  flex-direction: column;
+  width: max-content;
+  min-width: 100%;
+}
+
+.unionOutputRow {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-03);
+  padding: var(--cds-spacing-02) var(--cds-spacing-04);
+}
+
+.unionOutputRow:first-child {
+  border-block-end: 1px solid var(--cds-border-subtle-01);
+}
+
+.unionOutputHeadCell,
+.unionOutputConnectionCell {
+  inline-size: 110px;
+  flex-shrink: 0;
+}
+
+.unionOutputHeadCell {
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+}
+
+.unionOutputCell {
+  inline-size: 110px;
+  flex-shrink: 0;
+}
+
+.unionOrderToolbar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--cds-spacing-02);
+}
+
+.unionOrderTable {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--cds-border-subtle-01);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.unionOrderHeadRow {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-03);
+  padding: var(--cds-spacing-02) var(--cds-spacing-04);
+  border-block-end: 1px solid var(--cds-border-subtle-01);
+  background: var(--cds-layer-01);
+}
+
+.unionOrderHandleSpacer {
+  inline-size: 16px;
+  flex-shrink: 0;
+}
+
+.unionOrderHeadCell {
+  flex: 1;
+  min-width: 0;
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+}
+
+.unionOrderRow {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-03);
+  padding: var(--cds-spacing-02) var(--cds-spacing-04);
+  cursor: pointer;
+}
+
+.unionOrderRow:not(:last-child) {
+  border-block-end: 1px solid var(--cds-border-subtle-01);
+}
+
+.unionOrderRow:hover {
+  background: var(--cds-layer-hover-01);
+}
+
+.unionOrderRowSelected {
+  background: var(--cds-layer-selected-01);
+}
+
+.unionOrderHandle {
+  flex-shrink: 0;
+  color: var(--cds-icon-secondary);
+  cursor: grab;
+}
+
+.unionOrderCell {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ── Make group stage ─────────────────────────────────────────────────── */
+
+.makeGroupStage {
+  display: flex;
+  flex-direction: column;
+}
+
+.makeGroupFieldRow {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-03);
+}
+
+.makeGroupFieldRow > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ── Join multiple stage ──────────────────────────────────────────────── */
+/* Reuses AppendColumnsStage's .appendColumnsList family for its own
+   "Columns to keep" table — same 3-column (Input | Column name | Type)
+   shape, no new primitive needed. */
+
+.joinMultipleStage {
+  display: flex;
+  flex-direction: column;
+}
+
+/* ── Join stage ───────────────────────────────────────────────────────── */
+/* Reuses AppendColumnsStage's .appendColumnsList family for "Columns to
+   keep" — same 3-column shape, no new primitive needed there. */
+
+.joinStage {
+  display: flex;
+  flex-direction: column;
+}
+
+.joinAnchorHeader {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-02);
+}
+
+.joinAnchorGrid {
+  display: flex;
+  gap: var(--cds-spacing-05);
+  padding: var(--cds-spacing-03);
+  max-inline-size: 320px;
+}
+
+.joinAnchorCard {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--cds-spacing-02);
+  flex: 1;
+  text-align: center;
+}
+
+.joinAnchorIcon {
+  flex-shrink: 0;
+}
+
+.joinAnchorLetter {
+  font-weight: 600;
+  color: var(--cds-text-primary);
+}
+
+.joinAnchorText {
+  margin: 0;
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+}
+
+/* ── Date time stage ──────────────────────────────────────────────────── */
+
+.dateTimeStage {
+  display: flex;
+  flex-direction: column;
+}
+
+.dateTimeExampleRow {
+  display: flex;
+  gap: var(--cds-spacing-06);
+}
+
+.dateTimeExampleValue {
+  color: var(--cds-text-primary);
+  font-family: var(--font-ibm-plex-mono, monospace);
+  font-size: var(--cds-body-compact-01-font-size);
+}
+
+.dateTimeCustomFormatRow {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-02);
+}
+
+.dateTimeCustomFormatRow > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ── Regex stage ──────────────────────────────────────────────────────── */
+
+.regexStage {
+  display: flex;
+  flex-direction: column;
+}
+
+.regexFieldRow {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-02);
+}
+
+.regexFieldRow > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ── Text to columns stage ────────────────────────────────────────────── */
+
+.textToColumnsStage {
+  display: flex;
+  flex-direction: column;
+}
+
+/* ── XML parse stage ──────────────────────────────────────────────────── */
+
+.xmlParseStage {
+  display: flex;
+  flex-direction: column;
+}
+
+/* ── JSON parse stage ─────────────────────────────────────────────────── */
+
+.jsonParseStage {
+  display: flex;
+  flex-direction: column;
+}
+
+/* ── Explode / flatten stage ──────────────────────────────────────────── */
+
+.explodeFlattenStage {
+  display: flex;
+  flex-direction: column;
+}
+
+/* ── Aggregate stage ──────────────────────────────────────────────────── */
+/* Reuses RankStage's .rankSortList for the row list and the .autoColumnsList
+   family for the Group by picker — same primitives, no new list chrome
+   needed. .aggregateRow gets its own 3-flexible-field layout since it has
+   one more field than .rankSortRow's Column+Order pair. */
+
+.aggregateStage {
+  display: flex;
+  flex-direction: column;
+}
+
+.aggregateRow {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-03);
+}
+
+.aggregateRow > :nth-child(1),
+.aggregateRow > :nth-child(2),
+.aggregateRow > :nth-child(3) {
+  flex: 1;
+  min-width: 0;
+}
+
+.aggregateConcatRow {
+  display: flex;
+  gap: var(--cds-spacing-03);
+  margin-block-start: var(--cds-spacing-03);
+  padding-inline-start: var(--cds-spacing-05);
+}
+
+.aggregateConcatRow > * {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ── Combine stage ────────────────────────────────────────────────────── */
+
+.combineStage {
+  display: flex;
+  flex-direction: column;
+}
+
+.combineModeSwitch {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-02);
+}
+
+/* ── Filter stage ──────────────────────────────────────────────────────
+   Reuses ExpressionStage's own .expressionFormula textarea styling for its
+   Code-mode expression box — same primitive, no new one needed. */
+
+.filterStage {
+  display: flex;
+  flex-direction: column;
+}
+
+.filterCombinatorRow {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-03);
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-body-compact-01-font-size);
+  margin-block-end: var(--cds-spacing-03);
+}
+
+.filterCombinatorRow > :nth-child(2) {
+  inline-size: 96px;
+  flex-shrink: 0;
+}
+
+.filterConditionsList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cds-spacing-02);
+}
+
+.filterConditionRow {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-02);
+  border: 1px solid var(--cds-border-subtle-01);
+  border-radius: 8px;
+}
+
+.filterConditionSummary {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-03);
+  padding: var(--cds-spacing-03) var(--cds-spacing-04);
+  border: none;
+  background: transparent;
+  color: var(--cds-text-primary);
+  font-size: var(--cds-body-compact-01-font-size);
+  text-align: start;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.filterConditionSummary:hover {
+  background: var(--cds-layer-hover, var(--cds-layer-01));
+}
+
+.filterConditionBullet {
+  flex-shrink: 0;
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 50%;
+  background: var(--cds-icon-secondary);
+}
+
+.filterConditionReorder {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding-inline-end: var(--cds-spacing-02);
+}
+
+.filterAddRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-block-start: var(--cds-spacing-03);
+}
+
+.filterEditHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-block-start: var(--cds-spacing-05);
+}
+
+.filterEditHeaderActions {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-02);
+}
+
+/* IconButton has no danger--ghost kind (only Button does) — recolor the
+   icon by hand to match the reference screenshot's red trash icon. */
+.filterDeleteButton svg {
+  fill: var(--cds-support-error, #da1e28);
+}
+
+/* ── Limit stage ───────────────────────────────────────────────────────── */
+
+.limitStage {
+  display: flex;
+  flex-direction: column;
+}
+
+/* ── Arrange stage ─────────────────────────────────────────────────────
+   Reuses the .autoColumnsList family (Search + select-all + checklist) for
+   both its Group By and Populate-with-Values-From pickers, and Union
+   Stage's own Draggable-handle-plus-Move-up/down-plus-delete row shape for
+   its Output list — same primitives, no new list chrome needed. */
+
+.arrangeStage {
+  display: flex;
+  flex-direction: column;
+}
+
+.arrangeBackButton {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-02);
+  align-self: flex-start;
+  padding: var(--cds-spacing-02) var(--cds-spacing-03);
+  border: none;
+  border-radius: 4px;
+  background: var(--cds-layer-selected, var(--cds-layer-01));
+  color: var(--cds-link-primary, #0f62fe);
+  font-size: var(--cds-body-compact-01-font-size);
+  cursor: pointer;
+}
+
+.arrangeBackButton:hover {
+  background: var(--cds-layer-selected-hover, var(--cds-layer-01));
+}
+
+.arrangeCreateButton {
+  padding: var(--cds-spacing-04);
+  border: none;
+  border-radius: 4px;
+  background: var(--cds-layer-selected, var(--cds-layer-01));
+  color: var(--cds-link-primary, #0f62fe);
+  font-size: var(--cds-body-compact-01-font-size);
+  font-weight: 600;
+  text-align: center;
+  cursor: pointer;
+}
+
+.arrangeCreateButton:hover:not(:disabled) {
+  background: var(--cds-layer-selected-hover, var(--cds-layer-01));
+}
+
+.arrangeCreateButton:disabled {
+  color: var(--cds-text-disabled);
+  cursor: not-allowed;
+}
+
+.arrangeOutputList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cds-spacing-03);
+  margin-block-end: var(--cds-spacing-03);
+}
+
+.arrangeOutputRow {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-03);
+  padding: var(--cds-spacing-03);
+  border: 1px solid var(--cds-border-subtle-01);
+  border-radius: 8px;
+}
+
+.arrangeOutputHandle {
+  flex-shrink: 0;
+  color: var(--cds-icon-secondary);
+}
+
+.arrangeOutputInfo {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border: none;
+  background: transparent;
+  text-align: start;
+  cursor: pointer;
+}
+
+.arrangeOutputName {
+  color: var(--cds-text-primary);
+  font-size: var(--cds-body-compact-01-font-size);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.arrangeOutputMeta {
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+}
+
+.arrangeOutputActions {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+/* ── Make columns stage ───────────────────────────────────────────────── */
+
+.makeColumnsStage {
+  display: flex;
+  flex-direction: column;
+}
+
+/* ── Pivot stage ───────────────────────────────────────────────────────
+   Reuses AggregateStage's own .aggregateConcatRow for its Concatenate
+   Start/Separator/End sub-fields — same primitive, no new one needed.
+   .pivotRoleList/.pivotRoleHeadingRow/.pivotRoleRow are this stage's own
+   "Column | Role" table shape — close in spirit to AppendColumnsStage's
+   own bordered list, but that one's 3-column (Input tag | Name | trailing)
+   layout doesn't fit a 2-column checkbox+tag row, so this gets its own. */
+
+.pivotStage {
+  display: flex;
+  flex-direction: column;
+}
+
+.pivotValueRow {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-03);
+}
+
+.pivotValueRow > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.pivotValueRow > :nth-child(2) {
+  inline-size: 140px;
+  flex-shrink: 0;
+}
+
+/* Collapsed by default — a clickable summary that expands into the search
+   + list below it, so 3 of these in one panel (Pivot Column consumers,
+   Include Columns, Pivot Columns) don't all stay open and push everything
+   else down a long input schema would make the panel unusable. */
+.pivotRoleSummary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: var(--cds-spacing-03) var(--cds-spacing-04);
+  border: 1px solid var(--cds-border-subtle-01);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--cds-text-primary);
+  font-size: var(--cds-body-compact-01-font-size);
+  cursor: pointer;
+}
+
+.pivotRoleSummary:hover {
+  background: var(--cds-layer-hover, var(--cds-layer-01));
+}
+
+.pivotRoleList {
+  display: flex;
+  flex-direction: column;
+  margin-block-start: var(--cds-spacing-03);
+  border: 1px solid var(--cds-border-subtle-01);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+/* The scrollable part — heading row stays pinned above it so the "Column /
+   Role" labels don't scroll away with a long column list. */
+.pivotRoleScroll {
+  max-block-size: 220px;
+  overflow-y: auto;
+}
+
+.pivotRoleHeadingRow {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-03);
+  padding: var(--cds-spacing-02) var(--cds-spacing-04);
+  border-block-end: 1px solid var(--cds-border-subtle-01);
+}
+
+.pivotRoleHeadingRow :global(.cds--checkbox-wrapper) {
+  margin: 0;
+}
+
+.pivotRoleHeading {
+  margin-inline-start: auto;
+  flex-shrink: 0;
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+}
+
+.pivotRoleRow {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-03);
+  padding: var(--cds-spacing-02) var(--cds-spacing-04);
+}
+
+.pivotRoleRow:not(:last-child) {
+  border-block-end: 1px solid var(--cds-border-subtle-01);
+}
+
+.pivotRoleRow :global(.cds--checkbox-wrapper) {
+  margin: 0;
+}
+
+.pivotRoleTag {
+  margin-inline-start: auto;
+  flex-shrink: 0;
+}
+
+/* ── SQL stage ─────────────────────────────────────────────────────────
+   Reuses ArrangeStage's own .arrangeBackButton for "← Back" and
+   PivotStage's own .pivotValueRow for the Widget type / Parameter type
+   side-by-side pair — same primitives, no new ones needed. */
+
+.sqlStage {
+  display: flex;
+  flex-direction: column;
+}
+
+/* Taller than every other TextArea in this app (ExpressionStage/
+   MultiRowFormulaStage's own .expressionFormula caps at 140px) — a query
+   runs longer than a single expression. */
+.sqlEditor :global(textarea) {
+  width: 100%;
+  min-height: 320px;
+  font-family: var(--font-ibm-plex-mono, monospace);
+  font-size: var(--cds-body-compact-01-font-size);
+}
+
+.sqlParamBlock {
+  display: flex;
+  flex-direction: column;
+  padding: var(--cds-spacing-04);
+  border: 1px solid var(--cds-border-subtle-01);
+  border-radius: 8px;
+  background: var(--cds-layer-01);
+}
+
+.sqlParamBlock + .sqlParamBlock {
+  margin-block-start: var(--cds-spacing-03);
+}
+
+.sqlParamHeaderRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-block-end: var(--cds-spacing-02);
+}
+
+/* Small inline code chip — PythonStage's own "inputs["data"][0]"/"result"
+   references in its top hint paragraphs. */
+.inlineCode {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--cds-layer-02);
+  color: var(--cds-text-primary);
+  font-family: var(--font-ibm-plex-mono, monospace);
+  font-size: 0.85em;
+}
+
+/* ── Dataset stage ─────────────────────────────────────────────────────── */
+
+.datasetStage {
+  display: flex;
+  flex-direction: column;
+}
+
+.datasetQualifiedName {
+  margin: 0;
+  color: var(--cds-text-primary);
+  font-family: var(--font-ibm-plex-mono, monospace);
+  font-size: var(--cds-body-compact-01-font-size);
+  overflow-wrap: break-word;
+}
+
+/* ── Expression stage — modular expression blocks ───────────────────────
+   ExpressionStage.tsx. Each .expressionBlock is a self-contained card
+   (target column(s), formula, column inserter, Save); .expressionFooter's
+   "Add expression" appends another one. ─────────────────────────────────── */
+
+.expressionStage {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cds-spacing-05);
+}
+
+.expressionBlock {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cds-spacing-04);
+  padding: var(--cds-spacing-04);
+  border: 1px solid var(--cds-border-subtle-01);
+  border-radius: 8px;
+  background: var(--cds-layer-01);
+}
+
+.expressionToolbar {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.expressionBlockHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.expressionBlockHeaderActions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.expressionColumnRow {
+  display: flex;
+  gap: var(--cds-spacing-04);
+}
+
+.expressionColumnRow > .fieldRow {
+  flex: 1;
+  min-width: 0;
+}
+
+/* The pinned "+ New Column" ComboBox entry — an action, not a data value,
+   so it reads in link-blue rather than the list's plain text color. */
+.expressionNewColumnOption {
+  color: var(--cds-link-primary, #0f62fe);
+  font-weight: 600;
+}
+
+/* className lands on TextArea's outer .cds--form-item wrapper, not the
+   native element itself — reach through to size/style the real textarea. */
+.expressionFormula :global(textarea) {
+  width: 100%;
+  min-height: 140px;
+  font-family: var(--font-ibm-plex-mono, monospace);
+  font-size: var(--cds-body-compact-01-font-size);
+}
+
+.expressionFooter {
+  display: flex;
+}
+
+.fieldLabelRow {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-02);
+}
+
+.fieldLabel {
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-body-compact-01-font-size);
+}
+
+.fieldHelp {
+  display: flex;
+  color: var(--cds-icon-secondary);
+  cursor: help;
+}
+
+.outputPlaceholder {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cds-spacing-04);
+}
+
+.outputHint {
+  margin: 0;
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+}
+
+/* ── Source stage — the first artifact-specific Stage body ──────────── */
+
+.sourceStage {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cds-spacing-04);
+}
+
+.pickerRow {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: var(--cds-spacing-04);
+  padding: var(--cds-spacing-04);
+  border: 1px solid var(--cds-border-subtle-01);
+  border-radius: 8px;
+  background: var(--cds-layer-01);
+  cursor: pointer;
+  font-family: inherit;
+  text-align: start;
+  transition: background 100ms ease, border-color 100ms ease;
+}
+
+.pickerRow:hover {
+  border-color: var(--cds-border-strong-01);
+  background: var(--cds-layer-hover-01);
+}
+
+.pickerIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  border-radius: 8px;
+  background: var(--cds-layer-02);
+  color: var(--cds-icon-primary);
+}
+
+.pickerText {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pickerTitle {
+  color: var(--cds-text-primary);
+  font-size: var(--cds-body-01-font-size);
+  font-weight: 600;
+}
+
+.pickerDesc {
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+}
+
+.pickerChevron {
+  flex-shrink: 0;
+  color: var(--cds-icon-secondary);
+}
+
+.dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--cds-spacing-02);
+  padding: var(--cds-spacing-07) var(--cds-spacing-05);
+  border: 1.5px dashed var(--cds-border-strong-01);
+  border-radius: 8px;
+  background: var(--cds-layer-01);
+  cursor: pointer;
+  text-align: center;
+  transition: background 100ms ease, border-color 100ms ease;
+}
+
+.dropzone:hover {
+  background: var(--cds-layer-hover-01);
+}
+
+.dropzoneActive {
+  border-color: var(--cds-support-info, #0f62fe);
+  background: var(--cds-layer-hover-01);
+}
+
+.dropzoneIcon {
+  color: var(--cds-icon-secondary);
+}
+
+.dropzoneTitle {
+  margin: 0;
+  color: var(--cds-text-primary);
+  font-size: var(--cds-body-01-font-size);
+  font-weight: 600;
+}
+
+.dropzoneHint {
+  margin: 0;
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+}
+
+.fileList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cds-spacing-02);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fileChip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--cds-spacing-02);
+  padding: var(--cds-spacing-03);
+  border: 1px solid var(--cds-border-subtle-01);
+  border-radius: 6px;
+  background: var(--cds-layer-02);
+  color: var(--cds-text-primary);
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+}
+
+.fileChipName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fileChip button {
+  display: flex;
+  flex-shrink: 0;
+  border: 0;
+  background: transparent;
+  color: var(--cds-icon-secondary);
+  cursor: pointer;
+}
+
+.fileChip button:hover {
+  color: var(--cds-icon-primary);
+}
+
+/* ── Explore Source stage — connected source's own schema tree ──────────
+   ExploreSourceStage.tsx. Normal .inspectorTabPanel padding stays (unlike
+   .catalogBrowse's full-bleed treatment) — this reads as a composed detail
+   panel (identity header + stat line + search + tree), not a raw file
+   browser. ─────────────────────────────────────────────────────────────── */
+
+.exploreSource {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cds-spacing-04);
+}
+
+.exploreSourceHeader {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-03);
+}
+
+.exploreSourceLogo {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  border-radius: 6px;
+  background: var(--cds-layer-01);
+  border: 1px solid var(--cds-border-subtle-01);
+}
+
+.exploreSourceHeaderText {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.exploreSourceName {
+  overflow: hidden;
+  color: var(--cds-text-primary);
+  font-size: var(--cds-body-01-font-size);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.exploreSourceMeta {
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+}
+
+.exploreSourceTree {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--cds-border-subtle-01);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.exploreSourcePicked {
+  padding: var(--cds-spacing-03) var(--cds-spacing-04);
+  border: 1px solid var(--cds-border-subtle-01);
+  border-radius: 6px;
+  background: var(--cds-layer-02);
+  color: var(--cds-text-primary);
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+}
+
+.exploreSourceSchema + .exploreSourceSchema {
+  border-block-start: 1px solid var(--cds-border-subtle-01);
+}
+
+.exploreSourceSchemaRow {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-02);
+  padding: var(--cds-spacing-02) var(--cds-spacing-04);
+  background: var(--cds-layer-01);
+}
+
+/* Carbon's Checkbox ships its own label column — this row has none (hideLabel),
+   so its default min-height/margin still reserves that space unless zeroed. */
+.exploreSourceSchemaRow :global(.cds--checkbox-wrapper) {
+  margin: 0;
+}
+
+.exploreSourceSchemaToggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--cds-spacing-02);
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--cds-text-primary);
+  font-size: var(--cds-body-compact-01-font-size);
+  font-weight: 600;
+  text-align: start;
+  cursor: pointer;
+}
+
+.exploreSourceSchemaChevron {
+  flex-shrink: 0;
+  color: var(--cds-icon-secondary);
+  transition: transform 100ms ease;
+}
+
+.exploreSourceSchemaChevronOpen {
+  transform: rotate(90deg);
+}
+
+.exploreSourceSchemaCount {
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  font-weight: 400;
+}
+
+.exploreSourceTableRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--cds-spacing-03);
+  padding: var(--cds-spacing-02) var(--cds-spacing-04) var(--cds-spacing-02) var(--cds-spacing-07);
+}
+
+.exploreSourceTableRow :global(.cds--checkbox-wrapper) {
+  margin: 0;
+  min-width: 0;
+}
+
+.exploreSourceTableRow :global(.cds--checkbox-label-text) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── Source stage — "Add data" catalog browser ────────────────────────
+   Replaces .sourceStage entirely while browsing (see SourceStage.tsx) —
+   the outer .inspectorScroll already scrolls the whole panel, so CatalogTree
+   just flows here rather than owning its own scroll region. ──────────── */
+
+.catalogBrowse {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cds-spacing-03);
+  /* Cancels .inspectorTabPanel's own padding so the tree's rows can run
+     edge-to-edge like they do in the SQL Editor, instead of getting boxed
+     in by the generic panel gutter. */
+  margin: calc(var(--cds-spacing-06) * -1);
+}
+
+.catalogBrowseHeader {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-02);
+  padding: var(--cds-spacing-04) var(--cds-spacing-06) 0;
+}
+
+.catalogBrowseBack {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--cds-icon-secondary);
+  cursor: pointer;
+}
+
+.catalogBrowseBack:hover {
+  background: var(--cds-layer-hover-01);
+  color: var(--cds-icon-primary);
+}
+
+.catalogBrowseTitle {
+  color: var(--cds-text-primary);
+  font-size: var(--cds-body-01-font-size);
+  font-weight: 600;
+}
+
+.catalogBrowseSearch {
+  padding: 0 var(--cds-spacing-06);
+}
+
+/* Anchored to the whole inspector panel's own bottom edge, flush across
+   its full width — the exact same `position: absolute; left: 0; right: 0;
+   bottom: 0` .inspectorFooter itself uses below (its nearest positioned
+   ancestor is .inspector either way, so this reaches the true panel edge
+   regardless of how deep .catalogBrowse's own nesting runs), not a rounded
+   button floating inline under the tree with margins on either side. */
+.catalogBrowsePullButton {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: var(--cds-spacing-04);
+  border: none;
+  border-block-start: 1px solid var(--cds-border-subtle-01);
+  border-radius: 0;
+  background: var(--cds-layer-selected, var(--cds-layer-01));
+  color: var(--cds-link-primary, #0f62fe);
+  font-size: var(--cds-body-compact-01-font-size);
+  font-weight: 600;
+  text-align: center;
+  cursor: pointer;
+}
+
+.catalogBrowsePullButton:hover {
+  background: var(--cds-layer-selected-hover, var(--cds-layer-01));
+}
+
+/* ── From source stage — the full connector list ─────────────────────── */
+
+.stageHint {
+  margin: 0 0 var(--cds-spacing-02);
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+}
+
+.sourceList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cds-spacing-02);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sourceRow {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: var(--cds-spacing-03);
+  padding: var(--cds-spacing-03);
+  border: 1px solid var(--cds-border-subtle-01);
+  border-radius: 6px;
+  background: var(--cds-layer-01);
+  cursor: pointer;
+  font-family: inherit;
+  text-align: start;
+  transition: background 100ms ease, border-color 100ms ease;
+}
+
+.sourceRow:hover:not(:disabled) {
+  border-color: var(--cds-border-strong-01);
+  background: var(--cds-layer-hover-01);
+}
+
+.sourceRow:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.sourceLogo {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+}
+
+.sourceLogo img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.sourceRowText {
+  overflow: hidden;
+  flex: 1;
+  min-width: 0;
+  color: var(--cds-text-primary);
+  font-size: var(--cds-body-compact-01-font-size);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── From source — connection-details view (embedded, not popped out) ── */
+
+.backRow {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-02);
+  width: fit-content;
+  padding: var(--cds-spacing-02) 0;
+  border: 0;
+  background: transparent;
+  color: var(--cds-text-secondary);
+  cursor: pointer;
+  font-family: inherit;
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  font-weight: 600;
+}
+
+.backRow:hover {
+  color: var(--cds-text-primary);
+}
+
+.sourceIdentity {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-03);
+  padding-block: var(--cds-spacing-02);
+}
+
+.connectionDetailsHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-block-start: var(--cds-spacing-04);
+  padding-block-end: var(--cds-spacing-02);
+  border-block-end: 1px solid var(--cds-border-subtle-01);
+}
+
+.connectionDetailsActions {
+  display: flex;
+  gap: var(--cds-spacing-04);
+}
+
+.linkAction {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--cds-text-secondary);
+  cursor: pointer;
+  font-family: inherit;
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+}
+
+.linkAction:hover:not(:disabled) {
+  color: var(--cds-link-primary, var(--cds-text-primary));
+  text-decoration: underline;
+}
+
+.linkAction:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+/* Pinned to the panel's bottom edge via the `.inspector { position: relative }`
+   containing block — not `position: sticky`, which only reaches the bottom
+   once scrolled there and otherwise floats right after whatever content
+   precedes it. Used both by ArtifactInspector's own generic-form footer and
+   by custom stages that render their own (FromSourceStage's
+   connection-details view) — same class either way, so both read identically
+   regardless of how much scrollable content sits above them. */
+.inspectorFooter {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-shrink: 0;
+  border-block-start: 1px solid var(--cds-border-subtle-01);
+  background: var(--cds-background);
+}
+
+.inspectorCancel,
+.inspectorSave {
+  flex: 1;
+  width: 100%;
+  height: 48px;
+  /* Carbon's `.cds--btn` caps itself at `max-inline-size: 20rem` by
+     default — `max-width: none` alone doesn't override that logical
+     property, so the buttons were capping out well short of filling the
+     row even with `flex: 1`. */
+  max-width: none;
+  max-inline-size: none;
+  border-radius: 0;
+}
+
+/* ── Auto columns stage — column picker ─────────────────────────────────
+   AutoColumnsStage.tsx. A type filter narrows the visible list (String /
+   Dynamic·Unknown); a header checkbox bulk-selects whatever's currently
+   visible, independent of the underlying selection, which persists across
+   filter switches. ─────────────────────────────────────────────────────── */
+
+.autoColumns {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cds-spacing-04);
+}
+
+.autoColumnsFilters {
+  display: flex;
+  gap: var(--cds-spacing-02);
+}
+
+.autoColumnsFilter {
+  padding: var(--cds-spacing-02) var(--cds-spacing-03);
+  border: 1px solid var(--cds-border-subtle-01);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--cds-text-secondary);
+  font-family: inherit;
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  cursor: pointer;
+  transition: background 100ms ease, border-color 100ms ease, color 100ms ease;
+}
+
+.autoColumnsFilter:hover {
+  background: var(--cds-layer-hover-01);
+  color: var(--cds-text-primary);
+}
+
+.autoColumnsFilterActive,
+.autoColumnsFilterActive:hover {
+  border-color: var(--cds-support-info, #0f62fe);
+  background: var(--cds-support-info, #0f62fe);
+  color: var(--cds-text-on-color, #ffffff);
+}
+
+/* Collapsed by default behind a clickable "N of M selected" summary — the
+   model PivotStage's own ColumnRoleTable established first (its own header
+   comment has the full rationale), propagated here so every column picker
+   in the app behaves the same way against a long real input schema instead
+   of just Pivot's. Expanding one reveals .autoColumnsList as before, now
+   with its rows (not its select-all header) wrapped in .autoColumnsScroll
+   so a long list scrolls in place instead of pushing the rest of the panel
+   down. */
+.autoColumnsSummary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: var(--cds-spacing-03) var(--cds-spacing-04);
+  border: 1px solid var(--cds-border-subtle-01);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--cds-text-primary);
+  font-size: var(--cds-body-compact-01-font-size);
+  cursor: pointer;
+}
+
+.autoColumnsSummary:hover {
+  background: var(--cds-layer-hover, var(--cds-layer-01));
+}
+
+.autoColumnsList {
+  display: flex;
+  flex-direction: column;
+  margin-block-start: var(--cds-spacing-03);
+  border: 1px solid var(--cds-border-subtle-01);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.autoColumnsScroll {
+  max-block-size: 220px;
+  overflow-y: auto;
+}
+
+.autoColumnsListHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--cds-spacing-03);
+  padding: var(--cds-spacing-03) var(--cds-spacing-04);
+  border-block-end: 1px solid var(--cds-border-subtle-01);
+  background: var(--cds-layer-01);
+}
+
+.autoColumnsListHeader :global(.cds--checkbox-wrapper) {
+  margin: 0;
+}
+
+.autoColumnsCount {
+  flex-shrink: 0;
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+}
+
+.autoColumnsRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--cds-spacing-03);
+  padding: var(--cds-spacing-02) var(--cds-spacing-04);
+}
+
+.autoColumnsRow:not(:last-child) {
+  border-block-end: 1px solid var(--cds-border-subtle-01);
+}
+
+.autoColumnsRow :global(.cds--checkbox-wrapper) {
+  margin: 0;
+  min-width: 0;
+}
+
+.autoColumnsRow :global(.cds--checkbox-label-text) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

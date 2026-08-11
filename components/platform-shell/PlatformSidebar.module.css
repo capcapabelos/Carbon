@@ -12,7 +12,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: 52px;
+  height: 50px;
   flex-shrink: 0;
   padding-inline: var(--cds-spacing-04) var(--cds-spacing-03);
   border-block-end: 1px solid var(--cds-border-subtle-01);
@@ -49,6 +49,32 @@
 
 .collapseToggle {
   flex-shrink: 0;
+}
+
+/* ── Sub-grupos dentro de un SideNavMenu (hoy sólo Open Graph: "Graph" /
+   "AI") — Carbon no trae un encabezado de sub-sección nativo dentro de un
+   menú ya expandido, así que esto es una `<li>` propia con una etiqueta
+   silenciosa + una `<ul>` anidada de `SideNavMenuItem`s reales, que siguen
+   heredando el estilo `cds--side-nav__menu-item` de Carbon tal cual. ── */
+
+.navGroup {
+  list-style: none;
+}
+
+.navGroupLabel {
+  display: block;
+  padding: var(--cds-spacing-03) var(--cds-spacing-05) var(--cds-spacing-02);
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  font-weight: 600;
+  color: var(--cds-text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.32px;
+}
+
+.navGroupList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
 }
 
 /* ── Pie: organización, tema, cuenta ─────────────────────────────────────

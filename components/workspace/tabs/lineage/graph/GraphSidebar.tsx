@@ -7,7 +7,10 @@
 
 import React, { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
+import { useRouter } from 'next/navigation';
 import styles from './graph.module.css';
+import { useWorkspaceSlug } from '@/lib/workspace/useWorkspaceSlug';
+import { buildWorkspacePath } from '@/lib/workspace/url';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype';
 import { resolveColor } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import { normalizeDbType } from '@/lib/types/base-types';
@@ -1180,11 +1183,13 @@ function ArtifactPanel({ node, userId, lineageNodes, lineageEdges, onSelectArtif
   const { path: actionTypeLocation, projectId: atLocProjectId, parentFolderId: atLocParentId } =
     useFileLocation(actionTypeFileId, userId);
   const { navigateTo } = useWorkspace();
+  const router = useRouter();
+  const slug = useWorkspaceSlug();
   // Warehouse location for a dataset node: the `catalog.schema` coordinate,
   // clicking deep-links into the Warehouse app with the dataset selected.
   const warehouseCoord = whCatalog && whSchema ? `${whCatalog}.${whSchema}` : null;
   const openWarehouseLocation = dataset?.id
-    ? () => navigateTo({ id: 'warehouse', type: 'warehouse', label: 'Warehouse', deepState: { selectedItemId: dataset.id } })
+    ? () => router.push(buildWorkspacePath(slug, `/warehouse?selectedItemId=${encodeURIComponent(dataset.id)}`))
     : null;
   const openPfLocation = pfLocProjectId
     ? () => navigateTo({

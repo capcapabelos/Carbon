@@ -69,8 +69,8 @@ interface ExploreSourceTabProps {
   resources: SourceResource[];
   isLoading: boolean;
   outputFolder: string | null;
-  outputFolderInfo?: { projectId: string; folderId: string; folderPath: string } | null;
-  onOutputFolderChange?: (folder: { projectId: string; folderId: string; folderPath: string }) => void;
+  outputFolderInfo?: { folderId: string | null; folderPath: string } | null;
+  onOutputFolderChange?: (folder: { folderId: string | null; folderPath: string }) => void;
   onCreateSync: (resourceIds: string[]) => void;
   onRefresh?: () => void;
   isSyncing: boolean;
@@ -638,7 +638,6 @@ export default function ExploreSourceTab({
           collidingDatasets={collidingDatasets}
           targetSchemaName={targetSchemaName}
           targetCatalogName={targetCatalogName}
-          userId={userId}
         />
       </div>
     </div>

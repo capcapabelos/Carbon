@@ -1,0 +1,503 @@
+/*
+ * Layout del Home de Workspaces (launcher de aplicaciones). El aspecto de cada
+ * control (Tile, ClickableTile, Tag, Button, Callout) sale de @carbon/react —
+ * este módulo sólo POSICIONA, y usa tokens `--cds-*` para lo que no es un
+ * componente de Carbon.
+ *
+ * REGLA DURA: en esta vista no hay ni un color escrito a mano. La placa de
+ * icono usa --cds-layer-accent-01 y el glifo --cds-icon-primary, así que la
+ * superficie entera conmuta white ↔ g100 sin una sola decisión humana y sin un
+ * solo media query de tema (el interruptor es `body[data-theme='dark']`, ver
+ * app/carbon.scss).
+ *
+ * EL <Layer> DE `.topZone` ES LOAD-BEARING. La banda superior pinta
+ * --cds-layer-01 y las tarjetas de Carbon son --cds-layer-01 por defecto: sin
+ * el <Layer> que las sube a --cds-layer-02, las tarjetas se funden con la
+ * banda y desaparecen. Banda y Layer se tocan juntos o no se tocan. (Nota
+ * histórica: mientras la superficie fue --cds-background, el <Layer> estaba
+ * PROHIBIDO por la razón inversa —layer-02 === background en tema white—;
+ * al invertirse el escalón se invirtió la regla.)
+ *
+ * PROHIBIDO en este fichero: `outline: none`; usar <Theme> (segunda fuente de
+ * verdad que no conmuta con el toggle de la app); y --cds-text-placeholder
+ * (≈3:1, no pasa AA).
+ *
+ * ASIMETRÍA DE FALLBACK — convención viva del repo, respetarla: los tokens de
+ * TIPOGRAFÍA se escriben con fallback, var(--cds-label-01-font-size, 0.75rem);
+ * los de ESPACIADO y COLOR nunca lo llevan.
+ */
+
+/* ── Página ───────────────────────────────────────────────────────────── */
+
+/* Dos capas a propósito, y ésta es la decisión de layout de la vista:
+   `.page` es la SUPERFICIE —a sangre completa, alto completo— y `.pageInner`
+   es la COLUMNA DE CONTENIDO —topada y centrada—. Fundir las dos en un solo
+   elemento obliga a elegir entre las dos cosas: con `max-width` sobre el
+   elemento que pinta el fondo, éste dibuja un recuadro claro con raíles del
+   color del shell a los lados y cortado a la altura del contenido, que se lee
+   como una tarjeta flotando y no como una pantalla; sin `max-width`, el texto
+   se estira hasta donde llegue el monitor. */
+.page {
+  box-sizing: border-box;
+  width: 100%;
+  /* Sin esto el fondo se corta a la altura del contenido y deja media pantalla
+     del color del shell. */
+  min-height: 100%;
+  /* Explícito a propósito: sin esta línea el escalón
+     --cds-background → --cds-layer-01 de las tarjetas funcionaría POR
+     ACCIDENTE (heredando el fondo de quien monte la vista) en vez de por
+     contrato. */
+  background: var(--cds-background);
+  color: var(--cds-text-primary);
+  font-family: var(--font-ibm-plex-sans, sans-serif);
+}
+
+/* ── Zona superior ────────────────────────────────────────────────────── */
+
+/* La banda a sangre: fondo un escalón por encima de la página y UNA regla al
+   pie que la cierra de borde a borde de la ventana.
+   La regla vive AQUÍ y no en `.pageInner` a propósito: topada a 1180px se lee
+   como el subrayado de una sección; a sangre se lee como el límite entre dos
+   zonas de la pantalla, que es lo que es. Es también la razón de que la banda
+   sea un elemento propio y no `background` sobre `.pageInner`.
+   El contenido va envuelto en <Layer> — ver la cabecera del fichero. */
+.topZone {
+  position: relative;
+  /* Contexto de apilamiento PROPIO: sin él, el z-index del motivo y el del
+     contenido compiten contra lo que haya en el shell. */
+  isolation: isolate;
+  /* El motivo se sale de la banda por diseño (se escala con `slice`); esto es
+     lo que impide que asome por debajo de la regla. */
+  overflow: hidden;
+  background: var(--cds-layer-01);
+  border-block-end: 1px solid var(--cds-border-subtle-01);
+}
+
+/* ── Motivo decorativo ────────────────────────────────────────────────── */
+/* Retícula de cuartos de círculo pegada al borde derecho que se disuelve hacia
+   el centro. Ver HomeMotif.tsx para el porqué de los dos canales de
+   desvanecido. Aquí sólo se le da caja y color. */
+
+.motif {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  /* 62% y no más: el patrón nunca debe alcanzar la columna de texto por su
+     propia caja, aunque la máscara ya lo hubiera apagado antes. Dos frenos. */
+  inline-size: min(760px, 62%);
+  block-size: 100%;
+  z-index: 0;
+  /* Decoración: jamás intercepta un clic dirigido a una tarjeta. */
+  pointer-events: none;
+}
+
+/* ESCALERA DE AZULES — tres peldaños, ni uno más, y los tres son tokens.
+   Carbon ya tiene la escalera que necesita este motivo y coincide casi exacto
+   con la de la lámina original (azul claro / azul medio / classic blue):
+     · --cds-tag-background-blue  #d0e2ff ↔ #0043ce   relleno suave
+     · --cds-tag-border-blue      #78a9ff ↔ #4589ff   trazo medio
+     · --cds-support-info         #0043ce ↔ #4589ff   el acento
+   Los dos primeros INVIERTEN su claridad entre white y g100, que es justo lo
+   que se quiere: tinte claro sobre superficie clara, azul profundo sobre
+   superficie oscura. Escribir estos azules a mano rompería esa inversión —
+   por eso la regla del fichero no admite excepción aquí. */
+
+.motifArc {
+  fill: none;
+  stroke: var(--cds-border-strong-01);
+  stroke-width: 1;
+}
+
+.motifArcBlue {
+  fill: none;
+  stroke: var(--cds-tag-border-blue);
+  stroke-width: 1;
+}
+
+.motifQuarter {
+  fill: var(--cds-layer-accent-01);
+}
+
+.motifQuarterBlue {
+  fill: var(--cds-tag-background-blue);
+}
+
+/* El peldaño más alto de la escalera, y por eso la forma más rara del motivo:
+   un acento deja de serlo en cuanto se reparte. */
+.motifDot {
+  fill: var(--cds-support-info);
+}
+
+.pageInner {
+  box-sizing: border-box;
+  /* `position: relative` + z-index para ganarle al motivo decorativo, que es
+     hermano y va detrás. Sin esto, un elemento posicionado del contenido y el
+     SVG quedarían empatados y ordenados por orden de documento. */
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: var(--cds-spacing-08) var(--cds-spacing-08) var(--cds-spacing-10);
+}
+
+/* ── Masthead ─────────────────────────────────────────────────────────── */
+
+.masthead {
+  padding-block-end: var(--cds-spacing-06);
+  border-block-end: 1px solid var(--cds-border-subtle-01);
+  margin-block-end: var(--cds-spacing-08);
+}
+
+.mastheadTop {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--cds-spacing-06);
+  flex-wrap: wrap;
+}
+
+.mastheadText {
+  flex: 1 1 380px;
+  min-width: 0;
+}
+
+.mastheadActions {
+  flex-shrink: 0;
+}
+
+/* Patrón "eyebrow" ya repetido en el repo (sources.module.css,
+   PlatformSidebar.module.css, files.module.css), el 0.32px incluido — se copia
+   tal cual para no abrir un segundo ritmo tipográfico. */
+.eyebrow {
+  margin: 0 0 var(--cds-spacing-03);
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.32px;
+  color: var(--cds-text-secondary);
+}
+
+.title {
+  margin: 0;
+  font-size: var(--cds-heading-04-font-size, 1.75rem);
+  font-weight: var(--cds-heading-04-font-weight, 400);
+  line-height: 1.2;
+  color: var(--cds-text-primary);
+}
+
+.subtitle {
+  margin: var(--cds-spacing-03) 0 0;
+  max-width: 62ch;
+  font-size: var(--cds-body-01-font-size, 0.875rem);
+  line-height: var(--cds-body-01-line-height, 1.42857);
+  color: var(--cds-text-secondary);
+}
+
+/* ── Franja de hechos ─────────────────────────────────────────────────── */
+/* PROHIBIDO añadir aquí deltas, flechas de tendencia o sparklines. Esta franja
+   responde «¿dónde estoy y qué puedo tocar?», no «¿cómo va la semana?». En
+   cuanto aparezca un delta, esto deja de ser una consola y pasa a ser un
+   dashboard — justo lo que esta vista NO es. */
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  margin: var(--cds-spacing-06) 0 0;
+}
+
+.fact + .fact {
+  margin-inline-start: var(--cds-spacing-06);
+  padding-inline-start: var(--cds-spacing-06);
+  border-inline-start: 1px solid var(--cds-border-subtle-01);
+}
+
+.factLabel {
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  text-transform: uppercase;
+  letter-spacing: 0.32px;
+  color: var(--cds-text-secondary);
+}
+
+.factValue {
+  margin: var(--cds-spacing-02) 0 0;
+  font-family: var(--font-ibm-plex-mono, monospace);
+  font-size: var(--cds-body-compact-01-font-size, 0.875rem);
+  color: var(--cds-text-primary);
+  overflow-wrap: anywhere;
+}
+
+/* Guion largo de «no lo sé» en secondary, NUNCA en placeholder (≈3:1). */
+.factUnknown {
+  color: var(--cds-text-secondary);
+}
+
+/* ── Aviso de catálogo vacío ──────────────────────────────────────────── */
+
+.calloutSlot {
+  margin-block-end: var(--cds-spacing-07);
+}
+
+/* ── Cabecera de sección ──────────────────────────────────────────────── */
+
+.sectionHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--cds-spacing-03);
+  margin-block-end: var(--cds-spacing-05);
+}
+
+.sectionTitle {
+  margin: 0;
+  font-size: var(--cds-heading-compact-02-font-size, 1rem);
+  font-weight: 600;
+  color: var(--cds-text-primary);
+}
+
+.sectionHint {
+  margin: 0;
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  color: var(--cds-text-secondary);
+}
+
+/* ── Rejilla ──────────────────────────────────────────────────────────── */
+
+.appGrid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  /* `auto-fill`, NO `auto-fit`. Con auto-fit las pistas vacías colapsan y una
+     sola aplicación se estiraría a todo el ancho de contenido — el peor estado
+     feo posible. Con auto-fill la tarjeta mide lo mismo con 1 app que con 12.
+     `min(320px, 100%)` en el mínimo, no 320px a secas: un minmax con suelo
+     duro DESBORDA horizontalmente en cualquier contenedor más estrecho que
+     320px; con min() esa clase de bug desaparece sin media query. */
+  grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr));
+  gap: var(--cds-spacing-05);
+}
+
+.appGridItem {
+  display: grid; /* el tile estira a la altura de su fila */
+}
+
+/* ── Tarjeta de aplicación ────────────────────────────────────────────── */
+/* DOBLADO DE CLASE OBLIGATORIO (0-3-0). Carbon emite `.cds--tile {display:block}`
+   a 0-1-0, que EMPATA con una sola clase de módulo, y el desempate lo decide el
+   orden de inyección de los CSS Modules frente a app/carbon.generated.css — que
+   no está garantizado entre dev y prod. Si pierde el desempate el fallo es
+   SILENCIOSO Y PARCIAL: se apagan el flex-column y el `margin-block-start: auto`
+   del pie mientras todo lo demás sigue pareciendo correcto. El repo ya fue
+   mordido por esto una vez (ver sources.module.css, `.sourceCard`).
+   NO simplificar a `.appCard`. */
+.appCard.appCard:global(.cds--tile) {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--cds-spacing-04);
+  /* Derivado del copy actual: placa de 40 + 3 líneas de descripción + fila de
+     tags + pie reglado. */
+  min-height: 236px;
+  padding: var(--cds-spacing-05);
+  border: 1px solid var(--cds-border-subtle-01);
+  /* `border-radius` NO se declara: Carbon 11 ya es cuadrado, y un radio de
+     8/12px es el delator de landing page. */
+}
+
+/* La tarjeta de una app no disponible es un <div>, no un control. */
+.appCardStatic {
+  cursor: default;
+}
+
+/* Hover: Carbon ya pinta `background: var(--cds-layer-hover)`. Aquí sólo se
+   AÑADE el borde, para tener dos canales (relleno + borde) y sobrevivir a
+   forced-colors. CERO transform, CERO box-shadow, CERO cambio de tamaño. */
+.appCard.appCard:global(.cds--tile--clickable):hover {
+  border-color: var(--cds-border-interactive);
+}
+
+.appCard.appCard:global(.cds--tile--clickable):active {
+  background: var(--cds-layer-active);
+}
+
+/* Foco: el anillo lo pinta Carbon (2px, --cds-focus, offset -2px, punteado) y
+   NO se sobrescribe — sobrescribir el foco del design system es desviarse de
+   él, no aplicarlo. Se le SUMA el borde del hover para que el estado enfocado
+   se lea de un vistazo y no dependa sólo del punteado. */
+.appCard.appCard:global(.cds--tile--clickable):focus {
+  border-color: var(--cds-border-interactive);
+}
+
+.appCardHead {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--cds-spacing-04);
+  width: 100%;
+}
+
+.appCardPlate {
+  inline-size: 40px;
+  block-size: 40px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px; /* el radio de Carbon, no 8/12 */
+  background: var(--cds-layer-accent-01);
+}
+
+.appCardGlyph {
+  fill: var(--cds-icon-primary);
+}
+
+.appCardTitleCol {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--cds-spacing-03);
+  padding-block-start: var(--cds-spacing-02); /* ajuste óptico contra la placa de 40 */
+}
+
+.appCardName {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--cds-heading-compact-01-font-size, 0.875rem);
+  font-weight: 600;
+  line-height: var(--cds-heading-compact-01-line-height, 1.28572);
+  color: var(--cds-text-primary);
+  overflow-wrap: anywhere;
+  /* Las CUATRO propiedades van juntas o el clamp NO recorta. Olvidar
+     -webkit-box-orient lo deshabilita EN SILENCIO y deja que un nombre largo
+     estire toda la fila del grid (las filas de un CSS grid son de altura
+     igual). El recorte es SÓLO visual: el texto completo se queda en el DOM y
+     lo lee el lector de pantalla. */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+/* Carbon da margen propio a todo Tag; aquí el espaciado lo lleva `gap`. */
+.appCardTitleCol :global(.cds--tag) {
+  margin: 0;
+}
+
+.appCardPromise {
+  margin: 0;
+  font-size: var(--cds-body-compact-01-font-size, 0.875rem);
+  line-height: var(--cds-body-compact-01-line-height, 1.28572);
+  color: var(--cds-text-primary);
+}
+
+.appCardDesc {
+  margin: 0;
+  flex: 1 1 auto; /* se come la holgura y ancla el pie */
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  line-height: 1.45;
+  color: var(--cds-text-secondary);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+
+.appCardCaps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--cds-spacing-02);
+}
+
+.appCardCaps :global(.cds--tag) {
+  margin: 0;
+}
+
+/* Pie reglado — mismo idiom que `.sourceCardOps` en sources.module.css.
+   `margin-block-start: auto` ancla el contrato al fondo, así que las líneas
+   reads/writes se alinean entre las tarjetas de una misma fila como una tabla. */
+.appCardContract {
+  width: 100%;
+  margin: auto 0 0;
+  padding-block-start: var(--cds-spacing-03);
+  border-block-start: 1px solid var(--cds-border-subtle-01);
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  color: var(--cds-text-secondary);
+}
+
+.dot {
+  margin-inline: var(--cds-spacing-02);
+}
+
+/* ── Estado vacío ─────────────────────────────────────────────────────── */
+
+.emptyTile {
+  padding: var(--cds-spacing-06);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--cds-spacing-02);
+}
+
+.emptyIcon {
+  fill: var(--cds-icon-disabled);
+  margin-block-end: var(--cds-spacing-02);
+}
+
+.emptyTitle {
+  margin: 0;
+  font-size: var(--cds-body-compact-01-font-size, 0.875rem);
+  font-weight: 600;
+  color: var(--cds-text-primary);
+}
+
+.emptyDesc {
+  margin: 0;
+  max-width: 60ch;
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  color: var(--cds-text-secondary);
+}
+
+/* ── Responsive ───────────────────────────────────────────────────────── */
+/* NINGÚN media query de este módulo es de tema. La rejilla se adapta sola por
+   auto-fill + min(); esto sólo baja el padding exterior, desarma la franja de
+   hechos —que al envolver dejaría el primer item de la 2ª fila con su filete
+   izquierdo colgando sin nada a la izquierda— y retira el motivo.
+   672px = 42rem, el valor real del breakpoint `md` de Carbon. */
+@media (max-width: 672px) {
+  .pageInner {
+    padding: var(--cds-spacing-06) var(--cds-spacing-05) var(--cds-spacing-08);
+  }
+
+  /* A este ancho el 62% cae encima del texto y la máscara ya no basta para
+     salvarlo: el motivo se retira entero. */
+  .motif {
+    display: none;
+  }
+
+  .facts {
+    flex-direction: column;
+    gap: var(--cds-spacing-04);
+  }
+
+  .fact + .fact {
+    margin-inline-start: 0;
+    padding-inline-start: 0;
+    border-inline-start: 0;
+  }
+}
+
+/* En modo de contraste forzado el sistema repinta todo con SU paleta: el
+   motivo perdería sus grises y se dibujaría con el mismo color que el texto,
+   convirtiendo la decoración en interferencia. Se retira. */
+@media (forced-colors: active) {
+  .motif {
+    display: none;
+  }
+}

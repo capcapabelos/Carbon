@@ -60,11 +60,16 @@ export interface IntegrationDefinition {
    * ⛔ LEGACY — no se ofrece para conexiones NUEVAS, pero la definición se
    * conserva.
    *
-   * Decisión del owner (2026-08-07): el catálogo se acota a lo que **Trino sabe
-   * federar nativamente**. Lo que no tiene conector de Trino no es que le falte
-   * configuración: **no existe el conector**, así que una fuente conectada por ahí
-   * jamás llegaría al catálogo gobernado ni a la proyección.
-   * Ver `docs/architecture/federated-catalog-wedge.md` §5·bis·A.
+   * Decisión del owner (2026-08-07): el catálogo se acotó a lo que **Trino sabía
+   * federar nativamente**. Lo que no tenía conector de Trino no es que le faltara
+   * configuración: **no existía el conector**.
+   *
+   * ⚠️ **2026-08-11 · SU MOTIVO YA NO EXISTE.** Trino se demolió el 2026-08-09 y la
+   * federación salió del norte con él (`sustrato-04.md` §7). La decisión SIGUE EN
+   * PIE —estas fuentes no se ofertan— pero **ya no la sostiene lo que la justificaba**:
+   * hoy la vía de entrada es la ingesta a Iceberg, que no depende de conectores de
+   * Trino. ⇒ **Pendiente de revisión del owner**: reofertar cuáles, o declarar un
+   * motivo nuevo. No se toca el comportamiento hasta que lo decida.
    *
    * ⚠️ **NO se borra la entrada, y el motivo es concreto:** `getById()` se usa en
    * 9 sitios para resolver el nombre y el logo de las conexiones **que ya
@@ -335,10 +340,14 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
   // 🆕 v7.0 — EL CATÁLOGO SE ACOTA A LO QUE TRINO FEDERA NATIVAMENTE
   // =========================================================================
   //
-  // Decisión del owner (2026-08-07). El criterio de esta lista deja de ser «qué
-  // sabemos sincronizar» y pasa a ser **«qué sabe federar Trino»**, porque una
-  // fuente sin conector de Trino no llega al catálogo gobernado ni, por tanto, a
-  // la proyección ontológica. Ver `docs/architecture/federated-catalog-wedge.md`.
+  // Decisión del owner (2026-08-07). El criterio de esta lista dejó de ser «qué
+  // sabemos sincronizar» y pasó a ser **«qué sabe federar Trino»**.
+  //
+  // ⚠️ **2026-08-11 · el criterio caducó con su motor.** Trino se demolió el
+  // 2026-08-09; la entrada al catálogo gobernado es hoy la INGESTA a Iceberg, que no
+  // sabe de conectores de Trino. La lista se conserva tal cual —cambiarla es decisión
+  // de producto, no una limpieza— pero **su criterio hay que reescribirlo**.
+  // Ver el comentario de `deprecated?` arriba.
   //
   // ⚠️ TODAS NACEN `isComingSoon` A PROPÓSITO. La tarjeta existe (el catálogo es
   // lo que se está definiendo aquí) pero **no se puede pulsar**, porque su
@@ -348,9 +357,12 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
   // no enseñarla. Cablear cada una es: definición de credencial + ruta
   // `/api/integrations/<id>/connect` + quitar esta bandera (una línea).
   //
-  // 🎨 Los logos apuntan a `/logos/<id>.svg` **y esos ficheros aún no existen**
-  // (el owner los aporta después). `next/image` con un src que 404 no rompe la
-  // página: deja el hueco. Es feo y no es un fallo.
+  // 🎨 Los logos ya están todos en `public/logos/` y cada `logo:` apunta al
+  // fichero REAL — ojo, el nombre del fichero no siempre es el `id` (BigQuery
+  // es `googlebigquery.svg`, Delta Lake es `delta.svg`, Google Sheets es
+  // `googlesheets.svg`). `next/image` con un src que 404 no rompe la página:
+  // deja el hueco en silencio, así que un desajuste aquí no se nota hasta que
+  // se mira la rejilla.
 
   // ── Bases de datos ────────────────────────────────────────────────────────
   {
@@ -430,7 +442,7 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     id: 'bigquery',
     name: 'Google BigQuery',
     description: 'Consulta tu data warehouse de BigQuery sin moverlo.',
-    logo: '/logos/bigquery.svg',
+    logo: '/logos/googlebigquery.svg',
     category: 'database',
     type: 'polling',
     credentialType: 'googlebigquery',
@@ -457,7 +469,7 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     id: 'deltalake',
     name: 'Delta Lake',
     description: 'Tablas Delta Lake sobre S3, ADLS o GCS — incluidas las de Databricks.',
-    logo: '/logos/delta-lake.svg',
+    logo: '/logos/delta.svg',
     category: 'infrastructure',
     type: 'polling',
     credentialType: 'deltalake',
@@ -486,7 +498,7 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     id: 'hive',
     name: 'Apache Hive',
     description: 'Tablas de un Hive Metastore sobre HDFS o almacén de objetos.',
-    logo: '/logos/hive.svg',
+    logo: '/logos/hive.webp',
     category: 'infrastructure',
     type: 'polling',
     credentialType: 'hivemetastore',
@@ -514,7 +526,7 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     id: 'googlesheets',
     name: 'Google Sheets',
     description: 'Hojas de cálculo de Google como tablas consultables.',
-    logo: '/logos/google-sheets.svg',
+    logo: '/logos/googlesheets.svg',
     category: 'spreadsheet',
     type: 'polling',
     credentialType: 'googlesheets',

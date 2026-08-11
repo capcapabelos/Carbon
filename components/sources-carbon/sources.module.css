@@ -8,12 +8,117 @@
 
 /* ── Overview ────────────────────────────────────────────────────────── */
 
+/* Dos capas, igual que el Home de Workspaces: `.overviewPage` es la SUPERFICIE
+   (ancho completo del área de contenido) y `.overviewContainer` la COLUMNA
+   (topada y centrada). Sin esa separación no hay forma de que la banda gris
+   llegue de borde a borde mientras el texto sigue topado a 1100px. */
+.overviewPage {
+  width: 100%;
+  position: relative;
+  isolation: isolate;
+
+  /* ALTURA DECLARADA DE LA TARJETA, y de aquí sale todo lo demás. La regla
+     tiene que cruzar por la MITAD de las tarjetas, así que la banda termina
+     media tarjeta antes de que terminen ellas. Ese medio se resta abajo
+     (margen negativo) y se devuelve al contenido siguiente (padding). Un solo
+     número gobierna las dos mitades: si se tocan por separado, las tarjetas y
+     la tabla se solapan. */
+  --setup-card-h: 168px;
+  --setup-overhang: calc(var(--setup-card-h) / 2);
+
+  /* ESCALERA DORADA — tres peldaños escritos a mano, y hay que explicar por
+     qué, porque el resto del repo tira de tokens.
+     Carbon 11 NO tiene escalera amarilla: no existen `--cds-tag-*-yellow`, y
+     el único amarillo del sistema es `--cds-support-warning` (#f1c21b), que
+     (a) significa ADVERTENCIA —usarlo de adorno ata la decoración al día en
+     que alguien recoloree los avisos— y (b) vale lo mismo en white que en
+     g100, así que daría un motivo plano que no conmuta con el tema.
+     Los valores son de la rampa amarilla oficial de Carbon (yellow-20/40 en
+     claro, yellow-70/50 en oscuro), elegidos para invertir su claridad entre
+     temas igual que hacen los azules `tag-*` del motivo hermano. */
+  --motif-gold-fill: #fddc69;
+  --motif-gold-line: #d2a106;
+}
+
+:global([data-theme='dark']) .overviewPage {
+  --motif-gold-fill: #684e00;
+  --motif-gold-line: #b28600;
+}
+
+/* La banda. Su borde inferior ES la regla que cruza las tarjetas — vive en el
+   elemento a sangre y no en la columna porque una línea topada a 1100px se lee
+   como el subrayado de una sección; a sangre se lee como el límite entre dos
+   zonas de la pantalla.
+   OJO: nada de `overflow: hidden` aquí. Las tarjetas SALEN de la banda por
+   diseño y recortarlas es justo lo que no se quiere; el motivo no lo necesita
+   porque un <svg> ya recorta a su propio viewport. */
+.overviewBand {
+  position: relative;
+  background: var(--cds-layer-01);
+  border-block-end: 1px solid var(--cds-border-subtle-01);
+}
+
 .overviewContainer {
   width: 100%;
   max-width: 1100px;
   margin: 0 auto;
   padding: var(--cds-spacing-07) var(--cds-spacing-06);
   box-sizing: border-box;
+}
+
+/* La columna cuando va DENTRO de la banda: gana el apilamiento contra el
+   motivo (que es hermano y va detrás) y renuncia a su padding inferior, que
+   si no empujaría la regla por debajo de las tarjetas. */
+.bandColumn {
+  position: relative;
+  z-index: 1;
+  padding-block-end: 0;
+}
+
+.bandColumn .setupSection {
+  margin-block-end: 0;
+}
+
+/* El medio saliente: la fila de tarjetas se pasa de la banda hacia abajo. */
+.bandColumn .setupCards {
+  margin-block-end: calc(-1 * var(--setup-overhang));
+}
+
+/* Y lo que va debajo se aparta lo mismo, o se metería bajo las tarjetas. */
+.overviewBelow {
+  padding-block-start: calc(var(--setup-overhang) + var(--cds-spacing-07));
+}
+
+/* ── Motivo decorativo ───────────────────────────────────────────────── */
+/* Celosía dorada de círculos tangentes anclada al borde derecho. La celosía es
+   CONTINUA; el patrón lo hacen las ESTRELLAS doradas —el hueco de cuatro puntas
+   que dejan cuatro círculos— que se encienden hacia el canto. Ver
+   SourcesMotif.tsx; aquí sólo se le da caja y color. */
+
+.motif {
+  position: absolute;
+  /* `inset-block: 0` dentro de la banda = desde su borde superior hasta la
+     regla, exactamente. Es lo que hace innecesario recortar nada. */
+  inset-block: 0;
+  inset-inline-end: 0;
+  inline-size: min(820px, 66%);
+  z-index: 0;
+  /* Decoración: jamás intercepta un clic dirigido a una tarjeta. */
+  pointer-events: none;
+}
+
+/* Donde vive el patrón: el hueco entre cuatro círculos, en oro. */
+.motifStar {
+  fill: var(--motif-gold-fill);
+}
+
+/* La celosía, siempre entera y siempre igual. Va DIBUJADA ENCIMA del oro: si
+   quedara debajo, los arcos que cruzan una estrella desaparecerían justo donde
+   el patrón es más denso y los círculos se romperían en el canto. */
+.motifLine {
+  fill: none;
+  stroke: var(--motif-gold-line);
+  stroke-width: 1;
 }
 
 .overviewHeader {
@@ -53,12 +158,22 @@
   gap: var(--cds-spacing-04);
 }
 
-.setupCard {
+/* Clase DOBLADA para el borde: la tarjeta cruza la regla, así que su mitad de
+   abajo cae sobre --cds-background mientras la de arriba cae sobre la banda.
+   En tema white el <Layer> la pone en --cds-layer-02, que es #ffffff — el
+   mismo blanco del fondo de página. Sin un borde propio, la mitad inferior de
+   la tarjeta DESAPARECERÍA y el conjunto se leería como si las tarjetas se
+   disolvieran al bajar. El borde es lo que las convierte en objetos que
+   atraviesan el límite en vez de fundirse con él. */
+.setupCard.setupCard {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: var(--cds-spacing-03);
-  min-height: 160px;
+  /* Altura DECLARADA, no sugerida: de ella sale la posición de la regla
+     (ver --setup-card-h en .overviewPage). Si esto cambia, cambia allí. */
+  min-height: var(--setup-card-h, 168px);
+  border: 1px solid var(--cds-border-subtle-01);
 }
 
 .setupCardTitleRow {
@@ -266,17 +381,24 @@
   gap: var(--cds-spacing-04);
 }
 
-.sourceCard {
+/* Doble clase propia + la global de Carbon (0-3-0) a propósito: Carbon pinta
+   `.cds--tile--clickable.cds--link--disabled { display: block }` (0-2-0), que
+   le ganaba a una sola clase nuestra. En las tarjetas deshabilitadas el
+   `flex-direction: column` y el `margin-block-start: auto` de la fila de tags
+   quedaban inertes, así que los tags flotaban a media altura mientras que en
+   las habilitadas sí bajaban al pie. Con esta especificidad las tres variantes
+   (normal, deshabilitada, hover) maquetan igual. */
+.sourceCard.sourceCard:global(.cds--tile) {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: var(--cds-spacing-03);
-  min-height: 140px;
+  min-height: 152px;
 }
 
 .sourceCardHeader {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: var(--cds-spacing-02) var(--cds-spacing-03);
   flex-wrap: wrap;
   width: 100%;
@@ -284,8 +406,8 @@
 
 .sourceCardLogo {
   position: relative;
-  width: 28px;
-  height: 28px;
+  width: 40px;
+  height: 40px;
   flex-shrink: 0;
 }
 
@@ -318,13 +440,55 @@
   margin: 0;
 }
 
+/* Pie de la tarjeta: siempre abajo (`margin-block-start: auto`), a todo el
+   ancho y separado del cuerpo por una línea, para que la fila de operaciones
+   se lea como una franja y no como texto suelto a media altura. */
 .sourceCardOps {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: var(--cds-spacing-02);
+  width: 100%;
   margin-block-start: auto;
+  padding-block-start: var(--cds-spacing-03);
+  border-block-start: 1px solid var(--cds-border-subtle-01);
+}
+
+/* Carbon le da margen propio a cada `Tag`; aquí el espaciado lo lleva el
+   `gap` del contenedor, si no la franja queda descuadrada respecto al borde. */
+.sourceCardOps :global(.cds--tag) {
+  margin: 0;
 }
 
 .protocolSection {
   margin-block-start: var(--cds-spacing-08);
+}
+
+/* ── Guardas del motivo y de la regla ─────────────────────────────────── */
+
+/* 800px es el punto EXACTO en el que la rejilla de tarjetas deja de caber en
+   una fila: `auto-fit minmax(240px, 1fr)` con tres tarjetas y dos huecos de 16
+   necesita 752px de contenido, más los 32 de padding de la columna. En cuanto
+   envuelve, «la mitad de las tarjetas» deja de existir como una altura y el
+   saliente descuadraría la regla contra la segunda fila.
+   Poniendo el saliente a cero se desarma el efecto entero de una sola línea:
+   la regla baja hasta debajo de las tarjetas y el padding de lo que sigue se
+   ajusta solo, porque los dos se derivan de la misma variable. */
+@media (max-width: 800px) {
+  .overviewPage {
+    --setup-overhang: 0px;
+  }
+
+  .motif {
+    display: none;
+  }
+}
+
+/* En modo de contraste forzado el sistema repinta todo con SU paleta: el
+   motivo perdería el dorado y se dibujaría con el color del texto,
+   convirtiendo la decoración en interferencia. Se retira. */
+@media (forced-colors: active) {
+  .motif {
+    display: none;
+  }
 }

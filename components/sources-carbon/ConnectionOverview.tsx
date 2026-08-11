@@ -11,6 +11,7 @@ import { useMemo } from 'react';
 import Image from 'next/image';
 import {
   ClickableTile,
+  Layer,
   Tag,
   Button,
   Tabs,
@@ -26,6 +27,7 @@ import {
   TableCell,
 } from '@carbon/react';
 import { Cloud, Upload, DataTable as DataTableIcon, ArrowRight } from '@carbon/icons-react';
+import SourcesMotif from './SourcesMotif';
 import styles from './sources.module.css';
 
 export interface ConnectedSource {
@@ -100,42 +102,59 @@ export default function ConnectionOverview({
   const bySourceId = useMemo(() => new Map(recentSources.map((s) => [s.id, s])), [recentSources]);
 
   return (
-    <div className={styles.overviewContainer}>
-      <div className={styles.overviewHeader}>
-        <h2 className={styles.overviewTitle}>Ingestion Pipeline</h2>
-        <p className={styles.overviewSubtitle}>
-          Sincroniza y gestiona flujos de datos entre la plataforma y tus sistemas externos.
-        </p>
+    <div className={styles.overviewPage}>
+      {/* ── Banda ─────────────────────────────────────────────────────────
+          Superficie gris a sangre cuya REGLA INFERIOR cruza las tarjetas por
+          la mitad: la banda termina media tarjeta antes que ellas y las
+          tarjetas la desbordan (ver --setup-overhang en sources.module.css).
+          El motivo dorado vive aquí dentro, detrás de la columna.
+
+          `<Layer>` es OBLIGATORIO, no decorativo: la banda pinta
+          --cds-layer-01 y las tarjetas de Carbon son --cds-layer-01 por
+          defecto, así que sin él la mitad superior de cada tarjeta se fundiría
+          con la banda. Layer las sube a --cds-layer-02; el borde que se les
+          añadió en el CSS es lo que salva la mitad INFERIOR, que cae sobre el
+          fondo de página. Banda, Layer y borde son una sola decisión. */}
+      <div className={styles.overviewBand}>
+        <SourcesMotif />
+        <Layer className={`${styles.overviewContainer} ${styles.bandColumn}`}>
+          <div className={styles.overviewHeader}>
+            <h2 className={styles.overviewTitle}>Ingestion Pipeline</h2>
+            <p className={styles.overviewSubtitle}>
+              Sincroniza y gestiona flujos de datos entre la plataforma y tus sistemas externos.
+            </p>
+          </div>
+
+          <div className={styles.setupSection}>
+            <span className={styles.sectionLabel}>Configurar nuevas conexiones</span>
+            <div className={styles.setupCards}>
+              {SETUP_CARDS.map((card) => {
+                const handler =
+                  card.action === 'new-source' ? onNewSource
+                  : card.action === 'upload' ? onUploadStatic
+                  : onGenerateTestData;
+                return (
+                  <ClickableTile
+                    key={card.id}
+                    className={styles.setupCard}
+                    onClick={handler}
+                    disabled={!handler}
+                    renderIcon={card.icon}
+                  >
+                    <div className={styles.setupCardTitleRow}>
+                      <span className={styles.setupCardTitle}>{card.title}</span>
+                      {card.recommended && <Tag type="blue" size="sm">Recomendado</Tag>}
+                    </div>
+                    <p className={styles.setupCardDesc}>{card.description}</p>
+                  </ClickableTile>
+                );
+              })}
+            </div>
+          </div>
+        </Layer>
       </div>
 
-      <div className={styles.setupSection}>
-        <span className={styles.sectionLabel}>Configurar nuevas conexiones</span>
-        <div className={styles.setupCards}>
-          {SETUP_CARDS.map((card) => {
-            const handler =
-              card.action === 'new-source' ? onNewSource
-              : card.action === 'upload' ? onUploadStatic
-              : onGenerateTestData;
-            return (
-              <ClickableTile
-                key={card.id}
-                className={styles.setupCard}
-                onClick={handler}
-                disabled={!handler}
-                renderIcon={card.icon}
-              >
-                <div className={styles.setupCardTitleRow}>
-                  <span className={styles.setupCardTitle}>{card.title}</span>
-                  {card.recommended && <Tag type="blue" size="sm">Recomendado</Tag>}
-                </div>
-                <p className={styles.setupCardDesc}>{card.description}</p>
-              </ClickableTile>
-            );
-          })}
-        </div>
-      </div>
-
-      <div className={styles.recentSection}>
+      <div className={`${styles.overviewContainer} ${styles.overviewBelow} ${styles.recentSection}`}>
         <div className={styles.recentHeader}>
           <Tabs selectedIndex={0}>
             <TabList aria-label="Connections view">

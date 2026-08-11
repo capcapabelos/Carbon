@@ -1,15 +1,24 @@
 'use client';
 
 // components/workspace/tabs/mediaset/MediaLightbox.tsx
-// Full-screen viewer for a single media-set item, opened by clicking a gallery
-// card. Renders the item at size per its preview kind (image / pdf / video /
-// audio / text), with prev/next navigation, keyboard control (Esc, ←/→) and a
-// download action. Bytes come from the same RLS-gated endpoint the thumbnails
-// use, so a private bucket is never a problem.
+// Full-screen viewer for a single media-set item, opened by clicking a
+// gallery card. Renders the item at size per its preview kind (image / pdf
+// / video / audio / text), with prev/next navigation, keyboard control
+// (Esc, ←/→) and a download action. Bytes come from the same RLS-gated
+// endpoint the thumbnails use, so a private bucket is never a problem.
+//
+// Deliberately stays a dark fullscreen stage regardless of the app theme —
+// same register as a photo viewer, not meant to match page chrome — so
+// only the chrome buttons move to Carbon `IconButton` (`kind="ghost"` reads
+// fine on dark since it's transparent-background); the stage itself keeps
+// its own dark styling.
 
-import React, { useCallback, useEffect } from 'react';
+import { useCallback, useEffect } from 'react';
+import { IconButton, Tag } from '@carbon/react';
+import { Close, ChevronLeft, ChevronRight, Download, Launch } from '@carbon/icons-react';
 import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
 import { resolveMedia } from '@/lib/media/mediaTypes';
+import styles from './dataAssetView.module.css';
 
 export interface LightboxItem {
   mediaItemRid: string;
@@ -18,7 +27,7 @@ export interface LightboxItem {
   timestamp: string;
 }
 
-interface Props {
+interface MediaLightboxProps {
   items: LightboxItem[];
   index: number;
   datasetId: string;
@@ -38,7 +47,7 @@ function fmtTimestamp(iso: string): string {
   return t.toLocaleString();
 }
 
-export default function MediaLightbox({ items, index, datasetId, onClose, onIndex }: Props) {
+export default function MediaLightbox({ items, index, datasetId, onClose, onIndex }: MediaLightboxProps) {
   const item = items[index];
   const hasPrev = index > 0;
   const hasNext = index < items.length - 1;
@@ -65,29 +74,29 @@ export default function MediaLightbox({ items, index, datasetId, onClose, onInde
   const stage = (() => {
     switch (media.previewKind) {
       case 'image':
-        return <img src={src} alt={item.path} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', borderRadius: 4 }} />;
+        return <img src={src} alt={item.path} className={styles.lightboxImage} />;
       case 'pdf':
-        return <iframe src={src} title={item.path} style={{ width: '100%', height: '100%', border: 'none', borderRadius: 4, background: '#fff' }} />;
+        return <iframe src={src} title={item.path} className={styles.lightboxFrame} />;
       case 'video':
-        return <video src={src} controls autoPlay style={{ maxWidth: '100%', maxHeight: '100%', borderRadius: 4, background: '#000' }} />;
+        return <video src={src} controls autoPlay className={styles.lightboxVideo} />;
       case 'audio':
         return (
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 20 }}>
+          <div className={styles.lightboxAudioWrap}>
             {renderIconByName(media.icon, 72, media.color)}
-            <audio src={src} controls autoPlay style={{ width: 420, maxWidth: '80vw' }} />
+            <audio src={src} controls autoPlay className={styles.lightboxAudio} />
           </div>
         );
       case 'text':
-        return <iframe src={src} title={item.path} style={{ width: '100%', height: '100%', border: 'none', borderRadius: 4, background: '#fff' }} />;
+        return <iframe src={src} title={item.path} className={styles.lightboxFrame} />;
       default:
         return (
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 16 }}>
+          <div className={styles.lightboxFallback}>
             {renderIconByName(media.icon, 84, media.color)}
-            <div style={{ fontSize: 14, color: 'rgba(255,255,255,.7)' }}>
+            <div className={styles.lightboxFallbackText}>
               {media.format ? `${media.format} file` : 'File'} — no inline preview
             </div>
-            <a href={downloadHref} style={dlBtn}>
-              {renderIconByName('download', 14, '#fff')} Download to view
+            <a href={downloadHref} className={styles.lightboxDownloadBtn}>
+              <Download size={14} /> Download to view
             </a>
           </div>
         );
@@ -95,79 +104,49 @@ export default function MediaLightbox({ items, index, datasetId, onClose, onInde
   })();
 
   return (
-    <div
-      style={{
-        position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(0,0,0,.82)',
-        display: 'flex', flexDirection: 'column',
-      }}
-      onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}
-    >
-      {/* Top bar */}
-      <header style={{
-        display: 'flex', alignItems: 'center', gap: 12, padding: '12px 18px',
-        color: '#fff', flexShrink: 0,
-      }}>
-        <span style={{ display: 'inline-flex', flexShrink: 0 }}>{renderIconByName(media.icon, 18, media.color)}</span>
-        <span style={{ fontSize: 14, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={item.path}>
-          {item.path}
-        </span>
-        {media.format && <span style={chip}>{media.format}</span>}
-        <span style={{ fontSize: 12, color: 'rgba(255,255,255,.5)' }}>{index + 1} / {items.length}</span>
-        <span style={{ flex: 1 }} />
-        <a href={downloadHref} title="Download" style={iconBtn}>{renderIconByName('download', 16, '#fff')}</a>
-        <a href={src} target="_blank" rel="noreferrer" title="Open in new tab" style={iconBtn}>{renderIconByName('document-open', 16, '#fff')}</a>
-        <button type="button" onClick={onClose} title="Close (Esc)" style={iconBtn}>{renderIconByName('cross', 18, '#fff')}</button>
+    <div className={styles.lightboxOverlay} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <header className={styles.lightboxHeader}>
+        <span className={styles.lightboxHeaderIcon}>{renderIconByName(media.icon, 18, media.color)}</span>
+        <span className={styles.lightboxTitle} title={item.path}>{item.path}</span>
+        {media.format && <Tag type="gray" size="sm">{media.format}</Tag>}
+        <span className={styles.lightboxCount}>{index + 1} / {items.length}</span>
+        <span className={styles.lightboxSpacer} />
+        <a href={downloadHref} title="Download" className={styles.lightboxIconLink}>
+          <Download size={16} />
+        </a>
+        <a href={src} target="_blank" rel="noreferrer" title="Open in new tab" className={styles.lightboxIconLink}>
+          <Launch size={16} />
+        </a>
+        <IconButton kind="ghost" size="sm" label="Close (Esc)" onClick={onClose} className={styles.lightboxCloseBtn}>
+          <Close size={20} />
+        </IconButton>
       </header>
 
-      {/* Stage with side navigation */}
-      <div style={{ flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', gap: 8, padding: '0 8px 8px' }}>
-        <button type="button" onClick={goPrev} disabled={!hasPrev} title="Previous (←)" style={{ ...navBtn, opacity: hasPrev ? 1 : 0.25, cursor: hasPrev ? 'pointer' : 'default' }}>
-          {renderIconByName('double-chevron-left', 26, '#fff')}
+      <div className={styles.lightboxStageRow}>
+        <button type="button" onClick={goPrev} disabled={!hasPrev} title="Previous (←)" className={styles.lightboxNavBtn}>
+          <ChevronLeft size={26} />
         </button>
-        <div style={{ flex: 1, minWidth: 0, height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
-          {stage}
-        </div>
-        <button type="button" onClick={goNext} disabled={!hasNext} title="Next (→)" style={{ ...navBtn, opacity: hasNext ? 1 : 0.25, cursor: hasNext ? 'pointer' : 'default' }}>
-          {renderIconByName('double-chevron-right', 26, '#fff')}
+        <div className={styles.lightboxStage}>{stage}</div>
+        <button type="button" onClick={goNext} disabled={!hasNext} title="Next (→)" className={styles.lightboxNavBtn}>
+          <ChevronRight size={26} />
         </button>
       </div>
 
-      {/* Footer metadata */}
-      <footer style={{
-        display: 'flex', gap: 24, padding: '10px 18px', flexShrink: 0,
-        borderTop: '1px solid rgba(255,255,255,.12)', color: 'rgba(255,255,255,.65)', fontSize: 12,
-      }}>
-        <Meta label="Type" value={media.label} />
-        <Meta label="MIME" value={item.mimeType} />
-        <Meta label="Updated" value={fmtTimestamp(item.timestamp)} />
-        <Meta label="RID" value={item.mediaItemRid} mono />
+      <footer className={styles.lightboxFooter}>
+        <LightboxMeta label="Type" value={media.label} />
+        <LightboxMeta label="MIME" value={item.mimeType} />
+        <LightboxMeta label="Updated" value={fmtTimestamp(item.timestamp)} />
+        <LightboxMeta label="RID" value={item.mediaItemRid} mono />
       </footer>
     </div>
   );
 }
 
-function Meta({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
+function LightboxMeta({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
   return (
-    <span style={{ display: 'inline-flex', gap: 6, minWidth: 0 }}>
-      <span style={{ color: 'rgba(255,255,255,.4)' }}>{label}</span>
-      <span style={{ color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontFamily: mono ? 'monospace' : undefined }} title={value}>{value}</span>
+    <span className={styles.lightboxMeta}>
+      <span className={styles.lightboxMetaLabel}>{label}</span>
+      <span className={`${styles.lightboxMetaValue} ${mono ? styles.mono : ''}`} title={value}>{value}</span>
     </span>
   );
 }
-
-const iconBtn: React.CSSProperties = {
-  display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 32, height: 32,
-  border: 'none', background: 'rgba(255,255,255,.08)', borderRadius: 4, cursor: 'pointer', textDecoration: 'none',
-};
-const navBtn: React.CSSProperties = {
-  display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 44, height: 44,
-  border: 'none', background: 'rgba(255,255,255,.06)', borderRadius: 6, flexShrink: 0,
-};
-const chip: React.CSSProperties = {
-  fontSize: 10, fontWeight: 700, letterSpacing: '0.04em', color: '#fff',
-  background: 'rgba(255,255,255,.14)', borderRadius: 3, padding: '2px 6px', flexShrink: 0,
-};
-const dlBtn: React.CSSProperties = {
-  display: 'inline-flex', alignItems: 'center', gap: 7, padding: '8px 16px', fontSize: 13, fontWeight: 600,
-  color: '#fff', background: '#2d72d2', borderRadius: 4, textDecoration: 'none',
-};

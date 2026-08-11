@@ -1,241 +1,301 @@
+// app/(app)/[slug]/dashboard/page.tsx
+//
+// Home view rendered by WorkspaceShell when currentView.type === 'home'
+// (see components/workspace/WorkspaceShell.tsx line ~1454 — this file is
+// `children`, mounted inside the shell's already-positioned content pane;
+// WorkspaceShell itself owns PlatformSidebar, so this page renders content
+// only, no chrome of its own).
+//
+// Built on Carbon primitives (ClickableTile, Tile, Button, Tag, SkeletonText)
+// with real workspace data: `ws.recents` (the same recents state the rest of
+// the shell tracks) and live counts from the sources/pipelines/datasets APIs.
+
 'use client';
 
-import React, { useMemo } from 'react';
-import { useUser } from '@clerk/nextjs';
-import { useDarkMode } from '@/context/DarkModeContext';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { useUser, useOrganization, useClerk } from '@clerk/nextjs';
+import { ClickableTile, Tile, Button, Tag, SkeletonText } from '@carbon/react';
 import {
-  useWorkspace,
-  RECENT_COLORS,
-  RecentItemIcon,
-  type RecentItem,
-} from '@/components/workspace/WorkspaceShell';
-import { renderIconByName } from '@/components/workspace/tabs/modelmanager/objecttype/IconColorPicker';
+  Add,
+  ArrowRight,
+  Connect,
+  Flow,
+  DataTable,
+  UserMultiple,
+  Db2Database,
+  CheckmarkFilled,
+  CircleDash,
+} from '@carbon/icons-react';
+import { useWorkspace, RECENT_COLORS, RecentItemIcon } from '@/components/workspace/WorkspaceShell';
+import { useWorkspaceSlug } from '@/lib/workspace/useWorkspaceSlug';
+import { buildWorkspacePath } from '@/lib/workspace/url';
 import s from './page.module.css';
 
-const dm = (dark: boolean) => (dark ? s.dark : s.light);
+type LoadState<T> = { value: T | null; loading: boolean };
 
-// ─── helpers ─────────────────────────────────────────────────────
-function agoShort(ts: number) {
+const RECENTS_LIMIT = 6;
+
+function timeAgo(ts: number): string {
   const d = Date.now() - ts;
-  if (d < 60_000)     return 'just now';
-  if (d < 3_600_000)  return `${Math.floor(d / 60_000)}m`;
-  if (d < 86_400_000) return `${Math.floor(d / 3_600_000)}h`;
-  return `${Math.floor(d / 86_400_000)}d`;
+  if (d < 60_000) return 'just now';
+  if (d < 3_600_000) return `${Math.floor(d / 60_000)}m ago`;
+  if (d < 86_400_000) return `${Math.floor(d / 3_600_000)}h ago`;
+  return `${Math.floor(d / 86_400_000)}d ago`;
 }
 
-function groupRecents(items: RecentItem[]) {
-  const now = new Date();
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const startOfYesterday = startOfToday - 86_400_000;
-  const startOfWeek = startOfToday - 6 * 86_400_000;
-  const today: RecentItem[] = [];
-  const yesterday: RecentItem[] = [];
-  const week: RecentItem[] = [];
-  const earlier: RecentItem[] = [];
-  for (const it of items) {
-    if (it.timestamp >= startOfToday)          today.push(it);
-    else if (it.timestamp >= startOfYesterday) yesterday.push(it);
-    else if (it.timestamp >= startOfWeek)      week.push(it);
-    else                                       earlier.push(it);
-  }
-  return [
-    { label: 'Today',             items: today },
-    { label: 'Yesterday',         items: yesterday },
-    { label: 'Earlier this week', items: week },
-    { label: 'Earlier',           items: earlier },
-  ].filter(g => g.items.length > 0);
+function greetingFor(hour: number): string {
+  if (hour < 5) return 'Welcome back';
+  if (hour < 12) return 'Welcome back';
+  if (hour < 18) return 'Welcome back';
+  return 'Good evening';
 }
 
-// ─── Learning path ───────────────────────────────────────────────
-type LearningStep = {
-  id: string;
-  title: string;
-  description: string;
-  icon: string;
-  color: string;
-  appId?: string;
-};
-
-const LEARNING_STEPS: LearningStep[] = [
-  { id: 'overview', title: 'Get started',           description: 'Learn the platform in under 5 minutes',     icon: 'rocket',   color: '#8B5CF6' },
-  { id: 'connect',  title: 'Connect a data source', description: 'Sync data from an external system',         icon: 'database', color: '#2D8659', appId: 'data-connection' },
-  { id: 'model',    title: 'Build the model',       description: 'Design your data model: types, instances, links and actions', icon: 'cube',     color: '#E07B39', appId: 'model-manager' },
-];
-
-function LearningSection({ darkMode }: { darkMode: boolean }) {
-  const ws = useWorkspace();
-  const onOpen = (step: LearningStep) => {
-    if (!step.appId) return;
-    const app = ws.appDefinitions.find(a => a.id === step.appId);
-    if (app) ws.openApp(app);
-  };
-
-  return (
-    <div className={`${s.sidePanel} ${s.learningPanel} ${dm(darkMode)}`}>
-      <div className={s.learningGrid}>
-        {LEARNING_STEPS.map(step => (
-          <button
-            key={step.id}
-            type="button"
-            className={`${s.learningCard} ${dm(darkMode)}`}
-            onClick={() => onOpen(step)}
-            aria-label={step.title}
-          >
-            <div className={s.learningIcon} style={{ background: `${step.color}14` }}>
-              {renderIconByName(step.icon, 18, step.color)}
-            </div>
-            <h4 className={`${s.learningTitle} ${dm(darkMode)}`}>{step.title}</h4>
-            <p className={`${s.learningDesc} ${dm(darkMode)}`}>{step.description}</p>
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-// ─── Recent ──────────────────────────────────────────────────────
-const HOME_RECENTS_LIMIT = 10;
-
-function RecentSection({ darkMode }: { darkMode: boolean }) {
-  const ws = useWorkspace();
-  const groups = useMemo(
-    () => groupRecents(ws.recents.slice(0, HOME_RECENTS_LIMIT)),
-    [ws.recents]
-  );
-
-  return (
-    <section>
-      <div className={s.sectionHeader}>
-        <h2 className={`${s.sectionLabel} ${dm(darkMode)}`}>Recent</h2>
-      </div>
-      <div className={`${s.sidePanel} ${s.recentsPanel} ${dm(darkMode)}`}>
-      {groups.length === 0 ? (
-        <div className={s.empty}>
-          <div className={`${s.emptyIconOutlined} ${dm(darkMode)}`}>
-            {renderIconByName('history', 84, '#8b8b96')}
-          </div>
-          <div className={`${s.emptyTitle} ${dm(darkMode)}`}>No recent views yet</div>
-        </div>
-      ) : (
-        <div>
-          {groups.map(g => (
-            <div key={g.label} className={s.recentsGroup}>
-              <h4 className={`${s.recentsGroupHeader} ${dm(darkMode)}`}>{g.label}</h4>
-              {g.items.map(item => {
-                const color = item.color || RECENT_COLORS[item.iconType] || '#607D8B';
-                return (
-                  <button
-                    key={item.key}
-                    className={`${s.recentRow} ${dm(darkMode)}`}
-                    onClick={() => ws.navigateTo({
-                      type: item.nav.viewType,
-                      label: item.nav.viewLabel,
-                      objectId: item.nav.objectId,
-                      objectName: item.nav.objectName,
-                      typeName: item.nav.typeName,
-                      typeColor: item.nav.typeColor,
-                      query: item.nav.query,
-                      deepState: item.nav.deepState,
-                    })}
-                  >
-                    <div className={s.recentIconWrap}>
-                      <RecentItemIcon iconType={item.iconType} iconName={item.iconName} color={color} size={18} />
-                    </div>
-                    <div className={s.recentBody}>
-                      <div className={`${s.recentLabel} ${dm(darkMode)}`}>{item.label}</div>
-                      <div className={`${s.recentPath} ${dm(darkMode)}`}>{item.path}</div>
-                    </div>
-                    <div className={`${s.recentAgo} ${dm(darkMode)}`}>{agoShort(item.timestamp)}</div>
-                  </button>
-                );
-              })}
-            </div>
-          ))}
-        </div>
-      )}
-      </div>
-    </section>
-  );
-}
-
-// ─── Applications (favorited apps, click → openApp) ──────────────
-function ApplicationsSidebar({ darkMode }: { darkMode: boolean }) {
-  const ws = useWorkspace();
-  const favorites = ws.appDefinitions.filter(app => ws.favorites.includes(app.id));
-
-  return (
-    <section>
-      <div className={s.sectionHeader}>
-        <h2 className={`${s.sectionLabel} ${dm(darkMode)}`}>Applications</h2>
-        <button className={s.sectionLink} onClick={() => ws.openApplicationsModal()}>View all</button>
-      </div>
-      <div className={`${s.sidePanel} ${s.appsPanel} ${dm(darkMode)}`}>
-        {favorites.length === 0 ? (
-          <div className={s.sideEmpty}>
-            <div className={`${s.emptyIconOutlined} ${dm(darkMode)}`}>
-              {renderIconByName('grid', 64, '#8b8b96')}
-            </div>
-            <div className={`${s.sideEmptyHint} ${dm(darkMode)}`}>
-              Pin applications from the launcher to see them here.
-            </div>
-          </div>
-        ) : (
-          <div className={s.favGrid}>
-            {favorites.map(app => (
-              <button
-                key={app.id}
-                type="button"
-                className={`${s.favTile} ${dm(darkMode)}`}
-                onClick={() => ws.openApp(app)}
-                aria-label={`Open ${app.name}`}
-                title={app.name}
-              >
-                <div className={s.favTileIcon} style={{ background: `${app.color}14` }}>{app.icon}</div>
-                <span className={`${s.favTileName} ${dm(darkMode)}`}>{app.name}</span>
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
-    </section>
-  );
-}
-
-// ─── Page ────────────────────────────────────────────────────────
 export default function WorkspaceHome() {
-  const { darkMode } = useDarkMode();
-  const { user, isLoaded } = useUser();
+  const router = useRouter();
+  const slug = useWorkspaceSlug();
+  const { user } = useUser();
+  const { organization: activeOrg } = useOrganization();
+  const clerk = useClerk();
+  const ws = useWorkspace();
 
-  const displayName = isLoaded
-    ? (user?.firstName || user?.primaryEmailAddress?.emailAddress.split('@')[0] || null)
-    : null;
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+
+  const [sources, setSources] = useState<LoadState<number>>({ value: null, loading: true });
+  const [pipelines, setPipelines] = useState<LoadState<number>>({ value: null, loading: true });
+  const [datasets, setDatasets] = useState<LoadState<number>>({ value: null, loading: true });
+
+  useEffect(() => {
+    let cancelled = false;
+
+    fetch('/api/credentials')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json) => {
+        if (cancelled) return;
+        setSources({ value: Array.isArray(json?.data) ? json.data.length : 0, loading: false });
+      })
+      .catch(() => !cancelled && setSources({ value: null, loading: false }));
+
+    fetch('/api/canvas-workflows?limit=1')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json) => {
+        if (cancelled) return;
+        setPipelines({ value: typeof json?.total === 'number' ? json.total : 0, loading: false });
+      })
+      .catch(() => !cancelled && setPipelines({ value: null, loading: false }));
+
+    fetch('/api/datasets?pageSize=1')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((json) => {
+        if (cancelled) return;
+        setDatasets({ value: typeof json?.totalCount === 'number' ? json.totalCount : 0, loading: false });
+      })
+      .catch(() => !cancelled && setDatasets({ value: null, loading: false }));
+
+    return () => {
+      cancelled = true;
+    };
+  }, [slug]);
+
+  const goto = useCallback((subpath: string) => router.push(buildWorkspacePath(slug, subpath)), [router, slug]);
+  const inviteTeam = useCallback(() => clerk.openOrganizationProfile(), [clerk]);
+
+  const firstName = user?.firstName || user?.fullName || 'there';
+  const orgLabel = activeOrg?.name || 'your workspace';
+  const greeting = mounted ? greetingFor(new Date().getHours()) : 'Welcome back';
+  const memberCount = activeOrg?.membersCount ?? null;
+
+  const checklist = useMemo(
+    () => [
+      { id: 'source', label: 'Connect a data source', done: (sources.value ?? 0) > 0, onClick: () => goto('/integraciones') },
+      { id: 'pipeline', label: 'Build your first pipeline', done: (pipelines.value ?? 0) > 0, onClick: () => goto('/canvas') },
+      { id: 'dataset', label: 'Materialize a dataset', done: (datasets.value ?? 0) > 0, onClick: () => goto('/canvas') },
+      { id: 'team', label: 'Invite your team', done: (memberCount ?? 0) > 1, onClick: inviteTeam },
+    ],
+    [sources.value, pipelines.value, datasets.value, memberCount, goto, inviteTeam],
+  );
+  const doneCount = checklist.filter((c) => c.done).length;
+
+  const quickActions = [
+    {
+      id: 'connect',
+      icon: Connect,
+      color: '#0f62fe',
+      title: 'Connect a data source',
+      desc: 'Bring in data from a database, warehouse, or SaaS app.',
+      meta: '~2 min',
+      onClick: () => goto('/integraciones'),
+    },
+    {
+      id: 'pipeline',
+      icon: Flow,
+      color: '#8a3ffc',
+      title: 'Build a pipeline',
+      desc: 'Design a batch or streaming flow on the canvas.',
+      meta: '~3 min',
+      onClick: () => goto('/canvas'),
+    },
+    {
+      id: 'workflows',
+      icon: DataTable,
+      color: '#e8a838',
+      title: 'Browse your workflows',
+      desc: 'Pick up an existing pipeline where you left off.',
+      meta: `${pipelines.value ?? '—'} total`,
+      onClick: () => goto('/canvas/list'),
+    },
+    {
+      id: 'invite',
+      icon: UserMultiple,
+      color: '#24a148',
+      title: 'Invite your team',
+      desc: 'Bring teammates into this workspace to collaborate.',
+      meta: memberCount != null ? `${memberCount} member${memberCount === 1 ? '' : 's'}` : '',
+      onClick: inviteTeam,
+    },
+  ];
+
+  const statTiles = [
+    { id: 'sources', label: 'Connected sources', state: sources, icon: Connect, onClick: () => goto('/integraciones') },
+    { id: 'pipelines', label: 'Pipelines', state: pipelines, icon: Flow, onClick: () => goto('/canvas/list') },
+    { id: 'datasets', label: 'Datasets', state: datasets, icon: Db2Database, onClick: () => goto('/canvas') },
+  ];
+
+  const recentList = ws.recents.slice(0, RECENTS_LIMIT);
 
   return (
-    <div className={s.homeRoot}>
-      <div className={`${s.heroWhale} ${dm(darkMode)}`} aria-hidden="true" />
-      <section className={`${s.hero} ${dm(darkMode)}`}>
-        <div className={s.heroContent}>
-          <h1 className={s.heroTitle}>
-            Welcome to Carbon
-            {displayName && (
-              <span className={s.heroTitleAccent}>, {displayName}</span>
-            )}
-          </h1>
-          <p className={s.heroSub}></p>
+    <div className={s.main}>
+      {/* ── Hero ─────────────────────────────────────────────── */}
+      <section className={s.hero}>
+        <div className={s.heroText}>
+          <p className={s.heroEyebrow}>{orgLabel}</p>
+          <h1 className={s.heroTitle}>{greeting}, {firstName}.</h1>
+          <p className={s.heroSubtitle}>
+            Here&apos;s what&apos;s happening across your data infrastructure.
+          </p>
+        </div>
+        <div className={s.heroActions}>
+          <Button kind="primary" renderIcon={Add} onClick={() => goto('/canvas')}>
+            New pipeline
+          </Button>
+          <Button kind="secondary" renderIcon={Connect} onClick={() => goto('/integraciones')}>
+            Connect a source
+          </Button>
         </div>
       </section>
 
-      <div className={s.homeShell}>
-        <div className={s.sectionWrap}>
-          <LearningSection darkMode={darkMode} />
+      {/* ── Quick actions ───────────────────────────────────── */}
+      <section className={s.section}>
+        <h2 className={s.sectionTitle}>Quick actions</h2>
+        <div className={s.actionGrid}>
+          {quickActions.map((a) => (
+            <ClickableTile key={a.id} className={s.actionCard} onClick={a.onClick}>
+              <span className={s.actionIcon} style={{ background: `${a.color}1f`, color: a.color }}>
+                <a.icon size={20} />
+              </span>
+              <span className={s.actionTitle}>{a.title}</span>
+              <p className={s.actionDesc}>{a.desc}</p>
+              {a.meta && <span className={s.actionMeta}>{a.meta}</span>}
+            </ClickableTile>
+          ))}
         </div>
-        <div className={s.twoCol}>
-          <RecentSection darkMode={darkMode} />
-          <aside className={s.rightStack}>
-            <ApplicationsSidebar darkMode={darkMode} />
-          </aside>
+      </section>
+
+      {/* ── Jump back in ────────────────────────────────────── */}
+      <section className={s.section}>
+        <div className={s.sectionHeaderRow}>
+          <h2 className={s.sectionTitle}>Jump back in</h2>
+          {recentList.length > 0 && <span className={s.sectionHint}>Recently visited</span>}
         </div>
-      </div>
+
+        {recentList.length === 0 ? (
+          <Tile className={s.emptyTile}>
+            <p className={s.emptyTitle}>No recent activity yet</p>
+            <p className={s.emptyDesc}>Pages you visit across the workspace will show up here for quick access.</p>
+          </Tile>
+        ) : (
+          <div className={s.recentRow}>
+            {recentList.map((item) => {
+              const color = item.color || RECENT_COLORS[item.iconType] || '#607D8B';
+              return (
+                <ClickableTile
+                  key={item.key}
+                  className={s.recentCard}
+                  onClick={() => ws.navigateTo({
+                    type: item.nav.viewType,
+                    label: item.nav.viewLabel,
+                    objectId: item.nav.objectId,
+                    objectName: item.nav.objectName,
+                    typeName: item.nav.typeName,
+                    typeColor: item.nav.typeColor,
+                    query: item.nav.query,
+                    deepState: item.nav.deepState,
+                  })}
+                >
+                  <span className={s.recentIcon}>
+                    <RecentItemIcon iconType={item.iconType} iconName={item.iconName} color={color} size={16} />
+                  </span>
+                  <span className={s.recentLabel}>{item.label}</span>
+                  {item.path && <span className={s.recentPath}>{item.path}</span>}
+                  <span className={s.recentTime}>{timeAgo(item.timestamp)}</span>
+                </ClickableTile>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* ── Estate stats + getting started ──────────────────── */}
+      <section className={s.bottomGrid}>
+        <div className={s.estateCol}>
+          <h2 className={s.sectionTitle}>Your data estate</h2>
+          <div className={s.statGrid}>
+            {statTiles.map((st) => (
+              <ClickableTile key={st.id} className={s.statCard} onClick={st.onClick}>
+                <div className={s.statTop}>
+                  <st.icon size={16} className={s.statIcon} />
+                  <ArrowRight size={14} className={s.statArrow} />
+                </div>
+                {st.state.loading ? (
+                  <SkeletonText width="40%" heading />
+                ) : (
+                  <span className={s.statValue}>{st.state.value ?? '—'}</span>
+                )}
+                <span className={s.statLabel}>{st.label}</span>
+              </ClickableTile>
+            ))}
+          </div>
+        </div>
+
+        <div className={s.checklistCol}>
+          <div className={s.sectionHeaderRow}>
+            <h2 className={s.sectionTitle}>Getting started</h2>
+            <Tag type={doneCount === checklist.length ? 'green' : 'gray'} size="sm">
+              {doneCount}/{checklist.length}
+            </Tag>
+          </div>
+          <Tile className={s.checklistTile}>
+            {checklist.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                className={s.checklistRow}
+                onClick={c.onClick}
+                disabled={c.done}
+              >
+                {c.done ? (
+                  <CheckmarkFilled size={18} className={s.checklistIconDone} />
+                ) : (
+                  <CircleDash size={18} className={s.checklistIconPending} />
+                )}
+                <span className={c.done ? s.checklistLabelDone : s.checklistLabel}>{c.label}</span>
+                {!c.done && <ArrowRight size={14} className={s.checklistArrow} />}
+              </button>
+            ))}
+          </Tile>
+        </div>
+      </section>
     </div>
   );
 }

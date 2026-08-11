@@ -49,10 +49,12 @@ interface NewSourceSelectorProps {
 export default function NewSourceSelector({ onBack, onSelectSource, hideHeader }: NewSourceSelectorProps) {
   const [search, setSearch] = useState('');
 
-  // `getOfferable()`, no `getAll()` — el catálogo ofertado se acotó a lo que
-  // Trino federa nativamente (docs/architecture/federated-catalog-wedge.md
-  // §5·bis·A). Las retiradas siguen en el registro sólo para que conexiones
-  // ya existentes conserven nombre/logo.
+  // `getOfferable()`, no `getAll()` — el catálogo ofertado se acotó a lo que Trino
+  // federaba nativamente. ⚠️ Trino se demolió (2026-08-09) y ese motivo ya no
+  // existe; la decisión sigue en pie pendiente de revisión — ver el comentario de
+  // `deprecated?` en `integraciones/lib/registry.ts`.
+  // Las retiradas siguen en el registro sólo para que conexiones ya existentes
+  // conserven nombre/logo.
   const allIntegrations = useMemo(() => IntegrationRegistry.getOfferable(), []);
 
   const filtered = useMemo(() => {
@@ -91,7 +93,6 @@ export default function NewSourceSelector({ onBack, onSelectSource, hideHeader }
           </div>
           {integration.isBeta && <Tag type="purple" size="sm">BETA</Tag>}
           {integration.isEnterprise && <Tag type="teal" size="sm">ENTERPRISE</Tag>}
-          {isComingSoon && <Tag type="gray" size="sm">PRÓXIMAMENTE</Tag>}
         </div>
         {integration.isProtocol && <p className={styles.sourceCardDesc}>{integration.description}</p>}
         <div className={styles.sourceCardOps}>

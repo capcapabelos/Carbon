@@ -4,19 +4,29 @@
 // filtros + tabla ordenable, siguiendo el patron de referencia de
 // exploradores de workspace (carpetas, pipelines, experiments, dashboards,
 // files). No reutiliza ningun componente FilesTab existente: UI construida
-// desde cero, con datos de muestra mientras no se conecta a datos reales.
+// desde cero.
+//
+// Persistencia: cuando el caller NO pasa `entries` (el caso real —
+// WorkspaceShell renderiza `<FilesTab />` sin props), el componente entra en
+// modo "live" y habla directamente con /api/files (file_items, ver
+// supabase/migrations/20261272_file_items.sql). Pasar `entries` explicito
+// sigue sirviendo para preview/testing con datos estaticos, sin red.
 'use client';
 
-import { useCallback, useMemo, useState, type ComponentType, type CSSProperties } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useState, type ComponentType, type CSSProperties } from 'react';
+import { useUser } from '@clerk/nextjs';
+import { WorkspaceContext } from '@/components/workspace/WorkspaceShell';
+import { openProjectFile } from '@/components/workspace/tabs/projects/openProjectFile';
 import {
   Breadcrumb, BreadcrumbItem, Button, IconButton, MenuButton, MenuItem,
   OverflowMenu, OverflowMenuItem, Search, Dropdown, Tag, TextInput,
   DataTable, Table, TableContainer, TableHead, TableRow, TableHeader, TableBody, TableCell,
+  DataTableSkeleton, ActionableNotification,
 } from '@carbon/react';
 import {
   Home, Share, Folder, FolderMoveTo, Star, StarFilled, TrashCan,
   ChevronRight, ChevronDown, Chat, OverflowMenuVertical, Add, Checkmark, Close,
-  User, Dashboard as DashboardIcon, Document, Column,
+  User, Dashboard as DashboardIcon, Document, Column, DataBase, Renew,
 } from '@carbon/icons-react';
 import styles from './files.module.css';
 
@@ -24,7 +34,7 @@ import styles from './files.module.css';
 // TYPES
 // ============================================================================
 
-export type FileKind = 'folder' | 'pipeline' | 'experiment' | 'dashboard' | 'file';
+export type FileKind = 'folder' | 'pipeline' | 'experiment' | 'dashboard' | 'file' | 'source' | 'sync';
 
 export interface FileEntry {
   id: string;
@@ -35,12 +45,28 @@ export interface FileEntry {
   updatedAt: string | null;
   /** Containing folder's id, or null for items at the root. */
   parentId: string | null;
+  /** kind='source'|'sync' only — the credential this pointer belongs to,
+   *  read off metadata.credentialId. Needed to deep-link into Data Gateway. */
+  credentialId?: string | null;
+  /** kind='source'|'sync' only — the integration service (postgresql, s3, …). */
+  service?: string | null;
 }
 
 interface FilesTabProps {
-  /** Falls back to sample data when omitted — this is a fresh UI build, not yet wired to real data. */
+  /**
+   * Static/offline entries — when provided, the component renders exactly
+   * this list and never talks to the network (used by the QA preview page
+   * with SAMPLE_ENTRIES). Omit it (the real usage — WorkspaceShell renders
+   * `<FilesTab />` bare) to fetch live from /api/files instead.
+   */
   entries?: FileEntry[];
   ownerEmail?: string;
+  /** Deep-link — land straight inside this folder (e.g. "Location" links
+   *  from a source/sync's detail view). Only honored in live mode; a
+   *  file_items id that doesn't resolve (wrong workspace, trashed, or a
+   *  stray legacy project_files id from an un-migrated caller) fails
+   *  silently back to the root, same as no deep-link at all. */
+  deepState?: { folderId?: string | null } | null;
   onOpenEntry?: (entry: FileEntry) => void;
   onCreate?: (kind: FileKind | 'upload') => void;
   onShare?: () => void;
@@ -59,7 +85,7 @@ function entry(
   return { id, name, kind, owner: OWNER, createdAt, updatedAt: updatedAt ?? createdAt, parentId };
 }
 
-const SAMPLE_ENTRIES: FileEntry[] = [
+export const SAMPLE_ENTRIES: FileEntry[] = [
   // ── Root ──
   entry('f1', 'Drafts', 'folder', 'Jul 05, 2026, 11:55 AM'),
   entry('f2', '.assistant', 'folder', 'Mar 15, 2026, 06:32 PM'),
@@ -103,6 +129,8 @@ const KIND_LABEL: Record<FileKind, string> = {
   experiment: 'Experiment',
   dashboard: 'Dashboard',
   file: 'File',
+  source: 'Source',
+  sync: 'Sync',
 };
 
 const KIND_ICON: Record<FileKind, { Icon: ComponentType<{ size?: number; style?: CSSProperties }>; color: string }> = {
@@ -111,6 +139,8 @@ const KIND_ICON: Record<FileKind, { Icon: ComponentType<{ size?: number; style?:
   experiment: { Icon: User, color: 'var(--cds-support-info)' },
   dashboard: { Icon: DashboardIcon, color: 'var(--cds-support-info)' },
   file: { Icon: Document, color: 'var(--cds-icon-secondary)' },
+  source: { Icon: DataBase, color: 'var(--cds-support-info)' },
+  sync: { Icon: Renew, color: 'var(--cds-support-info)' },
 };
 
 function truncateOwner(owner: string): string {
@@ -128,6 +158,24 @@ function formatTimestamp(d: Date): string {
   return `${MONTHS[d.getMonth()]} ${String(d.getDate()).padStart(2, '0')}, ${d.getFullYear()}, ${hour12}:${minute} ${ampm}`;
 }
 
+/** Raw /api/files row (file_items, snake_case) → the FileEntry shape the table renders. */
+function rowToEntry(row: any, currentUserId: string | null, currentUserEmail: string): FileEntry {
+  return {
+    id: row.id,
+    name: row.name,
+    kind: row.kind,
+    // Per-row creator resolution stops at "is this me?" — resolving other
+    // members' Clerk ids to a name/email needs a workspace-members lookup
+    // that doesn't exist here yet, so their rows show the raw id.
+    owner: currentUserId && row.created_by === currentUserId ? currentUserEmail : row.created_by,
+    createdAt: formatTimestamp(new Date(row.created_at)),
+    updatedAt: row.updated_at ? formatTimestamp(new Date(row.updated_at)) : null,
+    parentId: row.parent_id,
+    credentialId: row.metadata?.credentialId ?? null,
+    service: row.metadata?.service ?? null,
+  };
+}
+
 const TYPE_FILTER_ITEMS = [
   { id: 'all', label: 'All types' },
   { id: 'folder', label: 'Folder' },
@@ -135,6 +183,8 @@ const TYPE_FILTER_ITEMS = [
   { id: 'experiment', label: 'Experiment' },
   { id: 'dashboard', label: 'Dashboard' },
   { id: 'file', label: 'File' },
+  { id: 'source', label: 'Source' },
+  { id: 'sync', label: 'Sync' },
 ];
 
 const MODIFIED_FILTER_ITEMS = [
@@ -218,7 +268,16 @@ function Sidebar({ active, onSelect }: { active: SidebarKey; onSelect: (k: Sideb
 // COMPONENT
 // ============================================================================
 
-export default function FilesTab({ entries = SAMPLE_ENTRIES, ownerEmail = OWNER, onOpenEntry, onCreate, onShare }: FilesTabProps) {
+export default function FilesTab({ entries: staticEntries, ownerEmail: ownerEmailProp, deepState, onOpenEntry, onCreate, onShare }: FilesTabProps) {
+  const isLive = staticEntries === undefined;
+  const { user } = useUser();
+  const ownerEmail = ownerEmailProp ?? (isLive ? (user?.primaryEmailAddress?.emailAddress ?? OWNER) : OWNER);
+  // Plain useContext (not the throwing useWorkspace()) — the QA preview page
+  // renders FilesTab outside WorkspaceShell, so this must degrade gracefully
+  // to null there instead of crashing. Only needed to deep-link source/sync
+  // rows into Data Gateway; every other interaction works without it.
+  const workspaceCtx = useContext(WorkspaceContext);
+
   const [sidebarKey, setSidebarKey] = useState<SidebarKey>('files');
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState(TYPE_FILTER_ITEMS[0]);
@@ -233,6 +292,27 @@ export default function FilesTab({ entries = SAMPLE_ENTRIES, ownerEmail = OWNER,
   const currentParentId = currentFolder?.id ?? null;
   const ancestors = folderStack.slice(0, -1);
 
+  // Deep-link — resolve `deepState.folderId` into a full breadcrumb via the
+  // same `scope=path` endpoint the modal/UI could use for the same purpose,
+  // and seed folderStack with it so we land inside that folder directly.
+  const deepLinkFolderId = deepState?.folderId ?? null;
+  useEffect(() => {
+    if (!isLive || !deepLinkFolderId) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const resp = await fetch(`/api/files?scope=path&id=${encodeURIComponent(deepLinkFolderId)}`);
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || cancelled) return;
+        const path = (data.path ?? []).map((row: any) => ({ id: row.id, name: row.name }));
+        if (path.length > 0) setFolderStack(path);
+      } catch { /* stray/foreign id — silently stay at root */ }
+    })();
+    return () => { cancelled = true; };
+    // Only re-run if the target folder actually changes — not on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLive, deepLinkFolderId]);
+
   const navigateToRoot = useCallback(() => { setFolderStack([]); setSearch(''); }, []);
   const navigateToDepth = useCallback((depth: number) => {
     setFolderStack((prev) => prev.slice(0, depth));
@@ -243,21 +323,53 @@ export default function FilesTab({ entries = SAMPLE_ENTRIES, ownerEmail = OWNER,
     setSearch('');
   }, []);
 
-  // Optimistic entries created inline (e.g. "New folder") — merged ahead of
-  // whatever the caller passed in, until a real create round-trip replaces them.
+  // ── Live mode — fetch the open folder's children from /api/files ──
+  const [liveEntries, setLiveEntries] = useState<FileEntry[]>([]);
+  const [liveLoading, setLiveLoading] = useState(isLive);
+  const [liveError, setLiveError] = useState<string | null>(null);
+
+  const fetchFolder = useCallback(async (parentId: string | null) => {
+    if (!isLive) return;
+    setLiveLoading(true);
+    setLiveError(null);
+    try {
+      const qs = parentId ? `?parentId=${encodeURIComponent(parentId)}` : '';
+      const resp = await fetch(`/api/files${qs}`);
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(data?.message || data?.error || 'Failed to load files');
+      setLiveEntries((data.items ?? []).map((row: any) => rowToEntry(row, user?.id ?? null, ownerEmail)));
+    } catch (err: any) {
+      setLiveError(err.message || 'Failed to load files');
+      setLiveEntries([]);
+    } finally {
+      setLiveLoading(false);
+    }
+  }, [isLive, user?.id, ownerEmail]);
+
+  useEffect(() => {
+    if (isLive) fetchFolder(currentParentId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isLive, currentParentId]);
+
+  // Optimistic entries created inline (e.g. "New folder") — only used in
+  // static/offline mode. Live mode refetches the folder after a real create
+  // round-trip instead of splicing a guessed row into place.
   const [createdEntries, setCreatedEntries] = useState<FileEntry[]>([]);
   const [inlineCreate, setInlineCreate] = useState<{ kind: FileKind; label: string } | null>(null);
   const [inlineName, setInlineName] = useState('');
   const [inlineError, setInlineError] = useState('');
   const [isCreating, setIsCreating] = useState(false);
 
+  const entries = staticEntries ?? SAMPLE_ENTRIES;
   const allEntries = useMemo(() => [...createdEntries, ...entries], [createdEntries, entries]);
 
   // Only what actually lives in the folder currently open — this is what
-  // duplicate-name checks and the empty-folder state reason about.
+  // duplicate-name checks and the empty-folder state reason about. Live mode
+  // gets this straight from the API (already server-scoped to the folder);
+  // static mode filters the flat client-side list by parentId.
   const folderEntries = useMemo(
-    () => allEntries.filter((e) => e.parentId === currentParentId),
-    [allEntries, currentParentId],
+    () => (isLive ? liveEntries : allEntries.filter((e) => e.parentId === currentParentId)),
+    [isLive, liveEntries, allEntries, currentParentId],
   );
 
   const startInlineCreate = useCallback((kind: FileKind, label: string) => {
@@ -266,7 +378,7 @@ export default function FilesTab({ entries = SAMPLE_ENTRIES, ownerEmail = OWNER,
     setInlineError('');
   }, []);
 
-  const handleInlineConfirm = useCallback(() => {
+  const handleInlineConfirm = useCallback(async () => {
     if (!inlineCreate || isCreating) return;
     const name = inlineName.trim();
     if (!name) return;
@@ -278,6 +390,35 @@ export default function FilesTab({ entries = SAMPLE_ENTRIES, ownerEmail = OWNER,
     }
 
     setIsCreating(true);
+
+    if (isLive) {
+      try {
+        const resp = await fetch('/api/files', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name, kind: inlineCreate.kind, parentId: currentParentId }),
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          setInlineError(data?.error === 'name_in_use'
+            ? `A file or folder named "${name}" already exists. Please choose a unique name.`
+            : (data?.message || data?.error || 'Failed to create.'));
+          setIsCreating(false);
+          return;
+        }
+        onCreate?.(inlineCreate.kind);
+        setInlineCreate(null);
+        setInlineName('');
+        setInlineError('');
+        setIsCreating(false);
+        fetchFolder(currentParentId);
+      } catch (err: any) {
+        setInlineError(err.message || 'Failed to create.');
+        setIsCreating(false);
+      }
+      return;
+    }
+
     const timestamp = formatTimestamp(new Date());
     setCreatedEntries((prev) => [
       { id: `local-${prev.length}-${name}`, name, kind: inlineCreate.kind, owner: ownerEmail, createdAt: timestamp, updatedAt: timestamp, parentId: currentParentId },
@@ -288,7 +429,7 @@ export default function FilesTab({ entries = SAMPLE_ENTRIES, ownerEmail = OWNER,
     setInlineName('');
     setInlineError('');
     setIsCreating(false);
-  }, [inlineCreate, inlineName, isCreating, folderEntries, ownerEmail, currentParentId, onCreate]);
+  }, [inlineCreate, inlineName, isCreating, folderEntries, ownerEmail, currentParentId, onCreate, isLive, fetchFolder]);
 
   const handleInlineCancel = useCallback(() => {
     setInlineCreate(null);
@@ -298,8 +439,19 @@ export default function FilesTab({ entries = SAMPLE_ENTRIES, ownerEmail = OWNER,
 
   const handleRowOpen = useCallback((e: FileEntry) => {
     if (e.kind === 'folder') { navigateIntoFolder(e); return; }
+    // Source/sync rows are pointers into Data Gateway, not documents this
+    // tab can render — deep-link straight to SourceDetailView (Overview for
+    // a source; Edit syncs, focused, for a sync) via the same canonical
+    // dispatcher the legacy Files browser and global search use.
+    if ((e.kind === 'source' || e.kind === 'sync') && workspaceCtx) {
+      const result = openProjectFile(
+        { id: e.id, type: e.kind, name: e.name, metadata: { credentialId: e.credentialId, service: e.service } },
+        { navigateTo: (v) => workspaceCtx.navigateTo(v as any), trackRecent: workspaceCtx.trackRecent },
+      );
+      if (result === 'opened') return;
+    }
     onOpenEntry?.(e);
-  }, [navigateIntoFolder, onOpenEntry]);
+  }, [navigateIntoFolder, onOpenEntry, workspaceCtx]);
 
   const filtered = useMemo(() => {
     return folderEntries.filter((e) => {
@@ -410,6 +562,21 @@ export default function FilesTab({ entries = SAMPLE_ENTRIES, ownerEmail = OWNER,
         </div>
 
         <div className={styles.tableWrap}>
+          {isLive && liveError && (
+            <ActionableNotification
+              inline
+              kind="error"
+              lowContrast
+              title="Couldn't load this folder."
+              subtitle={liveError}
+              actionButtonLabel="Retry"
+              onActionButtonClick={() => fetchFolder(currentParentId)}
+            />
+          )}
+
+          {isLive && liveLoading ? (
+            <DataTableSkeleton headers={HEADERS} rowCount={6} showToolbar={false} />
+          ) : (
           <DataTable rows={rows} headers={HEADERS} isSortable size="md">
             {({ rows: tRows, headers: tHeaders, getHeaderProps, getRowProps, getTableProps }) => (
               <TableContainer>
@@ -509,8 +676,9 @@ export default function FilesTab({ entries = SAMPLE_ENTRIES, ownerEmail = OWNER,
               </TableContainer>
             )}
           </DataTable>
+          )}
 
-          {filtered.length === 0 && !inlineCreate && (
+          {!(isLive && liveLoading) && filtered.length === 0 && !inlineCreate && (
             <div className={styles.emptyState}>
               <Tag type="gray" size="md">{folderEntries.length === 0 ? 'Carpeta vacía' : 'Sin resultados'}</Tag>
               <p className={styles.emptyStateDesc}>

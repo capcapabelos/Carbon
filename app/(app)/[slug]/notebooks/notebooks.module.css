@@ -1,0 +1,429 @@
+/*
+ * Notebooks — standalone shell, independent of the legacy JupyterHub-backed
+ * feature (no shared classes, no shared file). Same discipline as
+ * dataprep.module.css: every non-Carbon-primitive value reads from
+ * `--cds-*` tokens. The only hardcoded colors in this route live in
+ * monacoCarbonTheme.ts (Monaco doesn't read CSS custom properties).
+ */
+
+.shell {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  background: var(--cds-background);
+  color: var(--cds-text-primary);
+  font-family: var(--font-ibm-plex-sans, sans-serif);
+  overflow: hidden;
+  /* Compensates for PlatformSidebar, fixed-position rather than a flex
+     sibling — see NotebooksClient.tsx, same technique as DataPrepClient. */
+  transition: margin-inline-start 110ms cubic-bezier(0.2, 0, 0.38, 0.9);
+}
+
+/* ── File tab bar ────────────────────────────────────────────────────── */
+
+.tabBarRow {
+  display: flex;
+  align-items: center;
+  border-block-end: 1px solid var(--cds-border-subtle-01);
+  background: var(--cds-background);
+}
+
+.fileTabs {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+/* ── Toolbar ─────────────────────────────────────────────────────────── */
+
+.toolbarRow {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-03);
+  padding: var(--cds-spacing-03) var(--cds-spacing-05);
+  border-block-end: 1px solid var(--cds-border-subtle-01);
+  background: var(--cds-background);
+}
+
+.toolbarSpacer {
+  flex: 1;
+}
+
+.toolbarDropdown {
+  width: 140px;
+}
+
+/* Split button — Carbon has no native split-button; approximated by
+   butting a Button and an OverflowMenu together, same as CarbonSqlEditor. */
+.splitButton {
+  display: flex;
+  align-items: stretch;
+  border: 1px solid var(--cds-border-subtle-01);
+}
+
+.splitButton > button:first-child {
+  border: none;
+}
+
+/* ── Body: tree + canvas + table of contents ────────────────────────── */
+
+.body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.treeSidebar {
+  width: 288px;
+  flex-shrink: 0;
+  border-inline-end: 1px solid var(--cds-border-subtle-01);
+  background: var(--cds-background);
+  overflow-y: auto;
+  padding-block: var(--cds-spacing-03);
+}
+
+.treeSidebarHeader {
+  padding: 0 var(--cds-spacing-03) var(--cds-spacing-03);
+}
+
+.addProjectBtn {
+  width: 100%;
+  justify-content: center;
+}
+
+.canvasArea {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+.filePathBar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  padding: var(--cds-spacing-02) var(--cds-spacing-05);
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  color: var(--cds-text-secondary);
+  border-block-end: 1px solid var(--cds-border-subtle-01);
+}
+
+.filePathSeg {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--cds-spacing-02);
+}
+
+.filePathChevron {
+  color: var(--cds-icon-disabled);
+}
+
+.filePathCurrent {
+  color: var(--cds-text-primary);
+  font-weight: 600;
+}
+
+/* ── Cells ───────────────────────────────────────────────────────────── */
+
+.cellList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cds-spacing-04);
+  padding: var(--cds-spacing-05);
+}
+
+.cell {
+  border: 1px solid var(--cds-border-subtle-01);
+  border-radius: 8px;
+  background: var(--cds-layer-01);
+  overflow: hidden;
+}
+
+.cellHeader {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-03);
+  padding: var(--cds-spacing-02) var(--cds-spacing-03);
+  border-block-end: 1px solid var(--cds-border-subtle-01);
+  background: var(--cds-layer-accent-01);
+}
+
+.cellTypeDropdown {
+  width: 132px;
+  flex-shrink: 0;
+}
+
+.cellTypeItem {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-02);
+}
+
+.cellNameInput {
+  flex: 1;
+  min-width: 0;
+}
+
+.cellActions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.cellEditorWrap {
+  position: relative;
+  min-height: 40px;
+}
+
+.cellEditorWrapFill {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.emptyCellPlaceholder {
+  position: absolute;
+  left: 56px;
+  top: 8px;
+  color: var(--cds-text-placeholder);
+  pointer-events: none;
+  font-family: var(--font-ibm-plex-mono), 'IBM Plex Mono', monospace;
+  font-size: 14px;
+  z-index: 1;
+}
+
+.addCellRow {
+  display: flex;
+  gap: var(--cds-spacing-03);
+  padding: 0 var(--cds-spacing-05) var(--cds-spacing-06);
+}
+
+/* ── Table of contents ──────────────────────────────────────────────── */
+
+.tocPanel {
+  width: 240px;
+  flex-shrink: 0;
+  border-inline-start: 1px solid var(--cds-border-subtle-01);
+  background: var(--cds-background);
+  overflow-y: auto;
+  transition: width 110ms cubic-bezier(0.2, 0, 0.38, 0.9);
+}
+
+.tocPanelCollapsed {
+  width: 40px;
+  overflow: hidden;
+}
+
+.tocHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--cds-spacing-03);
+  border-block-end: 1px solid var(--cds-border-subtle-01);
+}
+
+.tocTitle {
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  font-weight: 600;
+  color: var(--cds-text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.32px;
+}
+
+.tocList {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tocItem {
+  display: block;
+  width: 100%;
+  padding: var(--cds-spacing-03) var(--cds-spacing-04);
+  border: 0;
+  background: transparent;
+  color: var(--cds-text-secondary);
+  font-family: inherit;
+  font-size: var(--cds-body-compact-01-font-size, 0.875rem);
+  text-align: start;
+  cursor: pointer;
+}
+
+.tocItem:hover {
+  background: var(--cds-layer-hover-01);
+  color: var(--cds-text-primary);
+}
+
+/* ── Streamlit split view (code + live app preview) ─────────────────── */
+
+.streamlitSplit {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.streamlitCodePane {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.streamlitPreview {
+  position: relative;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  border-inline-start: 1px solid var(--cds-border-subtle-01);
+  background: var(--cds-background);
+  min-width: 280px;
+  max-width: 720px;
+}
+
+.streamlitPreviewCollapsed {
+  flex-shrink: 0;
+  width: 40px;
+  border-inline-start: 1px solid var(--cds-border-subtle-01);
+  background: var(--cds-background);
+  display: flex;
+  justify-content: center;
+  padding-block-start: var(--cds-spacing-03);
+}
+
+.streamlitResizeHandle {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: -3px;
+  width: 6px;
+  cursor: col-resize;
+  z-index: 2;
+}
+
+.streamlitResizeHandle:hover {
+  background: var(--cds-border-interactive);
+}
+
+.streamlitPreviewHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--cds-spacing-03) var(--cds-spacing-04);
+  border-block-end: 1px solid var(--cds-border-subtle-01);
+  flex-shrink: 0;
+}
+
+.streamlitPreviewTitle {
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  font-weight: 600;
+  color: var(--cds-text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.32px;
+}
+
+.streamlitPreviewBody {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--cds-spacing-06) var(--cds-spacing-06) var(--cds-spacing-05);
+}
+
+.streamlitAppTitle {
+  margin: 0 0 var(--cds-spacing-04);
+  font-size: 2rem;
+  font-weight: 700;
+  color: var(--cds-text-primary);
+}
+
+.streamlitAppText {
+  margin: 0 0 var(--cds-spacing-06);
+  font-size: var(--cds-body-01-font-size, 1rem);
+  line-height: 1.5;
+  color: var(--cds-text-secondary);
+}
+
+.streamlitAppControl {
+  margin-block-end: var(--cds-spacing-07);
+}
+
+.streamlitChartTitle {
+  margin: 0 0 var(--cds-spacing-05);
+  font-size: 1.25rem;
+  font-weight: 600;
+  color: var(--cds-text-primary);
+}
+
+.streamlitChart {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--cds-spacing-05);
+  height: 160px;
+  padding-inline-end: var(--cds-spacing-04);
+  border-inline-start: 1px solid var(--cds-border-subtle-01);
+  border-block-end: 1px solid var(--cds-border-subtle-01);
+}
+
+.streamlitChartBarCol {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--cds-spacing-02);
+  flex: 1;
+  height: 100%;
+}
+
+.streamlitChartBar {
+  width: 100%;
+  max-width: 64px;
+  background: var(--cds-support-info, #0f62fe);
+  border-radius: 2px 2px 0 0;
+  min-height: 2px;
+}
+
+.streamlitChartLabel {
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  color: var(--cds-text-secondary);
+}
+
+.streamlitLogs {
+  flex-shrink: 0;
+  border-block-start: 1px solid var(--cds-border-subtle-01);
+}
+
+.streamlitLogsToggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: var(--cds-spacing-03) var(--cds-spacing-04);
+  border: 0;
+  background: transparent;
+  color: var(--cds-text-secondary);
+  font-family: inherit;
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.32px;
+  cursor: pointer;
+}
+
+.streamlitLogsToggle:hover {
+  color: var(--cds-text-primary);
+}
+
+.streamlitLogsBody {
+  padding: 0 var(--cds-spacing-04) var(--cds-spacing-04);
+  font-family: var(--font-ibm-plex-mono), 'IBM Plex Mono', monospace;
+  font-size: 12px;
+  color: var(--cds-text-secondary);
+}
+
+.streamlitLogsBody p {
+  margin: 0 0 var(--cds-spacing-02);
+}

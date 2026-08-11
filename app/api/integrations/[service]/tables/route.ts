@@ -849,23 +849,23 @@ async function handlePUT(
     };
   }
 
-  // ── Resolve outputFolder: explicit > existing sync's folder > source file's location ──
+  // ── Resolve outputFolder: explicit > existing sync's folder > source item's location ──
+  // No more `projectId`/`projectName` — file_items has no project wrapper,
+  // `folderId` (nullable) is the only location pointer. See
+  // supabase/migrations/20261272_file_items.sql.
   let resolvedOutputFolder = outputFolder
     ? {
-        projectId: outputFolder.projectId,
         folderId: outputFolder.folderId || null,
         folderPath: outputFolder.folderPath || null,
-        projectName: outputFolder.projectName || null,
       }
     : null;
 
-  // ── Look up the source file (it carries the canonical location for this credential) ──
+  // ── Look up the source item (it carries the canonical location for this credential) ──
   const { data: sourceFile } = await supabaseAdmin
-    .from('project_files')
-    .select('id, project_id, parent_id, metadata')
-    
-    .eq('type', 'source')
-    .eq('source_id', credentialId)
+    .from('file_items')
+    .select('id, parent_id, metadata')
+    .eq('kind', 'source')
+    .eq('metadata->>credentialId', credentialId)
     .eq('trash_status', 'active')
     .order('created_at', { ascending: true })
     .limit(1)
@@ -875,13 +875,13 @@ async function handlePUT(
 
   if (syncFileId) {
     // ═══════════════════════════════════════════════════════════
-    // UPDATE existing sync file
+    // UPDATE existing sync item
     // ═══════════════════════════════════════════════════════════
     const { data: existing } = await supabaseAdmin
-      .from('project_files')
-      .select('id, created_by, source_id, metadata, project_id, parent_id')
+      .from('file_items')
+      .select('id, created_by, metadata, parent_id')
       .eq('id', syncFileId)
-      .eq('type', 'sync')
+      .eq('kind', 'sync')
       .eq('trash_status', 'active')
       .maybeSingle();
 
@@ -891,7 +891,7 @@ async function handlePUT(
     if (existing.created_by !== userId) {
       return NextResponse.json({ error: 'Sync file does not belong to user' }, { status: 403 });
     }
-    if (existing.source_id !== credentialId) {
+    if ((existing.metadata as any)?.credentialId !== credentialId) {
       return NextResponse.json({
         error: 'Sync file does not belong to this credential',
       }, { status: 400 });
@@ -913,14 +913,11 @@ async function handlePUT(
       tablesSelectedAt: new Date().toISOString(),
     };
 
-    // Move the file in project_files if outputFolder changed
+    // Move the item in file_items if outputFolder changed
     const updates: Record<string, any> = {
       metadata: updatedMetadata,
       updated_at: new Date().toISOString(),
     };
-    if (resolvedOutputFolder?.projectId && resolvedOutputFolder.projectId !== existing.project_id) {
-      updates.project_id = resolvedOutputFolder.projectId;
-    }
     if (
       resolvedOutputFolder &&
       (resolvedOutputFolder.folderId ?? null) !== (existing.parent_id ?? null)
@@ -929,36 +926,30 @@ async function handlePUT(
     }
 
     const { error: updErr } = await supabaseAdmin
-      .from('project_files')
+      .from('file_items')
       .update(updates)
       .eq('id', syncFileId);
 
     if (updErr) {
-      console.error('[Tables API] Sync file update failed:', updErr);
+      console.error('[Tables API] Sync item update failed:', updErr);
       return NextResponse.json({ error: updErr.message }, { status: 500 });
     }
 
     resultSyncFileId = syncFileId;
   } else {
     // ═══════════════════════════════════════════════════════════
-    // CREATE new sync file
+    // CREATE new sync item
     // ═══════════════════════════════════════════════════════════
 
-    // Default outputFolder to source file's location if not provided
-    if (!resolvedOutputFolder && sourceFile) {
-      const sourceLocation = (sourceFile.metadata as any)?.location;
+    // Default outputFolder to source item's location if not provided.
+    // Unlike the legacy path this always resolves to *something* — even a
+    // source with no folder chosen (root) is a valid destination.
+    if (!resolvedOutputFolder) {
+      const sourceLocation = (sourceFile?.metadata as any)?.location;
       resolvedOutputFolder = {
-        projectId: sourceFile.project_id,
-        folderId: sourceFile.parent_id || null,
+        folderId: sourceFile?.parent_id || null,
         folderPath: sourceLocation?.folderPath || null,
-        projectName: sourceLocation?.projectName || null,
       };
-    }
-
-    if (!resolvedOutputFolder?.projectId) {
-      return NextResponse.json({
-        error: 'outputFolder required (no source file found to derive default location)',
-      }, { status: 400 });
     }
 
     // Auto-generate sync name if not provided.
@@ -987,15 +978,13 @@ async function handlePUT(
     }
 
     const { data: newSync, error: insertErr } = await supabaseAdmin
-      .from('project_files')
+      .from('file_items')
       .insert({
-        project_id: resolvedOutputFolder.projectId,
         workspace_id: workspaceId,
         created_by: userId,
         parent_id: resolvedOutputFolder.folderId || null,
         name: String(resolvedSyncName).trim(),
-        type: 'sync',
-        source_id: credentialId,
+        kind: 'sync',
         metadata: {
           credentialId,
           sourceFileId: sourceFile?.id || null,
@@ -1012,7 +1001,7 @@ async function handlePUT(
       .single();
 
     if (insertErr) {
-      console.error('[Tables API] Sync file create failed:', insertErr);
+      console.error('[Tables API] Sync item create failed:', insertErr);
       return NextResponse.json({ error: insertErr.message }, { status: 500 });
     }
     resultSyncFileId = newSync.id;

@@ -5,8 +5,8 @@
  * Replaces the legacy `/api/datasets/schedule` endpoint, which keyed schedule
  * config off a dataset id (and therefore couldn't address a sync directly).
  *
- * The schedule lives on the sync file itself:
- *   project_files.metadata.schedule = {
+ * The schedule lives on the sync item itself:
+ *   file_items.metadata.schedule = {
  *     enabled,
  *     intervalMinutes,
  *     time?,        // HH:mm — optional start anchor (local to `timezone`)
@@ -14,12 +14,16 @@
  *     configuredAt,
  *     configuredBy,
  *   }
- *   project_files.metadata.nextSyncAt = ISO timestamp the scheduler watches.
+ *   file_items.metadata.nextSyncAt = ISO timestamp the scheduler watches.
  *
- * The polling scheduler reads `getDueSyncFiles()` (worker-pool.ts) which
- * filters by these jsonb keys, so the schedule round-trip is fully sync-file
- * scoped — no credential-level coupling, no dataset-level shimming.
+ * The polling scheduler's `getDueSyncFiles()` (lib/db/worker-pool.ts, the
+ * Railway worker deployment) reads this same `file_items`/kind='sync' model
+ * via raw SQL (`pg`, not the Supabase client) — a schedule saved here is
+ * picked up by the next cron tick. The credential id it needs for the
+ * `user_credentials` JOIN is a metaobject key (`metadata.credentialId`), not
+ * a column, so that query casts `(metadata->>'credentialId')::uuid`.
  *
+
  * Start anchor semantics:
  *   • If `time` (and optionally `timezone`) is provided, the FIRST `nextSyncAt`
  *     is aligned to the next occurrence of that local time. After the first
@@ -163,17 +167,17 @@ export async function PUT(
     return NextResponse.json({ error: 'schedule must have { enabled, interval, unit }' }, { status: 400 });
   }
 
-  // ── 1. Verify the sync file belongs to the user and is active ──
+  // ── 1. Verify the sync item belongs to the user and is active ──
   const { data: syncFile, error: lookupErr } = await supabaseAdmin
-    .from('project_files')
-    .select('id, created_by, type, trash_status, metadata')
+    .from('file_items')
+    .select('id, created_by, kind, trash_status, metadata')
     .eq('id', syncFileId)
     .single();
 
   if (lookupErr || !syncFile) {
     return NextResponse.json({ error: 'Sync file not found' }, { status: 404 });
   }
-  if (syncFile.type !== 'sync' || syncFile.trash_status !== 'active') {
+  if (syncFile.kind !== 'sync' || syncFile.trash_status !== 'active') {
     return NextResponse.json({ error: 'Not an active sync file' }, { status: 400 });
   }
   if (syncFile.created_by !== userId) {
@@ -209,7 +213,7 @@ export async function PUT(
   };
 
   const { error: updateErr } = await supabaseAdmin
-    .from('project_files')
+    .from('file_items')
     .update({ metadata: updatedMeta })
     .eq('id', syncFileId)
     ;

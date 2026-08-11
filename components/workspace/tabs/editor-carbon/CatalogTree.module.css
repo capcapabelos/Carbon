@@ -71,6 +71,22 @@
   flex-shrink: 0;
 }
 
+/* Multi-select mode's own leading slot (SourceStage's "Pull dataset(s)")
+   — same fixed 24px footprint as .toggle/.toggleSpacer so Carbon's own
+   Checkbox wrapper (unconstrained by default) can't grow into the row's
+   flex space and push the icon+label group away from the left edge. */
+.checkSlot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  flex-shrink: 0;
+}
+
+.checkSlot :global(.cds--checkbox-wrapper) {
+  margin: 0;
+}
+
 .chevron {
   fill: var(--cds-icon-secondary);
   transition: transform 110ms cubic-bezier(0.2, 0, 0.38, 0.9);

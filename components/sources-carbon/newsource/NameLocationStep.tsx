@@ -4,11 +4,14 @@
 // TextInput/Button de Carbon en vez de las cards a mano, centrado con el
 // mismo .stepContent que Overview/Summary.
 //
-// El picker de ubicación pasa a ser el nuevo FolderPickerModal (Carbon) —
-// reemplaza a ProjectLocationPicker. Un único punto de entrada ("Elegir
-// ubicación") abre el modal, que ya cubre navegar + crear carpeta + elegir
-// en una sola pantalla, así que se suprime el flujo en dos pasos (picker de
-// carpeta padre + formulario de nombre) que tenía el picker anterior.
+// El picker de ubicación es el nuevo FolderPickerModal (Carbon) en su modo
+// live por defecto — navega file_items (Files nuevo) de verdad, no el árbol
+// legacy project_files/user_projects. El source en sí (fila navegable +
+// syncs) también vive en file_items desde
+// supabase/migrations/20261273_file_items_sources.sql — ver
+// app/api/integrations/[service]/connect/route.ts. Un único punto de
+// entrada ("Elegir ubicación") cubre navegar + crear carpeta + elegir en
+// una sola pantalla.
 'use client';
 
 import { useState } from 'react';
@@ -51,12 +54,16 @@ export default function NameLocationStep({
   };
 
   const handlePickerConfirm = (folder: FolderPickerResult) => {
-    const projectId = folder.breadcrumb[0]?.id ?? folder.id;
-    const projectName = folder.breadcrumb[0]?.name ?? folder.name;
-    const folderPath = `/${folder.breadcrumb.map((n) => n.name).join('/')}`;
+    // mode="files" (default) → the destination is a file_items folder, or
+    // the workspace root (folder.id === null). `LocationSelection.projectId`
+    // is legacy-shaped (shared with the old ProjectLocationPicker) but
+    // nothing reads it anymore post-migration — the connect route takes
+    // `parentId` straight off `folderId`. Kept populated (not left undefined)
+    // only so this still satisfies the shared, non-nullable-projectId type.
+    const folderPath = folder.path ? `/${folder.path}` : '/';
     onLocationChange?.({
-      projectId,
-      projectName,
+      projectId: folder.id ?? '',
+      projectName: folder.name,
       folderId: folder.id,
       folderPath,
     });

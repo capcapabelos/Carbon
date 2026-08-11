@@ -3,26 +3,26 @@
 // and business logic (output folder guard, existing/colliding dataset
 // warnings, resource list) rebuilt with Carbon primitives: `Button` +
 // `InlineNotification` instead of hand-rolled colored `<p>` boxes, `IconButton`
-// for row removal. The output-folder picker still opens the legacy (non-Carbon)
-// `ProjectLocationPicker` modal — migrating that shared cross-app component is
-// a separate pass, out of scope for this tab.
+// for row removal. The output-folder picker is FolderPickerModal in its
+// default live mode (file_items — the new Files) — syncs now live there
+// (supabase/migrations/20261273_file_items_sources.sql), so browsing the
+// legacy project_files tree here would let you pick a folder the sync can't
+// actually be saved into.
 
 'use client';
 
 import React, { useState } from 'react';
-import { createPortal } from 'react-dom';
 import { ActionableNotification, Button, IconButton, InlineNotification } from '@carbon/react';
 import { Add, Close } from '@carbon/icons-react';
-import ProjectLocationPicker from '@/components/workspace/tabs/projects/ProjectLocationPicker';
-import type { LocationSelection } from '@/components/workspace/tabs/projects/ProjectLocationPicker';
+import FolderPickerModal, { type FolderPickerResult } from '@/components/workspace-carbon/files/FolderPickerModal';
 import { RESOURCE_ICON, type SourceResource } from './ExploreSourceTab';
 import styles from './exploreSource.module.css';
 
 interface SyncPanelProps {
   selectedResources: SourceResource[];
   outputFolder: string | null;
-  outputFolderInfo?: { projectId: string; folderId: string; folderPath: string } | null;
-  onOutputFolderChange?: (folder: { projectId: string; folderId: string; folderPath: string }) => void;
+  outputFolderInfo?: { folderId: string | null; folderPath: string } | null;
+  onOutputFolderChange?: (folder: { folderId: string | null; folderPath: string }) => void;
   onRemoveResource: (resourceId: string) => void;
   onCreateSync: () => void;
   isSyncing: boolean;
@@ -34,7 +34,6 @@ interface SyncPanelProps {
   /** The target Warehouse catalog name — paired with targetSchemaName to render
    *  the fully-qualified destination route (catalog.schema[.table]). */
   targetCatalogName?: string | null;
-  userId?: string;
 }
 
 /** Derive human-readable label from selected resources (dataset/page/file) */
@@ -65,7 +64,6 @@ export default function SyncPanel({
   collidingDatasets,
   targetSchemaName,
   targetCatalogName,
-  userId,
 }: SyncPanelProps) {
   const [showFolderPicker, setShowFolderPicker] = useState(false);
 
@@ -90,14 +88,13 @@ export default function SyncPanel({
     : [];
   const schemaLabel = targetSchemaName || 'the target schema';
 
-  const hasOutputFolder = !!(outputFolderInfo?.projectId || outputFolderInfo?.folderPath || outputFolder);
+  const hasOutputFolder = !!(outputFolderInfo?.folderPath || outputFolder);
   const folderDisplay = outputFolderInfo?.folderPath || outputFolder || null;
 
-  const handlePickerSelect = (loc: LocationSelection) => {
+  const handlePickerSelect = (folder: FolderPickerResult) => {
     onOutputFolderChange?.({
-      projectId: loc.projectId,
-      folderId: loc.folderId || '',
-      folderPath: loc.folderPath || `/${loc.projectName || 'Project'}`,
+      folderId: folder.id,
+      folderPath: folder.path ? `/${folder.path}` : '/',
     });
     setShowFolderPicker(false);
   };
@@ -197,15 +194,14 @@ export default function SyncPanel({
         </div>
       )}
 
-      {showFolderPicker && userId && typeof document !== 'undefined' && createPortal(
-        <ProjectLocationPicker
-          userId={userId}
-          title="Select output folder for syncs"
-          onSelect={handlePickerSelect}
-          onClose={() => setShowFolderPicker(false)}
-        />,
-        document.body,
-      )}
+      <FolderPickerModal
+        open={showFolderPicker}
+        itemCount={selectedResources.length || 1}
+        itemLabel={resourceLabel(selectedResources)}
+        confirmLabel="Select output folder"
+        onCancel={() => setShowFolderPicker(false)}
+        onConfirm={handlePickerSelect}
+      />
     </aside>
   );
 }

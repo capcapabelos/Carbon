@@ -10,10 +10,20 @@
 // seleccionar sin disparar una inserción.
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useOrganization } from '@clerk/nextjs';
-import { SkeletonText } from '@carbon/react';
+import { Checkbox, SkeletonText } from '@carbon/react';
 import { ChevronRight, Enterprise, Db2Database, Folder, DataTable, View, Cube, DocumentUnknown } from '@carbon/icons-react';
-import { tierOrNull, TIER_META } from '@/lib/datasets/tier';
+import { tierOrNull, TIER_META, type DatasetTier } from '@/lib/datasets/tier';
 import styles from './CatalogTree.module.css';
+
+/** A pulled/pullable table — passed whole to onToggleTable so the caller
+ *  (SourceStage's "Pull dataset(s)") doesn't have to re-look-up name/tier
+ *  from just an id. */
+export interface PickableTable {
+  id: string;
+  qualifiedName: string;
+  name: string;
+  tier: DatasetTier | null;
+}
 
 interface WhLeaf {
   id: string; name: string; display_name?: string; service?: string;
@@ -67,10 +77,23 @@ type RowProps = {
   onSelect?: () => void;
   onPick?: () => void;
   ariaLevel: number;
+  /** Opt-in multi-select mode (SourceStage's "Pull dataset(s)" flow) — when
+   *  set, the row grows a checkbox and clicking anywhere on it toggles that
+   *  checkbox instead of the single-select/double-click-insert gesture the
+   *  SQL editor's own usage relies on. Only ever set on table leaves (see
+   *  renderLeafRow) — the checkbox is the row's entire interaction in this
+   *  mode, so `onSelect`/`onPick` are ignored when it's present. */
+  checkable?: boolean;
+  checked?: boolean;
+  onCheck?: () => void;
+  /** DOM id for the checkbox — required whenever `checkable` is set; the
+   *  leaf's real catalog id (renderLeafRow), not derived from `label`
+   *  (which can be highlighted JSX, not a plain string). */
+  checkId?: string;
 };
 
-function Row({ depth, icon, label, expandable, isExpanded, selected, tierColor, onToggle, onSelect, onPick, ariaLevel }: RowProps) {
-  const activate = expandable ? onToggle : onSelect;
+function Row({ depth, icon, label, expandable, isExpanded, selected, tierColor, onToggle, onSelect, onPick, ariaLevel, checkable, checked, onCheck, checkId }: RowProps) {
+  const activate = checkable ? onCheck : expandable ? onToggle : onSelect;
   return (
     <div
       className={`${styles.row} ${selected ? styles.rowSelected : ''}`}
@@ -78,11 +101,11 @@ function Row({ depth, icon, label, expandable, isExpanded, selected, tierColor, 
       role="treeitem"
       aria-level={ariaLevel}
       aria-expanded={expandable ? isExpanded : undefined}
-      aria-selected={selected || undefined}
+      aria-selected={checkable ? checked : selected || undefined}
       tabIndex={0}
       onClick={activate}
-      onDoubleClick={onPick}
-      title={onPick ? 'Double-click to insert into the query' : undefined}
+      onDoubleClick={checkable ? undefined : onPick}
+      title={checkable ? undefined : onPick ? 'Double-click to insert into the query' : undefined}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
@@ -90,7 +113,35 @@ function Row({ depth, icon, label, expandable, isExpanded, selected, tierColor, 
         }
       }}
     >
-      {expandable ? (
+      {checkable ? (
+        // Carbon's Checkbox wrapper has no fixed width of its own the way
+        // .toggle/.toggleSpacer do (both a hard 24px, flex-shrink: 0) — left
+        // unwrapped it was claiming the row's own flex space, shoving the
+        // icon+label group all the way to the right instead of sitting
+        // immediately after it on the left. .checkSlot gives it the exact
+        // same fixed footprint the row's other leading-slot elements use.
+        //
+        // stopPropagation lives on THIS span, not on <Checkbox>'s own
+        // onClick — Carbon only wires that prop to the raw <input> (16px),
+        // but the component also renders a sibling <label for=...> even
+        // with hideLabel (visually hidden, still in the DOM). A click
+        // landing on that label — not precisely the input square — used to
+        // bubble straight past an input-only stopPropagation to the row's
+        // own onClick (=onCheck too), firing onCheck a second time and
+        // netting out to "nothing happened." Catching it here, on the
+        // wrapper that contains everything Carbon renders for this one
+        // checkbox, closes that gap regardless of which exact sub-element
+        // the click actually lands on.
+        <span className={styles.checkSlot} onClick={(e) => e.stopPropagation()}>
+          <Checkbox
+            id={`catalog-tree-check-${checkId}`}
+            hideLabel
+            labelText="Select"
+            checked={Boolean(checked)}
+            onChange={() => onCheck?.()}
+          />
+        </span>
+      ) : expandable ? (
         <button
           type="button"
           className={styles.toggle}
@@ -137,11 +188,21 @@ function LoadingRows({ depth, count = 3 }: { depth: number; count?: number }) {
 
 type CatalogTreeProps = {
   searchTerm: string;
-  /** Doble clic en una hoja: nombre calificado (`catalog.schema.name`) + id. Un clic simple sólo selecciona (visual, no dispara esto). */
-  onPickObject: (qualifiedName: string, id: string) => void;
+  /** Doble clic en una hoja: nombre calificado (`catalog.schema.name`) + id. Un clic simple sólo selecciona (visual, no dispara esto). Optional — multi-select mode (onToggleTable) never calls it, since double-click-insert is exactly the single-select gesture it replaces. */
+  onPickObject?: (qualifiedName: string, id: string) => void;
+  /** Opt-in multi-select mode for SourceStage's "Pull dataset(s)" flow —
+   *  when both are provided, every table leaf grows a checkbox (views/
+   *  volumes/unstructured stay non-interactive, same as TierBadge's own
+   *  kind==='table' gate, since only tables carry a tier) and the tree's
+   *  normal single-select/double-click-insert behavior is suspended for
+   *  the whole component. The SQL editor's own usage never passes these,
+   *  so it's entirely unaffected. */
+  selectedTableIds?: Set<string>;
+  onToggleTable?: (table: PickableTable) => void;
 };
 
-export default function CatalogTree({ searchTerm, onPickObject }: CatalogTreeProps) {
+export default function CatalogTree({ searchTerm, onPickObject, selectedTableIds, onToggleTable }: CatalogTreeProps) {
+  const multiSelect = Boolean(onToggleTable);
   const { organization: activeOrg } = useOrganization();
   const orgLabel = activeOrg?.name || 'Personal';
 
@@ -209,22 +270,32 @@ export default function CatalogTree({ searchTerm, onPickObject }: CatalogTreePro
     const { l, kind } = entry;
     const tier = kind === 'table' ? tierOrNull(l.tier) : null;
     const id = l.id;
+    const name = l.display_name || l.name;
     const qualifiedName = `${cat.name}.${schema.name}.${l.name}`;
     const Icon = leafIcon(kind);
+    // Non-table leaves carry no tier and so can't become a Dataset artifact
+    // — same TierBadge/kind==='table' gate — they render inert in
+    // multi-select mode rather than a checkbox that would promise
+    // something "Pull dataset(s)" can't actually do for them.
+    const isCheckableHere = multiSelect && kind === 'table';
     return (
       <Row
         key={id}
         depth={depth}
         ariaLevel={ariaLevel}
         icon={<Icon size={16} className={styles.icon} />}
-        label={highlight(l.display_name || l.name, term)}
+        label={highlight(name, term)}
         selected={selectedId === id}
         tierColor={tier ? TIER_META[tier].color : undefined}
-        onSelect={() => setSelectedId(id)}
-        onPick={() => {
+        onSelect={multiSelect ? undefined : () => setSelectedId(id)}
+        onPick={multiSelect ? undefined : () => {
           setSelectedId(id);
-          onPickObject(qualifiedName, id);
+          onPickObject?.(qualifiedName, id);
         }}
+        checkable={isCheckableHere}
+        checked={isCheckableHere && selectedTableIds?.has(id)}
+        checkId={id}
+        onCheck={isCheckableHere ? () => onToggleTable?.({ id, qualifiedName, name, tier }) : undefined}
       />
     );
   }
