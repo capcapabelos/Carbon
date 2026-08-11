@@ -1962,7 +1962,7 @@ const runQueryInner: RunQuery = async (rawSql, principal, opts) => {
     ];
     // `motor`, no `engine`: `engine` es su alias y se declara más abajo. Usar el alias
     // aquí compilaba en la cabeza y no en `tsc` — que es para lo que está `tsc`.
-    const entradaAuditor = { engine: motor, sqlEjecutado: planSql, vioLaPuerta, session, signal: opts?.signal };
+    const entradaAuditor = { engine: motor, sqlEjecutado: planSql, vioLaPuerta, session, signal: opts?.signal, workspaceId: principalWorkspaceId };
 
     if (modoAuditor === 'enforce') {
       // El destino: se decide ANTES de ejecutar, y se rechaza el agujero.

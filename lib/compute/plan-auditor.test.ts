@@ -150,7 +150,7 @@ describe('P·4 · el modo y el criterio de salida', () => {
     // Un modo sombra sin criterio de salida se queda de sombra para siempre, y eso
     // sería institucionalizar el parser differential. Que esté en el código —y no sólo
     // en un doc— es lo que lo hace exigible.
-    expect(CRITERIO_DE_SALIDA.queriesConVeredicto).toBeGreaterThan(0);
+    expect(CRITERIO_DE_SALIDA.formasDistintasEnProduccion).toBeGreaterThan(0);
     expect(CRITERIO_DE_SALIDA.formasDelCorpus).toBeGreaterThan(0);
     expect(CRITERIO_DE_SALIDA.discrepanciasSinExplicar).toBe(0);
   });
@@ -161,6 +161,15 @@ describe('P·4 · el modo y el criterio de salida', () => {
     // Que no haya campo de días es la decisión, y este test la fija: si alguien lo
     // reintroduce, tiene que discutirlo aquí.
     expect(CRITERIO_DE_SALIDA).not.toHaveProperty('diasDeTrafico');
+    // ⚠️ Y tampoco vuelve el VOLUMEN: `queriesConVeredicto` medía repeticiones, y el
+    // auditor cachea por hash ⇒ N ejecuciones de la misma query eran UNA medición
+    // repetida N veces. Se sustituyó por diversidad; que no regrese.
+    expect(CRITERIO_DE_SALIDA).not.toHaveProperty('queriesConVeredicto');
+    // ⭐ La diversidad exigida a la realidad NO puede superar la que el arnés demuestra:
+    // las 17 formas colapsan en 12 SQL distintos tras la reescritura, así que pedir 17
+    // sería un criterio imposible disfrazado de exigente.
+    expect(CRITERIO_DE_SALIDA.formasDistintasEnProduccion)
+      .toBeLessThanOrEqual(CRITERIO_DE_SALIDA.formasDelCorpus);
     // ⚠️ El número de formas sale del CORPUS, no de la nada — pero es un SUBCONJUNTO:
     // el arnés omite 10 por diseño y la puerta rechaza 4 por política suya. Lo que este
     // test impide es que alguien lo suba por encima de lo que existe, o lo ponga a 0.

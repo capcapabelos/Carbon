@@ -82,9 +82,30 @@ import type { HechosDelPlan } from '../warehouse/query/plan-facts';
 // materializar fixtures como ya hace C3 (`c3_corpus_num`), o reescribir las formas
 // contra datasets reales. Eso es el trabajo, y decirlo es más útil que un número bonito.
 export const CRITERIO_DE_SALIDA = {
-  /** Exposición real: queries de usuario auditadas con veredicto. No bloquea la
-   *  cobertura; demuestra que el auditor vive en el camino caliente. */
-  queriesConVeredicto: 300,
+  /**
+   * ⭐⭐ EXPOSICIÓN REAL — y mide DIVERSIDAD, no volumen.
+   *
+   * ⚠️ Antes decía `queriesConVeredicto: 300`, y ese número **estaba puesto a ojo**
+   * (heredado de un 500 igual de arbitrario). Peor: medía lo que no es. El auditor
+   * **cachea por hash del SQL**, así que 300 repeticiones de la misma query son UNA
+   * medición repetida 300 veces — y el criterio se habría cumplido sin haber visto
+   * una sola forma nueva.
+   *
+   * Lo que ③ quiere garantizar es que **los usuarios escriben formas que el arnés no
+   * anticipó**. Eso es diversidad. ⇒ se cuentan **formas DISTINTAS** (hashes de SQL
+   * únicos) vistas en producción.
+   *
+   * ⭐ Y el número se DERIVA de lo MEDIDO: **12**, que es la diversidad que el arnés
+   * demuestra de verdad. ⚠️ Corre 17 formas pero producen **12 SQL distintos**, porque
+   * tras la reescritura varias colapsan en el mismo `planSql` (`select-pelado` y
+   * `select-cualificado`, por ejemplo, acaban siendo la misma sentencia).
+   *
+   * Pedir 17 sería exigirle a la realidad **más diversidad de la que nuestro propio
+   * banco de pruebas produce** — un criterio imposible disfrazado de exigente. Y elegir
+   * el número por el recuento de formas en vez de por el de hashes es justo el error de
+   * medir la intención en lugar del resultado.
+   */
+  formasDistintasEnProduccion: 12,
   /**
    * ⭐ Lo que sustituye a los 14 días: las formas del corpus pasadas POR LA PUERTA.
    *
@@ -278,6 +299,8 @@ export interface EntradaAuditor {
   sqlEjecutado: string;
   /** Todo lo que la puerta miró: las bases del plan **y** el destino de escritura. */
   vioLaPuerta: string[];
+  /** Para poder anotar la forma. Sin él no se anota — nunca se inventa un inquilino. */
+  workspaceId?: string | null;
   session: unknown;
   signal?: AbortSignal;
 }
@@ -336,6 +359,24 @@ export async function hechosDelPlan(
   return { ok: true, hechos: lectura.hechos };
 }
 
+/**
+ * ⭐⭐ Anota que se ha visto una FORMA nueva. Una fila por forma, no por query.
+ *
+ * El auditor ya cachea por `sha256(sql)`; un fallo de caché **es** «forma que este
+ * runtime no había visto». Escribir ahí sale casi gratis —el volumen está acotado por
+ * el número de formas distintas, no por el tráfico— y es lo único que permite medir
+ * diversidad en vez de repetición.
+ *
+ * ⚠️ Un runtime nuevo vuelve a verlas todas como nuevas, así que puede haber filas
+ * repetidas entre runtimes. **Se deduplica al LEER** (contando hashes distintos), no
+ * al escribir: coordinar entre runtimes serverless costaría más que la propia medida.
+ */
+async function registrarForma(workspaceId: string | null, sqlEjecutado: string, origen: string): Promise<void> {
+  if (!workspaceId) return;
+  const hash = createHash('sha256').update(sqlEjecutado).digest('hex').slice(0, 64);
+  await escribirEvento(workspaceId, 'ok', `forma:${origen || 'usuario'}`, hash);
+}
+
 export async function auditarPlan(e: EntradaAuditor): Promise<Veredicto> {
   const clave = createHash('sha256').update(e.sqlEjecutado).digest('hex');
   let hechos = CACHE.get(clave);
@@ -369,6 +410,9 @@ export async function auditarPlan(e: EntradaAuditor): Promise<Veredicto> {
     if (!lectura.ok) return { estado: 'ilegible', motivo: `${lectura.motivo}: ${lectura.detalle.slice(0, 120)}` };
     hechos = lectura.hechos;
     cachear(clave, hechos);
+    // ⭐ Fallo de caché = forma nueva para este runtime. Es el único punto donde se
+    // sabe, y anotarlo aquí es lo que convierte ③ en una medida de DIVERSIDAD.
+    void registrarForma(e.workspaceId ?? null, e.sqlEjecutado, origenDelAuditor());
   }
 
   // ⭐⭐ LA COMPARACIÓN ES SIMÉTRICA, y N·3 es quien lo destapó.

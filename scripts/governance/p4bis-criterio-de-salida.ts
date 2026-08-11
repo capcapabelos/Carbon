@@ -57,7 +57,7 @@ async function main() {
   console.log(`   modo del auditor en ESTE entorno: ${modoDelAuditor()}`);
   console.log('   ⚠️ el que decide es el de PRODUCCIÓN, y eso lo dicen los latidos, no esta variable.');
   console.log(`   criterio declarado: ${CRITERIO_DE_SALIDA.formasDelCorpus} formas del corpus · `
-    + `${CRITERIO_DE_SALIDA.queriesConVeredicto} queries con veredicto · `
+    + `${CRITERIO_DE_SALIDA.formasDistintasEnProduccion} formas distintas de usuario · `
     + `${CRITERIO_DE_SALIDA.discrepanciasSinExplicar} sin explicar`);
   console.log('   ⚠️ ya NO hay ventana de calendario: medía cobertura por proxy, y mal (ver el módulo).\n');
 
@@ -77,7 +77,12 @@ async function main() {
   const filas = eventos ?? [];
   const latidos = filas.map((f: any) => leerLatido(f.denied_reason)).filter(Boolean) as NonNullable<ReturnType<typeof leerLatido>>[];
   const coberturas = filas.map((f: any) => leerCobertura(f.denied_reason)).filter(Boolean) as NonNullable<ReturnType<typeof leerCobertura>>[];
-  const discrepancias = filas.filter((f: any) => !leerLatido(f.denied_reason) && !leerCobertura(f.denied_reason));
+  // ⚠️ `forma:` tampoco es una discrepancia — es el censo de diversidad. Contarla como
+  // tal inflaba «discrepancias» a 13 cuando había 1. Un gate que clasifica mal alarma
+  // sobre lo que él mismo escribió.
+  const discrepancias = filas.filter((f: any) => !leerLatido(f.denied_reason)
+    && !leerCobertura(f.denied_reason)
+    && !String(f.denied_reason ?? '').startsWith('forma:'));
   const noVistaTodas = discrepancias.filter((d: any) => String(d.denied_reason ?? '').includes('no-vista'));
   // ⭐ El criterio no pide «cero jamás»: pide que las que haya estén EXPLICADAS por
   // escrito. Sin un registro que el gate pueda leer, esa cláusula no se podía evaluar
@@ -101,13 +106,27 @@ async function main() {
   const deUsuario = latidos.filter((l) => !l.origen);
   const delArnes = latidos.filter((l) => l.origen);
   const conVeredicto = deUsuario.reduce((a, l) => a + l.veredictos, 0);
+  // ⭐⭐ ③ cuenta FORMAS DISTINTAS, no repeticiones. El auditor cachea por hash, así
+  // que N ejecuciones de la misma query son UNA medición repetida N veces — y el
+  // criterio se cumpliría sin haber visto una forma nueva. Se deduplica AQUÍ porque
+  // cada runtime serverless vuelve a ver todas las formas como nuevas.
+  const formasUsuario = new Set(
+    filas.filter((f: any) => String(f.denied_reason ?? '').startsWith('forma:')
+      && !String(f.denied_reason).includes('arnes'))
+      .map((f: any) => String(f.query_hash ?? '')).filter(Boolean),
+  );
+  const formasArnes = new Set(
+    filas.filter((f: any) => String(f.denied_reason ?? '').includes('forma:arnes'))
+      .map((f: any) => String(f.query_hash ?? '')).filter(Boolean),
+  );
   const conVeredictoArnes = delArnes.reduce((a, l) => a + l.veredictos, 0);
   const sinVeredicto = deUsuario.reduce((a, l) => a + l.sinVeredicto, 0);
   const modosVistos = [...new Set(latidos.map((l) => l.modo))];
 
   console.log('  ── lo escrito por el auditor (últimos 30 días) ──────────────────');
   console.log(`   latidos ......................... ${latidos.length}${modosVistos.length ? `   (modo en prod: ${modosVistos.join(', ')})` : ''}`);
-  console.log(`   queries CON veredicto (usuario) . ${conVeredicto}   (+${conVeredictoArnes} del arnés, que NO cuentan)`);
+  console.log(`   formas DISTINTAS de usuario ..... ${formasUsuario.size}   (+${formasArnes.size} del arnés, que NO cuentan)
+   veredictos totales (usuario) .... ${conVeredicto}   (repeticiones incluidas)`);
   console.log(`   sin veredicto (ilegible/no-med) . ${sinVeredicto}${sinVeredicto > conVeredicto ? '   ⚠️ más ceguera que medición' : ''}`);
   console.log(`   discrepancias ................... ${discrepancias.length}   (⛔ no-vista SIN explicar ${noVista.length} · explicadas ${explicadas} · otras ${discrepancias.length - noVistaTodas.length})`);
   console.log(`   corridas del arnés del corpus ... ${coberturas.length}   (mejor: ${mejorCobertura.formas}/${CRITERIO_DE_SALIDA.formasDelCorpus} formas)`);
@@ -127,13 +146,13 @@ async function main() {
   const cMidiendo = latidos.length > 0;
   const cLimpio = noVista.length === CRITERIO_DE_SALIDA.discrepanciasSinExplicar;
   const cCobertura = mejorCobertura.formas >= CRITERIO_DE_SALIDA.formasDelCorpus;
-  const cVolumen = conVeredicto >= CRITERIO_DE_SALIDA.queriesConVeredicto;
+  const cVolumen = formasUsuario.size >= CRITERIO_DE_SALIDA.formasDistintasEnProduccion;
 
   console.log(`\n${'─'.repeat(72)}`);
   console.log(`  ⓪ el auditor ESTÁ midiendo ... ${cMidiendo ? 'SÍ ✅' : 'NO ⛔ (sin latidos: la sombra está apagada, o no se ha desplegado)'}`);
   console.log(`  ① sin no-vista ............... ${cLimpio ? 'SÍ ✅' : `NO ⛔ (${noVista.length})`}`);
   console.log(`  ② ${String(CRITERIO_DE_SALIDA.formasDelCorpus).padStart(2)} formas del corpus ...... ${cCobertura ? 'SÍ ✅' : `NO ⏳ (${mejorCobertura.formas}) — falta correr el arnés`}`);
-  console.log(`  ③ ${String(CRITERIO_DE_SALIDA.queriesConVeredicto).padStart(3)} queries con veredicto . ${cVolumen ? 'SÍ ✅' : `NO ⏳ (${conVeredicto})`}`);
+  console.log(`  ③ ${String(CRITERIO_DE_SALIDA.formasDistintasEnProduccion).padStart(2)} formas DISTINTAS de usuario ${cVolumen ? 'SÍ ✅' : `NO ⏳ (${formasUsuario.size})`}`);
   console.log(`${'─'.repeat(72)}`);
 
   // ⭐ ① pasa VACUAMENTE cuando no hay mediciones —cero discrepancias porque cero
