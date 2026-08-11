@@ -241,8 +241,19 @@ export function leerLatido(reason: string | null | undefined): Latido | null {
 export type ModoAuditor = 'off' | 'shadow' | 'enforce';
 
 export function modoDelAuditor(): ModoAuditor {
-  const v = (process.env.PLAN_AUDITOR ?? 'off').toLowerCase();
-  return v === 'shadow' || v === 'enforce' ? v : 'off';
+  // ⚠️⚠️ `.trim()`, y no es cosmético: sin él, un valor con un salto de línea o un
+  // espacio —lo que cualquier `printf`/copiar-pegar puede dejar— se convierte en `off`
+  // **en silencio**. Medido el 08-11: el owner corrió 17 queries en producción y el
+  // auditor no escribió NADA; hicieron falta veinte minutos de contar peticiones al
+  // puente para saber si estaba apagado o si la escritura se perdía.
+  const bruto = (process.env.PLAN_AUDITOR ?? '').trim();
+  const v = bruto.toLowerCase();
+  if (v === 'shadow' || v === 'enforce') return v;
+  // ⭐ Y lo que de verdad faltaba: DISTINGUIR «no está puesto» de «está puesto a algo
+  // que no reconozco». Los dos daban `off` sin dejar rastro, y un modo que se apaga
+  // solo sin decirlo es exactamente lo que este módulo existe para no hacer.
+  if (bruto) console.log(`[auditor] PLAN_AUDITOR=${JSON.stringify(bruto)} no se reconoce ⇒ off`);
+  return 'off';
 }
 
 export type Veredicto =

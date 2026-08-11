@@ -2046,6 +2046,10 @@ const runQueryInner: RunQuery = async (rawSql, principal, opts) => {
     console.log(
       `[junction] motor=${engine.engine} op=${writeTarget ? 'write' : 'read'} · ` +
         `spark.available=${caps.available} url=${Boolean((process.env.SPARK_BRIDGE_URL ?? '').trim())} ` +
+        // ⭐ El modo del auditor, en la línea que ya se emite: «¿está midiendo?» era una
+        // pregunta sin respuesta desde fuera, y contestarla costó contar peticiones al
+        // puente a mano. Un dato que hace falta para depurar se emite, no se deduce.
+        `auditor=${modoDelAuditor()} ` +
         `secret=${Boolean((process.env.SPARK_BRIDGE_JWT_SECRET ?? '').trim())}` +
         (caps.unavailableReason ? ` · ${caps.unavailableReason}` : ''),
     );
