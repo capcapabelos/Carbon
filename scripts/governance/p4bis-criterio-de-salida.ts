@@ -43,7 +43,7 @@
  * mirar la calidad del volumen es la misma trampa un nivel más abajo.
  */
 import supabaseAdmin from '../../lib/db/client';
-import { CRITERIO_DE_SALIDA, modoDelAuditor, leerLatido } from '../../lib/compute/plan-auditor';
+import { CRITERIO_DE_SALIDA, modoDelAuditor, leerLatido, leerCobertura } from '../../lib/compute/plan-auditor';
 
 const DIA_MS = 86_400_000;
 
@@ -51,11 +51,13 @@ async function main() {
   console.log('\n⭐⭐ P·4·bis · ¿se puede retirar el segundo parser?\n');
   console.log(`   modo del auditor en ESTE entorno: ${modoDelAuditor()}`);
   console.log('   ⚠️ el que decide es el de PRODUCCIÓN, y eso lo dicen los latidos, no esta variable.');
-  console.log(`   criterio declarado: ${CRITERIO_DE_SALIDA.diasDeTrafico} días · `
-    + `${CRITERIO_DE_SALIDA.queriesSinDiscrepancia} queries con veredicto · `
-    + `${CRITERIO_DE_SALIDA.discrepanciasSinExplicar} sin explicar\n`);
+  console.log(`   criterio declarado: ${CRITERIO_DE_SALIDA.formasDelCorpus} formas del corpus · `
+    + `${CRITERIO_DE_SALIDA.queriesConVeredicto} queries con veredicto · `
+    + `${CRITERIO_DE_SALIDA.discrepanciasSinExplicar} sin explicar`);
+  console.log('   ⚠️ ya NO hay ventana de calendario: medía cobertura por proxy, y mal (ver el módulo).\n');
 
-  const desde = new Date(Date.now() - CRITERIO_DE_SALIDA.diasDeTrafico * DIA_MS).toISOString();
+  // La ventana de LECTURA (30 d) NO es un criterio: es hasta dónde se mira atrás.
+  const desde = new Date(Date.now() - 30 * DIA_MS).toISOString();
 
   // Todo lo que el auditor ha escrito en la ventana: latidos y discrepancias juntos.
   // Una sola lectura — se separan aquí, que es donde vive la forma.
@@ -69,8 +71,16 @@ async function main() {
 
   const filas = eventos ?? [];
   const latidos = filas.map((f: any) => leerLatido(f.denied_reason)).filter(Boolean) as NonNullable<ReturnType<typeof leerLatido>>[];
-  const discrepancias = filas.filter((f: any) => !leerLatido(f.denied_reason));
+  const coberturas = filas.map((f: any) => leerCobertura(f.denied_reason)).filter(Boolean) as NonNullable<ReturnType<typeof leerCobertura>>[];
+  const discrepancias = filas.filter((f: any) => !leerLatido(f.denied_reason) && !leerCobertura(f.denied_reason));
   const noVista = discrepancias.filter((d: any) => String(d.denied_reason ?? '').includes('no-vista'));
+
+  // ⭐ De la cobertura manda la MEJOR corrida, no la suma: pasar el corpus dos veces no
+  // es más cobertura, es la misma dos veces. Sumar convertiría repetir en progreso.
+  const mejorCobertura = coberturas.reduce(
+    (a, c) => (c.noVista === 0 && c.formas > a.formas ? c : a),
+    { formas: 0, noVista: 0 },
+  );
 
   // ⭐ La suma es exacta PORQUE el latido lleva deltas. Con acumulados habría que
   // saber qué runtime escribió cada fila para tomar el máximo — un dato que no está
@@ -79,21 +89,12 @@ async function main() {
   const sinVeredicto = latidos.reduce((a, l) => a + l.sinVeredicto, 0);
   const modosVistos = [...new Set(latidos.map((l) => l.modo))];
 
-  // ② el ancla: el primer LATIDO de siempre (no el primer evento, no el de la ventana).
-  const { data: primerLatido } = await supabaseAdmin
-    .from('access_events')
-    .select('occurred_at, denied_reason')
-    .eq('surface', 'plan-auditor')
-    .like('denied_reason', 'latido:%')
-    .order('occurred_at', { ascending: true })
-    .limit(1);
-
-  console.log(`  ── la ventana (${CRITERIO_DE_SALIDA.diasDeTrafico} días) ─────────────────────────────────`);
+  console.log('  ── lo escrito por el auditor (últimos 30 días) ──────────────────');
   console.log(`   latidos ......................... ${latidos.length}${modosVistos.length ? `   (modo en prod: ${modosVistos.join(', ')})` : ''}`);
   console.log(`   queries CON veredicto ........... ${conVeredicto}`);
   console.log(`   sin veredicto (ilegible/no-med) . ${sinVeredicto}${sinVeredicto > conVeredicto ? '   ⚠️ más ceguera que medición' : ''}`);
   console.log(`   discrepancias ................... ${discrepancias.length}   (⛔ no-vista ${noVista.length} · otras ${discrepancias.length - noVista.length})`);
-  console.log(`   primer latido ................... ${primerLatido?.[0]?.occurred_at ?? '— EL AUDITOR NO HA LATIDO NUNCA —'}`);
+  console.log(`   corridas del arnés del corpus ... ${coberturas.length}   (mejor: ${mejorCobertura.formas}/${CRITERIO_DE_SALIDA.formasDelCorpus} formas)`);
 
   if (noVista.length) {
     console.log('\n  ⛔ NO-VISTA — el motor iba a leer algo que la puerta no miró:\n');
@@ -107,27 +108,22 @@ async function main() {
   // ⚠️ Las condiciones se evalúan por SEPARADO y se dice cuál falta. Un «todavía no»
   // sin decir qué falta es lo que hace que una fase se quede parada sin que nadie sepa
   // qué la desbloquea.
-  const hayLatido = !!primerLatido?.[0];
-  const dias = hayLatido
-    ? (Date.now() - new Date(primerLatido![0]!.occurred_at as string).getTime()) / DIA_MS
-    : 0;
-
   const cMidiendo = latidos.length > 0;
   const cLimpio = noVista.length === CRITERIO_DE_SALIDA.discrepanciasSinExplicar;
-  const cVentana = cMidiendo && dias >= CRITERIO_DE_SALIDA.diasDeTrafico;
-  const cVolumen = conVeredicto >= CRITERIO_DE_SALIDA.queriesSinDiscrepancia;
+  const cCobertura = mejorCobertura.formas >= CRITERIO_DE_SALIDA.formasDelCorpus;
+  const cVolumen = conVeredicto >= CRITERIO_DE_SALIDA.queriesConVeredicto;
 
   console.log(`\n${'─'.repeat(72)}`);
   console.log(`  ⓪ el auditor ESTÁ midiendo ... ${cMidiendo ? 'SÍ ✅' : 'NO ⛔ (sin latidos: la sombra está apagada, o no se ha desplegado)'}`);
   console.log(`  ① sin no-vista ............... ${cLimpio ? 'SÍ ✅' : `NO ⛔ (${noVista.length})`}`);
-  console.log(`  ② ventana de ${String(CRITERIO_DE_SALIDA.diasDeTrafico).padStart(2)} días ......... ${cVentana ? 'SÍ ✅' : `NO ⏳ (llevan ${dias.toFixed(1)})`}`);
-  console.log(`  ③ ${String(CRITERIO_DE_SALIDA.queriesSinDiscrepancia).padStart(3)} queries con veredicto . ${cVolumen ? 'SÍ ✅' : `NO ⏳ (${conVeredicto})`}`);
+  console.log(`  ② ${String(CRITERIO_DE_SALIDA.formasDelCorpus).padStart(2)} formas del corpus ...... ${cCobertura ? 'SÍ ✅' : `NO ⏳ (${mejorCobertura.formas}) — falta correr el arnés`}`);
+  console.log(`  ③ ${String(CRITERIO_DE_SALIDA.queriesConVeredicto).padStart(3)} queries con veredicto . ${cVolumen ? 'SÍ ✅' : `NO ⏳ (${conVeredicto})`}`);
   console.log(`${'─'.repeat(72)}`);
 
   // ⭐ ① pasa VACUAMENTE cuando no hay mediciones —cero discrepancias porque cero
   // miradas—, y por eso ⓪ existe y va primero: sin él, el silencio se lee como salud.
   // §12·30, que este mismo fichero llegó a incumplir.
-  const listo = cMidiendo && cLimpio && cVentana && cVolumen;
+  const listo = cMidiendo && cLimpio && cCobertura && cVolumen;
   console.log(listo
     ? '  🏁 CRITERIO CUMPLIDO — P·4·bis puede retirar el segundo parser.\n'
     : `  ⏳ TODAVÍA NO.${cMidiendo ? ' Arriba está QUÉ falta.' : ' Y lo primero que falta es ENCENDER la sombra en producción.'}\n`);

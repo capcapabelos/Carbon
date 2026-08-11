@@ -17,6 +17,7 @@ import {
   anotarVeredicto, reiniciarLatido, estadoLatido, formatearLatido, leerLatido,
   LATIDO_CADA, LATIDO_PREFIJO,
 } from './plan-auditor';
+import { PLAN_CORPUS } from '../warehouse/query/plan-corpus';
 
 // El auditor escribe en `access_events` por importación dinámica. Aquí se sustituye
 // para poder AFIRMAR qué fila sale — no basta con que no reviente.
@@ -149,9 +150,19 @@ describe('P·4 · el modo y el criterio de salida', () => {
     // Un modo sombra sin criterio de salida se queda de sombra para siempre, y eso
     // sería institucionalizar el parser differential. Que esté en el código —y no sólo
     // en un doc— es lo que lo hace exigible.
-    expect(CRITERIO_DE_SALIDA.queriesSinDiscrepancia).toBeGreaterThan(0);
-    expect(CRITERIO_DE_SALIDA.diasDeTrafico).toBeGreaterThan(0);
+    expect(CRITERIO_DE_SALIDA.queriesConVeredicto).toBeGreaterThan(0);
+    expect(CRITERIO_DE_SALIDA.formasDelCorpus).toBeGreaterThan(0);
     expect(CRITERIO_DE_SALIDA.discrepanciasSinExplicar).toBe(0);
+  });
+
+  it('⭐⭐ el criterio mide COBERTURA, no CALENDARIO', () => {
+    // Los 14 días eran un sustituto de cobertura, y malo con un solo inquilino: dos
+    // semanas de este tráfico no traen más formas que una tarde de sondas deliberadas.
+    // Que no haya campo de días es la decisión, y este test la fija: si alguien lo
+    // reintroduce, tiene que discutirlo aquí.
+    expect(CRITERIO_DE_SALIDA).not.toHaveProperty('diasDeTrafico');
+    // ⚠️ Y el número de formas se DERIVA del corpus, no se elige a ojo.
+    expect(CRITERIO_DE_SALIDA.formasDelCorpus).toBe(PLAN_CORPUS.length);
   });
 });
 

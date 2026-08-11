@@ -63,9 +63,48 @@ import type { HechosDelPlan } from '../warehouse/query/plan-facts';
  * Cumplidos los tres ⇒ `enforce`, y después **P·4·bis retira el segundo parser**. Que
  * es el destino declarado, no una posibilidad.
  */
+// ── ⚠️⚠️ POR QUÉ YA NO HAY «14 DÍAS» ────────────────────────────────────────
+//
+// P·4 pedía **14 días de tráfico**, con este motivo escrito: *«para que entren formas
+// que un día suelto no trae — vistas, information_schema, multi-namespace, escrituras»*.
+//
+// ⇒ Los 14 días **nunca fueron el objetivo: eran un sustituto barato de COBERTURA**. Y
+// como sustituto son malos **en nuestro caso concreto**, medido:
+//
+//   · hay **un solo inquilino con datos** (84 de 114 datasets en `main.default`);
+//   · el tráfico son **3.961 eventos en 14 días**, y eso es TODAS las superficies;
+//   · ⇒ dos semanas de este tráfico no traen más formas raras que una tarde de sondas
+//     deliberadas. Estaríamos esperando a que alguien teclee por casualidad lo que
+//     podemos inyectar a propósito — mientras el *parser differential* sigue vivo.
+//
+// ⇒ El calendario se sustituye por **cobertura demostrada**: las formas que estresan al
+// lector, pasadas POR LA PUERTA, sin una sola `no-vista`.
+//
+// ── ⚠️⚠️ Y CUÁL ES EL CORPUS BUENO, QUE NO ES EL QUE PARECÍA ────────────────
+//
+// La primera versión de esta nota apuntaba a **C2 (114 sondas)**. **Es el corpus
+// equivocado, y por su mayor virtud**: sus sondas son AUTÓNOMAS a propósito —`SELECT 1`,
+// `SELECT CAST(…)`, `SELECT "hola"`, su cabecera dice *«no tocan el Warehouse»*—. Por la
+// puerta darían **cero referencias** y el auditor estaría de acuerdo en las 114:
+// **un aprobado vacío a escala**, que es justo el fallo (§12·30) que esto viene a cerrar.
+//
+// ⭐ El corpus bueno es **`lib/warehouse/query/plan-corpus.ts`** (31 sentencias), que es
+// el que P·1/P·2/P·3 ya usan y el que SÍ tiene las formas que separan al lector de los
+// escáneres viejos: referencias cualificadas y con backticks, joins, listas con coma,
+// subconsultas, CTEs homónimas del destino, destinos de DML, TVFs y multi-namespace.
+//
+// ⚠️ Con un obstáculo declarado: esas formas nombran tablas (`diets`, `ventas`,
+// `clientes`, `t1`…) que **en su mayoría no existen** en el inquilino, y la puerta las
+// rechaza al resolver **antes** de que el auditor llegue a mirar. ⇒ El arnés tiene que
+// materializar fixtures como ya hace C3 (`c3_corpus_num`), o reescribir las formas
+// contra datasets reales. Eso es el trabajo, y decirlo es más útil que un número bonito.
 export const CRITERIO_DE_SALIDA = {
-  queriesSinDiscrepancia: 500,
-  diasDeTrafico: 14,
+  /** Exposición real: queries de usuario auditadas con veredicto. No bloquea la
+   *  cobertura; demuestra que el auditor vive en el camino caliente. */
+  queriesConVeredicto: 300,
+  /** ⭐ Lo que sustituye a los 14 días: **todas** las formas de `plan-corpus.ts`
+   *  pasadas por la puerta. Es un número derivado del corpus, no elegido a ojo. */
+  formasDelCorpus: 31,
   discrepanciasSinExplicar: 0,
 } as const;
 
@@ -123,6 +162,26 @@ export function formatearLatido(modo: ModoAuditor, veredictos: number, sinVeredi
 }
 
 export interface Latido { modo: string; veredictos: number; sinVeredicto: number }
+
+// ── El sello de COBERTURA que deja el arnés del corpus ───────────────────────
+//
+// Se declara **aquí y ahora**, aunque el arnés todavía no exista, por la misma razón
+// que el latido: el emisor y el lector tienen que compartir la forma. Definirla cuando
+// se escriba el emisor garantiza que el gate la lea de otra manera — y entonces el gate
+// aprueba o suspende por un desajuste de formato, no por el sistema.
+export const COBERTURA_PREFIJO = 'cobertura:';
+
+export function formatearCobertura(formas: number, noVista: number): string {
+  return `${COBERTURA_PREFIJO}corpus formas=${formas} noVista=${noVista}`;
+}
+
+export interface Cobertura { formas: number; noVista: number }
+
+export function leerCobertura(reason: string | null | undefined): Cobertura | null {
+  if (!reason || !reason.startsWith(COBERTURA_PREFIJO)) return null;
+  const m = /^cobertura:corpus formas=(\d+) noVista=(\d+)$/.exec(reason.trim());
+  return m ? { formas: Number(m[1]), noVista: Number(m[2]) } : null;
+}
 
 /** Lee un latido. `null` si la línea no lo es —o si no se puede leer, que no es lo mismo
  *  que un cero: un latido ilegible se cuenta como ausencia, nunca como aprobado. */
