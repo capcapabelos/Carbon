@@ -376,3 +376,70 @@ describe('el dialecto de cualificación (duckdb vs spark)', () => {
     expect(s.plan.baseTables.map((b) => b.datasetId)).toEqual(d.plan.baseTables.map((b) => b.datasetId));
   });
 });
+
+// ============================================================================
+// ⭐⭐ P·5·b·2·b · EL PRÓLOGO, SÓLO DONDE HACE FALTA
+// ============================================================================
+//
+// Desde P·5·b la sesión del inquilino nace con su namespace de RESOLUCIÓN, así que una
+// tabla que viva ahí **resuelve sola** por su nombre pelado y su CTE sobra. Y no era
+// gratis: la forma homónima del destino fue lo que hizo IMPOSIBLE el único rodeo seguro
+// del corruptor del `DELETE` (P·6), y el origen de tres de los seis fallos de la semana.
+//
+// ⚠️ Lo que este bloque protege de verdad es la condición POR TABLA. `rewriteDottedFromRefs`
+// colapsa toda coordenada al último segmento, así que una tabla de OTRO namespace sin su
+// CTE resolvería contra el de la sesión — **la tabla equivocada, en silencio**.
+
+describe('P·5·b·2·b · el prólogo sólo donde hace falta', () => {
+  const cat = makeCatalog({ ventas, clientes });
+
+  it('⭐ MISMO namespace que la sesión ⇒ SIN CTE (el nombre pelado resuelve solo)', () => {
+    const r = buildDuckReadPlan('SELECT * FROM ventas', cat, {
+      dialect: 'spark', sessionNamespace: 'main.default',
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.plan.sql).not.toContain('`ventas` AS (');
+    expect(r.plan.sql.trim()).toBe('SELECT * FROM ventas');
+    // ⚠️ Y la gobernanza no pierde nada: la tabla base sigue descubierta.
+    expect(r.plan.baseTables.map((b) => b.token)).toEqual(['ventas']);
+  });
+
+  it('⛔⛔ OTRO namespace ⇒ el CTE SE MANTIENE (o resolvería la tabla equivocada)', () => {
+    // `clientes` vive en el namespace por defecto (`datasets`), no en `main.default`.
+    const r = buildDuckReadPlan('SELECT * FROM clientes', cat, {
+      dialect: 'spark', sessionNamespace: 'main.default',
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.plan.sql).toContain('`clientes` AS (');
+  });
+
+  it('⭐ una query MIXTA: salta el de la sesión y conserva el de fuera', () => {
+    const r = buildDuckReadPlan('SELECT * FROM ventas v JOIN clientes c ON v.ciudad = c.ciudad', cat, {
+      dialect: 'spark', sessionNamespace: 'main.default',
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.plan.sql).not.toContain('`ventas` AS (');
+    expect(r.plan.sql).toContain('`clientes` AS (');
+  });
+
+  it('⚠️ SIN `sessionNamespace` no se salta nada — el default seguro es el de siempre', () => {
+    // Una optimización que se activa por AUSENCIA de dato es la forma más silenciosa
+    // de romper algo: si la sesión no declara namespace, el prólogo se queda.
+    const r = buildDuckReadPlan('SELECT * FROM ventas', cat, { dialect: 'spark' });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.plan.sql).toContain('`ventas` AS (');
+  });
+
+  it('⛔ el NEGATIVO · en DuckDB no cambia nada: nunca hubo prólogo que saltar', () => {
+    const r = buildDuckReadPlan('SELECT * FROM ventas', cat, {
+      dialect: 'duckdb', sessionNamespace: 'main.default',
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.plan.sql.trim()).toBe('SELECT * FROM ventas');
+  });
+});

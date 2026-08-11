@@ -375,6 +375,18 @@ export interface GovernanceContext {
   /** Destino de escritura AUTORIZADO fuera-de-banda (deny-by-default de tenencia,
    *  F4.2) — el motor solo puede escribir esta tabla. */
   writeTarget?: string;
+  /**
+   * ⭐ El namespace de RESOLUCIÓN del inquilino — qué significa un nombre PELADO.
+   *
+   * Lo resuelve **la puerta** (que es quien conoce Index) y viaja cerrado hasta el
+   * motor, igual que `writeTarget`. El adaptador no lo consulta ni lo deduce: sigue
+   * ciego, que es la propiedad que hace intercambiables los motores.
+   *
+   * ⚠️ **No** es dónde se COLOCA un dataset sin coordenada (eso es
+   * `LAKEHOUSE_NAMESPACE`): son dos defaults distintos, y Databricks también los
+   * separa. Ver `warehouse/query/workspace-namespace.ts`.
+   */
+  defaultNamespace?: string;
 }
 
 /** Una tabla referenciada por una query, resuelta a su coordenada física + su

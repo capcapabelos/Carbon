@@ -34,7 +34,7 @@ const SQL = `SELECT t.table_name, count(*) AS n
   const principal = { userId: (data as any).created_by, workspaceId: (data as any).workspace_id };
 
   const catalogo = catalogoDesde(await leerWarehouse(principal));
-  for (const rel of await relacionesInline(SQL, principal)) {
+  for (const rel of await relacionesInline(SQL, principal, 'spark')) {
     catalogo.set(rel.token.toLowerCase(), {
       id: `inline:${rel.token}`, name: rel.token, display_name: rel.token,
       schema: [], inlineSql: rel.inlineSql,

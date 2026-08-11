@@ -90,11 +90,31 @@ const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url')
  *
  * ⭐ **El prefijo del inquilino NO viaja aquí: el puente lo DERIVA** del
  * `workspaceId`. Mandarlo sería un segundo sitio donde equivocarse — o mentir.
+ *
+ * ⭐⭐ **Y el `ns` SÍ viaja, que parece contradecir lo anterior y no lo hace.** La
+ * diferencia es si hay una segunda fuente con la que divergir:
+ *
+ *   · el **prefijo** se DERIVA del `workspaceId` (`w_<uuid>`) — las dos partes pueden
+ *     calcularlo, así que transportarlo crea un segundo sitio donde equivocarse;
+ *   · el **namespace** vive en Index, y **el puente no tiene base de datos** (a
+ *     propósito). No hay segunda fuente: o viaja, o el puente tendría que aprender a
+ *     hablar con Index — que es exactamente la dependencia que su diseño evita.
+ *
+ * ⚠️ Y no añade superficie de ataque: quien tenga el secreto ya puede acuñar tokens
+ * para cualquier inquilino, y **la cara sigue comprobando que la tabla no contradiga
+ * el prefijo declarado**. El `ns` sólo decide qué significa un nombre pelado; no
+ * autoriza nada.
  */
-export function firmarToken(workspaceId: string, subject: string, secreto: string, ahoraS?: number): string {
+export function firmarToken(
+  workspaceId: string,
+  subject: string,
+  secreto: string,
+  ahoraS?: number,
+  ns?: string,
+): string {
   const ahora = ahoraS ?? Math.floor(Date.now() / 1000);
   const head = b64({ alg: 'HS256', typ: 'JWT' });
-  const body = b64({ sub: subject, workspaceId, aud: AUDIENCIA, iat: ahora, exp: ahora + TTL_S });
+  const body = b64({ sub: subject, workspaceId, aud: AUDIENCIA, iat: ahora, exp: ahora + TTL_S, ...(ns ? { ns } : {}) });
   const firma = createHmac('sha256', secreto).update(`${head}.${body}`).digest('base64url');
   return `${head}.${body}.${firma}`;
 }
@@ -220,7 +240,15 @@ export const sparkEngine: SqlEngineAdapter = {
       throw new EngineCapabilityError('spark', 'una query sin workspace (tenencia indeterminable)');
     }
 
-    const token = firmarToken(workspaceId, req.session.principal.userId ?? 'carbon', bridgeSecret());
+    const token = firmarToken(
+      workspaceId,
+      req.session.principal.userId ?? 'carbon',
+      bridgeSecret(),
+      undefined,
+      // ⭐ El namespace de resolución lo trae la gobernanza, resuelto por la puerta.
+      // El adaptador NO lo consulta ni lo deduce: sigue ciego.
+      req.session.defaultNamespace,
+    );
 
     const res = await fetch(`${bridgeUrl()}/v1/statements`, {
       method: 'POST',

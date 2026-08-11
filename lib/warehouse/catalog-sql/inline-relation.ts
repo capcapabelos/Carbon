@@ -32,6 +32,7 @@
 import { RELACIONES, mencionaInfoSchema, type NombreRelacion } from './information-schema';
 import { leerWarehouse, relacionColumns, filasDeRelacion } from './relations';
 import type { PrincipalWarehouse } from './principal';
+import { qIdent, type PlanDialect } from '../query/ident';
 
 /**
  * Tope de filas que viajan al motor como literal. Es CONTRATO y se publica.
@@ -52,11 +53,6 @@ function lit(v: unknown): string {
   return `'${String(v).replace(/'/g, "''")}'`;
 }
 
-/** Identificador citado. Mismo motivo. */
-function ident(s: string): string {
-  return `"${s.replace(/"/g, '""')}"`;
-}
-
 /**
  * `SELECT * FROM (VALUES …) AS t(col, …)` — la relación como literal.
  *
@@ -64,8 +60,18 @@ function ident(s: string): string {
  * tipado con `WHERE false`: la relación existe, con sus columnas, y no devuelve nada.
  * Sin eso, un Warehouse vacío haría fallar la query con un error de sintaxis en vez
  * de devolver 0 filas, que es la respuesta correcta.
+ *
+ * ⭐ C1 (2026-08-11) · TOMA EL DIALECTO. Los alias de columna son IDENTIFICADORES, y
+ * se citaban siempre con comillas dobles — que en Spark son un literal de cadena
+ * (`doubleQuotedIdentifiers=false`). Era la mitad de D1: aunque el nombre de la CTE
+ * se arreglara, el CUERPO seguía siendo sintaxis inválida.
  */
-export function sqlDeValores(columnas: string[], filas: Array<Record<string, unknown>>): string {
+export function sqlDeValores(
+  columnas: string[],
+  filas: Array<Record<string, unknown>>,
+  dialect: PlanDialect,
+): string {
+  const ident = (s: string) => qIdent(s, dialect);
   const cols = columnas.map(ident).join(', ');
   if (filas.length === 0) {
     const nulos = columnas.map((c) => `NULL AS ${ident(c)}`).join(', ');
@@ -94,6 +100,10 @@ export interface RelacionInline {
 export async function relacionesInline(
   sql: string,
   principal: PrincipalWarehouse,
+  /** ⭐ C1 · el dialecto al que se emite el cuerpo. Obligatorio a propósito: un valor
+   *  por defecto reintroduciría D1 en silencio la próxima vez que alguien añada un
+   *  llamante. Quien pide la relación sabe qué motor la va a ejecutar. */
+  dialect: PlanDialect,
 ): Promise<RelacionInline[]> {
   if (!mencionaInfoSchema(sql)) return [];
 
@@ -114,7 +124,7 @@ export async function relacionesInline(
     const columnas = RELACIONES[rel].output.map((c) => c.name);
     return {
       token: `information_schema.${rel}`,
-      inlineSql: sqlDeValores(columnas, acotadas),
+      inlineSql: sqlDeValores(columnas, acotadas, dialect),
       filas: acotadas.length,
     };
   });

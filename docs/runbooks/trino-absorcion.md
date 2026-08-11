@@ -1,5 +1,16 @@
 # Runbook · Absorción de Trino como motor distribuido de la plataforma
 
+> # 🗄️ IMAGEN LEGACY — REGISTRO DE LO QUE PASÓ, NO PLAN VIGENTE
+>
+> **Congelado el 2026-08-11.** Trino se **demolió el 2026-08-09**. Este runbook levantó
+> el cluster que hoy corre **Spark** (y por eso sigue llamándose
+> `trino-compute-clone`), así que su valor no es cero: **describe cómo se construyó el
+> sustrato que seguimos usando** — operador, TLS, OIDC, FTE, Gateway.
+>
+> ⛔ **Pero NO se ejecuta.** Los pasos que instalan o configuran Trino apuntan a un motor
+> que ya no existe. Lo vigente manda desde [`sustrato-04.md`](../architecture/sustrato-04.md)
+> §8, que es donde está el encendido/apagado real del cómputo.
+
 > **Runbook de ejecución, no approach.** El *por qué* y la topología de referencia están
 > en [trino-substrate-approach.md](../architecture/trino-substrate-approach.md). Aquí
 > está el **cómo**, paso a paso, con sus gates y su rollback.

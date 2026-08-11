@@ -181,9 +181,22 @@ interface SchemaGroup {
   items: SchemaItem[];
 }
 
+// ⭐ C1 (2026-08-11) · el lenguaje del editor era `pgsql` mientras el motor es Spark
+// SQL con ANSI. No es cosmético: el resaltado de Postgres pinta `"col"` como
+// IDENTIFICADOR, y en Spark (`doubleQuotedIdentifiers=false`) es un LITERAL DE CADENA
+// —`SELECT "a"` devuelve la cadena `a`, medido—. O sea que la superficie invitaba
+// justo al error D2. Carbon SQL declara el **backtick** como su identificador.
+//
+// ⚠️ Se pasa a `sql` (el genérico de Monaco), que es estrictamente más cercano que
+// `pgsql`: deja de ofrecer funciones de Postgres que aquí no existen. **No modela la
+// semántica de la comilla doble de Spark** — ningún lenguaje de serie lo hace; eso
+// pide una definición Monarch propia de Spark SQL, que va con C4 (la superficie
+// publicada). Se anota en vez de fingir que queda cerrado.
+const CARBON_SQL_MONACO_LANGUAGE = 'sql';
+
 function registerCompletionProvider(monaco: Monaco, catalogRef: React.MutableRefObject<SchemaGroup[]>) {
-  return monaco.languages.registerCompletionItemProvider('pgsql', {
-    triggerCharacters: ['.', '"', ' '],
+  return monaco.languages.registerCompletionItemProvider(CARBON_SQL_MONACO_LANGUAGE, {
+    triggerCharacters: ['.', '`', ' '],
     provideCompletionItems: (model: MonacoEditor.ITextModel, position: { lineNumber: number; column: number }) => {
       const word = model.getWordUntilPosition(position);
       const range = {
@@ -822,7 +835,7 @@ export default function CarbonSqlEditor({ onMountTrackRecent }: CarbonSqlEditorP
         <div className={styles.editorPanel} style={editorHeight ? { flex: 'none', height: editorHeight } : undefined}>
           <Editor
             theme={darkMode ? 'carbon-dark' : 'carbon-light'}
-            defaultLanguage="pgsql"
+            defaultLanguage={CARBON_SQL_MONACO_LANGUAGE}
             value={query}
             onChange={handleContentChange}
             onMount={handleEditorMount}

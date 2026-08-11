@@ -25,7 +25,13 @@
 
 import { datasetFqn, defaultIcebergNamespace } from './fqn';
 import { extractCteNames, rewriteDottedFromRefs, scanTableRefs, ALLOWED_TABLE_FUNCTIONS } from './sql-parse';
+import { qIdent, type PlanDialect } from './ident';
 import type { SchemaColumn } from '../../types/iceberg-decode';
+
+// ⭐ C1 · `PlanDialect` se re-exporta desde su nuevo hogar (`ident.ts`) para no romper a
+// quien lo importa de aquí. El tipo vive con el CITADOR porque es lo que decide la
+// forma del SQL, no con el builder que la consume.
+export type { PlanDialect };
 
 /** Alias del catálogo Iceberg adjunto en duck-server. */
 const CATALOG_ALIAS = 'lake';
@@ -89,10 +95,6 @@ export type DuckPlanResult =
    *  profunda, que son problemas muy distintos para el usuario. */
   | { ok: false; error: string; missingToken?: string; unreadableToken?: string };
 
-function qIdent(name: string): string {
-  return `"${name.replace(/"/g, '""')}"`;
-}
-
 /** Antepone las CTEs de vista al SELECT del usuario, FUSIONÁNDOSE con su propio
  *  WITH cuando exista (las CTEs de vista van PRIMERO, así un WITH del usuario
  *  puede referenciarlas). Espeja `mergeWithCtes` de la route. */
@@ -146,22 +148,28 @@ function mergeViewCtes(ctes: string[], userSql: string): string {
  * CARA quien resuelve nombres (patrón Unity Catalog, `lib/governance/catalog-names.ts`).
  * Sin eso habría que meter aquí el nombre físico y volveríamos a tener la
  * traducción repartida en dos sitios.
+ *
+ * ⛔ **C1 (2026-08-11) · y aquí estaba el defecto D1.** Este bloque sólo arregló el CTE
+ * de la TABLA BASE. El de una **VISTA** y el de una **relación inline** seguían citando
+ * con comillas dobles —el citador de DuckDB— también con `dialect:'spark'`, y como
+ * `doubleQuotedIdentifiers=false`, `WITH "v" AS (…)` es **ParseException**: toda query
+ * del editor que tocara una vista o `information_schema` moría. Ahora los tres pasan
+ * por el citador ÚNICO de `ident.ts`.
  */
-export type PlanDialect = 'duckdb' | 'spark';
-
-/** Identificador citado para el motor: Spark siempre acepta backticks; DuckDB, comillas. */
-function qIdentFor(name: string, dialect: PlanDialect): string {
-  return dialect === 'spark'
-    ? `\`${name.replace(/`/g, '``')}\``
-    : `"${name.replace(/"/g, '""')}"`;
-}
 
 export function buildDuckReadPlan(
   selectBody: string,
   catalog: Map<string, DuckCatalogEntry>,
-  opts?: { dialect?: PlanDialect },
+  opts?: {
+    dialect?: PlanDialect;
+    /** ⭐ P·5·b·2·b · el namespace de RESOLUCIÓN de la sesión del inquilino. Las tablas
+     *  que vivan ahí no necesitan CTE: su nombre pelado ya resuelve. Ausente = no se
+     *  salta ninguno (el comportamiento de siempre). */
+    sessionNamespace?: string;
+  },
 ): DuckPlanResult {
   const dialect: PlanDialect = opts?.dialect ?? 'duckdb';
+  const sessionNamespace = opts?.sessionNamespace?.trim() || '';
   const ctes: string[] = [];               // CTEs de vista, orden topológico
   const emitted = new Set<string>();        // vistas ya convertidas en CTE
   const overlay: SchemaColumn[] = [];
@@ -203,7 +211,7 @@ export function buildDuckReadPlan(
      *  toque. `null` = vista anterior a M4: se resuelve como antes. */
     bindings?: Record<string, string> | null,
   ): { sql?: string; error?: string; missingToken?: string; unreadableToken?: string } => {
-    const collapsed = rewriteDottedFromRefs(fragment);
+    const collapsed = rewriteDottedFromRefs(fragment, dialect);
     const innerCtes = extractCteNames(collapsed);
     const scan = scanTableRefs(collapsed);
     // H5 · una FUNCIÓN DE TABLA en posición de tabla no es una tabla del Warehouse,
@@ -263,7 +271,9 @@ export function buildDuckReadPlan(
       if (entry.inlineSql) {
         const key = token.toLowerCase();
         if (!emitted.has(key)) {
-          ctes.push(`${qIdent(token)} AS (
+          // ⭐ C1 · citado por DIALECTO. Con comillas dobles esto era ParseException en
+          // Spark, y era el camino de TODA query que tocara `information_schema`.
+          ctes.push(`${qIdent(token, dialect)} AS (
 ${entry.inlineSql}
 )`);
           emitted.add(key);
@@ -300,10 +310,31 @@ ${entry.inlineSql}
         // resolver a la tabla del catálogo, nunca al CTE homónimo.
         if (dialect === 'spark') {
           const key = token.toLowerCase();
-          if (!emitted.has(key)) {
-            const ns = entry.iceberg_namespace?.trim() || defaultIcebergNamespace();
+          const ns = entry.iceberg_namespace?.trim() || defaultIcebergNamespace();
+
+          // ⭐⭐ P·5·b·2·b · EL PRÓLOGO SÓLO DONDE HACE FALTA.
+          //
+          // Desde P·5·b la sesión nace con el namespace de RESOLUCIÓN del inquilino
+          // (B9 lo probó; `p5b2-gate…` lo hizo por workspace). Para una tabla que vive
+          // **en ese mismo namespace**, el nombre pelado ya resuelve solo: el CTE
+          // sobra, y no era gratis — su forma homónima del destino fue lo que hizo
+          // **imposible el único rodeo seguro del corruptor del `DELETE`** (P·6), y el
+          // origen de tres de los seis fallos de dialecto de la semana.
+          //
+          // ⚠️ **La condición es POR TABLA, no global, y eso es lo que la hace segura.**
+          // `rewriteDottedFromRefs` colapsa TODA coordenada al último segmento, así que
+          // una tabla de OTRO namespace, sin su CTE, resolvería contra el de la sesión
+          // — la tabla equivocada, en silencio. Manteniendo el CTE exactamente para las
+          // que difieren, cada referencia sigue apuntando donde debe.
+          //
+          // ⚠️ Y sin `sessionNamespace` NO se salta nada: el default seguro es el
+          // comportamiento de siempre. Una optimización que se activa por ausencia de
+          // dato es la forma más silenciosa de romper algo.
+          const resuelveSola = !!sessionNamespace && ns === sessionNamespace;
+
+          if (!resuelveSola && !emitted.has(key)) {
             ctes.push(
-              `${qIdentFor(token, 'spark')} AS (SELECT * FROM ${ns}.${qIdentFor(token, 'spark')})`,
+              `${qIdent(token, 'spark')} AS (SELECT * FROM ${ns}.${qIdent(token, 'spark')})`,
             );
             emitted.add(key);
           }
@@ -342,7 +373,8 @@ ${entry.inlineSql}
       return r.error;
     }
     // La CTE va DESPUÉS de sus dependencias (ya empujadas por la recursión).
-    ctes.push(`${qIdent(token)} AS (\n${r.sql}\n)`);
+    // ⭐ C1 · citado por DIALECTO — ver `ident.ts`. Éste era el otro D1.
+    ctes.push(`${qIdent(token, dialect)} AS (\n${r.sql}\n)`);
     emitted.add(key);
     return null;
   };

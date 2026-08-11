@@ -59,6 +59,16 @@ class IdentidadInvalida(Exception):
 class Llamante:
     sujeto: str
     workspace_id: str
+    # ⭐ El namespace de RESOLUCIÓN del inquilino — qué significa un nombre PELADO.
+    #
+    # ⚠️ Viaja en el token, y eso NO contradice la regla del prefijo (que se DERIVA):
+    # el prefijo lo pueden calcular las dos partes, así que transportarlo crearía un
+    # segundo sitio donde equivocarse. El namespace vive en Index y **el puente no
+    # tiene base de datos, a propósito** — no hay segunda fuente con la que divergir.
+    #
+    # Y no autoriza nada: sólo decide qué significa un nombre sin cualificar. La cara
+    # sigue comprobando que la tabla no contradiga el prefijo declarado.
+    namespace: str = ""
 
     @property
     def prefijo(self) -> str:
@@ -67,6 +77,14 @@ class Llamante:
         transporta: un prefijo que viajara en el token sería un segundo lugar
         donde equivocarse."""
         return f"w_{self.workspace_id.replace('-', '').lower()}"
+
+
+_RE_NS = __import__("re").compile(r"^[A-Za-z_][\w$]*\.[A-Za-z_][\w$]*$")
+
+
+def _es_namespace(v: str) -> bool:
+    """`catalogo.esquema`. Se valida porque este valor acaba en un `USE`."""
+    return bool(_RE_NS.match(v))
 
 
 def _es_uuid(v: str) -> bool:
@@ -105,7 +123,16 @@ def verificar(cabecera: str | None) -> Llamante:
         # dejarlo llegar allí convertiría un error de contrato en un 403 confuso.
         raise IdentidadInvalida("workspaceId ausente o con forma inválida")
 
-    return Llamante(sujeto=str(carga["sub"]), workspace_id=ws)
+    # El `ns` es OPCIONAL: un token sin él es válido y la sesión cae al global. Así el
+    # despliegue no tiene que ser simultáneo con el de Node — que es lo que permite
+    # desplegar el puente primero y sin coordinar.
+    ns = str(carga.get("ns") or "").strip()
+    # Forma `catalogo.esquema`, validada aquí porque esto acaba en un `USE`. Lo que no
+    # case se IGNORA (se cae al global) en vez de mandarse al motor.
+    if ns and not _es_namespace(ns):
+        ns = ""
+
+    return Llamante(sujeto=str(carga["sub"]), workspace_id=ws, namespace=ns)
 
 
 def acunar_para_pruebas(workspace_id: str, sujeto: str = "gate", ttl_s: int = 120) -> str:

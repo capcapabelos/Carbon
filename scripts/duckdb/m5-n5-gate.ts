@@ -38,7 +38,7 @@ async function sonda(etiqueta: string, sql: string, principal: any, espera: (r: 
   console.log('M5 · N5 · information_schema CRUZABLE');
   console.log('═'.repeat(72), '\n');
 
-  const rels = await relacionesInline('select * from information_schema.columns, information_schema.tables', principal);
+  const rels = await relacionesInline('select * from information_schema.columns, information_schema.tables', principal, 'spark');
   console.log(`relaciones materializadas: ${rels.map((r) => `${r.token}=${r.filas} filas`).join(' · ')}`);
   console.log(`tamaño del literal       : ${rels.reduce((n, r) => n + r.inlineSql.length, 0)} chars\n`);
 

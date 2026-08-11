@@ -74,6 +74,12 @@ import {
   splitCtas,
 } from '@/lib/warehouse/query/sql-parse';
 import { datasetFqn, defaultIcebergNamespace } from '@/lib/warehouse/query/fqn';
+import type { PlanDialect } from '@/lib/warehouse/query/ident';
+import { auditarPlan, modoDelAuditor, lineaDeAuditoria, hechosDelPlan } from './plan-auditor';
+import { namespaceDeLectura } from '@/lib/warehouse/query/workspace-namespace';
+import {
+  modoDelGuardian, riesgoDeBorradoConNulos, explicarRiesgo,
+} from '@/lib/warehouse/query/delete-null-guard';
 import { getTableStatus } from '@/lib/lakehouse/table-status-client';
 import { getEngineAdapter, getSqlEngine } from './engines';
 import { writeDatasetRowsPg, type WriteMode as PgMode } from '@/lib/workers/polling/dataset-writer';
@@ -487,10 +493,40 @@ function qualifyWriteTarget(sql: string, token: string, fqn: string): string {
   if (!site) return sql;
   if (site.rest.startsWith(fqn)) return sql; // ya cualificado para este motor
 
-  const ident = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const target = new RegExp('^(?:"' + ident + '"|`' + ident + '`|' + ident + ')\\b', 'i');
-  if (!target.test(site.rest)) return sql; // el destino declarado no es el que abre el DML
-  return site.head + site.rest.replace(target, fqn);
+  // ⭐⭐ P·5 (2026-08-11) · **EL MISMO FALLO, POR UNA TERCERA RUTA.**
+  //
+  // Aquí sólo se probaba el token TAL COMO LO ESCRIBIÓ EL USUARIO. Pero cuando el
+  // usuario cualifica (`DELETE FROM main.default.t`), **el plan de lectura ya lo ha
+  // colapsado**: `rewriteDottedFromRefs` reescribe todo `FROM a.b.c` a `FROM c`, y un
+  // `DELETE FROM` **lleva la palabra FROM**. ⇒ para cuando esto corre, el SQL dice `t`
+  // y el token dice `main.default.t`: no casaban, y esto **devolvía el SQL intacto EN
+  // SILENCIO** — que es literalmente lo que el comentario de arriba cuenta que ya pasó
+  // una vez con el ancla `^`.
+  //
+  // ⛔⛔ Y no era cosmético: el destino se quedaba PELADO **junto a una CTE homónima**
+  // que el propio plan antepone. Medido en `p6-b-diag-rodeo.ts`, esa combinación —y
+  // sólo esa— hace que un `DELETE … AND col IS NOT NULL` FALLE, o sea que **hacía
+  // imposible el único rodeo seguro del corruptor de C3**.
+  //
+  // ⇒ Se prueban las dos formas legítimas: el token entero y su ÚLTIMO SEGMENTO, que es
+  // lo que el colapso deja. Es la misma regla que P·3 tuvo que aprender en su
+  // comparador: comparar contra una sola forma mide el instrumento, no el sistema.
+  const formas = [token];
+  const ultimo = token.split('.').pop();
+  if (ultimo && ultimo !== token) formas.push(ultimo);
+
+  for (const forma of formas) {
+    const ident = forma.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const target = new RegExp('^(?:"' + ident + '"|`' + ident + '`|' + ident + ')\\b', 'i');
+    if (target.test(site.rest)) return site.head + site.rest.replace(target, fqn);
+  }
+
+  // ⚠️ Ninguna forma casó. **No se calla**: un destino sin cualificar sale al motor
+  // junto a una CTE homónima, y ahí es donde vive el daño. Se sigue devolviendo el SQL
+  // —cambiar eso a un throw es una decisión de comportamiento que no toca aquí— pero
+  // deja de ser invisible, que es la regla de §12·9.
+  console.log(`[qualifyWriteTarget] ⚠️ el destino declarado "${token}" no aparece al abrir el DML — se envía SIN cualificar`);
+  return sql;
 }
 
 interface DmlControlPlaneOutcome {
@@ -1545,6 +1581,34 @@ const runQueryInner: RunQuery = async (rawSql, principal, opts) => {
   const explain = extractExplainPrefix(rawSql);
   const sql = explain ? explain.rest : rawSql;
 
+  // 0 · ⭐⭐ EL MOTOR, LO PRIMERO — porque **la FORMA del SQL depende de él**.
+  //
+  // Estaba más abajo, justo antes de planificar, y C1 (2026-08-11) lo subió hasta
+  // aquí: no sólo el plan depende del dialecto, también el CUERPO de las relaciones
+  // inline (`information_schema`), que se materializa ANTES. Con el motor elegido
+  // después, esas relaciones se emitían siempre con el citador de DuckDB y morían en
+  // Spark con ParseException — la mitad de D1.
+  //
+  // Adelantarlo no cambia la decisión (`elegirMotorDeLectura` sólo mira el registro de
+  // motores y el entorno, nunca la query) y refuerza lo que ya buscaba: si el motor no
+  // está disponible, se falla ANTES de tocar el catálogo.
+  // ⚠️ El criterio es `op === 'write'`, EXACTAMENTE el mismo del que se deriva
+  // `writeTarget` más abajo. Usar `opts.writeTarget` aquí sería otro criterio: un
+  // destino declarado sobre una query de lectura elegiría un motor arriba y otro
+  // abajo, y el plan saldría con el dialecto del que no ejecuta.
+  const motor = elegirMotorDeLectura(op === 'write');
+  const dialecto: PlanDialect = motor.engine === 'spark' ? 'spark' : 'duckdb';
+
+  // ⭐ P·5·b·2·b · El namespace de RESOLUCIÓN del inquilino se resuelve AQUÍ porque lo
+  // necesitan DOS cosas: el plan (para saber qué tablas no necesitan prólogo) y la
+  // gobernanza (para que la sesión del motor lo adopte). Resolverlo dos veces sería
+  // dos sitios donde divergir sobre la misma pregunta.
+  // ⚠️ `principalWorkspaceId`, no el `workspaceId` que se deriva más abajo de las
+  // tablas del plan: el namespace es del INQUILINO QUE PREGUNTA. Derivarlo de las
+  // tablas sería circular —hace falta para resolverlas— y además `runQuery` ya exige
+  // que las tablas sean del workspace del principal, así que no hay dos respuestas.
+  const nsLectura = await namespaceDeLectura(principalWorkspaceId);
+
   // 1 · CATÁLOGO — identidad lógica. La puerta resuelve los nombres; la superficie
   //     ya no es dueña del resolutor (si no, gobernaríamos coordenadas ajenas).
   const catalog = await buildWarehouseCatalog({ userId, workspaceId: principalWorkspaceId });
@@ -1553,7 +1617,7 @@ const runQueryInner: RunQuery = async (rawSql, principal, opts) => {
   // mencione entran en el catálogo como entradas con cuerpo LITERAL: para el plan son
   // una vista más. Las filas salen de Index ya filtradas por el principal, así que el
   // motor recibe dato autorizado y sigue ciego. Cuesta cero si no se mencionan.
-  const inlines = await relacionesInline(sql, { userId, workspaceId: principalWorkspaceId });
+  const inlines = await relacionesInline(sql, { userId, workspaceId: principalWorkspaceId }, dialecto);
   const relacionesInlineUsadas = inlines.length;
   for (const rel of inlines) {
     catalog.set(rel.token.toLowerCase(), {
@@ -1576,17 +1640,10 @@ const runQueryInner: RunQuery = async (rawSql, principal, opts) => {
   // con su propio AST (M2c); Spark no, y recibía `FROM diets` → `UnresolvedRelation`.
   // Planificar primero y elegir después obligaba a que un plan sirviera para dos
   // dialectos distintos — que es justo lo que no se puede.
-  //
-  // Adelantarlo no cambia la decisión (`elegirMotorDeLectura` sólo mira el registro
-  // de motores y el entorno, nunca la query) y tiene un efecto bueno: si el motor no
-  // está disponible, se falla ANTES de resolver el catálogo y construir el plan.
-  // ⚠️ El criterio es `op === 'write'`, EXACTAMENTE el mismo del que se deriva
-  // `writeTarget` más abajo. Usar `opts.writeTarget` aquí sería otro criterio: un
-  // destino declarado sobre una query de lectura elegiría un motor arriba y otro
-  // abajo, y el plan saldría con el dialecto del que no ejecuta.
-  const motor = elegirMotorDeLectura(op === 'write');
+  // ⇒ C1 lo subió aún más arriba (paso 0): ver allí el porqué.
   const planResult = buildDuckReadPlan(sql, catalog, {
-    dialect: motor.engine === 'spark' ? 'spark' : 'duckdb',
+    dialect: dialecto,
+    sessionNamespace: nsLectura,
   });
   if (!planResult.ok) {
     // ⭐ M5 · N3 — «lo ves y no puedes leerlo» es un tercer motivo, y colapsarlo en
@@ -1808,15 +1865,100 @@ const runQueryInner: RunQuery = async (rawSql, principal, opts) => {
 
   // 4 · GOBERNANZA — el objeto único que cruza la puerta y llega CERRADO al motor,
   //     que queda ciego (no resuelve nombres, no decide política, no ve credenciales).
+  // ⭐ El namespace de RESOLUCIÓN lo resuelve LA PUERTA, que es quien conoce Index —
+  // no el adaptador de motor, que sigue ciego. Es el mismo reparto que `writeTarget`.
   const session: GovernanceContext = {
     principal: { ...principal, workspaceId },
     credential: { kind: 'proxied' },
+    defaultNamespace: nsLectura,
     ...(writeTarget ? { writeTarget: writeTarget.fqn } : {}),
   };
 
   const planSql = writeTarget
     ? qualifyWriteTarget(plan.sql, writeTarget.token, writeTarget.fqn)
     : plan.sql;
+
+  // ── 4·bis · ⭐⭐ P·4 · EL AUDITOR DEL PLAN ─────────────────────────────────
+  //
+  // Le pregunta al MOTOR qué va a leer, y comprueba que la puerta lo haya mirado.
+  //
+  // **Por qué sobre `planSql` y no sobre el SQL del usuario**: porque es el que se
+  // ejecuta, con las vistas ya expandidas. Medido en P·4·0 — sobre el del usuario,
+  // `SELECT * FROM una_vista` sólo enseña la vista y **las tablas de dentro quedarían
+  // sin gobernar**, que es exactamente lo que el comentario de §3 ya advertía. Es
+  // además dónde autoriza la industria: PostgreSQL comprueba privilegios TRAS la
+  // reescritura, y Trino durante el análisis con los nombres ya resueltos.
+  //
+  // **Por qué audita y no decide (todavía)**: es la etapa de sombra que Envoy, Istio y
+  // OPA hacen antes de aplicar un control de autorización. ⛔ Y NO es el destino: el
+  // criterio de salida está escrito en `CRITERIO_DE_SALIDA`, y después P·4·bis retira
+  // el segundo parser — porque dos parsers decidiendo sobre la misma entrada es un
+  // **parser differential**, que es una vulnerabilidad con nombre, no una deuda de
+  // estilo.
+  // ── 4·ter · ⭐⭐⭐ P·6 · EL GUARDIÁN DEL `DELETE` ──────────────────────────
+  //
+  // La razón de todo el approach del parser. C3 midió que
+  // **`DELETE … WHERE col <> valor` borra también las filas donde `col` es NULL** — sin
+  // error, commiteando, y destruyendo filas que nadie pidió borrar. El estándar dice
+  // que un DELETE sólo elimina lo que es TRUE.
+  //
+  // ⭐ Sólo se puede detectar aquí porque **el motor normaliza las tres formas
+  // peligrosas en una** (`<>`, `!=`, `NOT (=)` → `NOT ('col = val)`). Buscarlo en el
+  // SQL del usuario habría sido la séptima repetición del fallo de la semana.
+  //
+  // ⚠️ Esto **SÍ espera**: es una decisión, no una medición, y llega antes de ejecutar.
+  // El coste (~500 ms la primera vez, cacheado después) lo paga sólo la escritura, que
+  // es donde está lo irreversible.
+  const modoGuardian = modoDelGuardian();
+  if (process.env.P6_DEBUG_SQL === '1' && op === 'write') {
+    console.log(`[p6-debug] planSql ⇒\n${planSql}\n`);
+  }
+  if (modoGuardian !== 'off' && op === 'write') {
+    const h = await hechosDelPlan({ engine: motor, sqlEjecutado: planSql, session, signal: opts?.signal });
+    if (h.ok) {
+      const riesgo = riesgoDeBorradoConNulos(h.hechos);
+      if (riesgo) {
+        console.log(`[delete-guard:${modoGuardian}] riesgo columnas=[${riesgo.columnas}] pred=${riesgo.predicado}`);
+        if (modoGuardian === 'reject') {
+          throw new QueryRejectedError('plan-failed', explicarRiesgo(riesgo));
+        }
+      }
+    } else {
+      // ⚠️ No se pudo mirar. **No se degrada a «adelante»**: se dice. Un guardián que
+      // se abre solo cuando no puede ver es peor que no tenerlo, porque da confianza.
+      console.log(`[delete-guard:${modoGuardian}] NO SE PUDO COMPROBAR · ${h.estado}: ${h.motivo}`);
+    }
+  }
+
+  const modoAuditor = modoDelAuditor();
+  if (modoAuditor !== 'off') {
+    const vioLaPuerta = [
+      ...plan.baseTables.map((b) => b.token),
+      ...(writeTarget ? [writeTarget.token] : []),
+    ];
+    // `motor`, no `engine`: `engine` es su alias y se declara más abajo. Usar el alias
+    // aquí compilaba en la cabeza y no en `tsc` — que es para lo que está `tsc`.
+    const entradaAuditor = { engine: motor, sqlEjecutado: planSql, vioLaPuerta, session, signal: opts?.signal };
+
+    if (modoAuditor === 'enforce') {
+      // El destino: se decide ANTES de ejecutar, y se rechaza el agujero.
+      const v = await auditarPlan(entradaAuditor);
+      console.log(lineaDeAuditoria(v, modoAuditor));
+      if (v.estado === 'no-vista') {
+        throw new QueryRejectedError(
+          'plan-failed',
+          `La consulta leería objetos que la puerta no autorizó: ${v.faltan.join(', ')}.`,
+        );
+      }
+    } else {
+      // ⭐ En SOMBRA no se espera: medir no puede costarle latencia al usuario, y un
+      // fallo del auditor no puede ser un fallo de la query — sería convertir un
+      // instrumento de medida en un modo de fallo.
+      void auditarPlan(entradaAuditor)
+        .then((v) => console.log(lineaDeAuditoria(v, modoAuditor)))
+        .catch((e) => console.log(`[auditor:${modoAuditor}] no-medido · ${e?.message ?? e}`));
+    }
+  }
 
   const request: QueryRequest = {
     // Un EXPLAIN devuelve el PLAN, no filas de negocio → el prefijo se normaliza al

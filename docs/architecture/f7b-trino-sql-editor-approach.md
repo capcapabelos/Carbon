@@ -1,5 +1,16 @@
 # F7·b · Approach — Trino como motor principal del SQL Editor (lectura Y escritura)
 
+> # 🗄️ IMAGEN LEGACY — REGISTRO DE LO QUE PASÓ, NO PLAN VIGENTE
+>
+> **Congelado el 2026-08-11.** Trino se **demolió el 2026-08-09**; el SQL Editor lee y
+> escribe hoy **por Spark** ([`sustrato-04.md`](sustrato-04.md) §7). Y la decisión que
+> encabeza este documento —*«Carbon SQL es Trino SQL»*— quedó **sustituida el
+> 2026-08-11 por «Carbon SQL = Spark SQL (ANSI)»**.
+>
+> **Se conserva a propósito**: es el registro de por qué se tomó aquel camino y qué se
+> midió por él. No se ejecuta nada de aquí. Lo vigente manda desde
+> [`sustrato-04.md`](sustrato-04.md).
+
 > **Decisión del owner 2026-08-08:** Carbon SQL es Trino SQL; el SQL Editor debe leer y
 > escribir el Warehouse **por Trino**, y DuckDB sale del mapa.
 >

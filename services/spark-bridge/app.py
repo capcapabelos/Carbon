@@ -267,7 +267,7 @@ def ejecutar(p: PeticionSql, authorization: str | None = Header(default=None)) -
     quien = _quien(authorization)
     # ⭐ El prefijo se DERIVA del workspace del token, no llega del cliente. Un
     # prefijo transportado sería un segundo sitio donde mentir.
-    spark = POOL.obtener(quien.workspace_id, quien.prefijo)
+    spark = POOL.obtener(quien.workspace_id, quien.prefijo, quien.namespace)
 
     # ⭐ B8 · la recuperación se pasa como CIERRE, no como acceso al POOL desde
     # `_ejecutar`. Así el reintento sólo puede hacer exactamente esto —tirar la
@@ -275,7 +275,7 @@ def ejecutar(p: PeticionSql, authorization: str | None = Header(default=None)) -
     # segundo intento con otro prefijo.
     def _rehacer_sesion() -> Any:
         POOL.invalidar(quien.workspace_id)
-        return POOL.obtener(quien.workspace_id, quien.prefijo)
+        return POOL.obtener(quien.workspace_id, quien.prefijo, quien.namespace)
 
     s = Sentencia(id=str(uuid.uuid4()), sql=p.statement, workspace_id=quien.workspace_id)
     with _lock:

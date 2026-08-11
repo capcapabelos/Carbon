@@ -52,6 +52,24 @@ AUTH_MANAGER = os.environ.get(
     "CATALOG_AUTH_MANAGER", "com.dremio.iceberg.authmgr.oauth2.OAuth2Manager"
 )
 
+# ⭐ P·5·b · el namespace que la sesión adopta al nacer. Vacío = no se fija (el
+# comportamiento de antes).
+#
+# ⚠️ **CORRECCIÓN (mismo día): esto NO es «el mismo que `LAKEHOUSE_NAMESPACE`».** Son
+# dos defaults distintos y confundirlos fue un error de encuadre:
+#
+#   · `LAKEHOUSE_NAMESPACE` (Node) → **COLOCACIÓN**: dónde nace un dataset sin coordenada.
+#   · `DEFAULT_NAMESPACE` (aquí)   → **RESOLUCIÓN**: qué significa un nombre pelado al leer.
+#
+# Databricks también los separa. La regla dura es sólo una: el de RESOLUCIÓN tiene que
+# ser donde están las tablas de quien pregunta.
+#
+# ⚠️⚠️ Y por eso este valor GLOBAL es **transitorio**: vale mientras haya un solo
+# inquilino con datos. La forma correcta es **por workspace** —como el *workspace default
+# catalog* de Databricks—, y el sitio ya existe: este pool crea una sesión por inquilino
+# y recibe su `workspace_id`. Declarado en `carbon-sql-contract.ts::NAMESPACE_POR_DEFECTO`
+# para que no se fosilice como constante.
+DEFAULT_NAMESPACE = os.environ.get("DEFAULT_NAMESPACE", "").strip()
 MAX_SESIONES = int(os.environ.get("MAX_SESIONES", "8"))
 INACTIVIDAD_S = float(os.environ.get("INACTIVIDAD_S", "1800"))  # 30 min
 
@@ -62,6 +80,10 @@ class Entrada:
     prefijo: str
     ultimo_uso: float
     creada_ms: float
+    # ⭐ El namespace de resolución con el que está la sesión AHORA. Se guarda para no
+    # re-emitir el `USE` en cada petición —sería un viaje de más por query— y para
+    # detectar cuándo el inquilino ha cambiado su default.
+    namespace: str = ""
 
 
 class PoolSesiones:
@@ -90,7 +112,7 @@ class PoolSesiones:
         self._recreaciones = 0
 
     # ── construcción ────────────────────────────────────────────────────────
-    def _crear(self, prefijo: str):
+    def _crear(self, prefijo: str, ns: str = ""):
         from pyspark.sql import SparkSession
 
         t0 = time.perf_counter()
@@ -151,7 +173,48 @@ class PoolSesiones:
         c.set(f"spark.sql.catalog.{n}.header.X-Iceberg-Access-Delegation", "vended-credentials")
         c.set(f"spark.sql.catalog.{n}.io-impl", "org.apache.iceberg.aws.s3.S3FileIO")
         c.set("spark.sql.defaultCatalog", n)
+
+        # ── ⭐⭐ P·5·b · EL NAMESPACE POR DEFECTO DE LA SESIÓN ──────────────
+        #
+        # Medido en B9 (`scripts/bridge/b9-use-namespace.ts`): una sesión nace con
+        # `current_schema()` **VACÍO**. Ésa —y no una carencia del motor— es la causa de
+        # que `FROM diets` diera `UnresolvedRelation`, y por tanto la razón de que el
+        # plan de lectura antepusiera un **prólogo de CTEs** cualificando cada tabla.
+        #
+        # Ese prólogo salió caro: es el origen de tres de los seis fallos de dialecto de
+        # la semana, y en P·6 se midió que su CTE homónima **hacía imposible el único
+        # rodeo seguro** del corruptor del `DELETE`.
+        #
+        # B9 probó las tres propiedades que hacen viable la alternativa: `USE` se
+        # acepta, **persiste entre peticiones HTTP** (el pool las reutiliza) y el nombre
+        # pelado resuelve **sin regresión** de la coordenada completa.
+        #
+        # ⚠️ Va en `try`: si el namespace no existe para el prefijo de este inquilino,
+        # **la sesión tiene que nacer igual**. Sin la red, un inquilino sin ese namespace
+        # se quedaría sin poder consultar nada — cambiaríamos un prólogo incómodo por
+        # una caída. Y se DICE, porque una sesión sin namespace por defecto se comporta
+        # distinto y eso no puede ser invisible.
+        if ns:
+            self._usar(spark, ns, prefijo)
+
         return spark, (time.perf_counter() - t0) * 1000.0
+
+    def _usar(self, spark: Any, ns: str, prefijo: str) -> None:
+        """Fija el namespace de resolución de una sesión.
+
+        ⚠️ **Nunca propaga**: si el namespace no existe para el prefijo de este
+        inquilino, la sesión tiene que seguir sirviendo — un default de comodidad no
+        puede convertirse en una caída. Y se DICE, porque una sesión sin él resuelve
+        los nombres pelados de otra manera y eso no puede ser invisible.
+        """
+        try:
+            spark.sql(f"USE {ns}")
+        except BaseException as e:  # noqa: BLE001
+            print(
+                f"[p5b] la sesión se queda SIN namespace de resolución · prefijo={prefijo} "
+                f"· ns={ns} · {type(e).__name__}",
+                flush=True,
+            )
 
     # ── ciclo de vida ───────────────────────────────────────────────────────
     def _cerrar(self, ws: str, e: Entrada) -> None:
@@ -172,8 +235,9 @@ class PoolSesiones:
             ws, e = self._e.popitem(last=False)  # la menos usada recientemente
             self._cerrar(ws, e)
 
-    def obtener(self, workspace_id: str, prefijo: str):
+    def obtener(self, workspace_id: str, prefijo: str, namespace: str = ""):
         ahora = time.monotonic()
+        ns = namespace or DEFAULT_NAMESPACE
         with self._lock:
             self._podar(ahora)
             e = self._e.get(workspace_id)
@@ -187,10 +251,18 @@ class PoolSesiones:
                 else:
                     e.ultimo_uso = ahora
                     self._e.move_to_end(workspace_id)
+                    # ⭐ El namespace es estado MUTABLE de la sesión, no config de
+                    # catálogo: si cambió, se re-emite el `USE` y ya está. Tirar la
+                    # sesión costaría el 47× de una fría por un ajuste que se arregla
+                    # con una sentencia — y el prefijo, que sí es identidad, ya se ha
+                    # comprobado arriba.
+                    if ns and e.namespace != ns:
+                        self._usar(e.spark, ns, prefijo)
+                        e.namespace = ns
                     return e.spark
 
-            spark, ms = self._crear(prefijo)
-            self._e[workspace_id] = Entrada(spark=spark, prefijo=prefijo, ultimo_uso=ahora, creada_ms=ms)
+            spark, ms = self._crear(prefijo, ns)
+            self._e[workspace_id] = Entrada(spark=spark, prefijo=prefijo, namespace=ns, ultimo_uso=ahora, creada_ms=ms)
             self._e.move_to_end(workspace_id)
             self._podar(ahora)
             return spark

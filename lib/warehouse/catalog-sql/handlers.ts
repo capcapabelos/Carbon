@@ -221,7 +221,11 @@ export async function handleCreateView(
   //    cuerpo se persiste VERBATIM y lo ejecuta DuckDB al consultar la vista.
   const objs = await leerWarehouse(principal);
   const catalog = catalogoDesde(objs);
-  const scanned = rewriteDottedFromRefs(body);
+  // ⭐ C1 · aquí el resultado se ESCANEA, no se ejecuta: `scanned` sólo sirve para
+  // descubrir qué referencia el cuerpo (que se persiste VERBATIM). El dialecto es el
+  // del motor que ejecutará la vista al consultarla, y `scanTableRefs` lee las dos
+  // formas de citado, así que el escaneo no depende de esta elección.
+  const scanned = rewriteDottedFromRefs(body, 'spark');
   const cteNames = extractCteNames(scanned);
   // H5 · el cuerpo de la vista se persiste VERBATIM, así que lo que no se vea aquí
   // se ejecuta después cada vez que alguien consulte la vista. `buildDuckReadPlan`

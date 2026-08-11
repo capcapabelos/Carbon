@@ -19,7 +19,7 @@ const tabla = (nombre: string) =>
 
 describe('① el literal', () => {
   it('emite VALUES con las columnas declaradas', () => {
-    const sql = sqlDeValores(['a', 'b'], [{ a: 'x', b: 1 }, { a: 'y', b: 2 }]);
+    const sql = sqlDeValores(['a', 'b'], [{ a: 'x', b: 1 }, { a: 'y', b: 2 }], 'duckdb');
     expect(sql).toContain("('x', 1)");
     expect(sql).toContain("('y', 2)");
     expect(sql).toContain('_t("a", "b")');
@@ -28,19 +28,19 @@ describe('① el literal', () => {
   it('⭐ escapa las comillas — los nombres de tabla son DATOS del usuario', () => {
     // Sin duplicar el apóstrofo, un dataset llamado `O'Brien` inyectaría SQL en una
     // consulta que la puerta da por buena. Es la misma clase de fallo que M2c mató.
-    const sql = sqlDeValores(['n'], [{ n: "O'Brien" }]);
+    const sql = sqlDeValores(['n'], [{ n: "O'Brien" }], 'duckdb');
     expect(sql).toContain("('O''Brien')");
-    const raro = sqlDeValores(['n'], [{ n: "'); DROP TABLE x; --" }]);
+    const raro = sqlDeValores(['n'], [{ n: "'); DROP TABLE x; --" }], 'duckdb');
     expect(raro).toContain("('''); DROP TABLE x; --')");
   });
 
   it('null, booleanos y no-finitos', () => {
-    const sql = sqlDeValores(['a', 'b', 'c'], [{ a: null, b: true, c: Infinity }]);
+    const sql = sqlDeValores(['a', 'b', 'c'], [{ a: null, b: true, c: Infinity }], 'duckdb');
     expect(sql).toContain('(NULL, TRUE, NULL)');   // un `inf` no es un literal SQL
   });
 
   it('② una relación VACÍA conserva su forma', () => {
-    const sql = sqlDeValores(['x', 'y'], []);
+    const sql = sqlDeValores(['x', 'y'], [], 'duckdb');
     expect(sql).toMatch(/SELECT NULL AS "x", NULL AS "y" WHERE false/);
   });
 
@@ -92,5 +92,80 @@ describe('③ el PLAN la trata como una vista de cuerpo literal', () => {
     if (!r.ok) return;
     expect(r.plan.sql).not.toContain('WITH');
     expect(r.plan.baseTables.map((b) => b.token)).toEqual(['ventas']);
+  });
+});
+
+// ============================================================================
+// ⭐ C1 (2026-08-11) · REGRESIÓN DE D1 — el dialecto manda el citado
+// ============================================================================
+//
+// Medido contra Spark 4.1.2 el 2026-08-11: `spark.sql.ansi.doubleQuotedIdentifiers`
+// es `false`, o sea que `"x"` es un LITERAL DE CADENA. Con comillas dobles,
+//
+//     WITH "information_schema.tables" AS (…)   →  ParseException
+//
+// y ése era el camino de TODA query del editor que tocara una vista o
+// `information_schema`. Estas pruebas fijan que ni el nombre de la CTE ni el cuerpo
+// vuelvan a salir citados con comillas dobles hacia Spark.
+//
+// ⚠️ Se prueban las DOS direcciones: que Spark lleve backtick **y** que DuckDB siga
+// llevando comilla doble. Un test que sólo mirara Spark aprobaría un citador que
+// hubiera roto el otro motor.
+
+describe('⭐ C1 · el citado depende del DIALECTO (regresión de D1)', () => {
+  const cuerpoSpark = sqlDeValores(['table_name'], [{ table_name: 'a' }], 'spark');
+  const catSpark = new Map<string, any>([
+    entradaInline('information_schema.tables', cuerpoSpark),
+    tabla('ventas'),
+  ] as any);
+
+  it('el CUERPO de la relación cita las columnas con BACKTICK en Spark', () => {
+    expect(cuerpoSpark).toContain('_t(`table_name`)');
+    expect(cuerpoSpark).not.toContain('"table_name"');
+  });
+
+  it('…y con COMILLA DOBLE en DuckDB', () => {
+    const d = sqlDeValores(['table_name'], [{ table_name: 'a' }], 'duckdb');
+    expect(d).toContain('_t("table_name")');
+    expect(d).not.toContain('`table_name`');
+  });
+
+  it('una relación VACÍA también respeta el dialecto', () => {
+    expect(sqlDeValores(['x'], [], 'spark')).toContain('NULL AS `x`');
+    expect(sqlDeValores(['x'], [], 'duckdb')).toContain('NULL AS "x"');
+  });
+
+  it('⭐ el NOMBRE de la CTE de la relación inline sale con backtick en Spark', () => {
+    const r = buildDuckReadPlan(
+      'SELECT * FROM information_schema.tables', catSpark, { dialect: 'spark' },
+    );
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.plan.sql).toContain('`information_schema.tables` AS (');
+    // ⛔ lo que rompía: el mismo nombre entre comillas dobles.
+    expect(r.plan.sql).not.toContain('"information_schema.tables" AS (');
+  });
+
+  it('⭐⭐ el NOMBRE de la CTE de una VISTA sale con backtick en Spark', () => {
+    const catVista = new Map<string, any>([
+      tabla('ventas'),
+      ['mi_vista', { id: 'ds-v', viewSql: 'SELECT * FROM ventas', workspace_id: 'ws-1', legible: true }],
+    ] as any);
+    const r = buildDuckReadPlan('SELECT * FROM mi_vista', catVista, { dialect: 'spark' });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.plan.sql).toContain('`mi_vista` AS (');
+    expect(r.plan.sql).not.toContain('"mi_vista" AS (');
+  });
+
+  it('…y con comilla doble cuando el dialecto es DuckDB', () => {
+    const catVista = new Map<string, any>([
+      tabla('ventas'),
+      ['mi_vista', { id: 'ds-v', viewSql: 'SELECT * FROM ventas', workspace_id: 'ws-1', legible: true }],
+    ] as any);
+    const r = buildDuckReadPlan('SELECT * FROM mi_vista', catVista, { dialect: 'duckdb' });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.plan.sql).toContain('"mi_vista" AS (');
   });
 });

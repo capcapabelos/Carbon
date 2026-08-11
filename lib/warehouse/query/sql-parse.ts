@@ -10,6 +10,8 @@
 // resoluble por el catálogo (los namespaces Iceberg llevan puntos y no se pueden
 // deletrear sin comillas).
 
+import { qIdent, type PlanDialect } from './ident';
+
 /**
  * Extract table names from a simple SELECT query.
  * Handles: FROM "table", FROM table, JOIN "table", JOIN table
@@ -49,8 +51,14 @@ export function extractTableNames(sql: string): string[] {
  *  valid Postgres/DuckDB identifier when the namespace carries dots) to its bare
  *  last segment, which the catalog resolves. Bare names and whole-quoted FQNs
  *  (`"a.b.c"`) are left untouched. Only the table position right after FROM/JOIN
- *  is touched, never columns. */
-export function rewriteDottedFromRefs(sql: string): string {
+ *  is touched, never columns.
+ *
+ *  ⭐ C1 (2026-08-11) · TOMA EL DIALECTO, y no es cosmético: el caso
+ *  `information_schema` **cita**, y con comillas dobles ese identificador es un
+ *  LITERAL en Spark (`doubleQuotedIdentifiers=false`) ⇒ ParseException. El citado
+ *  tiene que ser el MISMO que el de la CTE que emite el plan, o la referencia no
+ *  casa con su relación. Por eso los dos pasan por `ident.ts`. */
+export function rewriteDottedFromRefs(sql: string, dialect: PlanDialect): string {
   return sql.replace(/(\b(?:FROM|JOIN)\s+)([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+)/gi, (_m, kw, ref) => {
     // ⭐ M5 · N5 · `information_schema.<rel>` NO se colapsa al último segmento: se
     // colapsa al nombre ENTERO, citado. Aquí el prefijo no es una coordenada de
@@ -58,19 +66,27 @@ export function rewriteDottedFromRefs(sql: string): string {
     // nombre de la relación. Citado, casa con la CTE que el plan emite con ese mismo
     // nombre (`catalog-sql/inline-relation.ts`), igual que una FQN entrecomillada
     // casa con su clave del catálogo.
-    if (/^information_schema\./i.test(ref)) return `${kw}"${ref.toLowerCase()}"`;
+    if (/^information_schema\./i.test(ref)) return `${kw}${qIdent(ref.toLowerCase(), dialect)}`;
     const last = ref.split('.').pop();
     return `${kw}${last}`;
   });
 }
 
 /** Collect the user's own CTE names (`WITH a AS (...), b AS (...)`) so they're
- *  NOT treated as warehouse tables. Heuristic but covers the common shapes. */
+ *  NOT treated as warehouse tables. Heuristic but covers the common shapes.
+ *
+ *  ⭐ C1 · reconoce el nombre CITADO además del pelado. Carbon SQL declara el backtick
+ *  como su identificador (§4·2 del contrato), así que un `` WITH `x` AS (…) `` es la
+ *  forma que el usuario tiene delante — y sin esto su CTE se tomaba por una tabla del
+ *  Warehouse y la puerta la rechazaba por no resolver. */
 export function extractCteNames(sql: string): Set<string> {
   const names = new Set<string>();
-  const re = /(?:\bWITH\b|,)\s*(?:RECURSIVE\s+)?([A-Za-z_]\w*)\s+AS\s*\(/gi;
+  const re = /(?:\bWITH\b|,)\s*(?:RECURSIVE\s+)?(?:`([^`]+)`|"([^"]+)"|([A-Za-z_]\w*))\s+AS\s*\(/gi;
   let m: RegExpExecArray | null;
-  while ((m = re.exec(sql)) !== null) names.add(m[1].toLowerCase());
+  while ((m = re.exec(sql)) !== null) {
+    const nombre = m[1] ?? m[2] ?? m[3];
+    if (nombre) names.add(nombre.toLowerCase());
+  }
   return names;
 }
 
@@ -188,11 +204,17 @@ export function scanTableRefs(sql: string): TableRefScan {
       if (listDepth === depth) expectItem = true;   // otro item de la MISMA lista
       continue;
     }
-    if (ch === '"') {                                // identificador citado
+    // ⭐ C1 · el BACKTICK entra aquí, y no era cosmético: Carbon SQL declara el
+    // backtick como su identificador y el plan ya emite CTEs con él. Sin esta rama,
+    // `` FROM `mi tabla` `` no se veía como posición de tabla — el escáner se comía
+    // los backticks de uno en uno y registraba `mi` como nombre. Fallaba CERRADO (la
+    // puerta rechaza lo que no resuelve), pero con el mensaje equivocado.
+    if (ch === '"' || ch === '`') {                  // identificador citado
+      const q = ch;
       let j = i + 1, buf = '';
       while (j < n) {
-        if (s[j] === '"' && s[j + 1] === '"') { buf += '"'; j += 2; continue; }
-        if (s[j] === '"') { j++; break; }
+        if (s[j] === q && s[j + 1] === q) { buf += q; j += 2; continue; }
+        if (s[j] === q) { j++; break; }
         buf += s[j]; j++;
       }
       if (expectItem && buf) { names.push(buf); expectItem = false; }
@@ -220,11 +242,15 @@ export function scanTableRefs(sql: string): TableRefScan {
         let p = skipSpace(i);
         while (s[p] === '.') {
           let q = skipSpace(p + 1);
-          if (s[q] === '"') {
+          // ⭐ C1 · el segmento citado puede venir con backtick (`main.default.`t``),
+          // que es la forma que emite el propio plan y la que escribe un usuario de
+          // Spark. Antes sólo se reconocía con comillas dobles.
+          if (s[q] === '"' || s[q] === '`') {
+            const qc = s[q];
             let r = q + 1, buf = '';
             while (r < n) {
-              if (s[r] === '"' && s[r + 1] === '"') { buf += '"'; r += 2; continue; }
-              if (s[r] === '"') { r++; break; }
+              if (s[r] === qc && s[r + 1] === qc) { buf += qc; r += 2; continue; }
+              if (s[r] === qc) { r++; break; }
               buf += s[r]; r++;
             }
             last = buf; p = skipSpace(r); i = r;

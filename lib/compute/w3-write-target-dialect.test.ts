@@ -165,6 +165,27 @@ describe('W3·a·0 · el destino se cualifica al dialecto del MOTOR', () => {
     expect(site).not.toMatch(/DELETE\s+FROM\s+`?ventas`?\s/i);
   });
 
+  it('⭐⭐⭐ P·5 · REGRESIÓN · un DELETE con el destino YA CUALIFICADO por el usuario', async () => {
+    // ⛔⛔ **La tercera ruta del mismo fallo**, encontrada por el gate de P·6.
+    //
+    // El test de arriba pasa el destino PELADO (`ventas`). Un usuario lo escribe
+    // CUALIFICADO (`DELETE FROM main.test.ventas`) — y ahí `rewriteDottedFromRefs` ya
+    // lo ha colapsado a `ventas` en el SQL, porque un `DELETE FROM` **lleva la palabra
+    // FROM**. El token declarado seguía diciendo `main.test.ventas`, no casaba, y
+    // `qualifyWriteTarget` **devolvía el SQL intacto EN SILENCIO**.
+    //
+    // Resultado medido en vivo (`p6-b-diag-rodeo.ts`): destino PELADO **junto a la CTE
+    // homónima** — la única combinación que hace FALLAR el `AND col IS NOT NULL`, o
+    // sea que **hacía imposible el único rodeo seguro del corruptor de C3**.
+    //
+    // Es §12·19 por tercera vez: *un gate que mide con el nombre que le viene bien no
+    // mide el sistema*. El de arriba medía el pelado.
+    const sql = await sqlAlMotor('DELETE FROM main.test.ventas WHERE id = 1', 'main.test.ventas');
+    const site = sql.slice(sql.toUpperCase().lastIndexOf('DELETE FROM'));
+    expect(site).toContain('main.test.`ventas`');
+    expect(site).not.toMatch(/DELETE\s+FROM\s+`?ventas`?\s/i);
+  });
+
   it('⛔ el NEGATIVO · por DuckDB se sigue cualificando a `lake."<ns>"."ds_<id>"`', async () => {
     // Sin esto el test anterior aprobaría un sistema que rompió el otro motor. DuckDB
     // no ha cambiado: su catálogo adjunto se llama `lake` y sus tablas son físicas.

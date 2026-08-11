@@ -41,7 +41,8 @@ const APLICAR = process.argv.includes('--aplicar');
     const objs = await leerWarehouse(principal);
 
     // Los mismos tres pasos que hace `CREATE VIEW` para ver qué toca el cuerpo.
-    const scanned = rewriteDottedFromRefs(v.view_definition);
+    // C1 · escaneo, no emisión — ver la nota en `handlers.ts`.
+    const scanned = rewriteDottedFromRefs(v.view_definition, 'spark');
     const ctes = extractCteNames(scanned);
     const refs = scanTableRefs(scanned).names.filter((t) => !ctes.has(t.toLowerCase()));
 
