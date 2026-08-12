@@ -2,14 +2,12 @@
 
 | | |
 |---|---|
-| **Versión** | **v0.1** — *capa 1 de N: el sustrato físico* |
+| **Versión** | **v0.2** — *capas 1-2 de 5* |
 | **Estado** | ⚠️ **Un nodo, al 88 % de CPU** |
 | **Última medición** | **2026-08-12** |
 
-> ⚠️ **Esta pieza se traza por capas y va por la primera.** Aquí está **el sustrato
-> físico**: qué hay encendido, con qué versiones y con cuánto sitio. Las capas
-> siguientes —el registro de motores, la elección, el puente y el protocolo— vienen
-> después.
+> ⚠️ **Esta pieza se traza por capas.** Van la **1 (sustrato físico)** y la **2
+> (registro de motores)**. Faltan la elección, el puente y el protocolo.
 >
 > **Y COMPUTE no es Junction.** Junction *elige* y *despacha*; COMPUTE es **lo que hay
 > al otro lado**. Junction tendrá su propia pieza.
@@ -107,13 +105,80 @@ por el puente, y al puente sólo desde dentro del cluster (o por `port-forward`)
 
 ---
 
+---
+
+## Capa 2 · El registro de motores
+
+`lib/compute/engines/` — **cinco adaptadores y un mapa TOTAL**:
+
+```ts
+const REGISTRY: Record<Engine, EngineAdapter> = { spark, duckdb, karma, mlrunner, pg }
+```
+
+⭐ **Que sea `Record<Engine, …>` es la decisión:** si alguien añade un motor al tipo y
+no su adaptador, **rompe en `tsc`**. *El registry no puede quedarse corto en
+silencio.* Y por eso quién puede hacer qué **se consulta al registry**, no a una
+cadena de `if` esparcida por los call-sites.
+
+### Lo que declara cada uno — leído del runtime de producción
+
+```bash
+curl -H "x-diag-key: $SPARK_BRIDGE_JWT_SECRET" https://app.paladio.io/api/diag/motor
+```
+
+| Motor | available | sql | write | dialecto | capacidades |
+|---|---|---|---|---|---|
+| ⭐ **spark** | ✅ | ✅ | ✅ | `spark` | **16** |
+| **duckdb** | ✅ | ✅ | ✅ | `duckdb` | **25** |
+| **karma** | ✅ | ✅ | ⛔ | `substrait` | **0** |
+| **mlrunner** | ✅ | ⛔ | ✅ | — | 0 |
+| **pg** | ✅ | ⛔ | ✅ | — | 0 |
+
+```
+selección efectiva:  lectura → spark   ·   escritura → spark
+```
+
+⇒ **Cinco declarados · cinco disponibles · tres hablan SQL · uno elegido para todo.**
+
+### ⚠️ Qué significa `available`, que no es lo que parece
+
+En los cuatro adaptadores es el mismo predicado: **«¿tiene su URL configurada?»**
+
+```ts
+spark    → Boolean(SPARK_BRIDGE_URL)
+duckdb   → Boolean(DUCK_SERVER_URL)
+karma    → Boolean(KARMA_SQL_URL)
+mlrunner → Boolean(ML_RUNNER_URL && ML_RUNNER_TOKEN)
+```
+
+> **`available: true` significa «está CABLEADO», no «responde».**
+
+Y el propio adaptador de Spark lleva escrita la lección que lo explica: *«Trino dejó
+la lección del fallo contrario: llegó a anunciar `available: true`…»*. ⇒ el registro
+declara **intención de configuración**, no salud. La salud es otra medición, y no la
+da este endpoint.
+
+### Dos cosas que el censo destapa
+
+**⭐ Karma está CABLEADO en producción.** Su comentario dice que nace
+`available: false` *«mientras la env no exista»* — y `KARMA_SQL_URL` **existe**. Está
+enchufado, declara **0 capacidades** y dialecto `substrait`, y **no se elige nunca**.
+Es un motor conectado y sin tráfico.
+
+**⚠️ El motor elegido declara MENOS capacidades medidas que el que no se elige:**
+`spark` 16 · `duckdb` 25. No es una contradicción —la elección de 2026-08-09 fue
+estructural (Spark es el cómputo; DuckDB no tiene cliente para lo que necesitamos)—
+pero **conviene tenerlo escrito**: se eligió por arquitectura, no por capacidad
+medida, y ese saldo hay que revisarlo cuando cambie alguna de las dos.
+
+---
+
 ## Capas pendientes de esta pieza
 
 ```
-capa 2 · EL REGISTRO DE MOTORES   qué motores existen en código y cuáles son ELEGIBLES
-capa 3 · LA ELECCIÓN              elegirMotorDeLectura / getSqlEngine, y sus ramas
-capa 4 · EL PUENTE                por qué existe, qué traduce, y el 47× de sesión fría
-capa 5 · EL PROTOCOLO             Spark Connect: sesión, catálogo, y quién la construye
+capa 3 · LA ELECCIÓN     elegirMotorDeLectura / getSqlEngine, y sus ramas
+capa 4 · EL PUENTE       por qué existe, qué traduce, y el 47× de sesión fría
+capa 5 · EL PROTOCOLO    Spark Connect: sesión, catálogo, y quién la construye
 ```
 
 ---
@@ -122,4 +187,5 @@ capa 5 · EL PROTOCOLO             Spark Connect: sesión, catálogo, y quién l
 
 | Versión | Fecha | |
 |---|---|---|
+| v0.2 | 2026-08-12 | Capa 2: el registro. 5 motores, 5 cableados, 3 con SQL, **1 elegido**. Y `available` = *cableado*, no *sano* |
 | v0.1 | 2026-08-12 | Capa 1: el sustrato físico. Un nodo al 88 %, Spark 4.1.2 sobre Stackable 26.7.0, todo `ClusterIP`, y Trino ya fuera |
