@@ -148,7 +148,17 @@ de `workspace_members` (F·2·0). §5·6 y §12.
 deployment ...... dpl_7E5oAuA7S87oweMg2GJfweGUvM7c  → app.paladio.io
 selección ....... lectura: spark · escritura: spark
 interruptores ... planManda: true · auditor: shadow · coordenada: ESTRICTA
+                  ⭐ userAuthz: SHADOW  (F·2·0·②, desplegado el 08-12)
 ```
+
+⭐ **`USER_AUTHZ=shadow` VIVO y leído desde el runtime** (`/api/diag/motor`), no desde
+la consola de Vercel — la distinción no es pedantería: *«que la variable esté puesta no
+es lo mismo que «llega al runtime», y esa diferencia ya costó una tarde»*.
+
+⚠️ **Y el modo `shadow` no tiene síntoma visible**: la puerta mide y calla, y sólo
+escribe cuando denegaría. Con los 12 usuarios sembrados, **la salida esperada es CERO
+líneas** — que es indistinguible de «el camino nunca se ejecutó». Por eso lo que prueba
+que decide es el gate `g2` (17/17), no el silencio del log.
 
 ⚠️ **El despliegue sale del working tree local** (no hay integración con git) ⇒ se
 despliega desde un `git worktree` limpio.
@@ -430,18 +440,19 @@ curl -H "x-diag-key: $SECRET" https://app.paladio.io/api/diag/motor
 
 ## 11 · ⭐ Lo primero que hay que hacer en la próxima sesión
 
-🏁 **F·2·0 está HECHA** (§12). Lo siguiente es **la mitad que la convierte en
-gobierno**:
+🏁 **F·2·0 está HECHA y `shadow` está VIVO en producción** (§12). Lo siguiente:
 
 ```
-① ENCENDER `USER_AUTHZ=shadow` en producción y LEER a quién denegaría
+① LEER la sombra — a quién denegaría. Y con los 12 sembrados, lo esperado es NADA:
+   por eso hay que provocar el caso, no esperar a que aparezca
 ② el CANARY del camino entero — HTTP, no la función que la puerta llama
 ③ y sólo entonces `enforce`, con su control negativo en vivo
+④ ⛔ MEDIR SI VENDAMOS STS DE VERDAD — bloquea el paso 5 entero (mapa §8·7)
 ```
 
-⚠️ **Hoy los grants existen y no gobiernan.** El aplicador está cableado en la puerta
-—lectura, escritura y `CREATE`— y nace en `off`. Encenderlo es un despliegue y una
-decisión del owner, y es lo que separa «modelado» de «gobernado».
+⚠️ **Hoy los grants existen y todavía no impiden nada**: `shadow` mide y calla.
+`enforce` es una variable y un despliegue, y es lo que separa «modelado» de
+«gobernado».
 
 ---
 
