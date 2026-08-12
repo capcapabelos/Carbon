@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Versión** | **v0.1** — *capa 1 de 5* |
-| **Estado** | 🚧 **En trazado** · capa 1 medida |
+| **Versión** | **v0.2** — *capas 1 y 2 de 5* |
+| **Estado** | 🚧 **En trazado** · capas 1-2 medidas |
 | **Última medición** | **2026-08-12** |
 
 > Se traza por capas: **1 el sustrato · 2 el commit · 3 el ciclo de vida · 4 quién
@@ -131,12 +131,134 @@ cosas, la que hoy está creciendo de verdad.
 
 ---
 
+## Capa 2 · El commit
+
+### ① Dónde está el CAS — no donde lo buscábamos
+
+Buscando el contador de versión que esperábamos encontrar en la tabla, aparece
+esto:
+
+```
+version : bigint   →  namespace · project · role · warehouse · generic_table
+                      ⛔ NO existe en `table` ni en `tabular`
+```
+
+⇒ **El bloqueo optimista con contador es para los objetos de gobierno del
+catálogo, no para las tablas.** Lo que un commit de tabla mueve es otra cosa:
+
+```sql
+table_refs   PK (warehouse_id, table_id, table_ref_name)   →  snapshot_id
+             179 refs `main`  +  2 ramas propias  ⭐
+```
+
+**El «puntero» del que llevamos hablando es esta fila** — la cabeza de la rama —
+y no el `metadata_location`. El CAS es el *requirement* de la spec Iceberg
+(`assert-ref-snapshot-id`) contrastado contra ese `snapshot_id` **dentro de una
+transacción de Postgres**. De ahí sale la propiedad que nos importa: *un commit de
+1 TB y uno de 1 KB cuestan lo mismo*, porque lo que se compara y se escribe es un
+`bigint`.
+
+> ⭐ **Y aparecen dos ramas Iceberg propias que no estaban documentadas**:
+> `carbon-precomp-f3a67bae-…` y `carbon-precomp-afee2b56-…`. Carbon crea ramas en
+> el catálogo, y eso no está escrito en ninguna pieza. Va a la lista de la capa 3.
+
+### ② ⭐⭐ Quién manda, el fichero o la fila — resuelto
+
+La capa 1 dejó la pregunta abierta y no se responde leyendo el esquema. Se
+responde poniendo las dos representaciones al lado:
+
+```bash
+npx tsx scripts/storage/diferencial-metadata.ts main.default ds_3f5ac26dea1f4fe8b4de094ec117487d
+```
+
+```
+fichero en R2     31.255 B comprimidos → 238.046 B
+respuesta REST                           238.046 B
+¿idénticos byte a byte?  NO
+primera divergencia en el byte 31.430 de 238.046:
+  fichero  : …"snapshots":[{"snapshot-id":7863807021007333307,…
+  respuesta: …"snapshots":[{"snapshot-id":2707857736196207888,…
+```
+
+**Misma longitud, mismo contenido hasta el byte 31.430, y a partir de ahí el array
+de snapshots en otro orden.** Y el control que lo cierra — cinco `loadTable`
+seguidos sobre la misma tabla:
+
+```
+llamada 1..5 : len=240.683 en las cinco · mismos tres primeros snapshots · CINCO HASHES DISTINTOS
+```
+
+> ⭐⭐⭐ **El catálogo no sirve el fichero: lo reconstruye desde sus filas y lo
+> vuelve a serializar.** El `metadata.json` de R2 es una **salida** del commit, no
+> su fuente. La fuente es Postgres — que es lo que la capa 1 sospechaba por la
+> forma (44 tablas normalizadas, `table.metadata` jsonb vacío) y aquí queda medido.
+
+**Y tiene tres consecuencias prácticas, todas de la clase que muerde tarde:**
+
+| | |
+|---|---|
+| ⛔ **`loadTable` no es determinista byte a byte** | Cinco llamadas, cinco respuestas distintas con el mismo contenido. **Cualquier hash, ETag, firma o caché por contenido sobre la respuesta del catálogo es papel mojado** |
+| ⛔ **«¿ha cambiado la tabla?» no se contesta comparando** | Comparar dos respuestas da *siempre* «sí». Se contesta mirando `current-snapshot-id` o la fila de `table_refs`, nunca el documento |
+| ⚠️ **El fichero sigue importando para quien lea R2 directamente** | Un motor que abra el `metadata.json` por su cuenta —los tres carriles que esquivan la cara— **no está leyendo la fuente de verdad**, está leyendo su última copia |
+
+### ③ La trampa de los 64 bits, reproducida sin querer
+
+El primer intento de este diferencial comparó los dos lados con `JSON.parse` y dio
+todos los campos **iguales**. Lo eran: estaban **mal los dos igual**.
+
+```
+current-snapshot-id      827198859338249909
+lo que JSON.parse deja:  827198859338249900   ⛔ MUTILADO
+```
+
+Los `snapshot-id` de Iceberg son enteros de 64 bits y en JS todo número es un
+`double`. Ésta es la causa exacta de los `CatalogCommitConflicts` **sin
+concurrencia alguna** que costaron el bloqueo de escritura: el motor commiteaba
+afirmando un id redondeado, y el CAS de §① —que compara un `bigint`— decía que no.
+
+⇒ Por eso `lib/governance/lossless-json.ts` existe, y por eso el script permanente
+compara **texto crudo**. *La trampa no está documentada por prudencia: está
+documentada porque volvió a picar hoy.*
+
+### ④ La idempotencia que el catálogo ofrece — y que no usa nadie
+
+```json
+// GET /v1/config → overrides
+{"idempotency-key-lifetime": "PT30M"}
+```
+
+```sql
+idempotency_record   PK (warehouse_id, idempotency_key)   →  0 filas
+```
+
+El catálogo **trae el mecanismo estándar para que un reintento no commitee dos
+veces**, lo anuncia en su `/v1/config`, y su tabla está **vacía**: ningún cliente
+nuestro manda la clave. (Lo que sí hay en el repo con ese nombre es la
+idempotencia del *executor*, de otra capa y otro problema.)
+
+> ⚠️ Mientras tanto construimos el **JOP** para responder *«¿aterrizó la mía?»* con
+> `operation_id` en las propiedades del snapshot. No es que sobre —resuelve más
+> cosas— pero **la pieza estándar para el caso simple está ahí, apagada**, y eso
+> merece decidirse en vez de heredarse.
+
+### ⑤ El commit de varias tablas existe
+
+`POST /v1/{prefix}/transactions/commit` está **entre los 25 endpoints que declara**
+(§capa 5). La documentación general decía que Lakekeeper no lo tenía; **gana el
+endpoint**. Hoy no lo usa nadie: el `replace` de la ingesta consigue su atomicidad
+con una `Transaction` de PyIceberg sobre **una** tabla —`delete-all` + `add_files`,
+dos snapshots y un solo `commit_table`— que es un CAS único.
+
+Y el reintento está declarado en la tabla, no en el cliente: `commit.retry.*` en
+**83 de las 188** tablas (las nacidas por `_create_native_table`).
+
+---
+
 ## Lo que falta por trazar
 
 | Capa | La pregunta que responde |
 |---|---|
-| **2 · el commit** | Dónde ocurre exactamente el CAS, qué lo serializa, y qué manda si el fichero y la fila discrepan. (`warehouse.version`, `idempotency_record` y `POST /transactions/commit` son las pistas) |
-| **3 · el ciclo de vida** | Las tres colas: qué hace `tabular_purge` con `push-s3-delete-disabled: true`. **Hay 6 tablas que expiran el 2026-08-13** — se mira en vivo |
+| **3 · el ciclo de vida** | Las tres colas: qué hace `tabular_purge` con `push-s3-delete-disabled: true`. **Hay 6 tablas que expiran el 2026-08-13** — se mira en vivo. Y las **2 ramas `carbon-precomp-…`**: quién las crea y quién las recoge |
 | **4 · quién entra** | `authz-backend: openfga` con **`roles: []`** y 11 asignaciones directas sobre 4 cuentas de servicio. Qué puede cada una, y por qué el writer tiene `modify` y no `select` |
 | **5 · el contrato** | Los **25 endpoints** que declara (frente a los `[]` de nuestra cara), qué no existe (`…/plan`), y qué de eso nos ata |
 
@@ -146,4 +268,5 @@ cosas, la que hoy está creciendo de verdad.
 
 | Versión | Fecha | |
 |---|---|---|
+| **v0.2** | 2026-08-12 | Capa 2 medida. **La pregunta que dejó abierta la capa 1 queda resuelta con un diferencial en frío: el catálogo NO sirve el `metadata.json`, lo reconstruye** — misma longitud, otro orden de snapshots, y **cinco `loadTable` seguidos dan cinco respuestas distintas** ⇒ el fichero de R2 es una salida del commit, no su fuente, y ningún hash sobre la respuesta del catálogo sirve. Además: **el CAS es sobre `table_refs`, no sobre un contador de versión** (que sólo existe en los objetos de gobierno); **`idempotency_record` está vacía** mientras el catálogo anuncia `PT30M`; y aparecen **2 ramas Iceberg propias `carbon-precomp-…`** que no estaban en ninguna pieza |
 | **v0.1** | 2026-08-12 | Capa 1 medida. **El hallazgo: no guarda un puntero — guarda la metadata Iceberg normalizada en 44 tablas**, con el `jsonb` de respaldo vacío en las 194 filas. Y dos hechos de sustrato que no estaban escritos: **su Postgres comparte servidor con el de OpenFGA y está expuesto por proxy TCP público**, y **el catálogo pesa casi lo mismo (16 MB) que el warehouse que describe (18,77 MB)** — porque crece con la historia, no con el inventario |
