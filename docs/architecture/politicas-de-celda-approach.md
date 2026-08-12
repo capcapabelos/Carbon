@@ -133,7 +133,65 @@ la tabla ocultaba.
 
 ---
 
-## 1 · Dónde estamos, sin tapujos
+## 0·ter · 🏁 DECISIÓN: el plano ontológico legacy se REHACE
+
+**Tomada por el owner el 2026-08-12.** `object_types` / `link_types` / `action_types`
+fueron un intento de construir el plano ontológico **sin tener plano de datos debajo**.
+Ahora se construye el plano de datos —cómputo, almacenamiento, gobernanza, linaje,
+políticas, permisos y acciones— y **la ontología se levanta encima, después**.
+
+### ⭐ Por qué es legacy, con precisión — porque el motivo decide qué se rehace
+
+No es legacy por estar copiado de Foundry. Es legacy porque **sus tipos no se derivan
+de nada**: se declararon sobre un plano de datos que no existía.
+
+> **Un tipo que no deriva del catálogo es una DECLARACIÓN. Un tipo derivado del catálogo
+> es un CONTRATO.**
+
+Ésa es la única diferencia que importa, y es la regla de diseño de lo que venga: **nada
+se declara en el aire**. Copiar el *modelo* de UC, de Foundry o de ODCS es correcto y
+barato; copiar su *implementación* sin el sustrato que la sostiene es lo que produjo
+esto.
+
+### El precio de retirarlo, medido (2026-08-12)
+
+```
+object_types              17        action_types               4
+link_types                 4        action_type_executions     4   ⚠️
+object_type_properties   247        objects               27.042
+```
+
+⚠️⚠️ **Cuatro ejecuciones en total.** La capa de Actions es **arquitectura sin
+tráfico**: tiene contrato, permisos, versionado, trazas y `denial_context`… y no la usa
+nadie. ⇒ **retirarla no cuesta migración, cuesta decidir.**
+
+Las definiciones son igual de baratas: 17 tipos y 247 propiedades **se rehacen a mano en
+una tarde**. La única masa real son los **27.042 objetos** — y bajo el paradigma nuevo
+esos no deberían existir como copia: son una **proyección** del catálogo (§0).
+
+⇒ **La migración cara que temíamos no era Iceberg, y tampoco es ésta.** Es la de §0·bis:
+unificar tipos y permisos. Los datos legacy son el residuo, no el obstáculo.
+
+### Qué significa «que los guardarraíles sean NUESTROS»
+
+| Se TOMA prestado (modelo) | Es NUESTRO (derivación) |
+|---|---|
+| La retícula de privilegios de **UC** (`SELECT`/`MODIFY`/`USE`, securables, herencia) | Que el privilegio se resuelva contra **nuestro** Index y **una sola** retícula |
+| La forma de **Action** de Foundry (tipada, validada, con permisos, auditada) | Que la Action **escriba por la puerta** y herede la política de celda sin implementarla |
+| El contrato de activo de **ODCS** | Que el contrato **nazca en la ingesta** y sea lo que define el tipo |
+| El patrón **VKG** de Ontop | Que el grafo sea proyección de nuestro catálogo, no un almacén aparte |
+
+**Nada de eso es un producto que se instala. Todo es un modelo que se estudia.** Lo que
+se construye es la derivación — y la derivación sólo es posible con el plano de datos
+debajo, que es lo que faltaba.
+
+### El orden, y la disciplina
+
+⛔ **No se empieza a rehacer hasta que F·0 y F·1 estén contestadas** (§7). Si la política
+de celda no se puede aplicar en el catálogo, una Action no puede heredarla — y
+estaríamos construyendo el mismo error otra vez, sólo que con mejor vocabulario.
+
+
 
 | Lo que hace falta | Estado real | Evidencia |
 |---|---|---|
