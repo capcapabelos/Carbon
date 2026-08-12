@@ -1,4 +1,15 @@
-# Sustrato · 06 — la arquitectura entera, de una pieza
+# 🧊 Sustrato · 06 — la arquitectura entera, de una pieza
+
+> ## 🧊 CONGELADO el 2026-08-12 — lo sucede [`sustrato-07`](sustrato-07.md)
+>
+> **No se actualiza más.** Refleja lo que era verdad el 08-11, y se conserva para poder
+> ver qué cambió y cuándo. Donde discrepe con el 07, **manda el 07**.
+>
+> ⚠️ Lo que este documento afirma y **ya no es cierto**: N·5 LECTURA figura como
+> bloqueante (se cerró el 08-12) · los 9 nombres duplicados como ambiguos (ya
+> direccionan) · y todo el encuadre de la ontología, que dio un viraje entero (§5 del
+> 07).
+
 
 > **Fecha de la medición: 2026-08-11 (madrugada).** Sucede a
 > [`sustrato-05.md`](sustrato-05.md) (08-11 noche), [`04`](sustrato-04.md),
