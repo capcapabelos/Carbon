@@ -137,6 +137,42 @@ async function main() {
     }
   }
 
+  // ── ④ ⭐⭐⭐ EL PRE-VUELO DE `enforce` — TODOS, no una muestra ────
+  //
+  // Los bloques de arriba prueban UN usuario por rol, que es lo que hace falta
+  // para saber si la retícula DECIDE. Pero encender `enforce` no es una pregunta
+  // sobre roles: es una pregunta sobre **personas**. Si a uno solo de los 12 le
+  // falta su grant —porque entró antes de la derivación, porque el webhook falló,
+  // porque su rol de Clerk no casa— `enforce` le cierra el editor.
+  //
+  // ⇒ Aquí se pregunta por CADA miembro de cada workspace CON DATOS, que es
+  // exactamente la población a la que el interruptor va a afectar. La muestra
+  // sirve para diseñar; el censo es lo que autoriza a encender.
+  console.log('\n══ ④ PRE-VUELO DE `enforce` — todos los sujetos, uno a uno ══');
+  let sinGrant = 0, revisados = 0;
+  for (const [wsId, datasets] of wsConDatos) {
+    const { data: w } = await supabaseAdmin.from('workspaces').select('name').eq('id', wsId).maybeSingle();
+    const { data: miembros } = await supabaseAdmin
+      .from('workspace_members').select('user_id, role').eq('workspace_id', wsId);
+    for (const m of miembros ?? []) {
+      revisados++;
+      const u = m.user_id as string;
+      const lee = await autorizarUsuario(u, wsId, { lee: [datasets[0]!] });
+      // `viewer` y `guest` NO escriben por diseño: la pregunta del pre-vuelo es si
+      // conservan lo que HOY pueden hacer, no si lo pueden todo.
+      const debeEscribir = ['owner', 'admin', 'editor'].includes(String(m.role));
+      const escribe = await autorizarUsuario(u, wsId, { escribe: datasets[0] });
+      const bien = lee.allowed && escribe.allowed === debeEscribir;
+      if (!bien) { sinGrant++; ko(`${String(w?.name).slice(0, 14).padEnd(14)} ${String(m.role).padEnd(6)} ${u}`, `lee=${lee.allowed} escribe=${escribe.allowed}`); }
+      else ok(`${String(w?.name).slice(0, 14).padEnd(14)} ${String(m.role).padEnd(6)} ${u.slice(0, 18)}…`);
+    }
+  }
+  console.log(
+    sinGrant === 0
+      ? `\n🏁 ${revisados}/${revisados} sujetos conservan su capacidad ⇒ \`enforce\` NO cierra el editor a nadie`
+      : `\n⛔ ${sinGrant} de ${revisados} sujetos PERDERÍAN acceso ⇒ NO encender`,
+  );
+
   console.log(`\n═══ ${pass} verdes · ${fail} rojos ═══`);
   if (fail) process.exit(1);
 }
