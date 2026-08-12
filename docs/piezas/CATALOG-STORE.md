@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Versión** | **v0.3** — *capas 1 a 3 de 5* |
-| **Estado** | 🚧 **En trazado** · capas 1-3 medidas · ⛔ **la ventana de recuperación está vacía** |
+| **Versión** | **v0.4** — *capas 1 a 4 de 5* |
+| **Estado** | 🚧 **En trazado** · capas 1-4 medidas · ⛔ **la ventana de recuperación está vacía** |
 | **Última medición** | **2026-08-12** |
 
 > Se traza por capas: **1 el sustrato · 2 el commit · 3 el ciclo de vida · 4 quién
@@ -365,11 +365,111 @@ convención sino en el motor.
 
 ---
 
+## Capa 4 · Quién entra
+
+### ① Ocho sujetos, y ni un solo rol
+
+```bash
+curl -sH "Authorization: Bearer $TOK" …/management/v1/user   # 8
+curl -sH "Authorization: Bearer $TOK" …/management/v1/role   # {"roles":[]}
+```
+
+| Sujeto | Alta |
+|---|---|
+| **Victor Obregon** — el único humano, y el único `INSTANCE_ADMIN` | 2026-07-02 |
+| `…-operator` · `…-index-catalog` · `…-warehouse-writer` · `…-duck-server` | ago |
+| ⚠️ `…-ml-runner` · `…-trino` · `…-tenant-provisioner` — **sin una sola concesión** | jul-ago |
+
+**`roles: []`.** No hay ninguna indirección: cada permiso es una arista directa
+sujeto → warehouse. Con la consecuencia práctica de siempre — **revocarle el
+acceso a un servicio no es una operación, son trece**, una por warehouse.
+
+Y hay tres cuentas sin nada asignado. `…-ml-runner` es un **fósil**: el servicio ya
+ni siquiera lleva credencial de catálogo en su entorno (`0` coincidencias), porque
+dejó de ser el escritor. Nadie la dio de baja.
+
+### ② La retícula: cuatro verbos y un patrón repetido nueve veces
+
+```
+warehouse-writer     create · describe · modify
+operator             create · describe · modify
+index-catalog        create · describe · modify · select     ← la cara
+duck-server                                        select
+```
+
+Idéntico en **9 de los 13 warehouses**. Y resuelve la rareza que dejó la capa 3
+—*«¿por qué el writer tiene `modify` y no `select`?»*— con una prueba en vivo: el
+writer **recibe credencial de storage igualmente**.
+
+```
+loadTable CON delegación     operator: 200 +llave    writer: 200 +llave    duck: 200 +llave
+```
+
+⇒ **`select` no es «poder leer el dato»**: el acceso al dato lo abre tanto `select`
+como `modify`. Lo que la retícula separa de verdad es *quien sólo consulta*
+(`select`) de *quien además escribe* (`modify`) — y el nombre invita a leerlo mal.
+
+### ③ ⭐⭐ Aplica de verdad — medido con control positivo y negativo
+
+`authz-backend: openfga` es una configuración. Que aplique es otra cosa, y se
+pregunta lo mismo con tres identidades distintas:
+
+```
+prueba                                  operator    warehouse-writer   duck-server
+listNamespaces           (compartido)   200         200                200
+loadTable metadata       (compartido)   200         200                200
+loadTable con delegación (compartido)   200 +llave  200 +llave         200 +llave
+listar warehouses                       200         200                200
+ver los USUARIOS         (servidor)     200         403                403     ⭐
+```
+
+El `403` es el primer corte real: la asignación de servidor —`operator`, que sólo
+tiene una cuenta— **está aplicando**. Y el corte a nivel de warehouse se ve en los
+cuatro que no tienen a nadie dentro:
+
+```
+warehouse                                       operator   writer   duck
+lakehouse                        (control +)    200        200      200
+carbon-prod-w-cccc70a5…                         200        404      404
+carbon-prod-w-7b500f4d…                         200        404      404
+carbon-prod-w-ec14e3cc…                         200        404      404
+carbon-prod-w-0936227f…                         200        404      404
+```
+
+> ⭐ **La retícula del catálogo aplica, y niega con `404`, no con `403`.** No revela
+> la existencia de lo que no puedes ver. Es la decisión correcta — y hay que
+> saberla, porque **un diagnóstico honesto leerá ese 404 como «no existe» y no como
+> «no puedes».**
+
+### ④ ⛔⛔ Los cuatro warehouses a los que apunta Index están desiertos
+
+Los cuatro del `404` son **exactamente** los cuatro de la discrepancia de
+[DATA-STORAGE](DATA-STORAGE.md#-el-aislamiento-por-inquilino-funcionó-en-test-y-el-plano-de-control-mira-a-prod):
+aquellos a los que apunta el `warehouse_id` de Index. Su única asignación es
+`operator: ownership`.
+
+> ⛔⛔⛔ **La mina es peor de lo que decía la otra pieza.** No es sólo que el
+> prefijo no case: es que **si `dedicated_storage` se activara y una tabla naciera
+> ahí, la ingesta recibiría un `404` del catálogo** — ni el writer ni la cara ni
+> duck tienen una sola concesión sobre esos cuatro.
+>
+> Y el fallo se leería como *«la tabla no existe»*.
+
+### ⑤ Los cabos sueltos
+
+| | |
+|---|---|
+| ⚠️ **Una asignación a un sujeto que no existe** | `carbon-test-w-7b500f4d…` concede `describe, select` a `oidc~trino-junction` — **un id que no está entre los 8 usuarios**. Alguien lo escribió a mano |
+| ⚠️ **Tres cuentas sin concesiones** | `ml-runner` (fósil), `trino`, `tenant-provisioner`. La última **provisiona warehouses** y no tiene permiso de servidor para hacerlo: quien los creó fue otro |
+| ⚠️ **Cero asignaciones de proyecto** | Todo cuelga del warehouse o del servidor. El nivel intermedio está sin usar |
+| **Un único administrador, y es una persona** | `INSTANCE_ADMINS = ["oidc~3335…"]` — la cuenta humana. No hay una identidad de rotura de cristal separada |
+
+---
+
 ## Lo que falta por trazar
 
 | Capa | La pregunta que responde |
 |---|---|
-| **4 · quién entra** | `authz-backend: openfga` con **`roles: []`** y 11 asignaciones directas sobre 4 cuentas de servicio. Qué puede cada una, y por qué el writer tiene `modify` y no `select` |
 | **5 · el contrato** | Los **25 endpoints** que declara (frente a los `[]` de nuestra cara), qué no existe (`…/plan`), y qué de eso nos ata |
 
 ---
@@ -378,6 +478,7 @@ convención sino en el motor.
 
 | Versión | Fecha | |
 |---|---|---|
+| **v0.4** | 2026-08-12 | Capa 4 medida. **La retícula del catálogo APLICA** —probado con control positivo y negativo sobre tres identidades— **y niega con `404`, no con `403`**, así que un fallo de permiso se lee como «no existe». **⛔ Y agrava la mina de DATA-STORAGE: los 4 warehouses a los que apunta Index no tienen ninguna concesión** — ni el writer ni la cara ni duck pueden verlos. Además: **8 sujetos y `roles: []`** (revocar a un servicio son 13 operaciones), **3 cuentas sin concesiones** —una de ellas un fósil sin credencial—, una asignación a `oidc~trino-junction`, **un id que no existe**, y la aclaración de que `select` no es «poder leer»: `modify` también entrega la llave del dato |
 | **v0.3** | 2026-08-12 | Capa 3 medida. **⛔ El hallazgo grave: la ventana de recuperación de 7 días está VACÍA** — las 6 tablas que el catálogo se compromete a restaurar hasta mañana no tienen un solo byte en R2, así que un `undrop` devuelve el registro y no el dato. Y **corrige a DATA-STORAGE: el catálogo SÍ borra bytes** (14 de 14 expiradas sin objetos, con control positivo) — `push-s3-delete-disabled` no significa «no borra», y la advertencia ya estaba escrita en `w1-sort-order-repair.ts`. Además: **`tabular_purge` no ha corrido nunca**, `task_config` está vacía (todo por defecto), y **las 2 ramas `carbon-precomp-…` son tags del `compensate` del JOP que nadie recoge** |
 | **v0.2** | 2026-08-12 | Capa 2 medida. **La pregunta que dejó abierta la capa 1 queda resuelta con un diferencial en frío: el catálogo NO sirve el `metadata.json`, lo reconstruye** — misma longitud, otro orden de snapshots, y **cinco `loadTable` seguidos dan cinco respuestas distintas** ⇒ el fichero de R2 es una salida del commit, no su fuente, y ningún hash sobre la respuesta del catálogo sirve. Además: **el CAS es sobre `table_refs`, no sobre un contador de versión** (que sólo existe en los objetos de gobierno); **`idempotency_record` está vacía** mientras el catálogo anuncia `PT30M`; y aparecen **2 ramas Iceberg propias `carbon-precomp-…`** que no estaban en ninguna pieza |
 | **v0.1** | 2026-08-12 | Capa 1 medida. **El hallazgo: no guarda un puntero — guarda la metadata Iceberg normalizada en 44 tablas**, con el `jsonb` de respaldo vacío en las 194 filas. Y dos hechos de sustrato que no estaban escritos: **su Postgres comparte servidor con el de OpenFGA y está expuesto por proxy TCP público**, y **el catálogo pesa casi lo mismo (16 MB) que el warehouse que describe (18,77 MB)** — porque crece con la historia, no con el inventario |

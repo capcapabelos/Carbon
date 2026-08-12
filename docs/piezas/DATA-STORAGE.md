@@ -238,6 +238,12 @@ Una reprovisión bajo `LAKEHOUSE_ENV=prod` actualizó el nombre y el id de la fi
 `prod/w_…` (lo decide Lakekeeper) y el cinturón la compararía contra `test/w_…`
 (lo decide Index) ⇒ **denegada por su propia protección**.
 
+⛔⛔ **Y es peor: esos cuatro warehouses no tienen ninguna concesión.**
+*(Medido en la [capa 4 de CATALOG-STORE](CATALOG-STORE.md#-los-cuatro-warehouses-a-los-que-apunta-index-están-desiertos).)* Su única asignación es
+`operator: ownership` — el writer, la cara y duck reciben **`404`** al asomarse.
+Si `dedicated_storage` se activara, la ingesta fallaría con *«no existe»*, que es
+el mensaje que más tiempo cuesta diagnosticar.
+
 ⇒ Además quedan **4 warehouses `carbon-test-w-*` vivos en Lakekeeper que Index no
 registra**: nadie los alcanza y nadie los va a limpiar. (El quinto no registrado
 es `lakehouse`, el compartido, y ése **es a propósito**.)
