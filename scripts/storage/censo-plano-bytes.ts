@@ -81,29 +81,42 @@ async function api(path: string, tok: string): Promise<any> {
 
 async function main(): Promise<void> {
   const tok = await token();
-  const cfg = await (await fetch(`${REST}/v1/config?warehouse=${encodeURIComponent(WH)}`, {
+
+  // ⚠️⚠️ **HAY QUE RECORRER TODOS LOS WAREHOUSES, NO UNO.**
+  //
+  // El `prefix` de la URL REST es el **id de UN warehouse**, y los namespaces
+  // cuelgan de él: `main.test` existe por separado dentro de cada warehouse. La
+  // primera versión de este censo pidió el prefijo de `lakehouse` y recorrió sólo
+  // ése ⇒ vio 174 tablas de las 188 que hay, y las 14 que faltaban eran justo las
+  // que viven en el prefijo de su inquilino. La conclusión que salió de ahí
+  // —«ninguna tabla está en el espacio de su organización»— era falsa.
+  //
+  // Es la misma trampa que ya nos costó una vez con los namespaces (`main.test`
+  // frente a `main.default`), un nivel más arriba: **medir un warehouse y llamarlo
+  // el catálogo.**
+  const warehouses = (((await (await fetch(`${BASE}/management/v1/warehouse`, {
     headers: { Authorization: `Bearer ${tok}` },
-  })).json() as any;
-  // ⚠️ El `prefix` de la URL es el **id** del warehouse, no su nombre. Sin él,
-  // todo responde 404 con cuerpo vacío y parece que el catálogo está vacío.
-  PREFIX = cfg?.overrides?.prefix ?? cfg?.defaults?.prefix ?? '';
+  })).json()) as any).warehouses ?? []) as { id: string; name: string }[];
+  console.log(`warehouses en el catálogo: ${warehouses.length} — ${warehouses.map((w) => w.name).join(', ')}\n`);
 
-  // ── el catálogo: namespaces, tablas, y dónde dice cada una que vive ─────────
-  const nss: string[][] = [];
-  for (const n of (await api('namespaces', tok)).namespaces ?? []) nss.push(n);
-  for (const n of [...nss])
-    for (const h of (await api(`namespaces?parent=${encodeURIComponent(n.join(NS_SEP))}`, tok)).namespaces ?? [])
-      nss.push(h);
-
-  const vivas: { ns: string; name: string; loc: string; md: any }[] = [];
-  for (const ns of nss) {
-    const enc = encodeURIComponent(ns.join(NS_SEP));
-    for (const t of (await api(`namespaces/${enc}/tables`, tok)).identifiers ?? []) {
-      const lt = await api(`namespaces/${enc}/tables/${encodeURIComponent(t.name)}`, tok);
-      if (!lt?.metadata) continue;
-      vivas.push({ ns: ns.join('.'), name: t.name, loc: lt.metadata.location ?? '', md: lt.metadata });
+  const vivas: { wh: string; ns: string; name: string; loc: string; md: any }[] = [];
+  for (const w of warehouses) {
+    PREFIX = w.id;
+    const nss: string[][] = [];
+    for (const n of (await api('namespaces', tok)).namespaces ?? []) nss.push(n);
+    for (const n of [...nss])
+      for (const h of (await api(`namespaces?parent=${encodeURIComponent(n.join(NS_SEP))}`, tok)).namespaces ?? [])
+        nss.push(h);
+    for (const ns of nss) {
+      const enc = encodeURIComponent(ns.join(NS_SEP));
+      for (const t of (await api(`namespaces/${enc}/tables`, tok)).identifiers ?? []) {
+        const lt = await api(`namespaces/${enc}/tables/${encodeURIComponent(t.name)}`, tok);
+        if (!lt?.metadata) continue;
+        vivas.push({ wh: w.name, ns: ns.join('.'), name: t.name, loc: lt.metadata.location ?? '', md: lt.metadata });
+      }
     }
   }
+  void WH;
 
   // ── el bucket ──────────────────────────────────────────────────────────────
   const s3 = new S3Client({
@@ -179,6 +192,15 @@ async function main(): Promise<void> {
     headers: { Authorization: `Bearer ${tok}` },
   })).json()) as any).warehouses ?? [];
   const porId = new Map<string, any>(whs.map((w: any) => [w.id, w]));
+  // Lo que el catálogo tiene BORRADO en blando y aún no ha purgado: sus bytes
+  // siguen en el bucket y no cuentan como huérfanos ni como vivos.
+  for (const w of whs) {
+    const d = await (await fetch(`${BASE}/management/v1/warehouse/${w.id}/deleted-tabulars`, {
+      headers: { Authorization: `Bearer ${tok}` },
+    })).json() as any;
+    const n = (d?.tabulars ?? []).length;
+    if (n > 0) console.log(`    ⏳ ${w.name}: ${n} tabulars en borrado blando, expiran ${d.tabulars[0]['expiration-date']}`);
+  }
 
   const dbUrl = env('DATABASE_URL_DIRECT') ?? env('SUPABASE_DB_URL') ?? env('DATABASE_URL_POOLER');
   if (dbUrl) {

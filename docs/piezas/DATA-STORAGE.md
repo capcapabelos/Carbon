@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Versión** | **v1.0** — primera imagen trazada en código y medida contra el bucket vivo |
-| **Estado** | 🏁 **Vivo y en uso** … con **el aislamiento por inquilino declarado en tres sitios y aplicado en ninguno** |
+| **Versión** | **v1.1** — ⚠️ **corregida**: el censo de v1.0 recorría **un solo warehouse** y por eso vio 174 de las 188 tablas. Ver el historial |
+| **Estado** | 🏁 **Vivo y en uso** · bucket limpio · **el aislamiento por inquilino funcionó en `test/` mientras el plano de control apunta a `prod/`** |
 | **Última medición** | **2026-08-12** — `npx tsx scripts/storage/censo-plano-bytes.ts` |
 
 ---
@@ -79,11 +79,11 @@ npx tsx scripts/storage/censo-plano-bytes.ts
 | | |
 |---|---|
 | Bucket | **2.802 objetos · 18,77 MB · 192 directorios de tabla** |
-| Tablas vivas en el catálogo | **174**, todas `format-version 2` |
+| Tablas vivas en el catálogo | **188** (en 13 warehouses), todas `format-version 2` · **+6 en borrado blando** |
 | Parquet | **513 ficheros · 8,85 MB · media 17,7 KB** |
 | Metadata | **2.286 objetos · 9,93 MB** (1.271 manifiestos `.avro` + 1.015 `.json`) |
-| Particionadas | **0** · con *sort order* **41** · con `__row_index` en el esquema **127 de 174** |
-| Snapshots | 606 · media 3,5 · **p50 = 1** · p90 = 5 · **máx 195** · 14 tablas sin ninguno |
+| Particionadas | **0** · con *sort order* **41** · con `__row_index` en el esquema **127 de 188** |
+| Snapshots | 619 · media 3,3 · **p50 = 1** · p90 = 4 · **máx 195** · 15 tablas sin ninguno |
 
 ### ⭐ El hecho que reencuadra el tamaño: **la metadata pesa más que el dato**
 
@@ -114,9 +114,9 @@ mayor** que lo que de verdad se escribe. No está mal configurado —está
 configurado para el warehouse que queremos tener— pero conviene decirlo, porque
 **es una propiedad que hoy no hace nada** y se lee como si estuviera actuando.
 
-⚠️ Y sólo **69 de las 174** tablas declaran esas propiedades: son las nacidas por
+⚠️ Y sólo **83 de las 188** tablas declaran esas propiedades: son las nacidas por
 `_create_native_table`. Las otras 105 nacieron por otras vías y **no llevan
-layout declarado de ninguna clase**. Lo mismo con la retención: **19 de 174**
+layout declarado de ninguna clase**. Lo mismo con la retención: **33 de 188**
 declaran política, y el job de retención avisa de ello en cada ciclo.
 
 ---
@@ -171,7 +171,7 @@ llave estática de bucket entero.
 
 ---
 
-## ⛔⛔ El aislamiento por inquilino: declarado en tres sitios, aplicado en cero
+## ⛔⛔ El aislamiento por inquilino: funcionó en `test/`, y el plano de control mira a `prod/`
 
 Éste es el hallazgo de la pieza, y sólo se ve mirando los tres planos a la vez.
 
@@ -179,17 +179,23 @@ llave estática de bucket entero.
 |---|---|
 | **Index** (`tenant_warehouses`) | **8 organizaciones** con espacio propio |
 | **Lakekeeper** | **12 warehouses** de inquilino + el compartido |
-| **El bucket** | **174 de 174 tablas vivas viven en `s3://lakehouse/warehouse/`** — el prefijo compartido |
+| **El bucket** | **174 de 188** tablas vivas en el prefijo compartido · **14 en el de su inquilino** |
 
 ```
   dónde viven de verdad los bytes de las tablas vivas
      174 tablas → s3://lakehouse/warehouse/
+      11 tablas → s3://lakehouse/test/w_cccc70a526ff412aba9299970b49c341/
+       3 tablas → s3://lakehouse/test/w_7b500f4dcd7b44be8850f44eaae192d7/
 ```
 
-**Ni una sola tabla viva está en el espacio de su inquilino.** Los únicos bytes
-que hay bajo un prefijo `w_…` son **18 directorios huérfanos** de las corridas del
-gate que verifica precisamente que nacer ahí funciona. El mecanismo está probado;
-**no se ha ejercido nunca fuera de su propia prueba**.
+⭐ **El mecanismo funciona: hay 14 tablas vivas en el espacio de su organización.**
+Lo que no encaja es *dónde*: las 14 están bajo el token de entorno **`test/`**, en
+los **dos únicos warehouses que Index no registra** — mientras las filas de Index
+para esas mismas organizaciones apuntan a warehouses `prod/…`.
+
+> El aislamiento no está sin estrenar: está estrenado **en un sitio y contabilizado
+> en otro**. Y las tablas que sí lo ejercen viven en warehouses que el plano de
+> control no conoce, así que ningún inventario suyo las ve.
 
 ### Por qué no ha explotado, y qué lo haría explotar
 
@@ -256,14 +262,21 @@ curl -sH "authorization: Bearer $CLOUDFLARE_API_TOKEN" \
 ```
 
 > ⭐⭐ **En la práctica el plano de bytes es de sólo-añadir.** Ningún camino
-> automático quita nada; la única purga que ha ocurrido fue **manual y con el
-> SDK**. Y como *el catálogo no puede listar lo que ya no le pertenece*, el único
-> censo que encuentra lo suelto es **bucket ∖ locations vivas** — el ② del script
-> de esta pieza.
+> automático quita nada de forma comprobada; la única purga que consta fue
+> **manual y con el SDK**. Y como *el catálogo no puede listar lo que ya no le
+> pertenece*, el único censo que encuentra lo suelto es **bucket ∖ locations
+> vivas** — el ② del script de esta pieza.
 
-**Huérfanos hoy: 18 directorios · 71 objetos · 0,11 MB (0,6 % del bucket).** Eran
-**el 16 %** el 2026-08-06; la purga manual funcionó. Que vuelvan a crecer es
-cuestión de tiempo, no de si.
+**Huérfanos hoy: 4 objetos sueltos · 0,00 MB.** Ni uno es una tabla: son un
+marcador de directorio y tres restos de sonda (`_probe-gravitino/`, `edc-test/`).
+**El bucket está limpio.** Eran el 16 % el 2026-08-06; la purga manual funcionó.
+
+⚠️ **Y hay una purga pendiente que este documento no puede dar por descontada.**
+El catálogo tiene **6 tablas en borrado blando que expiran el 2026-08-13**, y
+declara las colas `tabular_expiration` y **`tabular_purge`**. Si esa purga llega a
+borrar objetos —con `push-s3-delete-disabled: true` puesto— entonces «nada borra un
+byte» es demasiado tajante. **Se resuelve mirándolo mañana**, y es lo que hará la
+pieza [CATALOG-STORE](CATALOG-STORE.md).
 
 ---
 
@@ -295,7 +308,7 @@ fuera del `app/`.
 | | Qué | Gate |
 |---|---|---|
 | ⛔⛔ | **Reconciliar las 4 filas que discrepan** (`key_prefix` de Index ← el `key-prefix` real de Lakekeeper) | El ③ del censo: 8 de 8 `casa` |
-| ⛔⛔ | **Decidir el aislamiento físico**: o se mueven los bytes de la organización que tiene datos, o se retira `dedicated_storage` de las que no los tienen. Lo que no puede quedarse es *armado y vacío* | Una tabla viva bajo `s3://lakehouse/prod/w_…/`, leída por la puerta, con asiento en `access_events` |
+| ⛔⛔ | **Decidir el aislamiento físico**: hay 14 tablas aisladas en `test/…`, en warehouses que Index no registra, mientras sus filas apuntan a `prod/…`. O se adoptan esos warehouses o se rehace el alta en los `prod/` | Una tabla viva bajo `s3://lakehouse/prod/w_…/`, leída por la puerta, con asiento en `access_events` |
 | ⛔⛔ | **Que el `warehouse-writer` pida la llave a la puerta** (`LAKEHOUSE_REST_VENDING=1`) y se le retire la estática | Una ingesta que escriba con credencial acuñada, y la llave estática revocada sin que la ingesta falle |
 | ⛔ | **Quitar la llave RW del entorno de `duck-server`** y acotar `DUCK_S3_SCOPE` por debajo del bucket | `duck-ro-credential-gate` con control negativo: escritura **rechazada** |
 | ⛔ | **Alguien que recoja los ficheros que ya no referencia nadie** — el único hueco donde el almacenamiento crece sin techo | Un barrido que reduzca el % de huérfanos y no toque una sola location viva |
@@ -309,4 +322,5 @@ fuera del `app/`.
 
 | Versión | Fecha | |
 |---|---|---|
+| **v1.1** | 2026-08-12 | ⚠️ **Corrección medida, el mismo día.** El censo de v1.0 pedía el `prefix` de **un** warehouse y recorría sólo ése ⇒ vio **174 de 188** tablas, y las 14 que faltaban eran justo **las que sí viven en el prefijo de su inquilino**. De ahí salió una conclusión falsa —«ninguna tabla está en el espacio de su organización»— y 18 falsos huérfanos que eran tablas vivas. **Es la trampa del namespace equivocado, un nivel más arriba: medir un warehouse y llamarlo el catálogo.** Corregido el script (recorre los 13) y las cifras: huérfanos reales **4 objetos, 0,00 MB**; el hallazgo pasa a ser **el aislamiento se ejerció en `test/` mientras el plano de control apunta a `prod/`** |
 | **v1.0** | 2026-08-12 | Primera imagen trazada y medida, con censo reproducible (`scripts/storage/censo-plano-bytes.ts`). **Tres hallazgos:** la metadata pesa más que el dato (2.286 objetos vs 513); **ni una de las 174 tablas vivas está en el prefijo de su inquilino**, y el aislamiento está armado en 7 organizaciones vacías y desarmado en la única con datos; y el trinquete del perímetro lleva rojo en `main` porque su definición caducó, no porque haya una fuga |
