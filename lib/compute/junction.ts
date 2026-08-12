@@ -76,6 +76,7 @@ import {
 import { datasetFqn, defaultIcebergNamespace } from '@/lib/warehouse/query/fqn';
 import type { PlanDialect } from '@/lib/warehouse/query/ident';
 import { auditarPlan, modoDelAuditor, anotarVeredicto, hechosDelPlan } from './plan-auditor';
+import { sesionDePlanificacion } from './planning-session';
 import { namespaceDeLectura } from '@/lib/warehouse/query/workspace-namespace';
 import {
   modoDelGuardian, riesgoDeBorradoConNulos, explicarRiesgo,
@@ -1810,9 +1811,17 @@ const runQueryInner: RunQuery = async (rawSql, principal, opts) => {
   //     rechazo cross-workspace sin necesidad de una regla aparte.
   let writeTarget: { datasetId: string; fqn: string; token: string } | null = null;
   if (op === 'write') {
-    // ⚠️⚠️ P·3 · AQUÍ IRÍA `?? await destinoDelPlan(...)`, Y NO PUEDE TODAVÍA.
-    // El motivo está escrito en la cabecera de `destinoDelPlan`: circularidad de orden.
-    const token = opts!.writeTarget!;
+    // ⭐⭐⭐ P·3 · el destino DECLARADO manda; si no lo hay, se le PREGUNTA AL MOTOR.
+    //
+    // El orden importa y es deliberado: un `writeTarget` declarado por el llamante
+    // sigue ganando siempre. Esto no sustituye la declaración — la hace **opcional**,
+    // que es lo que permite que entren los verbos cuya lista de regex nunca los supo
+    // leer (`ALTER TABLE … ADD COLUMN`, `INSERT OVERWRITE`).
+    //
+    // La circularidad de orden —la sesión se construye más abajo— la rompe
+    // `sesionDePlanificacion`: para leer el plan *parsed* basta con quién pregunta.
+    const token = opts?.writeTarget
+      ?? await destinoDelPlan(motor, rawSql, sesionDePlanificacion(principal), opts?.signal);
     const entry = resolveCatalogRef(catalog, token);
     if (!entry) {
       throw new QueryRejectedError(
