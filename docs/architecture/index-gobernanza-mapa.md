@@ -309,42 +309,85 @@ directo, **cualquier política de fila se esquiva pidiendo la llave**.
 > Ninguna se contesta por criterio propio si la industria ya la tiene resuelta. Y
 > donde la respuesta sale de **nuestro propio código**, va con el fichero y la línea.
 
-### 8·1 · ⭐⭐ ¿Gravitino en vez de Lakekeeper? — **HOY NO, y el motivo no es el que parecía**
+### 8·1 · ⭐⭐⭐ ¿Gravitino en vez de Lakekeeper?
 
-**Lo que GANARÍAMOS**
+> ⛔ **CORRECCIÓN (misma fecha, tras medirlo).** La primera versión de esta sección
+> concluía «hoy no» apoyándose en que perderíamos *«OpenFGA por defecto, OPA bridge,
+> Cedar y permisos heredados hasta tabla y vista»*. **Eso era falso**: son
+> capacidades del producto Lakekeeper que **nuestro despliegue no usa**. Lo corrige
+> el owner y lo confirma la medición de abajo. **Un argumento construido sobre
+> capacidades que no hemos encendido no compara dos sistemas: compara dos folletos.**
+
+#### 8·1·a · ⭐ Lo que de verdad le pedimos a Lakekeeper, medido
+
+| Capacidad del folleto | En NUESTRO despliegue | Evidencia |
+|---|---|---|
+| **OpenFGA como autorizador** | ⛔ **INERTE** — `AUTHZ_BACKEND` sigue en `allowall` | `docs/runbooks/openfga-standup.md`: *«F4·0 despliega OpenFGA y NADA MÁS»* |
+| **Cedar** | ⛔ **NO EXISTE EN EL OSS** — no es que no lo usemos: *«el workspace sólo tiene `crates/authz-openfga`, no hay crate de Cedar»*, y el binario falla con cualquier otro backend | `infra/lakekeeper/policies/README.md` · `docs/runbooks/index-catalog-rest-face.md` |
+| **OPA bridge** | ⛔ **Es de TRINO** — las 14 políticas son `trino_*` y las consume `f1-trino.yaml`. **Y Trino está fuera del norte** (08-09) | `infra/gke/opa-bridge/` |
+| **Remote signing / vending STS** | ⛔ **Los dos en `false`** | `lib/storage/tenant-warehouse.ts:125-126` |
+| **Herencia de permisos hasta tabla y vista** | ⛔ La hace **nuestro** `decidePrivilege`, no Lakekeeper | `lib/governance/privilege.ts` |
+
+⇒ **Hoy Lakekeeper es, para nosotros, un almacén de metadatos Iceberg. Toda la
+gobernanza es nuestra.**
+
+**Y el coste de salida, medido por los endpoints que llamamos:**
+
+```
+/v1/config · /v1/{prefix}/namespaces · …/tables · …/tables/{table}   ← spec Iceberg REST
+                                                                       PORTABLE a cualquier IRC
+/management/v1/warehouse                                             ← LO ÚNICO propietario
+                                                                       …y sólo lo llama la ruta de
+                                                                       warehouses DEDICADOS, que
+                                                                       hoy no usa ningún inquilino
+```
+
+⇒ ⭐⭐ **No hay atadura de API.** El coste real de migrar no es el código: es **el
+registro** — ~82-84 tablas, 9 warehouses, el OIDC de Keycloak y el perfil de storage.
+
+#### 8·1·b · Los dos argumentos de superficie, retirados
+
+- ⛔ **«Servidor JVM».** Ya operamos una flota JVM en GKE (Spark Connect + ejecutores;
+  Trino mientras dure). Un catálogo JVM **no es una categoría nueva** de coste.
+- ⛔ **«Topología de federación».** **No federamos**: se copia al bucket. Es
+  complejidad que no usaríamos, no un coste que pagaríamos.
+
+#### 8·1·c · Lo que Gravitino da, y encaja con el norte
 
 | | |
 |---|---|
-| ⭐ `planTableScan` **en servidor** (1.2.0, marzo 2026) | El punto de aplicación que la industria eligió, **disponible hoy en OSS**. DuckDB y Spark ya delegan en él |
-| ⭐⭐ **La MALLA** | Un *metalake* sobre Iceberg + Hive + RDBMS + Kafka + ficheros + **activos de IA**, con **un solo modelo RBAC** y un solo juego de ganchos de gobernanza |
-| Etiquetas y gobernanza sobre todo eso | No sólo sobre tablas Iceberg |
+| ⭐⭐⭐ **`/scan` nativo** | **La PRIMERA implementación OSS de Iceberg REST que lo envía** (1.2, marzo 2026): evalúa los filtros de partición **en el servidor**, devuelve la lista de ficheros ya hecha, y **cachea** el trabajo de metadata. DuckDB y Spark ya delegan |
+| ⭐⭐ **Un solo RBAC sobre TODO** | `Privilege · SecurableObject · Role · User · Group` — **casi nuestro modelo, uno a uno** |
+| ⭐⭐ **La MALLA** | Iceberg + Hive + RDBMS + Kafka + **ficheros (filesets)** + **activos de IA / modelos** + UDFs, bajo una API |
+| Mantenimiento de tablas (TMS) | Compactación y expiración programadas — hoy lo hacemos a mano |
 
-**Lo que PERDERÍAMOS — y es más de lo que parecía**
+⭐ **Y lo que esto tumbaría de nuestro propio plan:** con `/scan` nativo, **el
+aplicador «en el motor» de F·4 deja de ser el destino y pasa a ser innecesario** — y
+con él, el *impuesto por motor* que era su mayor pega.
 
-| | |
-|---|---|
-| ⛔⛔ **La autorización que ya tenemos en el catálogo** | Lakekeeper trae **OpenFGA como sistema por defecto**, **OPA bridge** para motores como Trino, **Cedar** en su edición +, y **permisos heredados hasta tabla y vista**. No es un catálogo «sin gobernanza»: es exactamente nuestra retícula, ya resuelta |
-| ⛔ **La superficie de operación** | Lakekeeper = **un binario Rust, sin JVM ni Python**. Gravitino = servidor JVM + capa de conectores + **topología de federación** — «una superficie de configuración grande» |
-| ⛔ **Remote signing para S3 con *role assumption*** | Que es **la palanca del paso 5** (§8·7) |
-| ⛔ Protección de borrado, aislamiento por proyecto/warehouse | Piezas pequeñas que ya usamos |
-| ⛔⛔ **La migración del control-plane entero** | ~82-84 tablas Iceberg · 9 warehouses · la cara `/api/iceberg` · Keycloak · el perímetro de storage |
+#### 8·1·d · ⛔ Los DOS riesgos que sí deciden, y ninguno es el que yo puse
 
-> **Veredicto: no compensa, y el motivo es que lo ÚNICO que Gravitino nos daría —el
-> scan planning— es precisamente la pieza que ya decidimos construir para MUDARSE**
-> (§6·1). Cambiar de catálogo para conseguir un punto de aplicación, y a cambio
-> perder el punto de aplicación que ya tenemos, es un intercambio que se paga dos
-> veces.
+| | Riesgo | Por qué es serio |
+|---|---|---|
+| **R1** | ⛔⛔ **¿Soporta Cloudflare R2?** Gravitino documenta S3, GCS, OSS y ADLS. Para almacenes S3-compatibles el *path-style access* es **una mejora ABIERTA** (issue #6504) — y R2 necesita exactamente eso, más `region=auto` y endpoint propio | **Es la misma razón por la que se descartó Polaris.** Si no soporta R2, no hay conversación |
+| **R2** | ⚠️ **Su ABAC es futuro**: *«implementará un motor ABAC»* para etiquetas dinámicas. Y su RBAC **empuja los permisos hacia abajo, hoy a Apache Ranger** | ⇒ **Gravitino NO nos da etiquetas hoy** — que es nuestra pieza nº 2 (§7·2). Y «empujar a Ranger» es el producto que decidimos no adoptar |
 
-⭐ **Y aparece una salida B que estaba mal valorada:** Lakekeeper es **Apache-2.0 y
-Rust**, y `planTableScan` es **un endpoint de una spec estabilizada en 1.11**.
-Contribuirlo dejó de ser «calendario ajeno indefinido» para ser un alcance acotado.
-`[medir el coste]`
+> **Veredicto honesto: la comparación se decide con DOS MEDIDAS, no con criterio.**
+>
+> **① ¿Gravitino habla R2?** — un `docker run` y registrar una tabla contra nuestro
+> bucket. Si la respuesta es no, se acabó.
+> **② ¿Su `/scan` aplica política o sólo poda particiones?** — porque si sólo poda,
+> nos da rendimiento y **no** el punto de aplicación, y entonces sí seguimos
+> necesitando el aplicador.
+>
+> Con R1 verde, **el resto del argumento se inclina a favor de Gravitino** y hay que
+> decirlo: el encaje con el norte —una malla de activos Data + AI con un solo
+> RBAC— es de otra categoría, y el coste de salida de Lakekeeper es **una llamada
+> propietaria que nadie usa**.
 
-⚠️ **Pero la pregunta de verdad no es de gobernanza, es de ALCANCE de producto:** si
-lo que construimos es una **malla** de activos de Data **+ AI**, Gravitino está
-construido para eso y Lakekeeper explícitamente **no** (se declara «opinionado sobre
-seguir siendo pequeño»). Esa decisión no la resuelve este documento y **no hay que
-tomarla hoy** — pero sí hay que dejar de asumir que Lakekeeper es para siempre.
+⭐ **Y la salida B sigue viva y ahora es la alternativa real:** Lakekeeper es
+Apache-2.0 y Rust, y `/scan` es un endpoint de spec estabilizada. Si R1 sale rojo,
+contribuirlo deja de ser plan B para ser **el** plan.
 
 ### 8·2 · ¿La etiqueta se ata al workspace o al catálogo? → **TAXONOMÍA GLOBAL, aplicación por securable**
 
@@ -497,12 +540,28 @@ del paso que ahora mismo bloquea toda la política de celda. `[medir la latencia
 
 | | Cabo | Qué lo cierra |
 |---|---|---|
+| ⛔⛔ | ⭐ **R1 · ¿Gravitino habla R2?** | `docker run` + registrar una tabla contra nuestro bucket. **Decide el catálogo**, y es barato |
+| ⛔⛔ | ⭐ **R2 · ¿su `/scan` aplica política o sólo poda particiones?** | Si sólo poda, da rendimiento y **no** el punto de aplicación |
 | ⛔ | **¿Vendamos STS de verdad?** | Un `GET` al warehouse compartido de Lakekeeper. **Bloquea el paso 5** |
 | ⛔ | **¿Cuánto cuesta la firma remota?** | Medir latencia de una query real con `remote-signing-enabled` |
-| 🟡 | **¿Contribuir `planTableScan` a Lakekeeper?** | Leer su código de rutas y estimar. La salida B bajó de precio |
-| 🟡 | **¿El producto es una malla Data+AI?** | **No es una decisión de gobernanza.** Si la respuesta es sí, Gravitino vuelve a la mesa |
+| 🟡 | **Contribuir `/scan` a Lakekeeper** | Deja de ser plan B y pasa a ser **el** plan si R1 sale rojo |
 | 🟡 | **El patrocinador humano de un agente** | Primer caso de uso de OpenFGA, y la métrica que la industria falla (28 %) |
 | 🟡 | `WORKSPACE_MANAGE_ACCESS` vs `_CONTENT` en el mismo nivel | Un test de invariante, no un refactor |
+
+---
+
+## 8·ter · ⭐⭐⭐ La regla que este episodio deja
+
+> **UN ARGUMENTO CONSTRUIDO SOBRE CAPACIDADES QUE NO HEMOS ENCENDIDO NO COMPARA DOS
+> SISTEMAS: COMPARA DOS FOLLETOS.**
+>
+> La primera versión de §8·1 defendió quedarse con Lakekeeper listando como pérdidas
+> **OpenFGA (inerte), Cedar (no existe en el OSS) y el OPA bridge (es de Trino, que
+> sale)**. Las tres estaban en su README y **ninguna en nuestro `docker-compose`**.
+>
+> El antídoto es el mismo del §2·4, aplicado a lo que YA tenemos y no sólo a lo que
+> vamos a adoptar: **antes de contar una capacidad como propia, buscar el comando que
+> demuestra que está encendida.**
 
 ---
 
