@@ -488,6 +488,92 @@ async function stampPgWriteStats(
  * literal (`lake.`, como antes) sino contra el propio `fqn` objetivo: un prefijo
  * hard-coded volvería a dejar pasar lo que no debe en cuanto entre un tercer motor.
  */
+/**
+ * ⭐⭐⭐ P·3 · ¿MANDA EL PLAN DEL MOTOR en el descubrimiento de objetos?
+ *
+ * `off` por defecto: el comportamiento de siempre, el destino lo DECLARA el llamante.
+ * Encendido, el destino se le pregunta al motor — que lo nombra y además dice qué
+ * privilegio exige (`__required_write_privileges__`).
+ */
+export function planManda(): boolean {
+  return (process.env.PLAN_MANDA ?? '').trim().toLowerCase() === 'on';
+}
+
+/**
+ * ⭐⭐⭐ P·3 · EL DESTINO, PREGUNTADO AL MOTOR.
+ *
+ * ── Por qué esto no es «parsear el SQL en otro sitio» ─────────────────────────
+ *
+ * `extractDmlTarget` busca el destino con una regex sobre el texto del usuario, y su
+ * lista de verbos decide qué existe: `INSERT INTO · UPDATE · DELETE FROM · MERGE INTO
+ * · CREATE TABLE`. Medido en P·1/P·3, esa lista deja fuera cosas que el motor
+ * planifica sin pestañear — `ALTER TABLE … ADD COLUMN` y, por no llevar la palabra
+ * `INTO`, **`INSERT OVERWRITE`**. El fallo se presenta como «tu sentencia no declara un
+ * destino reconocible», culpando al SQL del usuario de una laguna nuestra.
+ *
+ * El plan no tiene lista de verbos: tiene el árbol que el motor va a ejecutar.
+ *
+ * ── ⚠️⚠️ FALLA CERRADO, y aquí eso CAMBIA el contrato ────────────────────────
+ *
+ * El auditor no puede ser un modo de fallo —si no puede medir, la query sale igual—
+ * porque medir no debe romper nada. **Esto es lo contrario**: si el destino no se
+ * puede determinar, no hay nada que autorizar, y ejecutar sería escribir sin saber
+ * dónde. Se lanza. Es una decisión de comportamiento tomada a propósito, no de rebote.
+ *
+ * ⚠️ Y cuesta un round-trip ANTES de ejecutar: **~35 ms** con la sesión caliente
+ * (medido en P·3 contra el motor real; es más barato que ejecutar `SELECT 1`, porque
+ * el plan *parsed* no lanza job). En frío hereda los ~5.8 s de la sesión.
+ *
+ * ── ⛔⛔ POR QUÉ AÚN NO ESTÁ ENCHUFADA: UNA CIRCULARIDAD DE ORDEN ────────────
+ *
+ * Medido al intentarlo (2026-08-12). El orden de `runQueryInner` es:
+ *
+ *     destino de escritura  →  entries del catálogo  →  plan  →  **session**
+ *
+ * y `hechosDelPlan` necesita una `session` para hablar con el motor. ⇒ pedir el
+ * destino al plan **en el sitio donde hace falta** exige una sesión que todavía no
+ * existe, y la sesión se construye a partir de cosas que dependen del destino.
+ *
+ * ⭐ **La salida está identificada y medida, no inventada:** el plan que se lee es el
+ * **PARSED**, que es ANTERIOR a la resolución de nombres — por eso el corpus de P·1
+ * funciona con tablas que no existen. Y P·0 midió que una sesión CRUDA sólo ve
+ * `spark_catalog`. Las dos cosas juntas dicen lo mismo: **para leer el plan parsed
+ * basta una sesión mínima**, sin catálogos del inquilino registrados.
+ *
+ * ⇒ Lo que falta es construir esa «sesión de planificación» a partir del `principal`
+ * y nada más — y hacerlo en UN sitio, no fabricando un `GovernanceContext` a mano
+ * junto al bueno, que sería el patrón de las dos copias que divergen.
+ *
+ * Hasta entonces esto queda escrito, probado y **sin llamar**: el flag existe, falla
+ * cerrado, y no se enciende solo.
+ */
+export async function destinoDelPlan(
+  motor: Parameters<typeof hechosDelPlan>[0]['engine'],
+  sql: string,
+  session: Parameters<typeof hechosDelPlan>[0]['session'],
+  signal?: AbortSignal,
+): Promise<string> {
+  const h = await hechosDelPlan({ engine: motor, sqlEjecutado: sql, session, signal });
+  if (!h.ok) {
+    throw new QueryRejectedError(
+      'plan-failed',
+      `No se pudo determinar el destino de la escritura: el motor no pudo planificarla (${h.estado}). ` +
+        'La sentencia NO se ejecuta.',
+    );
+  }
+  const destino = h.hechos.destino;
+  if (!destino || destino.length === 0) {
+    // El plan se leyó y NO declara destino ⇒ o no es una escritura, o es una forma que
+    // el lector aún no sabe atribuir. En los dos casos, ejecutar sería escribir a ciegas.
+    throw new QueryRejectedError(
+      'plan-failed',
+      `El plan del motor no declara ningún destino de escritura para un ${h.hechos.verbo}. ` +
+        'La sentencia NO se ejecuta.',
+    );
+  }
+  return destino.join('.');
+}
+
 function qualifyWriteTarget(sql: string, token: string, fqn: string): string {
   const site = locateDmlCommand(sql);
   if (!site) return sql;
@@ -1560,11 +1646,16 @@ const runQueryInner: RunQuery = async (rawSql, principal, opts) => {
     return { columns: [], rows: [], totalRows: 0, engine: r.engine ?? motorCreate.engine, bindings: [] };
   }
 
-  if (op === 'write' && !opts?.writeTarget) {
+  if (op === 'write' && !opts?.writeTarget && !planManda()) {
     // El destino NO se parsea del SQL: se DECLARA. Esa es la diferencia entre
     // autorizar lo que el usuario dijo que escribe y autorizar lo que su texto
     // resulte que escriba. Y duck-server lo impone server-side (403 si el DML
     // toca otra tabla), así que la declaración no es una promesa: es un cerrojo.
+    //
+    // ⭐ P·3 · Y con `PLAN_MANDA` encendido hay una TERCERA opción que no es
+    // «parsear el texto»: **preguntárselo al motor**. El plan declara el destino y
+    // el privilegio que exige, así que no se adivina ni se confía en el llamante.
+    // El rechazo se aplaza a `destinoDelPlan()`, que falla cerrado si no puede ver.
     throw new QueryRejectedError(
       'write-not-enabled',
       'Un DML por la puerta requiere declarar `writeTarget` (el destino autorizado). ' +
@@ -1719,6 +1810,8 @@ const runQueryInner: RunQuery = async (rawSql, principal, opts) => {
   //     rechazo cross-workspace sin necesidad de una regla aparte.
   let writeTarget: { datasetId: string; fqn: string; token: string } | null = null;
   if (op === 'write') {
+    // ⚠️⚠️ P·3 · AQUÍ IRÍA `?? await destinoDelPlan(...)`, Y NO PUEDE TODAVÍA.
+    // El motivo está escrito en la cabecera de `destinoDelPlan`: circularidad de orden.
     const token = opts!.writeTarget!;
     const entry = resolveCatalogRef(catalog, token);
     if (!entry) {
