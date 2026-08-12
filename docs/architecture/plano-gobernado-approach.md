@@ -205,8 +205,8 @@ contrato.
 
 | | Qué | Gate | Estado |
 |---|---|---|---|
-| **F·0** | **¿Implementa Lakekeeper `planTableScan`?** De la respuesta depende si aplicamos en el catálogo o en el motor | sonda contra Lakekeeper + su spec soportada | ⏳ |
-| **F·1** | **La decisión del vendado de credencial** cuando hay política | documento con las dos opciones y su coste medido | ⏳ |
+| 🏁 **F·0** | **¿Implementa Lakekeeper `planTableScan`?** → **NO** (§7·bis) | `scripts/warehouse/f0-scan-planning.ts` | **HECHO 2026-08-12** |
+| **F·1** | **La decisión del vendado de credencial** cuando hay política | documento con las dos opciones y su coste medido | ⏳ **ahora es la que manda** |
 | **F·2** | **El modelo de políticas** con el vocabulario de UC: `tag`, `row_filter`, `column_mask`, `role` como objetos de Index | esquema + tests | ⏳ |
 | **F·3** | **Las etiquetas nacen en la ingesta** (contrato ODCS) | un dataset ingerido llega con sus etiquetas | ⏳ |
 | **F·4** | **El aplicador**: filtro y máscara donde se decidió en F·0/F·1 | un usuario ve **menos filas** y no puede esquivarlo · **con control negativo** | ⏳ |
@@ -218,6 +218,57 @@ contrato.
 No se rehace el plano ontológico hasta contestarlas: si la política de celda no se puede
 aplicar en el catálogo, **una Action no puede heredarla**, y estaríamos construyendo el
 mismo error otra vez con mejor vocabulario.
+
+---
+
+## 7·bis · 🏁 F·0 — CONTESTADA: Lakekeeper **NO** planifica en el servidor
+
+**Medido el 2026-08-12** (`scripts/warehouse/f0-scan-planning.ts`). El catálogo publica
+sus endpoints soportados —como manda la spec REST desde 1.6— y son **25, sin ninguno de
+planificación**:
+
+```
+GET  /v1/config                                       POST /v1/{p}/namespaces/{ns}/tables
+GET  /v1/{p}/namespaces                               GET  …/tables/{table}
+HEAD/POST/GET/DELETE  …/namespaces/{ns}                POST/DELETE/HEAD …/tables/{table}
+POST …/namespaces/{ns}/properties                     ⭐ GET  …/tables/{table}/credentials
+GET  …/namespaces/{ns}/tables                          POST …/tables/{table}/metrics
+POST /v1/{p}/tables/rename                             POST /v1/{p}/transactions/commit
+POST …/namespaces/{ns}/register                        + 6 endpoints de vistas
+
+⛔ NO hay:  POST …/tables/{table}/plan  ·  …/plan-tasks  ·  planTableScan
+```
+
+⚠️ **Reserva honesta sobre el instrumento:** la sonda hace además un `POST …/plan` real,
+y devolvió 404 — **pero la tabla de prueba también da 404**, así que ese 404 no
+distingue «ruta inexistente» de «tabla no encontrada». **El veredicto se apoya en la
+declaración de `endpoints[]`, que es autoritativa, no en el POST.**
+
+### Lo que esto decide
+
+1. ⛔ **La política de celda NO se puede aplicar hoy en nuestro catálogo.** El
+   mecanismo que la industria eligió no está disponible en la pieza que tenemos.
+2. ⭐ **Y `GET …/tables/{table}/credentials` SÍ está declarado**: el vendado de
+   credencial es un endpoint de primera clase de nuestro catálogo. ⇒ **F·1 deja de ser
+   una decisión de diseño y pasa a ser LA decisión**, porque hoy hay una puerta abierta
+   y ninguna forma de filtrar detrás de ella.
+
+### Las tres salidas, sin maquillar
+
+| | Qué | Coste | Riesgo |
+|---|---|---|---|
+| **A · Aplicar en el MOTOR** | Inyectar filtro y máscara en el plan, en la puerta (donde ya sabemos qué tablas toca la query) | Lo más barato AHORA: reusa todo lo de P·0-P·5 | **Impuesto por motor**: cada motor nuevo obliga a reimplementarlo. Y hay que **cerrar el vendado**, o se esquiva leyendo el fichero |
+| **B · Contribuir el scan planning a Lakekeeper** | Implementar `planTableScan` en un catálogo Rust ajeno | Alto y con calendario ajeno | Es el sitio correcto, pero no controlamos su hoja de ruta |
+| **C · Cambiar de catálogo** | A uno que lo implemente | Migración del control-plane entero | Ninguno lo tiene maduro todavía: UC lo tiene **en beta** |
+
+⭐ **Recomendación: A, pero construida para que B/C sean un cambio de sitio, no de
+diseño.** El aplicador debe recibir *(principal, objetos resueltos, política)* y
+devolver *(filtros, máscaras)* — sin saber quién lo llama. Así el día que el catálogo
+planifique, se mueve la llamada y no se reescribe la lógica.
+
+⚠️ **Y con una condición innegociable:** aplicar en el motor **sólo es real si se cierra
+el vendado directo** para tablas con política. Si no, la política se esquiva pidiendo la
+credencial y leyendo el Parquet. Es F·1, y ya no se puede aplazar.
 
 ---
 
@@ -235,6 +286,13 @@ mismo error otra vez con mejor vocabulario.
 - **Cambió de opinión:** la proyección **no** es el centro — el centro es el espacio de
   acción acotado (corrección del owner) · «no dependeremos de scan planning servidor»
   pasa a estar en revisión.
+- 🏁 **F·0 contestada: NO.** Lakekeeper declara 25 endpoints y ninguno de planificación
+  (§7·bis). ⇒ la política de celda **no puede aplicarse hoy en el catálogo**, y la
+  decisión del vendado (**F·1**) pasa de importante a **bloqueante**.
+- ⚠️ **Trampa de instrumento, propia:** la sonda de F·0 usó primero una coordenada
+  LÓGICA (`main.default.diets`) contra el catálogo FÍSICO, que es opaco desde N·3 —
+  y el 404 de la tabla se confundía con el 404 de la ruta. Se separó el veredicto: se
+  apoya en `endpoints[]`, no en el POST.
 
 ---
 
