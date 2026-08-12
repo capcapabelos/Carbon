@@ -1,0 +1,233 @@
+# El parser, al motor — spec
+
+> **Fecha: 2026-08-12.** Sustituye al parser de regex de `sql-parse.ts` por el plan
+> analizado del motor, y con él cambia **qué se autoriza**: de sentencias a objetos.
+>
+> **Regla de esta casa: cada hecho lleva el comando que lo demuestra.** Lo que no lo
+> lleva va marcado como pendiente o como opinión.
+>
+> Manda [`sustrato-06.md`](sustrato-06.md) donde discrepen.
+
+---
+
+## 1 · La pregunta que origina el documento
+
+> *«¿Es normal que cada verbo nuevo cueste trabajo dedicado, o nos obliga la
+> naturaleza de nuestro sustrato?»*
+
+**Las dos cosas, y la distinción es todo el documento.** Enumerar operaciones es
+normal e inevitable: nadie se libra. Lo que **no** es normal es lo que enumeramos
+nosotros.
+
+| | Qué enumeran | Cómo crece |
+|---|---|---|
+| **Los líderes** | *operación → privilegio → objeto YA RESUELTO* | una fila en una tabla declarativa |
+| **Carbon, hoy** | *operación → una regex que busca el destino en el TEXTO* | un problema de parsing por verbo |
+
+Lo primero es un modelo de permisos. Lo segundo es arqueología de cadenas — y falla
+de formas que no se anuncian. La noche del 08-11 lo demostró: **cuatro defectos
+encadenados** en el camino de la coordenada, cada uno tapando al siguiente, y ninguno
+detectable sin escribir SQL de verdad (`n4-la-coordenada-desambigua.ts`).
+
+---
+
+## 2 · El estado medido, hoy
+
+**Cinco verbos.** [`sql-parse.ts:383`](../../lib/warehouse/query/sql-parse.ts):
+
+```
+INSERT INTO · UPDATE · DELETE FROM · MERGE INTO · CREATE [OR REPLACE] TABLE
+```
+
+**Y dos listas que no se hablan.** Es de donde sale el mensaje que confundió al owner
+al probar `ALTER TABLE … ADD COLUMN`:
+
+```
+classifyForRouting  → «esto escribe»          ALTER  ✅ está
+locateDmlCommand    → «sé leer su destino»    ALTER  ❌ no está
+        ⇒ 403 «no declara un destino reconocible»   (route.ts:479)
+```
+
+El error **culpa a la sentencia del usuario** de un desacuerdo entre dos piezas
+nuestras. Su SQL declaraba su destino perfectamente.
+
+**Por qué la lista es corta, y esto es lo importante:** no es una gramática. Es la
+lista de sentencias **de las que sabemos extraer un destino gobernable ANTES de
+ejecutar**. Ese «antes» es el requisito duro — la puerta autoriza el `write_target`,
+firma el commit, lo anota en el ledger y hace idempotente el reintento, y todo eso
+necesita saber la tabla antes del round-trip.
+
+⇒ **Los cinco verbos no limitan el lenguaje. Limitan lo que sabemos gobernar.** El
+lenguaje lo limita Spark más el catálogo de divergencias de Carbon SQL
+([`spark.ts:229`](../../lib/compute/engines/spark.ts)), y ahí sí hay riqueza.
+
+---
+
+## 3 · Qué hacen los líderes — los tres, el mismo patrón
+
+### 3·1 · Apache Ranger sobre Spark
+
+Un `SparkSessionExtension` engancha el **optimizador de Catalyst** y recorre el
+**plan lógico** como árbol de nodos (`CreateTableCommand`, `DropTableCommand`,
+`InsertIntoHiveTable`…). De cada nodo extrae **base de datos, tabla y columnas ya
+resueltas** y pregunta a Ranger.
+
+**Nadie parsea SQL.** La autorización ocurre *dentro* del motor, *después* del
+análisis, sobre objetos que ya tienen identidad.
+
+### 3·2 · Trino — el SPI de control de acceso
+
+`SystemAccessControl` / `ConnectorAccessControl`: el motor analiza y **llama de vuelta
+al plugin con los objetos resueltos**. `checkCanSelectFromColumns(identity, tabla,
+columnas)`. Y una pista de diseño que vale oro: las variantes
+`checkCanSelectFromTable` / `…FromView` fueron **deprecadas** en favor de la de
+columnas — porque el eje correcto no es *«qué clase de sentencia es»* sino *«qué
+objeto toca, y con qué grano»*.
+
+Sí: el SPI tiene decenas de métodos `checkCan*`. **La enumeración existe también en
+ellos.** Pero cada entrada es una pregunta sobre un objeto, no una regex.
+
+### 3·3 · Unity Catalog — el vocabulario pequeño
+
+Privilegios `SELECT`, `MODIFY`, `USE SCHEMA`, `CREATE`… sobre **securables** en el
+espacio de tres niveles `catalog.schema.table`, **con herencia** por los objetos
+contenedores.
+
+⭐ **Y aquí está la clave económica del asunto:** el vocabulario de privilegios es
+**diminuto** mientras la superficie de verbos SQL es enorme. Cien verbos **no** son
+cien trabajos de gobernanza: son cien filas que caen sobre el mismo puñado de
+privilegios y una jerarquía que ya hereda.
+
+> **La riqueza de verbos no multiplica la gobernanza — se proyecta sobre una retícula
+> fija y pequeña.**
+
+---
+
+## 4 · La tesis
+
+> **Dejar de autorizar SENTENCIAS. Autorizar OBJETOS.**
+
+Hoy Node lee el texto, adivina el verbo, adivina el destino y decide. Es una
+arquitectura de **interceptación**, y la interceptación paga **por verbo, en parsing**.
+
+El destino: el **motor resuelve** (nos dice qué objetos toca y con qué grano), un
+**mapa declarativo** dice qué privilegio exige cada operación, y **la cara aplica** —
+que es exactamente lo que ya hace.
+
+⭐ **Y la mitad buena ya está construida.** La cara (`/api/iceberg/v1`) autoriza
+**por inquilino y por tabla, en cada petición**, en el punto de acceso. Eso *es* el
+patrón de Trino y de UC. Lo que sobra es la capa de Node que lo duplica peor y antes.
+
+---
+
+## 5 · El mecanismo — y una corrección al camino actual
+
+Hoy el auditor lee el plan **raspando texto**:
+
+```
+EXPLAIN EXTENDED <sql>  →  string  →  plan-reader.ts  →  HechosDelPlan
+```
+
+Es mejor que parsear SQL, pero **sigue siendo parsing de texto**, sólo que de otro
+texto. Spark Connect expone el camino bueno: la RPC **`AnalyzePlan`**, que el cliente
+Python invoca en `_analyze()` y que devuelve el plan **resuelto** — con modos de
+explain (parsed / analyzed / optimized / physical) — sin pasar por una cadena que
+alguien tenga que volver a interpretar.
+
+⚠️ **Hipótesis a verificar antes de construir nada** (P·0 de §7): que `AnalyzePlan`
+devuelva los objetos con **identidad estructurada** y no un `explain` empaquetado. Si
+sólo devuelve texto, el plan de fases sigue en pie pero el paso 3 cuesta más, y hay
+que decirlo antes de prometerlo.
+
+---
+
+## 6 · Lo que NO se hereda — la parte honesta
+
+Mover el parser **regala la sintaxis, no la gobernanza**. Por cada operación sigue
+habiendo que decidir:
+
+1. **Qué privilegio exige** sobre qué objeto y con qué grano.
+2. **Qué se firma y qué se anota** en el ledger.
+3. **Cómo se hace idempotente** un reintento.
+4. ⭐ **Qué tiene que reconciliar Index después.**
+
+El punto 4 es el que muerde, y ya está medido con el caso del owner. `ALTER TABLE …
+ADD COLUMN` cambia el esquema, e **Index guarda su propia copia** en `datasets.schema`
++ `dataset_schema_versions`. Esa copia sólo se escribe **cuando la tabla nace**
+([`table-materialise.ts:211`](../../lib/governance/table-materialise.ts)) o desde los
+caminos de **ingesta** (`dataset-writer`, `/api/datasets/ingest`,
+`fileBackedDatasetUpload`). **Ninguno es el editor.**
+
+⇒ Un `ADD COLUMN` desde el editor dejaría **Iceberg con 8 columnas e Index diciendo
+7**, y todo lo que lee de Index —pickers, linaje, la UI del Warehouse, la ontología—
+enseñaría un esquema rancio **sin que nada falle**. Es la misma familia de divergencia
+que los dos vocabularios de tipos de `observatorios` (§ del `sustrato-06`).
+
+> **Un verbo sin su reconciliación no es un verbo nuevo: es una mentira nueva.**
+
+---
+
+## 7 · Fases
+
+Cada una con su gate. Ninguna se declara hecha sin él.
+
+| | Qué | Gate |
+|---|---|---|
+| **P·0** | **¿Qué devuelve `AnalyzePlan` de verdad?** Objetos estructurados o texto. Decide el coste de todo lo demás | una sonda contra el puente que imprima el plan resuelto de 5 formas (SELECT, UPDATE, MERGE, ALTER, CTAS) |
+| **P·1** | **El inventario de operaciones**: qué verbos queremos, y para cada uno *privilegio · objeto · grano · reconciliación en Index*. Es la tabla que sustituye a la regex | el documento, revisado — no hay código que lo pruebe |
+| **P·2** | **El autorizador por objetos**: una función que recibe `(principal, objetos resueltos, operación)` y decide. Sin tocar el camino vivo | tests con los objetos ya resueltos, sin SQL de por medio |
+| **P·3** | **El plan del motor pasa a MANDAR** en el descubrimiento de objetos (hoy sólo audita, incluso en `enforce`) | `check:plan-diferencial` a **0 discrepancias**, no a 7 |
+| **P·4** | **Retirar `locateDmlCommand` y la lista de 5 verbos.** Y con ella el desacuerdo con `classifyForRouting` | la lista no existe en el repo · trinquete |
+| **P·5** | **Los verbos nuevos**, uno a uno, cada uno con su reconciliación de Index. `ALTER TABLE … ADD COLUMN` es el primero | por verbo: e2e que escribe Y comprueba que Index no quedó rancio |
+
+⚠️ **P·3 antes que P·4, y no al revés.** Retirar el escáner viejo antes de fiarse del
+lector del plan es cambiar un mecanismo medido por uno sin medir. Hoy el diferencial
+dice **7 discrepancias**: cada una es una decisión pendiente sobre cuál de los dos
+miente, y hasta que sean cero no se puede retirar al perdedor.
+
+---
+
+## 8 · Los riesgos, sin maquillar
+
+1. **El plan del motor exige un round-trip ANTES de ejecutar.** Hoy en `shadow` no se
+   espera (`void auditarPlan(...)`) precisamente para no cobrarle latencia al usuario.
+   En `enforce` sí se espera. Con la sesión caliente son ~125 ms; en frío, 5.832 ms.
+   **El coste hay que medirlo antes de prometer la arquitectura, no después.**
+2. **Fallo cerrado en el peor momento.** Si el motor no contesta, hoy la query se
+   ejecuta igual (el auditor no puede ser un modo de fallo). Cuando el plan MANDE, no
+   contestar significa **no ejecutar**. Es la decisión correcta y hay que tomarla a
+   propósito.
+3. **Las 7 discrepancias del diferencial no son ruido**: son sitios donde el lector y
+   el escáner dicen cosas distintas. Cada una hay que resolverla a mano.
+4. **Index se vuelve el cuello de botella de la verdad.** Cuantos más verbos cambien
+   esquema o metadata, más superficie de reconciliación. Sin ella, la riqueza de
+   verbos compra divergencia.
+
+---
+
+## 9 · Lo que se decide aquí
+
+- **Sí** a la riqueza de verbos estilo Databricks, y el camino es el de los líderes:
+  autorizar objetos resueltos, no sentencias.
+- **No** a añadir verbos a la regex mientras tanto. Cada uno que se añada así es
+  deuda con intereses: hay que quitarlo después, y mientras tanto miente.
+- **La excepción justificada**: `ALTER TABLE … ADD COLUMN` puede entrar antes que
+  toda la arquitectura **si entra con su reconciliación de Index**, porque es lo que
+  el owner necesita para probar N·5 sin tocar dato. Sin la reconciliación, no.
+
+---
+
+## 10 · Fuentes
+
+- Ranger sobre Spark — `SparkSessionExtension` y el recorrido del plan lógico:
+  [spark-authorizer](https://yaooqinn.github.io/spark-authorizer/docs/ranger_authorization.html) ·
+  [SPARK-45004](https://issues.apache.org/jira/browse/SPARK-45004)
+- Trino — SPI de control de acceso y `checkCanSelectFromColumns`:
+  [SystemAccessControl.java](https://github.com/trinodb/trino/blob/master/core/trino-spi/src/main/java/io/trino/spi/security/SystemAccessControl.java) ·
+  [SPI overview](https://trino.io/docs/current/develop/spi-overview.html)
+- Unity Catalog — privilegios y securables con herencia:
+  [permissions model](https://docs.databricks.com/aws/en/data-governance/unity-catalog/access-control/permissions-concepts) ·
+  [privileges reference](https://docs.databricks.com/aws/en/sql/language-manual/sql-ref-privileges)
+- Spark Connect — `AnalyzePlan` y el cliente Python:
+  [Spark Connect overview](https://spark.apache.org/docs/latest/spark-connect-overview.html) ·
+  [core.py](https://github.com/apache/spark/blob/master/python/pyspark/sql/connect/client/core.py)
