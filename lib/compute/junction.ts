@@ -2045,8 +2045,17 @@ const runQueryInner: RunQuery = async (rawSql, principal, opts) => {
     if (!DML_VERBS_PERMITIDOS.has(verbo) && !diagAlter.es) {
       throw new QueryRejectedError(
         'verb-not-allowed',
-        `El SQL Editor no admite "${verbo}" sobre una tabla del Warehouse. ` +
-          `Admitidos: ${Array.from(DML_VERBS_PERMITIDOS).join(' · ')}. ` +
+        // ⚠️⚠️ EL PREFIJO TAMBIÉN MENTÍA, y arreglar sólo la cola no bastó.
+        //
+        // Cuando `diagAlter.porque` tiene valor, el verbo **SÍ está admitido** y lo que
+        // falló fue otra cosa (el flag, o que el plan no se pudo leer). Dejar el
+        // «no admite ALTER» delante hacía que quien leyera el mensaje se parara en la
+        // primera frase y buscara en el sitio equivocado — le pasó al owner. Un
+        // mensaje sólo es honesto si **su primera línea** ya es la verdad.
+        (diagAlter.porque
+          ? `El DDL de esquema está admitido, pero no se pudo aplicar en este despliegue. `
+          : `El SQL Editor no admite "${verbo}" sobre una tabla del Warehouse. ` +
+            `Admitidos: ${Array.from(DML_VERBS_PERMITIDOS).join(' · ')}. `) +
           (verbo === 'CREATE'
             ? // ⭐ W4·1b · un `CREATE` NUEVO ya no llega hasta aquí: sale por su propio
               // camino, arriba, sin `writeTarget`. Si ha llegado es porque se declaró
