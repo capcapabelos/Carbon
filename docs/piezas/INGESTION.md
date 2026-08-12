@@ -115,6 +115,70 @@ todas las rutas llegan con credencial.
 
 ---
 
+## Cómo se descubre el esquema, y cómo se traducen los tipos
+
+```
+ ②′ DESCUBRIMIENTO — lib/workers/adapters/database/postgresql-adapter.ts
+    information_schema.tables  ⚠️ MULTI-ESQUEMA a propósito: NO se ancla al
+                                  `schema` configurado en la credencial
+    + FKs en una sola consulta (table_constraints ⋈ key_column_usage ⋈
+      constraint_column_usage) — con su bandera de «la introspección falló»
+
+ ②″ TRADUCCIÓN — dos saltos y medio, y cada uno tiene dueño distinto
+    ① tipo SQL de la fuente ──normalizeDbType──▶ BASE_TYPE   (el tipo lógico de Carbon)
+    ② BASE_TYPE ──BASE_TYPE_TO_ICEBERG──▶ tipo Iceberg        lib/types/iceberg-types.ts
+    ③ tipo Iceberg ──────────────────────▶ pyarrow            ml-runner (mecánico)
+```
+
+⭐ **El reparto de dueños está bien pensado, y conviene decirlo:** TypeScript posee el
+mapeo **de dominio** (`BASE_TYPE → Iceberg`) porque **deriva con `BASE_TYPES`**;
+ml-runner posee el **mecánico** (`Iceberg → pyarrow`) porque **es la spec y no
+deriva**. La consecuencia buscada: *ml-runner es un ejecutor tonto que no sabe nada de
+`BASE_TYPES`*.
+
+### Lo que se pierde por el camino
+
+| | Qué | Consecuencia |
+|---|---|---|
+| ⛔ | **Un tipo desconocido cae a `string`** — `DEFAULT_ICEBERG_TYPE`, sin aviso | La tabla se crea igual, con una columna de texto donde había otra cosa. **Nada lo registra** |
+| ⛔ | **`Decimal → decimal(38,9)`**, escala **FIJA** | Una fuente `numeric(20,10)` **pierde un dígito de escala**, en silencio |
+| ⚠️ | **12 tipos complejos → `string` JSON** — `Object · Map · Array · Vector · TimeSeries · GeoPoint · Geohash · Geometry · Geoshape · Attachment · Media · MediaReference` | El lakehouse **no ve estructura, ve texto**. Se decodifica al leer, pero **el SQL no puede operar sobre ellos**: no hay `WHERE datos->'campo'` |
+| ⚠️ | **`Timestamp → timestamptz` siempre** | Un `timestamp without time zone` de la fuente sale **marcado con zona** |
+| — | `Byte`/`Short` → `int` | Correcto y documentado: Iceberg no tiene enteros de 8/16 bits |
+
+### ⛔ Y el espejo que sostiene un comentario
+
+La lista de los 12 tipos JSON existe **dos veces**: `JSON_ENCODED_BASE_TYPES` en
+`lib/types/iceberg-types.ts` y en `services/ml-runner/app/lakehouse/decode.py`, con un
+`# MUST mirror` encima.
+
+**Hoy coinciden** — verificado, 12 y 12, mismos nombres. Pero:
+
+```bash
+# los trinquetes que SÍ existen en el repo:
+check:sdk-spec · check:pipeline-drift · check:iceberg-freshness · check:dataset-rows-seam
+check:storage-perimeter · check:cedar · check:namespace-resolution · check:dataset-births
+check:row-index-seam · check:catalog-sql · check:carbon-sql-contract · check:plan-diferencial
+# ⛔ ninguno compara estas dos listas
+```
+
+⇒ **El mismo conocimiento en dos lenguajes, sostenido por un comentario.** Es la clase
+de bug que este repo ya documenta que le costó una fase — y aquí el fallo sería
+especialmente feo: si divergen, una columna se escribiría codificada y se leería sin
+decodificar (o al revés), **devolviendo texto JSON donde el usuario espera un objeto,
+sin ningún error**.
+
+### ⭐⭐ Y aquí es exactamente donde NACERÍA el contrato
+
+Este tramo **ya sabe** lo que un contrato ODCS necesita: los nombres, los tipos de
+origen, la nulabilidad (`IcebergIngestField.nullable`) y **las claves foráneas**. Todo
+eso se resuelve, se usa para crear la tabla… y **se tira**: acaba como un `schema` en
+`datasets`, no como un contrato con semántica, calidad y clasificación.
+
+> **No falta información para el contrato. Falta el objeto donde ponerla.**
+
+---
+
 ## Lo que el trazado destapa
 
 ### ⛔⛔ ① La ingesta NO pasa por la cara — ninguna puerta la gobierna
@@ -177,7 +241,9 @@ nuevo.
 | ⛔ | **Retirar el sink `pg`** y su SQL contra `dataset_rows` | `grep dataset_rows lib/workers/` → 0 · y el trinquete que lo mantenga a 0 |
 | ⛔ | **`created_by` → `user_id`** en el respaldo de `ensureWorkspaceId` | Un test que resuelva el workspace **sin credencial** |
 | 🟡 | **Registrar si el destino se ELIGIÓ o se asumió** | Hoy 17 de 26 fuentes están en `main.default` sin que nadie lo decidiera, y no hay forma de distinguirlo |
-| 🟡 | **Contrato en la ingesta** (ODCS) — que el dataset nazca con su semántica y sus etiquetas | Un dataset ingerido llega con clasificación, no sólo con columnas |
+| ⛔ | **Trinquete del espejo TS↔Python** de `JSON_ENCODED_BASE_TYPES` | Un `check:` que falle si divergen. Hoy sólo lo sostiene un comentario |
+| ⛔ | **Registrar la pérdida de tipo** — desconocido→`string`, `decimal(38,9)` | Un aviso en el nacimiento del dataset cuando la traducción no es fiel |
+| 🟡 | **Contrato en la ingesta** (ODCS) — que el dataset nazca con su semántica y sus etiquetas | Un dataset ingerido llega con clasificación, no sólo con columnas. ⭐ **La información ya se resuelve** (tipos, nulabilidad, FKs): falta el objeto donde ponerla |
 | 🟡 | ¿Debe la ingesta pasar a Spark? | **Decisión abierta**: hoy PyIceberg funciona y hace streaming. Migrar sin motivo medido sería mover por uniformidad |
 
 ---
