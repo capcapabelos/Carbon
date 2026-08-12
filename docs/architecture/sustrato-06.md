@@ -313,6 +313,31 @@ producción, **una ruta que no está en `isPublicRoute` de `proxy.ts` devuelve 4
 comparar contra una ruta pública del mismo build: `/dev-sql-editor-carbon-preview` y
 `/dev-files-carbon-preview` dan 200. (Next 16: el `middleware.ts` se llama `proxy.ts`.)
 
+### 🏁 9·bis · N·5 CERRADO — la coordenada direcciona (2026-08-12)
+
+**Verificado en producción por el owner**, que es la única prueba que cuenta: marcó
+`karma.test.observatorios` con un `UPDATE` y `main.default.observatorios` quedó
+intacto. Antes, con nueve nombres duplicados, ganaba el orden del `Map`.
+
+**No era un defecto: eran cuatro, encadenados, y cada uno tapaba al siguiente.**
+
+| | Qué |
+|---|---|
+| 1 | **El colapso.** `rewriteDottedFromRefs` tiraba `FROM a.b.c` → `FROM c` — no por descuido, sino porque el nombre tenía que quedar pelado para casar con la CTE homónima que el plan antepone |
+| 2 | **El cuerpo de la CTE duplicaba la coordenada** (`main.default.` + el token entero). Vinculaba bien y **emitía mal** — la peor de las dos |
+| 3 | ⭐⭐ **El régimen de coordenada era INERTE en la lectura**: `duck-plan` hacía `catalog.get(token)` a pelo, sin pasar por `resolveCatalogRef`. `NS_COORDENADA` gobernaba la escritura y no la lectura |
+| 4 | **El `\b` no casaba detrás de una comilla** en `qualifyWriteTarget`: las dos ramas citadas **no podían casar jamás**. Invisible mientras el colapso dejaba el destino pelado |
+
+⭐ La regla se extrajo a `query/coordenada.ts` —un módulo **sin dependencias**, porque
+importar `catalog.ts` arrastraría Clerk y Supabase a un planificador que es código
+puro— para que los dos caminos usen **la misma**, no dos copias.
+
+**Y el instrumento estaba roto:** `n4-la-coordenada-desambigua.ts` leía `r.baseTables`
+cuando el resultado es `{ok, plan}` ⇒ imprimía `(sin bindings)` en los ocho casos y
+parecía un hallazgo. Se arregló **antes** de rediseñar nada.
+
+Gate: `check:plan-diferencial` pasó de **4 empates que pierden coordenada a 0**.
+
 ### El criterio de P·4·bis, hoy
 
 ```
@@ -331,8 +356,8 @@ comparar contra una ruta pública del mismo build: `/dev-sql-editor-carbon-previ
 | | |
 |---|---|
 | ⏳ **③ de P·4·bis** | **12 formas distintas de usuario** por el SQL Editor. El registro se desplegó a las 22:57; las queries del owner anteriores a eso no contaron |
-| ⛔ **N·5 LECTURA** | la coordenada **muere en `rewriteDottedFromRefs`** antes de resolver ⇒ `main.default.x` no desambigua al leer. **Depende de P·4·bis** |
-| ⚠️ **9 nombres duplicados** | `observatorios · caretakers · diets · animals · categorias · enclosure_zones · animal_events · censo_poblacional · detalles_pedido`. El desempate por legibilidad los hace legibles, **no inequívocos** |
+| 🏁 ~~**N·5 LECTURA**~~ | **CERRADO el 2026-08-12**, desplegado y **verificado en vivo por el owner** con los dos `observatorios`: se marcó el de `karma.test` y el de `main.default` quedó intacto. Ver §9·bis |
+| 🏁 ~~**9 nombres duplicados**~~ | Siguen siendo nueve, pero **ya no son ambiguos**: la coordenada direcciona. Lo que queda es que un nombre PELADO sigue dependiendo del default de sesión — que es lo que significa un nombre corto en cualquier catálogo |
 | ⛔⛔ **Un BIGINT pierde precisión al llegar al cliente** | es **transporte**, no dialecto. Sin arreglar |
 | ⚠️ **El `DELETE` fuera del editor** | los pipelines no pasan por la puerta ⇒ el guardián no los cubre |
 | ⚠️ **Los 7 interruptores 🔴 sin pinnear** | casan por defecto de Spark 4.1.2, no por decisión |
