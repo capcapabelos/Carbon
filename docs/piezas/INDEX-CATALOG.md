@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Versión** | **v1.0** — primera imagen completa, trazada en código |
+| **Versión** | **v1.2** — imagen completa + los 7 módulos estudiados |
 | **Estado** | ⚠️ **Cinco pilares construidos · dos de ellos APAGADOS · uno vacío** |
 | **Última medición** | **2026-08-12** |
 
@@ -12,10 +12,12 @@
 > la Management API y su **404 en producción** · los interruptores en el código · y las
 > cifras de C2 y C3 contra la base.
 >
-> **NO está hecho:** un estudio módulo a módulo de los 24 ficheros. De `policy-queries`,
-> `credential-vending`, `storage-vending`, `write-claim`, `schema-reconcile`,
-> `r2-local-sign` y `lossless-json` **sólo se ha leído la cabecera**. Lo que se afirme
-> de su interior en versiones futuras necesita medición propia.
+> 🏁 **Y los siete que faltaban YA ESTÁN estudiados** (v1.2 — 1.096 líneas leídas):
+> `policy-queries` · `credential-vending` · `storage-vending` · `write-claim` ·
+> `schema-reconcile` · `r2-local-sign` · `lossless-json`.
+>
+> **Sigue sin leer el interior de:** `access-event`, `catalog-names`, `catalog-tenant`,
+> `management-api`, `table-materialise`, `tenant-template` (leído en GRANTS).
 
 ---
 
@@ -177,6 +179,123 @@ ya está escrita**.
 
 ---
 
+## Los siete módulos que faltaban por estudiar
+
+*(Estudio hecho el 2026-08-12. 1.096 líneas leídas.)*
+
+### ⭐⭐⭐ El trío del VENDING — y reencuadra un hallazgo anterior
+
+**`storage-vending.ts` · el motivo.** Hasta que existió, *«cada motor llevaba una llave
+de R2 **estática y de todo el bucket** en su entorno: leía los bytes de todos los
+inquilinos, se autorizara lo que se autorizara arriba»*.
+
+> ⭐ *«Toda la gobernanza que construimos vivía por encima de una puerta trasera
+> abierta.»*
+
+**Y por qué lo hacemos nosotros y no Lakekeeper:** su vending contra R2 **está roto**
+—`lakekeeper#1630`: la Temp-Credentials API de R2 no soporta sus `actions`—. Lo que no
+está roto es la API de R2 llamada **directamente**.
+
+> ⭐ *«Esto es el vending de la spec, hecho por nosotros mientras el catálogo no pueda.
+> El día que pueda, **se retira este módulo y el motor no se entera**: lo que viaja por
+> el cable es idéntico.»*
+
+**`credential-vending.ts` · la máquina, como superficie propia.** Antes acuñar era *«un
+efecto secundario de `loadTable`»*; ahora es el patrón *token vending machine* de AWS —
+«credencial para el inquilino T, sobre P, para hacer O» — y **`loadTable` es un cliente
+más**. Es la **primera vez que `TABLE_WRITE_DATA` decide algo**.
+
+#### ⭐⭐⭐ Y aquí está el hallazgo que reencuadra la cara
+
+> **La spec de Iceberg REST no tiene forma de declarar intención de escritura.** Un
+> escritor pide `loadTable` **igual que un lector**, escribe sus ficheros con la
+> credencial que reciba, y sólo DESPUÉS commitea. ⇒ Si la credencial se acuña **mirando
+> la operación**, `loadTable` es siempre lectura y **ningún motor puede escribir jamás
+> por la puerta**.
+>
+> Y eso es literalmente lo que pasaba: un `INSERT` de Spark moría con **`403 al cerrar
+> el Parquet`** — *después* de que la puerta hubiera dicho que sí.
+>
+> ⭐⭐ **«El único escritor que funcionaba, `warehouse-writer`, lo lograba SALTÁNDOSE
+> LA CARA.»**
+
+⇒ **[ICEBERG-FACE](ICEBERG-FACE.md) medía el síntoma; esto es la causa.** La ingesta no
+esquiva la cara por descuido de configuración: **era la única forma de que funcionara**,
+y `mode: 'auto'` —donde **el modo lo decide el PRIVILEGIO, no la operación**— es lo que
+lo arregla. *«El mínimo privilegio no se relaja: se calcula bien.»*
+
+#### Dos cosas que el módulo dice en voz alta en vez de disimular
+
+| | |
+|---|---|
+| ⚠️ **La asimetría del alcance** | **lectura → acotada a la TABLA** (su prefijo sale del `metadata-location`) · **escritura → acotada al INQUILINO**. Y es **inevitable, no perezoso**: al escribir, *la tabla puede no existir todavía* — su ruta la asigna el catálogo al crearla |
+| ⚠️ **`scopeKind: 'shared'`** | Una organización sin espacio propio recibe el prefijo COMPARTIDO. *«Estrictamente mejor que la llave de bucket de hoy y estrictamente peor que un espacio propio. Por eso el resultado lo DICE, en vez de disimularlo: **una credencial de respaldo que se ve igual que una buena es cómo un estado transitorio se vuelve permanente sin que nadie lo decida**»* |
+
+**`r2-local-sign.ts` · acuñar sin llamar a nadie.**
+
+```
+                    API de R2        firmado LOCAL
+latencia            100-300 ms       ≈ 1 ms (en proceso)
+cuota               consume          NO consume
+acota por prefijo   sí               sí
+acota por acciones  no               🔴 tampoco (medido)
+```
+
+⭐ **El presupuesto es la razón de fondo:** la REST API de Cloudflare admite **1.200
+peticiones cada 5 minutos POR CUENTA**, compartidas por todo. *«Poner eso en el camino
+de cada escritura es atar el rendimiento de la plataforma a una cuota ajena.»*
+
+🔴 **Y la promesa que no se cumplió:** la doc de R2 anuncia `actions` —la lista
+explícita de operaciones S3— como **exclusiva del firmado local**, y era lo que lo
+acercaba a una *session policy* de AWS. **Medido: R2 la rechaza en las cinco variantes
+probadas** (`InvalidArgument: X-Amz-Security-Token`). Queda el preset `scope`, y basta.
+
+⚠️ **Y una consecuencia que hay que no olvidar:** el `accessKeyId` es **el del token
+padre**. No es una fuga —sin `sessionToken` da `SignatureDoesNotMatch`— pero significa
+que **en los logs de R2 todos los accesos se ven iguales**.
+
+> ⇒ **La atribución por inquilino vive en `access_events` y en ningún otro sitio.**
+> Eso explica los **1.137 eventos de `storage-vending`** medidos arriba: no son un
+> extra, **son la única traza que existe**.
+
+### Los otros cuatro
+
+**`write-claim.ts` · por qué las transacciones se quedaban colgadas.** `ratify` busca el
+snapshot cuyo `carbon.operation-id` sea **el id de la txn del ledger**; la cara firmaba
+con **un uuid propio**. **Nunca casaban** ⇒ *«las transacciones se quedan `open` para
+siempre, que es el estado medido: **20 colgadas, la más vieja del 01-08**»*.
+
+⚠️ **Y no se propaga la cabecera, que era lo obvio, porque se midió y no funciona:**
+*«**Spark fija las cabeceras del catálogo al CREAR la sesión**, no por petición, y la
+sesión es caliente y compartida por inquilino (recrearla cuesta el 47× de sesión
+fría)»*. ⇒ **el pool de sesiones de [COMPUTE](COMPUTE.md) es lo que impide propagar la
+firma.** Dos piezas que parecían independientes están atadas.
+
+**`schema-reconcile.ts` · Index guarda su PROPIA copia del esquema** (`datasets.schema`,
+`column_count`, `dataset_schema_versions`) *«y de ella comen los pickers de datos, el
+linaje, la UI del Warehouse y la ontología»*. Medido: esa copia **sólo se escribía al
+nacer la tabla o desde los caminos de ingesta — ninguno es el editor SQL**.
+
+> ⇒ Sin esto, un `ALTER TABLE … ADD COLUMN` dejaría **Iceberg con 8 columnas e Index
+> diciendo 7**, y todo el producto enseñaría un esquema rancio **sin que nada falle**.
+> *Un verbo sin su reconciliación no es un verbo nuevo: es una mentira nueva.*
+
+**`lossless-json.ts` · el bug de 64 bits, con su medida.**
+
+```
+Lakekeeper manda : current-snapshot-id = 2624199754595337768
+Node JSON.parse  : current-snapshot-id = 2624199754595337700   ← destruido
+```
+
+**No lanza. No avisa. Los últimos dígitos simplemente cambian.** Y el síntoma aparecía
+**tres capas más abajo y sin nombrar la causa**: `CommitFailedException:
+CatalogCommitConflicts` — un conflicto de concurrencia **donde no había concurrencia**.
+
+**`policy-queries.ts` · lo único de C1 que habla con Postgres**, y su regla: *«la cadena
+se **RESUELVE contra la BD**; no se deriva de nombres ni se asume»*.
+
+---
+
 ## ⭐⭐⭐ De qué DEPENDE Index para existir
 
 Y aquí está el punto de inflexión de esta pieza:
@@ -238,5 +357,6 @@ conversación sobre Index**, no sobre una pieza de infraestructura ajena.
 
 | Versión | Fecha | |
 |---|---|---|
+| **v1.2** | 2026-08-12 | ⭐⭐⭐ Estudiados los 7 módulos pendientes. **El trío del vending reencuadra ICEBERG-FACE**: la ingesta no esquiva la cara por descuido — con la spec REST *no se puede declarar intención de escritura*, así que era **la única forma de que escribiera**. Y `write-claim` ata el pool de sesiones de COMPUTE con la firma del ledger |
 | v1.1 | 2026-08-12 | **Corrección**: las cifras de C3 sumaban dos unidades distintas (`368+12`); las reales son 248 filas de grant · 413 en la vista · 45 de usuario · 12 sujetos. Y C2 se daba por encendido **por la existencia de su variable** — medido de verdad: 470 eventos/24 h y **456 denegaciones** desde **3** superficies |
 | v1.0 | 2026-08-12 | Primera imagen completa. **Cinco pilares: uno aplicando, uno con datos, uno vacío, uno apagado, uno parcial.** Y la constatación de que **Index depende del catálogo de registro para existir** — por eso Lakekeeper↔Gravitino es una decisión sobre Index |

@@ -114,6 +114,28 @@ railway variables -s ml-runner        | grep CATALOG_URI             # → postg
 >
 > **Ya no es una advertencia: es el censo.**
 
+### ⭐⭐⭐ Y la CAUSA no era el descuido — apareció al estudiar el vending
+
+*(Añadido el 2026-08-12 tras leer `credential-vending.ts` — ver
+[INDEX-CATALOG](INDEX-CATALOG.md).)*
+
+> **La spec de Iceberg REST no tiene forma de declarar intención de escritura.** Un
+> escritor pide `loadTable` **igual que un lector** y sólo commitea después. ⇒ Si la
+> credencial se acuña **mirando la operación**, `loadTable` es siempre lectura y
+> **ningún motor puede escribir por la cara**.
+>
+> Y eso pasaba: un `INSERT` de Spark moría con **`403 al cerrar el Parquet`**,
+> *después* de que la cara hubiera dicho sí.
+>
+> ⭐⭐ **«El único escritor que funcionaba, `warehouse-writer`, lo lograba SALTÁNDOSE
+> LA CARA.»**
+
+⇒ **El censo de arriba mide el síntoma; esto es la causa.** `warehouse-writer` no
+esquiva la cara por un descuido de configuración: **era la única forma de que
+escribiera**. Y lo que lo arregla ya existe — `mode: 'auto'`, donde **el modo lo decide
+el PRIVILEGIO y no la operación** ⇒ **meter la ingesta por la cara ha pasado de ser
+imposible a ser un cambio de URL.**
+
 ---
 
 ## Lo que falta — con su gate
