@@ -372,22 +372,151 @@ con él, el *impuesto por motor* que era su mayor pega.
 | **R1** | ⛔⛔ **¿Soporta Cloudflare R2?** Gravitino documenta S3, GCS, OSS y ADLS. Para almacenes S3-compatibles el *path-style access* es **una mejora ABIERTA** (issue #6504) — y R2 necesita exactamente eso, más `region=auto` y endpoint propio | **Es la misma razón por la que se descartó Polaris.** Si no soporta R2, no hay conversación |
 | **R2** | ⚠️ **Su ABAC es futuro**: *«implementará un motor ABAC»* para etiquetas dinámicas. Y su RBAC **empuja los permisos hacia abajo, hoy a Apache Ranger** | ⇒ **Gravitino NO nos da etiquetas hoy** — que es nuestra pieza nº 2 (§7·2). Y «empujar a Ranger» es el producto que decidimos no adoptar |
 
-> **Veredicto honesto: la comparación se decide con DOS MEDIDAS, no con criterio.**
->
-> **① ¿Gravitino habla R2?** — un `docker run` y registrar una tabla contra nuestro
-> bucket. Si la respuesta es no, se acabó.
-> **② ¿Su `/scan` aplica política o sólo poda particiones?** — porque si sólo poda,
-> nos da rendimiento y **no** el punto de aplicación, y entonces sí seguimos
-> necesitando el aplicador.
->
-> Con R1 verde, **el resto del argumento se inclina a favor de Gravitino** y hay que
-> decirlo: el encaje con el norte —una malla de activos Data + AI con un solo
-> RBAC— es de otra categoría, y el coste de salida de Lakekeeper es **una llamada
-> propietaria que nadie usa**.
+#### 8·1·e · 🏁 R1 — **MEDIDO: SÍ, GRAVITINO HABLA R2** (2026-08-12)
 
-⭐ **Y la salida B sigue viva y ahora es la alternativa real:** Lakekeeper es
-Apache-2.0 y Rust, y `/scan` es un endpoint de spec estabilizada. Si R1 sale rojo,
-contribuirlo deja de ser plan B para ser **el** plan.
+Sonda real: `apache/gravitino-iceberg-rest:1.2.0` en Docker, backend `jdbc`
+(SQLite, **que la imagen ya trae**), apuntando a **nuestro bucket** con un prefijo
+aislado.
+
+```
+gravitino.iceberg-rest.s3-endpoint          = <nuestro endpoint R2>
+gravitino.iceberg-rest.s3-region            = auto
+gravitino.iceberg-rest.s3-path-style-access = true
+gravitino.iceberg-rest.io-impl              = org.apache.iceberg.aws.s3.S3FileIO
+```
+
+🏁 **Y verificado LISTANDO EL BUCKET, no creyéndole al servidor:**
+
+```
+_probe-gravitino/probe/r1/metadata/00000-6cf0bf0c….metadata.json   731 bytes
+_probe-gravitino/probe/r2t/metadata/00000-a900401e….metadata.json  674 bytes
+```
+
+⇒ **El riesgo que descartó a Polaris NO aplica a Gravitino.** El `path-style-access`
+que R2 exige entró por el issue #6504 → PR #6541 (**cerrado**, 0.9.0) y está en el
+mapa de variables de la imagen (`GRAVITINO_S3_PATH_STYLE_ACCESS`).
+
+**Tres trampas del instrumento, anotadas porque volverán:**
+
+| | |
+|---|---|
+| ⛔ | **El backend `memory` NO toca el almacenamiento.** Declara la ruta `s3://…` y sirve de memoria: la primera sonda dio «verde» con **cero objetos** en el bucket. Un catálogo en memoria no prueba nada de storage |
+| ⛔ | **`:latest` (1.3.x) está roto**: `NoSuchMethodError` de Jackson (`BufferRecycler.releaseToPool`) en cuanto se crea nada. **1.2.0 funciona.** Un fallo de dependencias se lee como fallo de R2 si no se mira la causa |
+| ⚠️ | **El contrato de variables CAMBIÓ entre versiones**: 1.2.0 usa `GRAVITINO_S3_*`, `latest` usa `GRAVITINO_ICEBERG_REST_S3_*`. Y el arranque **reescribe su propio `.conf`**, así que montarlo read-only revienta |
+
+#### 8·1·f · 🏁 R2 — **MEDIDO: el `/plan` está GOBERNADO, pero es frontera GRUESA**
+
+**① El endpoint existe, y es la diferencia directa con Lakekeeper** — mismo
+instrumento, misma disciplina que F·0 (`endpoints[]`, que es lo autoritativo):
+
+```
+Gravitino 1.2.0  → 24 endpoints · POST /v1/{prefix}/tables/{table}/plan
+Gravitino latest → 24 endpoints · POST /v1/{prefix}/namespaces/{ns}/tables/{table}/plan
+Lakekeeper       → 25 endpoints · ⛔ NINGUNO
+```
+
+**② Y SÍ autoriza** — leído en la fuente
+(`IcebergTableOperations.java`, anotación del propio endpoint):
+
+```java
+@Path("{table}/plan")
+@AuthorizationExpression(
+    expression = "ANY(OWNER, METALAKE, CATALOG) || SCHEMA_OWNER_WITH_USE_CATALOG || "
+               + "ANY_USE_CATALOG && ANY_USE_SCHEMA && "
+               + "(TABLE::OWNER || ANY_SELECT_TABLE || ANY_MODIFY_TABLE)",
+    accessMetadataType = MetadataObject.Type.TABLE)
+public Response planTableScan(…, @HeaderParam(X_ICEBERG_ACCESS_DELEGATION) String accessDelegation)
+```
+
+⇒ **Planificar es una operación autorizada por principal sobre la tabla**, con la
+misma retícula que el resto (owner · `SELECT`/`MODIFY` · herencia por catálogo y
+esquema). Y **acepta la delegación de credencial en el propio plan** ⇒ credenciales
+**con alcance de plan**, que es estrictamente mejor que por tabla.
+
+**③ ⛔ Pero NO aplica política de celda.** En ese camino **no hay inyección de filtro
+de fila ni de máscara**: los `filters` y `projections` los trae el cliente. El scan
+planning de Gravitino es **poda de particiones en servidor + caché + frontera
+gruesa**, no el «aplica la política una vez para N motores» de UC o Snowflake.
+
+> ⭐⭐ **Y aun así es exactamente lo que necesitábamos, por una razón distinta a la
+> que buscábamos: no nos da la política, nos da EL SITIO donde ponerla** — un punto
+> del catálogo, ya autorizado por principal, por el que pasa toda lectura de todo
+> motor. Es literalmente la «costura» que el §6·1 pedía construir «para mudarse»…
+> sólo que ya existiría, y sería del estándar en vez de nuestra.
+
+⚠️ **Reserva honesta del instrumento:** mi `POST` al `/plan` devolvió 404 con la
+forma de ruta de 1.3 y **500 con las dos formas declaradas por 1.2.0** — la ruta
+existe (500 ≠ 404) y no conseguí un plan válido sobre una tabla vacía. **El veredicto
+se apoya en `endpoints[]` y en el código, no en mi POST** — que es la misma corrección
+que hubo que hacerle a la sonda de F·0.
+
+---
+
+### 8·1·g · ⭐⭐⭐ Y ENTONCES, ¿SE ABSORBE EN KUBERNETES?
+
+**Sí, pero no la bestia entera — y ése es el matiz que cambia el coste.**
+
+**Son DOS artefactos distintos, y sólo uno hace falta:**
+
+| | Qué es | Chart | Qué nos da |
+|---|---|---|---|
+| ⭐ **Iceberg REST server** *(el que medí)* | Un servidor IRC solo | `iceberg-rest-catalog-chart` | `/plan` · R2 · vending · el catálogo Iceberg |
+| **Gravitino server completo** | El *metalake* federado: Hive, RDBMS, Kafka, filesets, modelos, UDFs, TMS, UI | `chart` (k8s 1.29+, Helm 3+, backend MySQL embebido o **PostgreSQL externo**) | La MALLA |
+
+⇒ **La adopción es por etapas, no un salto:** entra el **IRC server** —que es lo que
+sustituye a Lakekeeper y trae `/plan`—, y el metalake completo entra **el día que la
+malla Data+AI sea el producto**, no antes. Empezar por el pequeño hace la decisión
+**reversible**.
+
+**Dónde ponerlo: en el cluster de Spark, y por una razón concreta.** El scan planning
+está **en el camino de lectura de toda query**; un salto de red extra entre el
+planificador y el motor se paga en cada una. Hoy Lakekeeper vive en Railway y Spark
+en GKE — co-locarlos es una mejora, no sólo un traslado.
+
+⛔ **Y el techo que manda sobre todo esto: `CPUS_ALL_REGIONS = 12`**, con subida
+denegada, sobre nodos `n2-standard-2` donde el impuesto de sistema es el **77 %**.
+⇒ **Sólo cabe si Trino sale** — que ya está decidido (Spark = cómputo · StarRocks =
+serving). **La salida de Trino no es un ahorro: es el presupuesto de esta operación.**
+
+#### ⭐⭐ La decisión de diseño que hay que tomar ANTES de instalar nada
+
+Gravitino trae **su propia retícula** (`Privilege · SecurableObject · Role · User ·
+Group`) y **empuja los permisos hacia abajo**, hoy a Apache Ranger. Si entra sin
+decidir esto, tendríamos **dos retículas** — que es el error del plano ontológico
+otra vez, con mejor vocabulario.
+
+```
+   Index  ──DEFINE──▶  se PROYECTA a la retícula de Gravitino  ──APLICA──▶  /plan
+   (una sola fuente)     (destino de proyección, NUNCA 2ª fuente)
+```
+
+⇒ **Index sigue siendo el origen; la retícula de Gravitino es un destino de
+proyección** — exactamente el patrón que Gravitino ya usa con Ranger, aplicado un
+nivel más arriba. Es lo mismo que hicimos con los grants de usuario: **derivar, no
+declarar**; sólo que ahora el destino es otro sistema.
+
+#### ⭐ Y la buena noticia sobre el coste de migrar
+
+**No hay que mover datos.** La spec REST tiene `POST …/namespaces/{ns}/register`
+—que Lakekeeper ya declara— y las tablas son **punteros a metadata en R2**. Migrar
+las ~82-84 tablas es **un bucle de re-registro**, no una copia. Lo caro no son los
+bytes: son el OIDC, el perfil de storage y la cara.
+
+#### El veredicto, ahora sí con las dos medidas hechas
+
+> 🏁 **R1 verde · R2 verde con matiz** ⇒ **la objeción que descartaba a Gravitino ha
+> caído, y la que queda —que no aplica celda— también la incumple Lakekeeper, que
+> además no tiene ni el sitio donde ponerla.**
+>
+> ⇒ **Gravitino pasa de «no compensa» a ser la opción por defecto para el catálogo**,
+> con dos condiciones: entra **sólo el IRC server**, y entra con **Index como única
+> fuente de la retícula**.
+
+⭐ **La salida B queda como respaldo, no como plan:** Lakekeeper es Apache-2.0 y Rust,
+y `/plan` es un endpoint de spec estabilizada — contribuirlo sigue siendo posible si
+la migración se complica. Pero **construir lo que otro ya tiene en producción, para
+un catálogo que no vamos a usar en su parte de gobernanza, es el peor de los dos
+caminos.**
 
 ### 8·2 · ¿La etiqueta se ata al workspace o al catálogo? → **TAXONOMÍA GLOBAL, aplicación por securable**
 
@@ -540,8 +669,10 @@ del paso que ahora mismo bloquea toda la política de celda. `[medir la latencia
 
 | | Cabo | Qué lo cierra |
 |---|---|---|
-| ⛔⛔ | ⭐ **R1 · ¿Gravitino habla R2?** | `docker run` + registrar una tabla contra nuestro bucket. **Decide el catálogo**, y es barato |
-| ⛔⛔ | ⭐ **R2 · ¿su `/scan` aplica política o sólo poda particiones?** | Si sólo poda, da rendimiento y **no** el punto de aplicación |
+| 🏁 | ~~**R1 · ¿Gravitino habla R2?**~~ | **SÍ**, medido listando el bucket (§8·1·e) |
+| 🏁 | ~~**R2 · ¿su `/plan` aplica política?**~~ | **Autoriza por principal, NO aplica celda** (§8·1·f). Nos da **el sitio**, no la política |
+| ⭐ | **La migración: re-registrar ~82-84 tablas** | `POST …/register` — punteros, no datos. Medir el bucle |
+| ⭐ | **Sacar Trino del cluster** | Es **el presupuesto** de meter el IRC server bajo `CPUS_ALL_REGIONS=12` |
 | ⛔ | **¿Vendamos STS de verdad?** | Un `GET` al warehouse compartido de Lakekeeper. **Bloquea el paso 5** |
 | ⛔ | **¿Cuánto cuesta la firma remota?** | Medir latencia de una query real con `remote-signing-enabled` |
 | 🟡 | **Contribuir `/scan` a Lakekeeper** | Deja de ser plan B y pasa a ser **el** plan si R1 sale rojo |
