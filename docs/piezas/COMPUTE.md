@@ -2,12 +2,12 @@
 
 | | |
 |---|---|
-| **Versión** | **v0.4** — *capas 1-4 de 5* |
+| **Versión** | **v1.0** — *las cinco capas trazadas* |
 | **Estado** | ⚠️ **Un nodo, al 88 % de CPU** |
 | **Última medición** | **2026-08-12** |
 
-> ⚠️ **Esta pieza se traza por capas.** Van la **1 (sustrato)**, la **2 (registro)**, la
-> **3 (elección)** y la **4 (el puente)**. Falta el protocolo.
+> Trazada por capas: **1 sustrato · 2 registro · 3 elección · 4 el puente · 5 el
+> protocolo**.
 >
 > **Y COMPUTE no es Junction.** Junction *elige* y *despacha*; COMPUTE es **lo que hay
 > al otro lado**. Junction tendrá su propia pieza.
@@ -306,12 +306,114 @@ sin poder leer**.
 
 ---
 
-## Capas pendientes de esta pieza
+---
+
+## Capa 5 · El protocolo — **qué es una sesión, y qué la aísla**
+
+### La cadena, de punta a punta
 
 ```
-capa 5 · EL PROTOCOLO    Spark Connect: la sesión, el catálogo que se le monta,
-                         y quién la construye
+Vercel acuña un token corto (sub + workspaceId), firmado con el secreto compartido
+        │
+   PUENTE  valida firma · caducidad · audiencia   ⚠️ NO consulta la base de datos
+        │  ⭐ y NO REENVÍA el token: Spark se presenta ante la cara con SU credencial
+        │
+   SESIÓN de Spark POR INQUILINO, construida con `.create()`
+        │
+   la cara /api/iceberg  →  Index autoriza
 ```
+
+Es el patrón de **proxy de confianza**: *«Index es la autoridad para lo que entra por
+la puerta»* — sin duplicar política en dos almacenes.
+
+### Qué se le monta a la sesión
+
+```python
+spark.sql.catalog.<n>            = org.apache.iceberg.spark.SparkCatalog
+spark.sql.catalog.<n>.type       = rest
+spark.sql.catalog.<n>.uri        = https://app.paladio.io/api/iceberg   ← la CARA
+spark.sql.catalog.<n>.warehouse  = w_<workspace sin guiones>            ← el PREFIJO
+spark.sql.catalog.<n>.rest.auth.*= AuthManager de Dremio + OAuth2 contra Keycloak
+```
+
+> ⭐⭐ **El prefijo ES la multi-tenencia. Es el único campo que cambia entre
+> inquilinos.**
+
+### ⭐⭐⭐ Y el aislamiento tiene DOS líneas, no una
+
+**La cara no deduce el inquilino de quién llama: el motor lo DECLARA** en el prefijo.
+Index comprueba (a) que el principal tenga grants ahí **y (b) que la tabla pedida no
+contradiga al prefijo declarado** — si lo contradice, niega.
+
+> ⇒ **Aunque al puente lo engañaran para declarar otro inquilino, la comprobación
+> cruzada de la cara sigue en pie.**
+
+Y del lado del puente, el cerrojo es `.create()`: *«con `getOrCreate()` dos inquilinos
+compartirían sesión y catálogo»*.
+
+### ⭐⭐ El token que caducaba a los 5 minutos — y por qué no se parcheó
+
+El OAuth2 **nativo de Iceberg NO renueva el token**: la sesión quedaba inservible a
+los **5 minutos** (`expires_in: 300`) y hasta un `SHOW NAMESPACES` devolvía
+`NotAuthorizedException` — **con la sesión aún viva en el LRU**, porque el pool mira
+*inactividad*, no *validez*.
+
+**No era configuración nuestra:** es el issue **apache/iceberg #12363**, con este
+mismo stack (Spark + Lakekeeper + Keycloak + 5 min), **cerrado como «not planned»**. Y
+el reportante añade el dato que decide: *«a similar setup on Trino works correctly»* —
+**el hueco es de Spark**.
+
+Dos razones más para no parchearlo: su endpoint OAuth2 está **deprecado** desde
+Iceberg 1.6 y **se elimina en 2.0**, y falla con proveedores de identidad externos por
+no cumplir el estándar — *que es exactamente nuestro caso*.
+
+⇒ Se usa el **AuthManager pluggable** (API ≥ 1.9; aquí 1.11.0) con la implementación
+de **Dremio**, que refresca **en segundo plano**.
+
+⛔ Y las dos salidas descartadas, con su motivo: **`token-exchange` en Keycloak**
+—*«arreglaría hoy el mecanismo que Iceberg retira mañana»*— y **subir el TTL**
+—*«5 min no es el problema: OAuth2 recomienda tokens cortos PORQUE el cliente
+renueva»*, y alargarlos empeora la deuda de secretos por rotar.
+
+### Dos detalles de oficio que valen la pena
+
+- **`USE <namespace>` nunca propaga su fallo.** Si el namespace no existe para ese
+  prefijo, la sesión **sigue sirviendo** — *«un default de comodidad no puede
+  convertirse en una caída»* — pero **se dice por log**, porque una sesión sin él
+  resuelve los nombres pelados de otra manera *«y eso no puede ser invisible»*.
+- **La poda es primero por inactividad y luego por tope**, en ese orden: al revés
+  *«se podría expulsar una sesión activa mientras se conserva otra muerta»*.
+
+### Lo que esta capa deja ver
+
+| | |
+|---|---|
+| ✅ | **El aislamiento es de dos líneas** (el prefijo declarado + la comprobación cruzada de la cara), no de una — y ésa es la propiedad más fuerte de todo el cómputo |
+| ✅ | **El puente no reenvía el token**: no hay política duplicada en dos almacenes |
+| ⚠️ | **El AuthManager es de Dremio**, no de Apache: una dependencia de terceros en el camino de autenticación de **toda** lectura, elegida porque el upstream cerró el issue como *not planned* |
+| ⚠️ | **El puente no consulta la base de datos** para validar — es rápido y es correcto, pero significa que **un token válido con un `workspaceId` cualquiera crea sesión**; lo que impide el daño es la segunda línea, no la primera |
+
+---
+
+## 🏁 La pieza, cerrada
+
+Las cinco capas trazadas. **Lo que sostiene el cómputo hoy:**
+
+```
+1 nodo al 88 %  ·  Spark 4.1.2 sobre Stackable 26.7.0  ·  todo ClusterIP
+5 motores cableados, 3 con SQL, 1 elegido, 0 fallbacks — a propósito
+1 puente CON ESTADO (47×), 1 réplica, imagen provisional
+aislamiento por prefijo, con doble comprobación
+```
+
+**Y las cuatro deudas que la travesía deja ordenadas por daño:**
+
+| | Deuda | Por qué duele |
+|---|---|---|
+| ⛔⛔ | **Imagen provisional del puente** (`pip install` desde PyPI en cada arranque) | Una caída de PyPI deja **el cómputo entero** sin arrancar |
+| ⛔ | **1 réplica con estado en memoria** | No hay camino de alta disponibilidad **sin rediseñar el pool** |
+| ⚠️ | **88 % de un solo nodo, con techo de 12 vCPU** | La siguiente pieza obliga a un segundo nodo |
+| ⚠️ | **`MAX_SESIONES = 8` con 8 inquilinos** · `executor.replicas` sin declarar | Dos fronteras que hoy funcionan **por coincidencia**, no por decisión |
 
 ---
 
@@ -319,6 +421,7 @@ capa 5 · EL PROTOCOLO    Spark Connect: la sesión, el catálogo que se le mont
 
 | Versión | Fecha | |
 |---|---|---|
+| **v1.0** | 2026-08-12 | Capa 5: el protocolo. **El aislamiento tiene dos líneas** (prefijo declarado + comprobación cruzada de la cara), y el token que caducaba a los 5 min se resolvió con el AuthManager de Dremio porque el upstream cerró el issue como *not planned* |
 | v0.4 | 2026-08-12 | Capa 4: el puente — **con estado a propósito** (47× de sesión fría), pool LRU de 8 con 8 inquilinos, y la imagen provisional aún en producción |
 | v0.3 | 2026-08-12 | Capa 3: la elección — **una función que no elige** (`spark` en las dos ramas) y **sin fallback a propósito**: degradar de motor es degradar de semántica, y en escritura sería dato sin procedencia |
 | v0.2 | 2026-08-12 | Capa 2: el registro. 5 motores, 5 cableados, 3 con SQL, **1 elegido**. Y `available` = *cableado*, no *sano* |

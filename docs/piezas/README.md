@@ -32,7 +32,7 @@ comando que la produjo.** Una pieza sin fecha de medición es una opinión con f
 | **INDEX-CATALOG** | El plano de control: taxonomía, retícula, ledger, uso, política | ⏳ pendiente | `INDEX-CATALOG.md` |
 | **JUNCTION** | La puerta: elige motor y despacha | ⏳ pendiente | `JUNCTION.md` |
 | ⭐ **ICEBERG-FACE** | La cara REST gobernada: quién entra al catálogo | ⚠️ **v1.0 · viva, gobierna 1 de 4 carriles** | [ICEBERG-FACE.md](ICEBERG-FACE.md) |
-| ⭐ **COMPUTE** | Dónde se ejecuta el SQL — cluster, motores, puente | ⚠️ **v0.4 · capas 1-4 de 5** | [COMPUTE.md](COMPUTE.md) |
+| ⭐ **COMPUTE** | Dónde se ejecuta el SQL — cluster, motores, puente | 🏁 **v1.0 · las 5 capas** | [COMPUTE.md](COMPUTE.md) |
 | **CATALOG-STORE** | El catálogo de registro y dónde se serializa el commit | ⏳ pendiente | `CATALOG-STORE.md` |
 | **TAGS** | Las etiquetas gobernadas — el sustantivo de la política | ⛔ **no existe** | `TAGS.md` |
 | **ROW-POLICY** | Filtro de fila · máscara de columna · proyección | ⛔ **no existe** | `ROW-POLICY.md` |
