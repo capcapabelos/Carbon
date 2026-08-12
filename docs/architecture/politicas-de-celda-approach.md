@@ -14,6 +14,62 @@
 
 ---
 
+## 0 · ⭐⭐⭐ La visión — un solo punto de aplicación, N proyecciones
+
+El resto del documento son debilidades. Éste es el norte que las ordena, y cabe en una
+frase:
+
+> **Los bytes no saben de nadie. El catálogo lo sabe todo y es donde se aplica. Todo lo
+> demás son PROYECCIONES que leen por la misma puerta y por eso heredan la política sin
+> reimplementarla.**
+
+```
+   ┌── PROYECCIONES ─────────────────────────────────────────────┐
+   │  SQL  ·  la ONTOLOGÍA (grafo)  ·  los agentes  ·  la API     │
+   │  ninguna copia el dato · todas entran por la misma puerta    │
+   └───────────────────────────┬─────────────────────────────────┘
+        ⭐ LA CINTURA GOBERNADA — el catálogo
+        nombres · tipos · ETIQUETAS · POLÍTICAS · linaje · contrato
+        y **el punto donde se aplica**:  planTableScan
+                               │
+                     bytes: Iceberg + R2
+                     no saben de nadie, y está bien así
+```
+
+### Por qué esto es lo que ilumina la ontología
+
+Tu propia definición ya lo insinúa: una ontología tiene **entidades, relaciones,
+clasificaciones, atributos, acciones y interfaces**. Míralo al lado del catálogo maduro:
+
+| En la ontología | Ya existe en el catálogo como |
+|---|---|
+| entidad | tabla / activo |
+| relación | clave foránea · linaje |
+| clasificación | **etiqueta** (la misma sobre la que se escribe la política) |
+| atributo | columna, con su tipo y su contrato |
+| acción definida por política | **el verbo gobernado** |
+| interfaz | **la puerta** |
+
+⇒ **La ontología no es un sistema nuevo: es un MAPEO.** Y por eso «todo se proyecta»
+funciona — no hay que inventar el vocabulario, hay que traducirlo.
+
+### ⭐⭐ Y la consecuencia que decide toda la arquitectura
+
+Si la ontología es una **proyección virtual** —una consulta al grafo se reescribe a SQL
+contra la misma puerta—, entonces **hereda la política de fila y de columna sin una
+línea de código de seguridad propia**.
+
+Si fuera una **copia materializada** —un grafo aparte poblado por ETL—, habría que
+**reimplementar los permisos de celda dentro del grafo**. Y ahí es exactamente donde
+mueren estos proyectos: dos motores de política que divergen, y un grafo que enseña lo
+que la tabla ocultaba.
+
+> **La decisión de §6·2 (dejar de vender credencial cruda) no es sólo la que hace real
+> la política de celda: es la que hace posible la ontología gobernada.** Son la misma
+> decisión vista dos veces.
+
+---
+
 ## 1 · Dónde estamos, sin tapujos
 
 | Lo que hace falta | Estado real | Evidencia |
@@ -118,6 +174,44 @@ política al planificar.
 trabajo» y la gobernanza continúa **fragmentada entre fabricantes**. ⇒ conviene copiar
 el **modelo** de UC y aplicar sobre el **estándar de Iceberg**, pero no esperar a que
 exista un formato de política interoperable: no lo hay todavía.
+
+### 5·bis · Atlas, Egeria y Ontop — dónde encaja cada uno
+
+Las tres se citan juntas y **no compiten**: viven en planos distintos del §0.
+
+| | Qué es de verdad | Veredicto |
+|---|---|---|
+| **Apache Atlas** | Metadata + linaje + clasificaciones de la era Hadoop, con un **sistema de tipos** (entidades, relaciones, clasificaciones, atributos) que fue pionero. Corre sobre HBase, Solr y Kafka, y su papel vivo hoy es ser el almacén de etiquetas de Ranger | 🟡 **El MODELO merece leerse; el producto es de otra era.** Adoptarlo importaría una pila Hadoop entera dentro de una arquitectura lakehouse-nativa, y por el mismo motivo por el que descartamos Ranger: traería su propio almacén y su propia forma |
+| **Egeria** | No es un catálogo: es un **estándar abierto de metadata** más un framework de intercambio entre herramientas (tipos abiertos, *governance actions*, cohortes por Kafka). Ambicioso y con forma de integración empresarial | 🟡 **Cantera de VOCABULARIO, no runtime.** Su modelo de gobernanza —acciones, clasificaciones, zonas— es de lo mejor documentado que hay. Correrlo es un compromiso desproporcionado para nuestro tamaño |
+| ⭐ **Ontop** | Otra cosa completamente: **Virtual Knowledge Graph / OBDA**. Mapea datos relacionales a RDF/OWL y contesta **SPARQL reescribiéndolo a SQL**. **No copia el dato** | ⭐⭐ **Es el arquetipo exacto del §0.** No es «una opción de ontología»: es la demostración de que la proyección virtual funciona en producción. Aunque no usemos el producto, **su patrón es el que hay que copiar** |
+
+⇒ **Reparto natural:** el **modelo** de Atlas y Egeria se lee y se saquea; **Ontop
+define el patrón** de la capa de proyección; y el plano gobernado se construye con
+**UC-modelo + Iceberg REST + OpenFGA**, que es donde sí hay que apostar producto.
+
+Y en el eje de **validaciones y guardarraíles** hay dos formatos, uno por plano, y
+conviene no mezclarlos: **ODCS** para el contrato del activo (tabla, columnas,
+atributos de gobernanza) y **SHACL** para las formas del grafo. El primero gobierna lo
+que entra; el segundo, lo que se proyecta.
+
+### 5·ter · ⚠️ OpenMetadata — revisión del ROI
+
+`sustrato` y la memoria lo daban como **fuente de verdad de metadata desde la ingesta**.
+Con el §0 delante, esa decisión **no se sostiene igual**:
+
+- **El modelo de etiquetas tiene que vivir en Index**, porque es lo que lee el motor de
+  políticas. Si vive fuera, hay dos fuentes y hay que sincronizarlas — el problema que
+  ya rechazamos con Ranger.
+- **ODCS cubre el contrato** —definiciones, validaciones, y atributos de gobernanza como
+  «esto es PII y sólo estos roles lo ven»— **sin traer un servicio nuevo**.
+- Lo que OpenMetadata aporta de verdad es **UI, conectores y glosario**, más detección
+  automática de PII. Eso es valioso, pero es **ROI indirecto** y llega con el coste de
+  operar otro servicio pesado.
+
+⇒ **Propuesta: degradarlo de fuente de verdad a PRODUCTOR de etiquetas iniciales**, y
+sólo si su clasificación automática ahorra trabajo medible. La verdad de la etiqueta —la
+que gobierna— se queda en Index. Es una decisión que conviene tomar antes de F·3, no
+después.
 
 ---
 
