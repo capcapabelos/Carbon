@@ -70,6 +70,69 @@ que la tabla ocultaba.
 
 ---
 
+## 0·bis · ⭐⭐⭐ La corrección: la ontología es el espacio de ACCIÓN, no de exploración
+
+El §0 puso la **proyección** en el centro, y estaba mal enfocado. La corrección del
+owner (2026-08-12):
+
+> **La ontología de Foundry funciona con agentes por las ACTIONS** —operaciones de
+> escritura tipadas, validadas y con permisos— **no por ser un grafo**. Lo que le da al
+> agente es un **espacio de acción acotado**, no un espacio de exploración.
+
+⇒ **La ontología ES el paradigma de tipos, permisos, validaciones y políticas.** El
+grafo, los traversales y SPARQL son **cómo se representa**, no qué es. Y por tanto:
+
+| | |
+|---|---|
+| ⬇️ **Ontop / VKG baja de rango** | Sigue siendo el patrón correcto para la capa de **navegación**. No es el núcleo |
+| ⬆️ **Sube todo lo de §4-§7** | Tipos, etiquetas, políticas y permisos **son** la ontología, no su cimiento |
+| ⭐ | Un agente no necesita «ver el grafo»: necesita **una lista finita de acciones que puede invocar, con parámetros tipados y permisos**. Eso es lo que hay que construir |
+
+### ⚠️⚠️ Y lo que se descubrió al medirlo: YA TENEMOS media pieza, desconectada
+
+Medido el 2026-08-12. Existe una capa de Actions con **la forma correcta**:
+
+```
+action_types  →  target_object_type_id             apuntan a TIPOS DE OBJETO
+can_execute_action_type(userId, role, submission)  permiso POR ACCIÓN
+action_type_executions.denial_context              la denegación, persistida
+contract · versions · traces · chains · expressions/validate
+```
+
+Contrato tipado, permiso por acción, validación, versionado y auditoría. **Es la forma
+de una Action de Foundry.** Pero:
+
+```
+executeObjectActionType · syncOutputToOntology  →  escriben los OBJETOS en PG
+                                               →  NO pasan por la puerta del Warehouse
+can_execute_action_type                        →  su PROPIO modelo (role + submission)
+                                               →  NO es `principal_grants` / CATALOG_OPS
+```
+
+⇒ **Tenemos dos planos que no se hablan**, y es exactamente el modo de fallo que el §0
+describe: **una copia materializada con su propio motor de política**. Funciona hoy
+porque los dos planos son pequeños; **no puede escalar a política de celda**, porque
+dos motores de política divergen siempre — y cuando diverjan, el grafo enseñará lo que
+la tabla ocultaba.
+
+### Entonces «construir el sustrato» significa, en concreto
+
+1. **Un solo modelo de TIPOS.** Hoy hay `object_types` (ontología) y `datasets`
+   (catálogo) como dos universos. El tipo tiene que **derivarse** del catálogo, no
+   coexistir con él.
+2. **Un solo modelo de PERMISOS.** `can_execute_action_type` y `decidePrivilege` tienen
+   que ser **la misma retícula**, o una construida sobre la otra. Dos no.
+3. **Que la Action escriba POR LA PUERTA.** Es la misma migración que el resto de
+   building blocks (`loadItemForConsumption`), y la que hace que una Action herede la
+   política de celda **sin implementarla**.
+4. **Y sólo entonces el grafo**, como proyección de lo anterior — con Ontop o con lo
+   que sea, porque a esas alturas es una decisión de representación.
+
+> **El agente no consume un grafo: consume un espacio de acción acotado. El grafo es
+> cómo se le enseña dónde puede actuar.**
+
+---
+
 ## 1 · Dónde estamos, sin tapujos
 
 | Lo que hace falta | Estado real | Evidencia |
