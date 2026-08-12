@@ -60,8 +60,6 @@ import { WorkflowVersionProvider } from '@/components/dashboard/canvas/context/W
 // Sistema de Edges personalizados
 import {
   customEdgeTypes,
-  CustomConnectionLine,
-  defaultConnectionLineStyle,
   type CustomEdgeData,
 } from '../edges';
 
@@ -2161,8 +2159,6 @@ function CanvasBodyInner({
               nodeTypes={nodeTypes}
               edgeTypes={edgeTypes}
               defaultEdgeOptions={defaultEdgeOptions}
-              connectionLineComponent={CustomConnectionLine}
-              connectionLineStyle={defaultConnectionLineStyle}
               onNodeClick={handleNodeClick}
               onNodeContextMenu={handleNodeContextMenu}
               onEdgeClick={handleEdgeClick}

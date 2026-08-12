@@ -8,11 +8,6 @@
 export { default as CustomEdge, customEdgeTypes } from './CustomEdge';
 export type { CustomEdgeData, CustomEdgeProps } from './CustomEdge';
 
-export { 
-  default as CustomConnectionLine, 
-  defaultConnectionLineStyle 
-} from './CustomConnectionLine';
-
 // ============================================================================
 // UTILITIES
 // ============================================================================

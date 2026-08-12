@@ -21,7 +21,7 @@ describe('P·3 · sesión de planificación', () => {
   });
 
   it('⛔ NO lleva credencial ni destino de escritura — ahí vive su seguridad', () => {
-    const s = sesionDePlanificacion({ workspaceId: 'ws-1', userId: 'u-1' }) as Record<string, unknown>;
+    const s = sesionDePlanificacion({ workspaceId: 'ws-1', userId: 'u-1' }) as unknown as Record<string, unknown>;
     // Aunque se colara en un camino de ejecución, la escritura moriría en la cara:
     // sin credencial acotada que presentar y sin destino autorizado que aceptar.
     expect(s.credential).toBeUndefined();
@@ -33,7 +33,7 @@ describe('P·3 · sesión de planificación', () => {
   it('⛔ y NO copia campos de más aunque se los pasen', () => {
     const s = sesionDePlanificacion(
       { workspaceId: 'ws-1', userId: 'u-1', credential: 'secreta', writeTarget: 'main.default.t' } as never,
-    ) as Record<string, unknown>;
+    ) as unknown as Record<string, unknown>;
     expect(s.credential).toBeUndefined();
     expect(s.writeTarget).toBeUndefined();
     expect(Object.keys(s)).toEqual(['principal']);

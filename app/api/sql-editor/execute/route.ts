@@ -31,7 +31,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import supabaseAdmin from '@/lib/db/client';
 import { extractDmlTarget } from '@/lib/warehouse/query/sql-parse';
-import { runQuery, QueryRejectedError, classifyForRouting } from '@/lib/compute/junction';
+import { runQuery, QueryRejectedError, classifyForRouting, planManda } from '@/lib/compute/junction';
 import {
   HEADER_IDEMPOTENCY_KEY,
   isValidIdempotencyKey,
@@ -351,7 +351,25 @@ export async function POST(request: NextRequest) {
     const esEscritura = classifyForRouting(internalQuery) === 'write';
     const dmlTarget = esEscritura ? extractDmlTarget(stripSqlComments(internalQuery)) : null;
 
-    if (esEscritura && dmlTarget) {
+    // ⭐⭐⭐ P·4 · EL DESTINO YA NO TIENE QUE SALIR DEL TEXTO.
+    //
+    // `extractDmlTarget` se apoya en una lista de cinco verbos escrita a mano
+    // (`INSERT INTO · UPDATE · DELETE FROM · MERGE INTO · CREATE TABLE`). Medido en
+    // P·1 contra el motor real: **28 de 28 formas planifican**, así que esa lista no
+    // limitaba el lenguaje — nos limitaba a nosotros. Y su fallo culpaba al usuario:
+    // «tu sentencia no declara un destino reconocible», cuando lo declaraba
+    // perfectamente y quien no sabía leerlo éramos nosotros.
+    //
+    // Los dos que caían por la misma laguna: `ALTER TABLE … ADD COLUMN`, y
+    // `INSERT OVERWRITE` — que ni siquiera es DDL: simplemente no lleva la palabra
+    // `INTO`.
+    //
+    // ⇒ Con `PLAN_MANDA` encendido, Junction le pregunta el destino al PLAN del motor
+    // (`destinoDelPlan`), que no tiene lista de verbos: tiene el árbol que va a
+    // ejecutar. Aquí sólo se deja de cortar el paso. Y si no hay destino ni el plan
+    // sabe darlo, Junction **falla cerrado** — el rechazo no desaparece, se mueve a
+    // donde hay información para darlo bien.
+    if (esEscritura && (dmlTarget || planManda())) {
       // ⭐⭐ W3·d · IDEMPOTENCIA DEL DML — se REUSA el mecanismo del SDK, no se
       // inventa otro.
       //
@@ -411,11 +429,12 @@ export async function POST(request: NextRequest) {
       }
 
       try {
-        const result = await runQuery(internalQuery, { userId, workspaceId: principal.workspaceId }, { writeTarget: dmlTarget, maxRows: limit });
+        const result = await runQuery(internalQuery, { userId, workspaceId: principal.workspaceId }, { writeTarget: dmlTarget ?? undefined, maxRows: limit });
         const execTime = Date.now() - start;
         const cuerpo = {
           success: true,
-          data: [{ action: 'DML', target: dmlTarget, rowsAffected: result.totalRows }],
+          // ⭐ P·4 · el destino que se USÓ, que puede haberlo dado el plan y no el texto.
+          data: [{ action: 'DML', target: result.writeTarget ?? dmlTarget, rowsAffected: result.totalRows }],
           totalRows: result.totalRows,
           executionTimeMs: execTime,
           mode: 'internal',

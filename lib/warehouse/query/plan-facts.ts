@@ -13,6 +13,15 @@
 export type Verbo =
   | 'SELECT' | 'UPDATE' | 'DELETE' | 'MERGE' | 'INSERT'
   | 'CREATE_TABLE' | 'CTAS'
+  /**
+   * ⭐ P·5 · DDL que cambia el ESQUEMA de una tabla existente.
+   *
+   * Va como UN verbo y no como cuatro (`ADD`/`DROP`/`RENAME`/`ALTER COLUMN`) porque
+   * para la puerta los cuatro plantean **exactamente la misma pregunta**: ¿puede este
+   * principal cambiar la forma de esta tabla, y qué hay que reconciliar en Index
+   * después? Partirlo en cuatro serían cuatro sitios donde olvidarse de lo segundo.
+   */
+  | 'ALTER_SCHEMA'
   /** Reconocido, pero no es de los nuestros (SHOW, DESCRIBE, SET…). */
   | 'OTRO';
 

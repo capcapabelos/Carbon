@@ -47,6 +47,13 @@ const COMANDOS: Record<string, Verbo> = {
   ReplaceTableAsSelect: 'CTAS',
   CreateTable: 'CREATE_TABLE',
   ReplaceTable: 'CREATE_TABLE',
+  // ⭐ P·5 · el DDL de esquema. Los cuatro nodos, medidos en P·1 contra el motor real
+  // (`p1-inventario-verbos.py`), plantean la misma pregunta a la puerta y exigen la
+  // misma reconciliación en Index, así que comparten verbo.
+  AddColumns: 'ALTER_SCHEMA',
+  DropColumns: 'ALTER_SCHEMA',
+  RenameColumn: 'ALTER_SCHEMA',
+  AlterColumns: 'ALTER_SCHEMA',
 };
 
 /** Nodos raíz que son una CONSULTA. Todo esto significa `SELECT`. */
@@ -73,6 +80,14 @@ const INTRODUCEN_DATOS: Record<string, 'referencia' | 'funcion' | 'destino' | 'i
   LocalRelation: 'inerte',
   OneRowRelation: 'inerte',
   // Los comandos llevan «Table» en el nombre y ya los cubre COMANDOS.
+  // ⭐ P·5 · el DDL de esquema nombra su tabla con `UnresolvedTable`, NO con
+  // `UnresolvedRelation` — medido en P·1. Es una referencia como cualquier otra: la
+  // puerta tiene que autorizarla igual.
+  UnresolvedTable: 'referencia',
+  AddColumns: 'comando',
+  DropColumns: 'comando',
+  RenameColumn: 'comando',
+  AlterColumns: 'comando',
   UpdateTable: 'comando',
   DeleteFromTable: 'comando',
   MergeIntoTable: 'comando',
@@ -209,6 +224,20 @@ export function leerPlan(explicacion: string): LecturaDelPlan {
     if (!vistas.has(clave)) { vistas.add(clave); referencias.push(ref); }
   }
 
+  // ── ⭐ P·5 · las tablas que nombra un DDL ──────────────────────────────────
+  //
+  // El bucle de arriba exige `UnresolvedRelation` **y** su anotación `[...]`. El DDL
+  // no usa ninguna de las dos: dice `'UnresolvedTable [main, default, diets], ALTER
+  // TABLE ... ADD COLUMN, false`. Sin esta pasada, `referencias` saldría VACÍA para un
+  // `ALTER` — y una lista vacía no es «no toca nada»: es la puerta autorizando a ciegas.
+  for (const m of txt.matchAll(/'?UnresolvedTable \[([^\]]*)\]/g)) {
+    const ref = partes(m[1]!);
+    if (ref.length === 0) continue;
+    if (ref.length === 1 && nombresCte.has(ref[0]!.toLowerCase())) continue;
+    const clave = ref.join(' ');
+    if (!vistas.has(clave)) { vistas.add(clave); referencias.push(ref); }
+  }
+
   // ── el destino de un CTAS / CREATE TABLE ──────────────────────────────────
   //
   // No hay `UnresolvedRelation` que anotar: el destino todavía no existe. Va como
@@ -217,6 +246,18 @@ export function leerPlan(explicacion: string): LecturaDelPlan {
   if (destino === null && (verbo === 'CTAS' || verbo === 'CREATE_TABLE')) {
     const id = txt.match(/'?UnresolvedIdentifier \[([^\]]*)\]/);
     if (id) destino = partes(id[1]!);
+  }
+
+  // ── ⭐ P·5 · el destino de un DDL de esquema ───────────────────────────────
+  //
+  // Va como `UnresolvedTable` y **SIN anotación de privilegio**: medido en P·1, el
+  // motor sólo declara `__required_write_privileges__` en las escrituras de DATOS y
+  // no dice nada del DDL. ⇒ que no haya anotación **no significa que sea una lectura**
+  // —confundir «no dice» con «dice lectura» fue el primer error de la sonda de P·1—:
+  // significa que el privilegio lo ponemos nosotros.
+  if (destino === null && verbo === 'ALTER_SCHEMA') {
+    const t = txt.match(/'?UnresolvedTable \[([^\]]*)\]/);
+    if (t) destino = partes(t[1]!);
   }
 
   // ── funciones de tabla · el vector H5, separado por el motor ──────────────

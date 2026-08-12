@@ -380,7 +380,20 @@ export function locateDmlCommand(sql: string): DmlCommandSite | null {
   let depth = 0;
   let i = 0;
   const n = sql.length;
-  const verbos = /^(INSERT\s+INTO|UPDATE|DELETE\s+FROM|MERGE\s+INTO|CREATE\s+(?:OR\s+REPLACE\s+)?TABLE)\s+/i;
+  // ⚠️ Esta lista tiene DOS consumidores con necesidades distintas, y conviene no
+  // confundirlas al tocarla:
+  //
+  //   · `extractDmlTarget` — DESCUBRE el destino. Desde P·3 ya no es la fuente: el
+  //     destino lo da el plan del motor, que no tiene lista de verbos.
+  //   · `qualifyWriteTarget` — REESCRIBE el destino por su FQN física. Eso es
+  //     manipulación de texto por naturaleza: hay que saber DÓNDE está el nombre en la
+  //     cadena, y ningún plan te lo dice.
+  //
+  // ⇒ `ALTER TABLE` entra por el SEGUNDO motivo. Sin él, un `ALTER TABLE p4_fx_a ADD
+  // COLUMN …` salía al motor con el nombre lógico pelado y moría con
+  // `TABLE_OR_VIEW_NOT_FOUND` (medido en el canary de P·5). El descubrimiento sigue
+  // viniendo del plan.
+  const verbos = /^(INSERT\s+INTO|UPDATE|DELETE\s+FROM|MERGE\s+INTO|ALTER\s+TABLE|CREATE\s+(?:OR\s+REPLACE\s+)?TABLE)\s+/i;
 
   while (i < n) {
     const c = sql[i];

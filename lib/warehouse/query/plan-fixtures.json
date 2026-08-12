@@ -167,6 +167,21 @@
       "sql": "MERGE INTO destino d USING origen o ON d.id = o.id WHEN MATCHED THEN UPDATE SET d.v = o.v WHEN NOT MATCHED THEN INSERT *",
       "ok": true,
       "parsed": "'MergeIntoTable ('d.id = 'o.id), [updateaction(None, assignment('d.v, 'o.v), false)], [insertstaraction(None)], false\n:- 'SubqueryAlias d\n:  +- 'UnresolvedRelation [destino], [__required_write_privileges__=UPDATE,INSERT], false\n+- 'SubqueryAlias o\n   +- 'UnresolvedRelation [origen], [], false"
+    },
+    "alter-add-column": {
+      "sql": "ALTER TABLE main.default.diets ADD COLUMN test STRING",
+      "ok": true,
+      "parsed": "'AddColumns [qualifiedcoltype(None, test, StringType, true, None, None, None)]\n+- 'UnresolvedTable [main, default, diets], ALTER TABLE ... ADD COLUMN, false"
+    },
+    "alter-drop-column": {
+      "sql": "ALTER TABLE diets DROP COLUMN test",
+      "ok": true,
+      "parsed": "'DropColumns [unresolvedfieldname(test)], false\n+- 'UnresolvedTable [diets], ALTER TABLE ... DROP COLUMNS, false"
+    },
+    "alter-rename-column": {
+      "sql": "ALTER TABLE diets RENAME COLUMN a TO b",
+      "ok": true,
+      "parsed": "'RenameColumn unresolvedfieldname(a), b\n+- 'UnresolvedTable [diets], ALTER TABLE ... RENAME COLUMN, false"
     }
   }
 }

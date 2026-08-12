@@ -139,6 +139,28 @@ const ESTUDIADAS: Record<string, string> = {
   // anota con `INSERT,DELETE`, que además dice que ese verbo BORRA.
   'insert-overwrite:destino': 'el viejo NO reconoce el verbo (busca `INSERT INTO`, y un OVERWRITE no lleva INTO). Gana el nuevo.',
 
+  // ── ⭐⭐⭐ P·5 · EL DDL DE ESQUEMA — el verbo que el editor RECHAZABA ───────
+  //
+  // El viejo no ve NADA en un `ALTER TABLE`: ni tabla ni destino. No es que se
+  // descomponga —como en los DML, donde el destino viajaba por otro carril— es que
+  // `ALTER` no está en su lista de cinco verbos, así que `extractDmlTarget` devuelve
+  // `null` y la ruta contestaba «tu sentencia no declara un destino reconocible».
+  //
+  // ⚠️ Y las `tablas` en `[]` son lo grave, no el destino: una lista vacía **no
+  // significa «no toca nada»**. Si algún día alguien enrutara un ALTER por el camino
+  // viejo, la puerta autorizaría **cero tablas** y lo dejaría pasar creyendo que es
+  // inofensivo. Fail-open de manual.
+  //
+  // Veredicto: gana el nuevo en los seis. El plan nombra la tabla (`UnresolvedTable`)
+  // y el lector la pone en LAS DOS: `referencias` —para que la puerta la autorice— y
+  // `destino` —para que haya qué autorizar—.
+  'alter-add-column:tablas': 'el viejo no ve NINGUNA tabla en un ALTER. Gana el nuevo.',
+  'alter-add-column:destino': 'ALTER no está en la lista de cinco verbos ⇒ destino `null`. Gana el nuevo.',
+  'alter-drop-column:tablas': 'ídem.',
+  'alter-drop-column:destino': 'ídem.',
+  'alter-rename-column:tablas': 'ídem.',
+  'alter-rename-column:destino': 'ídem.',
+
   // ── ⭐⭐ La que decide de verdad ───────────────────────────────────────────
   //
   // El viejo extrae `destino=diets` y **habría seguido adelante** con una sentencia que

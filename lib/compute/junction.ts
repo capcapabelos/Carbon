@@ -77,6 +77,8 @@ import { datasetFqn, defaultIcebergNamespace } from '@/lib/warehouse/query/fqn';
 import type { PlanDialect } from '@/lib/warehouse/query/ident';
 import { auditarPlan, modoDelAuditor, anotarVeredicto, hechosDelPlan } from './plan-auditor';
 import { sesionDePlanificacion } from './planning-session';
+import { reconciliarEsquemaDeDataset } from '@/lib/governance/schema-reconcile';
+import type { Verbo } from '@/lib/warehouse/query/plan-facts';
 import { namespaceDeLectura } from '@/lib/warehouse/query/workspace-namespace';
 import {
   modoDelGuardian, riesgoDeBorradoConNulos, explicarRiesgo,
@@ -739,6 +741,39 @@ export type SnapshotAttribution = 'exclusive' | 'ambiguous' | 'none' | 'unknown'
  *     gramática de catálogo (M3).
  */
 const DML_VERBS_PERMITIDOS = new Set(['DELETE', 'MERGE', 'UPDATE']);
+
+/**
+ * ⭐⭐⭐ P·5 · ¿Es un DDL de ESQUEMA, según el motor?
+ *
+ * ── Por qué esto no es «añadir ALTER a la lista» ──────────────────────────────
+ *
+ * `dmlVerb` devuelve **la primera palabra del texto**, así que `ALTER` cubriría por
+ * igual un `ADD COLUMN` y un `ALTER TABLE … RENAME TO` — que no es del motor: renombra
+ * el OBJETO y lo contesta la gramática de catálogo (M3). Meter `ALTER` en el conjunto
+ * abriría los dos de una vez, y el segundo por accidente.
+ *
+ * El plan distingue: `AddColumns` / `DropColumns` / `RenameColumn` / `AlterColumns` son
+ * `ALTER_SCHEMA`; `RenameTable` no está en esa familia. La lista de verbos deja de ser
+ * léxica y pasa a ser **semántica**, que es todo el punto de P·3.
+ *
+ * ── ⚠️ Y POR QUÉ SE PUEDE PREGUNTAR AQUÍ, tan arriba ─────────────────────────
+ *
+ * Porque usa la **sesión de planificación**: no necesita catálogo del inquilino ni
+ * credencial, sólo quién pregunta. Y sale gratis — `hechosDelPlan` cachea por
+ * `sha256(sql)`, así que si `destinoDelPlan` ya lo pidió, no vuelve al motor.
+ */
+async function esAlterDeEsquema(
+  motor: Parameters<typeof hechosDelPlan>[0]['engine'],
+  rawSql: string,
+  principal: Principal,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  if (!planManda()) return false;
+  const h = await hechosDelPlan({
+    engine: motor, sqlEjecutado: rawSql, session: sesionDePlanificacion(principal), signal,
+  });
+  return h.ok && h.hechos.verbo === 'ALTER_SCHEMA';
+}
 
 /** El verbo efectivo de un DML ya clasificado como escritura. */
 function dmlVerb(sql: string): string {
@@ -1970,7 +2005,18 @@ const runQueryInner: RunQuery = async (rawSql, principal, opts) => {
     // D·2 · el verbo se restringe ANTES del canary: la lista de verbos es una
     // propiedad del contrato del Warehouse, no del estado de un dataset.
     const verbo = dmlVerb(rawSql);
-    if (!DML_VERBS_PERMITIDOS.has(verbo)) {
+    // ⭐⭐⭐ P·5 · EL GUARDIÁN LLEVABA SU CONDICIÓN DE RETIRADA ESCRITA EN EL MENSAJE.
+    //
+    // Decía: *«cambiar el esquema exige pasar por el contrato de esquema de Index, o
+    // el catálogo y la tabla derivan en silencio»*. Ese contrato **ya existe**
+    // (`reconciliarEsquemaDeDataset`), así que la condición se cumple y el bloqueo se
+    // levanta — sólo para la familia que el PLAN identifica como `ALTER_SCHEMA`, no
+    // para todo lo que empiece por la palabra `ALTER`.
+    //
+    // Es la regla §12·43: un guardián con condición de retirada escrita hay que
+    // releerla cuando el mundo cambia, en vez de dejarlo bloqueando para siempre.
+    const alterDeEsquema = await esAlterDeEsquema(motor, rawSql, principal, opts?.signal);
+    if (!DML_VERBS_PERMITIDOS.has(verbo) && !alterDeEsquema) {
       throw new QueryRejectedError(
         'verb-not-allowed',
         `El SQL Editor no admite "${verbo}" sobre una tabla del Warehouse. ` +
@@ -2099,6 +2145,20 @@ const runQueryInner: RunQuery = async (rawSql, principal, opts) => {
         .then((v) => anotarVeredicto(v, modoAuditor, principalWorkspaceId, planSql))
         .catch((e) => console.log(`[auditor:${modoAuditor}] no-medido · ${e?.message ?? e}`));
     }
+  }
+
+  // ⭐ P·5 · el VERBO según el motor, para decidir qué hay que reconciliar después.
+  //
+  // Se pregunta una sola vez y sale gratis: `hechosDelPlan` cachea por `sha256(sql)`,
+  // así que si el guardián del DELETE ya lo pidió, esto no vuelve al motor.
+  //
+  // ⚠️ Si el plan no se puede leer, queda `null` y NO se reconcilia nada. Es el
+  // defecto correcto: reconciliar a ciegas escribiría en Index un esquema que nadie
+  // ha visto.
+  let verboDelPlan: Verbo | null = null;
+  if (op === 'write') {
+    const hv = await hechosDelPlan({ engine: motor, sqlEjecutado: planSql, session, signal: opts?.signal });
+    if (hv.ok) verboDelPlan = hv.hechos.verbo;
   }
 
   const request: QueryRequest = {
@@ -2257,6 +2317,40 @@ const runQueryInner: RunQuery = async (rawSql, principal, opts) => {
       },
     );
 
+    // ── ⭐⭐⭐ P·5 · RECONCILIAR INDEX TRAS UN DDL DE ESQUEMA ───────────────
+    //
+    // Index guarda su propia copia del esquema y **sólo la escribe al nacer la tabla o
+    // desde la ingesta** — nunca desde el editor (medido el 2026-08-12). Sin esto, un
+    // `ALTER TABLE … ADD COLUMN` dejaría Iceberg con 8 columnas e Index diciendo 7, y
+    // toda la UI —pickers, linaje, ontología— enseñaría un esquema rancio **sin que
+    // nada falle**. Un verbo sin su reconciliación no es un verbo nuevo: es una
+    // mentira nueva.
+    //
+    // ⚠️⚠️ Va DESPUÉS del commit y **no puede tumbar la petición**. El dato ya está
+    // escrito en Iceberg; fallar aquí le diría al usuario que su `ALTER` no funcionó
+    // cuando sí funcionó. Se registra y se sigue — que es información, no silencio.
+    // Es la misma regla que ya sigue el conteo de filas veinte líneas más arriba.
+    if (verboDelPlan === 'ALTER_SCHEMA') {
+      try {
+        const d = await engine.runQuery(
+          { ...request, sql: `DESCRIBE TABLE ${target.fqn}`, op: 'read' } as never,
+          { signal: opts?.signal },
+        );
+        // `DESCRIBE` devuelve col_name/data_type y luego una sección de metadatos
+        // separada por una fila vacía o por un `# …`. Se corta ahí.
+        const delMotor: { name: string; type: string }[] = [];
+        for (const f of (d.rows ?? []) as Record<string, unknown>[]) {
+          const vals = Object.values(f);
+          const name = String(vals[0] ?? '').trim();
+          if (!name || name.startsWith('#')) break;
+          delMotor.push({ name, type: String(vals[1] ?? '').trim() });
+        }
+        await reconciliarEsquemaDeDataset(target.datasetId, delMotor);
+      } catch (e) {
+        console.log(`[schema-reconcile] no se pudo releer el esquema de ${target.token}: ${(e as Error)?.message}`);
+      }
+    }
+
     return {
       columns: [],
       rows: [],
@@ -2268,6 +2362,11 @@ const runQueryInner: RunQuery = async (rawSql, principal, opts) => {
       engine: engine.engine,
       bindings,
       commit: { sink: 'iceberg', rows: rowsAffected, transactionId, identifier: target.fqn },
+      // ⭐ P·4 · el destino RESUELTO viaja de vuelta. Desde P·3 puede no venir del
+      // llamante —lo da el plan—, y sin esto la ruta enseñaría un `target` vacío justo
+      // en los verbos que acaban de entrar, que es donde más falta hace saber sobre
+      // qué se escribió.
+      writeTarget: target.token,
     };
   }
 
@@ -2283,6 +2382,9 @@ const runQueryInner: RunQuery = async (rawSql, principal, opts) => {
     return o;
   });
 
+  // A este return sólo llega la LECTURA: la escritura retornó arriba. Por eso aquí no
+  // se devuelve `writeTarget` — no hay ninguno, y añadirlo «por simetría» sería un
+  // campo que promete algo que este camino nunca tiene.
   return { ...result, columns: cols, rows, totalRows: rows.length, bindings, explain: !!explain };
 };
 

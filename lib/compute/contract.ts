@@ -462,6 +462,15 @@ export interface QueryResult {
   bindings?: ResolvedTable[];
   /** true si la query fue un EXPLAIN (el resultado es un plan, no filas de negocio). */
   explain?: boolean;
+  /**
+   * ⭐ P·4 · El destino de escritura que se USÓ, ya resuelto.
+   *
+   * Existe porque desde P·3 el destino puede **no venir del llamante**: si no lo
+   * declara, lo da el plan del motor. Sin devolverlo, la ruta no tendría qué enseñar
+   * en su respuesta y el usuario vería un `target` vacío justo en los verbos nuevos —
+   * que es donde más falta hace saber sobre qué se escribió.
+   */
+  writeTarget?: string;
 }
 
 export interface RunQueryOpts {

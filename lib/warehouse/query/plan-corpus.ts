@@ -201,6 +201,43 @@ export const PLAN_CORPUS: CasoDelPlan[] = [
     confianza: 'estandar',
     porque: '⚠️ El MERGE tiene destino Y origen. Cuál sea el privilegio declarado con sólo un WHEN MATCHED es justo lo que hay que medir.',
   },
+  // ── ⭐⭐⭐ P·5 · EL DDL DE ESQUEMA — el verbo que el editor rechazaba ──────
+  //
+  // `ALTER TABLE … ADD COLUMN` daba 403 con «tu sentencia no declara un destino
+  // reconocible», y la sentencia lo declaraba perfectamente: la lista de cinco verbos
+  // no sabía leerlo. El plan sí, pero con DOS diferencias que hay que fijar aquí:
+  //
+  //   · nombra su tabla con `UnresolvedTable`, no con `UnresolvedRelation`;
+  //   · y **NO lleva anotación de privilegio** — el motor sólo la emite en escrituras
+  //     de datos. Que no diga nada NO es que diga «lectura».
+  {
+    id: 'alter-add-column', sql: 'ALTER TABLE main.default.diets ADD COLUMN test STRING',
+    espera: lee([['main', 'default', 'diets']], {
+      argumentos: '[qualifiedcoltype(None, test, StringType, true, None, None, None)]',
+      verbo: 'ALTER_SCHEMA', destino: ['main', 'default', 'diets'],
+    }),
+    confianza: 'estandar',
+    porque: '⭐⭐ El verbo que el owner pidió. La tabla tiene que salir en `referencias` (o la puerta autorizaría a ciegas) Y en `destino` (o no habría qué autorizar).',
+  },
+  {
+    id: 'alter-drop-column', sql: 'ALTER TABLE diets DROP COLUMN test',
+    espera: lee([['diets']], {
+      argumentos: '[unresolvedfieldname(test)], false',
+      verbo: 'ALTER_SCHEMA', destino: ['diets'],
+    }),
+    confianza: 'estandar',
+    porque: 'El simétrico destructivo: quitar una columna es el caso donde una copia rancia en Index duele más, porque la UI seguiría ofreciéndola.',
+  },
+  {
+    id: 'alter-rename-column', sql: 'ALTER TABLE diets RENAME COLUMN a TO b',
+    espera: lee([['diets']], {
+      argumentos: 'unresolvedfieldname(a), b',
+      verbo: 'ALTER_SCHEMA', destino: ['diets'],
+    }),
+    confianza: 'estandar',
+    porque: 'Comparte verbo con los otros dos a propósito: para la puerta plantean la MISMA pregunta y exigen la MISMA reconciliación.',
+  },
+
   // ── ⭐⭐⭐ P·3 · EL PRIVILEGIO COMPUESTO ──────────────────────────────────
   //
   // Los dos casos que P·1 destapó midiendo el motor real: hay escrituras que declaran
