@@ -120,24 +120,78 @@ patrón de Trino y de UC. Lo que sobra es la capa de Node que lo duplica peor y 
 
 ---
 
-## 5 · El mecanismo — y una corrección al camino actual
+## 5 · El mecanismo — 🏁 P·0 CORRIDO (2026-08-12)
 
-Hoy el auditor lee el plan **raspando texto**:
+Este apartado decía que la RPC **`AnalyzePlan`** de Spark Connect era «el camino
+bueno» porque devolvería los objetos con identidad estructurada, y marcaba esa
+hipótesis como a verificar. **Se verificó. Es FALSA.**
+
+### ⛔ Lo que NO existe
+
+Introspeccionados los métodos de `AnalyzePlanRequest` en el motor real
+(`spark 4.1.2-stackable26.7.0`, dentro del pod del puente):
 
 ```
-EXPLAIN EXTENDED <sql>  →  string  →  plan-reader.ts  →  HechosDelPlan
+schema · explain · tree_string · is_local · is_streaming · input_files
+spark_version · ddl_parse · same_semantics · semantic_hash · persist
+unpersist · get_storage_level · json_to_ddl
 ```
 
-Es mejor que parsear SQL, pero **sigue siendo parsing de texto**, sólo que de otro
-texto. Spark Connect expone el camino bueno: la RPC **`AnalyzePlan`**, que el cliente
-Python invoca en `_analyze()` y que devuelve el plan **resuelto** — con modos de
-explain (parsed / analyzed / optimized / physical) — sin pasar por una cadena que
-alguien tenga que volver a interpretar.
+**Ninguno responde «qué objetos toca esta sentencia».** `explain` y `tree_string` son
+texto; `input_files` da rutas físicas; `ddl_parse` parsea un TIPO, no una sentencia.
+⇒ **No hay atajo estructurado, y buscarlo era perseguir una API que no existe.**
 
-⚠️ **Hipótesis a verificar antes de construir nada** (P·0 de §7): que `AnalyzePlan`
-devuelva los objetos con **identidad estructurada** y no un `explain` empaquetado. Si
-sólo devuelve texto, el plan de fases sigue en pie pero el paso 3 cuesta más, y hay
-que decirlo antes de prometerlo.
+### ✅ Lo que sí existe, y es mejor de lo que la spec suponía
+
+**1 · `EXPLAIN EXTENDED` planifica LAS CINCO formas sin ejecutar ninguna** — incluidas
+las que hoy el editor rechaza:
+
+```
+select ✅ · update ✅ · merge ✅ · alter ✅ · ctas ✅
+```
+
+⇒ **La lista de cinco verbos es una limitación NUESTRA, no del motor.** Spark ya sabe
+planificar `ALTER TABLE … ADD COLUMN`; lo único que falta es que le preguntemos.
+
+**2 · El plan lleva la coordenada SEGMENTADA, no una cadena que haya que partir:**
+
+```
+'UpdateTable [assignment('kcal, 1)], ('id = 2)
++- 'UnresolvedRelation [main, default, diets], [__required_write_privileges__=UPDATE], false
+```
+
+**3 · ⭐⭐⭐ Y EL MOTOR EMITE EL PRIVILEGIO QUE EXIGE.** `__required_write_privileges__=UPDATE`,
+por relación. Eso es *media tabla de P·1 escrita por Spark*.
+
+**4 · Y distingue el DESTINO de la FUENTE**, que es justo lo que `locateDmlCommand`
+intenta adivinar con una regex:
+
+```
+'MergeIntoTable …
+:- 'UnresolvedRelation [a, b, d], [__required_write_privileges__=UPDATE], false   ← destino
++- 'UnresolvedRelation [a, b, o], [], false                                        ← fuente
+```
+
+**5 ·** El `ALTER` nombra objeto **y** operación:
+`'UnresolvedTable [karma, test, observatorios], ALTER TABLE ... ADD COLUMN`.
+
+**6 ·** `schema` sí da estructura para lecturas (columnas y tipos en JSON) — el grano
+que pide `checkCanSelectFromColumns` de Trino.
+
+### La consecuencia para el diseño
+
+> **El texto del plan ES el contrato.** No es un apaño temporal a la espera de una API
+> mejor: la API mejor no existe, y el texto lleva más de lo que necesitábamos.
+
+⇒ `plan-reader.ts` deja de ser un raspador provisional y pasa a ser **la pieza
+arquitectónica central**, con lo que eso obliga: su gramática es un contrato con el
+motor, y cambia cuando cambie la versión de Spark. Se pinnea y se vigila igual que los
+7 interruptores de Carbon SQL.
+
+⚠️ Y una nota de sesión medida en el mismo P·0: **una sesión cruda sólo ve
+`spark_catalog`**. Los catálogos del inquilino los registra el puente por sesión, así
+que cualquier sonda que planifique tiene que hacerlo **en la sesión del inquilino** o
+medirá un motor que no es el que sirve.
 
 ---
 
@@ -173,8 +227,8 @@ Cada una con su gate. Ninguna se declara hecha sin él.
 
 | | Qué | Gate |
 |---|---|---|
-| **P·0** | **¿Qué devuelve `AnalyzePlan` de verdad?** Objetos estructurados o texto. Decide el coste de todo lo demás | una sonda contra el puente que imprima el plan resuelto de 5 formas (SELECT, UPDATE, MERGE, ALTER, CTAS) |
-| **P·1** | **El inventario de operaciones**: qué verbos queremos, y para cada uno *privilegio · objeto · grano · reconciliación en Index*. Es la tabla que sustituye a la regex | el documento, revisado — no hay código que lo pruebe |
+| 🏁 **P·0** | **¿Qué devuelve `AnalyzePlan` de verdad?** — **HECHO 2026-08-12**. Hipótesis refutada: no hay API estructurada. Pero el plan de texto lleva coordenada segmentada, privilegio requerido y rol destino/fuente (§5) | corrido en el pod del puente contra `spark 4.1.2-stackable26.7.0`, las 5 formas |
+| **P·1** | **El inventario de operaciones**: qué verbos queremos, y para cada uno *privilegio · objeto · grano · reconciliación en Index*. ⭐ Más barato de lo previsto: **el motor ya emite el privilegio de escritura por relación**, así que P·1 es sobre todo *traducir* su vocabulario al nuestro (`TABLE_WRITE_DATA`…), no inventarlo | el documento, revisado · y una sonda que compare lo que el plan dice exigir contra lo que `CATALOG_OPS` exige hoy |
 | **P·2** | ⭐ **Los GRANTS DE USUARIO** — no un autorizador nuevo, y tampoco OpenFGA todavía. El mapa (`CATALOG_OPS`) y el decisor (`decidePrivilege`) ya existen; lo que no existe es un solo grant de usuario, así que la retícula no se puede encender | `principal_grants` con filas `principal_kind='user'` · y el control negativo: un usuario SIN grant recibe una denegación de verdad, no un `allow` por omisión |
 | **P·3** | **El plan del motor pasa a MANDAR** en el descubrimiento de objetos (hoy sólo audita, incluso en `enforce`) | `check:plan-diferencial` a **0 discrepancias**, no a 7 |
 | **P·4** | **Retirar `locateDmlCommand` y la lista de 5 verbos.** Y con ella el desacuerdo con `classifyForRouting` | la lista no existe en el repo · trinquete |
