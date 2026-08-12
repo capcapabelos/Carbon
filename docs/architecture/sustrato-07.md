@@ -396,6 +396,7 @@ Las 45 anteriores siguen vigentes. **Lo que añadió el 08-12:**
 | Doc | Para qué |
 |---|---|
 | ⭐ **este** | la foto completa. Manda sobre todo lo demás |
+| ⭐⭐⭐ [`index-gobernanza-mapa.md`](index-gobernanza-mapa.md) | **la DEFINICIÓN DE HECHO**: dónde estamos concepto a concepto frente al estándar · los 5 planos de autoridad · qué hace cada jugador |
 | ⭐⭐⭐ [`plano-gobernado-approach.md`](plano-gobernado-approach.md) | **el approach VIVO** del plano gobernado · F·0-F·7 · bitácora por sesión |
 | ⭐⭐ [`escrituras-sustrato-debilidades.md`](escrituras-sustrato-debilidades.md) | por qué un verbo cuesta tanto, y qué le falta a la escritura |
 | ⭐⭐ [`parser-al-motor-spec.md`](parser-al-motor-spec.md) · [`p1-inventario-verbos.md`](p1-inventario-verbos.md) | el parser al motor · las 28 formas medidas |

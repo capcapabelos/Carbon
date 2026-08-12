@@ -12,6 +12,14 @@
 
 ---
 
+> ⭐⭐⭐ **El encuadre completo vive en
+> [`index-gobernanza-mapa.md`](index-gobernanza-mapa.md)** — el mapa de posición
+> concepto a concepto frente al estándar, los **cinco planos de autoridad**, qué
+> grants proponemos y de dónde sale su autoridad, y dónde aplica cada jugador.
+> **Este documento es el PLAN; aquél es la DEFINICIÓN DE HECHO.**
+
+---
+
 ## 1 · El norte, en dos frases
 
 > **Los bytes no saben de nadie. El catálogo lo sabe todo y es donde se APLICA. Todo lo
@@ -268,7 +276,7 @@ declaración de `endpoints[]`, que es autoritativa, no en el POST.**
 |---|---|---|---|
 | **A · Aplicar en el MOTOR** | Inyectar filtro y máscara en el plan, en la puerta (donde ya sabemos qué tablas toca la query) | Lo más barato AHORA: reusa todo lo de P·0-P·5 | **Impuesto por motor**: cada motor nuevo obliga a reimplementarlo. Y hay que **cerrar el vendado**, o se esquiva leyendo el fichero |
 | **B · Contribuir el scan planning a Lakekeeper** | Implementar `planTableScan` en un catálogo Rust ajeno | Alto y con calendario ajeno | Es el sitio correcto, pero no controlamos su hoja de ruta |
-| **C · Cambiar de catálogo** | A uno que lo implemente | Migración del control-plane entero | Ninguno lo tiene maduro todavía: UC lo tiene **en beta** |
+| **C · Cambiar de catálogo** | A uno que lo implemente | Migración del control-plane entero | ~~Ninguno lo tiene maduro todavía~~ ⛔ **CADUCADO 08-12**: **Gravitino 1.2.0 (marzo 2026) YA implementa scan planning offload** y motores como DuckDB y Spark delegan en él. Ver [`index-gobernanza-mapa.md`](index-gobernanza-mapa.md) §6·1 |
 
 ⭐ **Recomendación: A, pero construida para que B/C sean un cambio de sitio, no de
 diseño.** El aplicador debe recibir *(principal, objetos resueltos, política)* y
