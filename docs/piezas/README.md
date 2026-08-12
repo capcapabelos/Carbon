@@ -36,7 +36,7 @@ comando que la produjo.** Una pieza sin fecha de medición es una opinión con f
 | **TAGS** | Las etiquetas gobernadas — el sustantivo de la política | ⛔ **no existe** | `TAGS.md` |
 | **ROW-POLICY** | Filtro de fila · máscara de columna · proyección | ⛔ **no existe** | `ROW-POLICY.md` |
 | **CONTRACT** | El contrato de activo (ODCS) que nace en la ingesta | ⛔ **no existe** | `CONTRACT.md` |
-| ⭐ **INGESTION** | De la fuente al bucket — el principio del flujo | ⚠️ **v0.1 · paradigma anterior** | [INGESTION.md](INGESTION.md) |
+| ⭐ **INGESTION** | De la fuente al bucket — el principio del flujo | ⚠️ **v1.0 · trazada · paradigma anterior** | [INGESTION.md](INGESTION.md) |
 | **ONTOLOGY** | Tipos, acciones y la proyección a grafo | ⚠️ legacy, se rehace | `ONTOLOGY.md` |
 
 **Leyenda:** 🏁 en producción y medido · ⏳ existe y falta documentarlo · ⛔ no existe

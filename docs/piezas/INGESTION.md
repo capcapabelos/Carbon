@@ -179,6 +179,69 @@ eso se resuelve, se usa para crear la tabla… y **se tira**: acaba como un `sch
 
 ---
 
+## El commit — y quién reconcilia
+
+El plano de control envuelve al de datos, y está factorizado en **una sola función**
+(`withNativeControlPlane`) que comparten el POST único y el fan-out: *sólo difiere el
+paso 2*.
+
+```
+ ⑥′ withNativeControlPlane      lib/lakehouse/iceberg-native-write.ts
+    1. abre la txn en `dataset_transactions`            → status 'open'
+    2. ESCRIBE el snapshot  (el único paso que difiere entre POST único y fan-out)
+    3. commitea la txn                                  → status 'committed'
+    4. registra en `iceberg_sync_log` = 'succeeded'     ← lo que hace que el oráculo
+                                                          de frescura diga «al día»
+    5. actualiza `datasets` (row_count · schema · size · FKs · versión de esquema)
+```
+
+⭐⭐ **Y la pieza que hace posible reconciliar:** el `operationId` **es el id de esta
+misma txn de ledger**, y se graba **DENTRO del commit Iceberg** (`snapshot_properties`)
+junto a los datos. ⇒ la pregunta *«¿aterrizó la MÍA?»* **se le contesta al catálogo**,
+no por correlación temporal.
+
+### ⭐ Los tres estados terminales, y el que ya no se escribe
+
+| Estado | Qué significa |
+|---|---|
+| `committed` | El snapshot existe **y** quedó registrado. Único desenlace feliz |
+| `open` | ⚠️ **«NO LO SÉ».** El snapshot puede existir —o existe seguro— y el ledger no pudo apuntarlo |
+| ~~`aborted`~~ | ⭐ **Esta función ya NO lo escribe nunca.** No puede: su `catch` cubre el data-plane *y* el registro, así que **jamás está en posición de DEMOSTRAR que nada aterrizó** |
+
+> Ese tercer punto es una reparación de diseño que merece nombrarse: **el estado
+> terminal dejó de inferirse del control-flow** («¿llegué al `catch`?»), porque el
+> control-flow no lo sabe. Y `ControlPlaneUnrecordedError` lo dice entero: *«el
+> snapshot SE COMMITEÓ pero el control-plane no pudo registrarlo… NO reintentar a
+> ciegas: los datos ya están escritos.»*
+
+**Fail-loud, sin respaldo en Postgres** — deliberadamente, para no crear un
+*split-brain*.
+
+### ⛔⛔ Y el cierre del recorrido: el reconciliador existe y NO SE EJECUTA
+
+`lib/compute/ratify.ts` tiene los verbos (`ratifyTransaction`, `ratifyOpenTransactions`),
+con su barrido, su antigüedad mínima, su tope de abortos por ciclo y su `dryRun`. Está
+**probado** (`ratify-sweep.test.ts`).
+
+```bash
+grep -rn "ratifyOpenTransactions" app/ lib/ scripts/ services/ | grep -v ratify
+# → SÓLO su propio test. Ni cron, ni worker, ni endpoint.
+```
+
+**Y la ventana ya mordió** (medido 2026-08-12):
+
+```
+dataset_transactions   committed 961 · aborted 22 · ⚠️ open 5   (del 11 y 12 de agosto)
+iceberg_sync_log       succeeded 223 · failed 13 · pending 1
+⚠️ txn 'open' con más de 1 hora, candidatas a reconciliación: 5
+```
+
+⇒ **Cinco escrituras en estado «no lo sé», de ayer y de hoy, con su reparador escrito,
+probado y sin llamar.** No es una debilidad de diseño: el diseño está resuelto. Es un
+**barrido sin disparador** — la mitad más barata y la que falta.
+
+---
+
 ## Lo que el trazado destapa
 
 ### ⛔⛔ ① La ingesta NO pasa por la cara — ninguna puerta la gobierna
@@ -239,6 +302,7 @@ nuevo.
 |---|---|---|
 | ⛔⛔ | **Meter la ingesta por la cara** — que `warehouse-writer` apunte a `/api/iceberg` en vez de a Lakekeeper | Una escritura de ingesta que deje **asiento en `access_events`**. Hoy no deja ninguno |
 | ⛔ | **Retirar el sink `pg`** y su SQL contra `dataset_rows` | `grep dataset_rows lib/workers/` → 0 · y el trinquete que lo mantenga a 0 |
+| ⛔⛔ | **Darle un disparador al barrido de ratificación** — hoy `ratifyOpenTransactions` sólo lo llama su test, y hay **5 txn `open`** esperando | Un cron/worker que lo corra · y la cola de `open` con más de 1 h a **0** |
 | ⛔ | **`created_by` → `user_id`** en el respaldo de `ensureWorkspaceId` | Un test que resuelva el workspace **sin credencial** |
 | 🟡 | **Registrar si el destino se ELIGIÓ o se asumió** | Hoy 17 de 26 fuentes están en `main.default` sin que nadie lo decidiera, y no hay forma de distinguirlo |
 | ⛔ | **Trinquete del espejo TS↔Python** de `JSON_ENCODED_BASE_TYPES` | Un `check:` que falle si divergen. Hoy sólo lo sostiene un comentario |
@@ -252,4 +316,5 @@ nuevo.
 
 | Versión | Fecha | |
 |---|---|---|
-| v0.1 | 2026-08-12 | Primera imagen, trazada extremo a extremo en código. Destapa que **la ingesta no pasa por la cara** y que el sink `pg` es código muerto |
+| **v1.0** | 2026-08-12 | **Recorrido cerrado**: fuente → credencial y destino → esquema y tipos → transporte → commit y reconciliación. Siete hallazgos, y un patrón: **casi todo lo roto es «declarado y no aplicado» o «traducido y no registrado»** — no falta mecánica, falta que las decisiones dejen rastro |
+| v0.1 | 2026-08-12 | Primera imagen. Destapa que **la ingesta no pasa por la cara** y que el sink `pg` es código muerto |
