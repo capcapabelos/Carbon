@@ -30,7 +30,7 @@ comando que la produjo.** Una pieza sin fecha de medición es una opinión con f
 |---|---|---|---|
 | ⭐ **GRANTS** | Quién puede tocar qué objeto — la retícula | 🏁 **v1.0 · aplicando** | [GRANTS.md](GRANTS.md) |
 | **INDEX-CATALOG** | El plano de control: taxonomía, retícula, ledger, uso, política | ⏳ pendiente | `INDEX-CATALOG.md` |
-| **ICEBERG-FACE** | La cara REST gobernada: quién entra al catálogo | ⏳ pendiente | `ICEBERG-FACE.md` |
+| ⭐ **ICEBERG-FACE** | La cara REST gobernada: quién entra al catálogo | ⚠️ **v1.0 · viva, gobierna 1 de 4 carriles** | [ICEBERG-FACE.md](ICEBERG-FACE.md) |
 | **COMPUTE** | Los motores y quién elige cuál | ⏳ pendiente | `COMPUTE.md` |
 | **CATALOG-STORE** | El catálogo de registro y dónde se serializa el commit | ⏳ pendiente | `CATALOG-STORE.md` |
 | **TAGS** | Las etiquetas gobernadas — el sustantivo de la política | ⛔ **no existe** | `TAGS.md` |
