@@ -2,12 +2,12 @@
 
 | | |
 |---|---|
-| **Versión** | **v0.4** — *capas 1-4 de 5* |
+| **Versión** | **v1.0** — *las cinco capas trazadas* |
 | **Estado** | 🏁 **Viva, y con dos entradas de alcance MUY desigual** |
 | **Última medición** | **2026-08-12** |
 
-> ⚠️ **Se traza por capas.** Van la **1 (qué es)**, la **2 (lectura)**, la **3
-> (escritura)** y la **4 (plano de control)**. Falta el contrato.
+> Trazada por capas: **1 qué es · 2 lectura · 3 escritura · 4 plano de control ·
+> 5 el contrato**.
 
 ---
 
@@ -322,11 +322,128 @@ atribuir son la misma decisión vista desde los dos extremos**.
 
 ---
 
-## Capa pendiente
+---
+
+## Capa 5 · El contrato — **la piedra**
+
+`lib/compute/contract.ts` · **510 líneas · CERO runtime: sólo tipos.**
+
+> **El lenguaje COMÚN** con el que cada building block de Carbon —pipelines,
+> notebooks, ontología, dashboards, grafo, exports, SDK, agentes— habla con el
+> **tridente**:
+>
+> ```
+> R2 (bytes Parquet) + Lakekeeper (punteros Iceberg) + Postgres (metadata y gobernanza)
+> ```
+
+⭐ **Y la promesa, que es lo que lo hace un contrato y no una interfaz:**
+
+> Un puerto pide un item **por su identidad LÓGICA** y recibe un `DatasetHandle`
+> auto-descrito con los métodos **ya enlazados**. *Nunca vuelve a orquestar a mano
+> schema-fetch + puntero + frescura + seam + decode; **nunca ve un path de R2 ni una
+> llave**; nunca lleva lógica de datos propia.*
+
+⭐ **«Sólo tipos» es la decisión estructural:** todo lo demás —la facade, el veneer de
+servicio, el vending— **deriva** de este fichero. La forma no puede divergir de la
+implementación porque **la implementación se compila contra la forma**.
+
+### La versión es de la FORMA, no del código
+
+```ts
+export type ContractVersion = 'v1.3'
+```
+
+- **v1.1** — `branchId` (Lazy-COW)
+- **v1.2** — la 2ª entrada `runQuery` + `GovernanceContext` + los ejes
+  `Substrate` / `Engine`
+- **v1.3** — ⭐ **la paginación es del RESULTADO**: `offset`/`limit` sobre un orden
+  declarado y **anclado a un snapshot**, en vez del keyset sobre un `__row_index`
+  estampado en la fila
+
+> *«Todo cambio de FORMA de la puerta sube esta versión.»* Y tiene **ancla en
+> runtime** (`DOOR_CONTRACT_VERSION`), para que la versión declarada y la desplegada
+> no puedan discrepar en silencio.
+
+### Los cuatro ejes que el contrato separa
 
 ```
-capa 5 · EL CONTRATO   QueryRejection, estados terminales, y qué promete la puerta
+Intent     read | write | stream          ← qué quiero hacer
+Substrate  pg | iceberg                   ← dónde vive el dato
+Engine     duckdb|karma|mlrunner|pg|spark ← quién lo ejecuta
+WriteMode  replace | upsert | append      ← cómo se escribe
 ```
+
+⭐⭐ **Que `Substrate` y `Engine` sean ejes SEPARADOS es la pieza que permite el
+cómputo plural**: el sustrato es la cintura estrecha (Iceberg), el motor es
+intercambiable detrás. Confundirlos —«DuckDB» como si fuera un formato— es lo que
+ataría el dato a quien lo lee.
+
+### Lo que el handle lleva encima
+
+```
+DatasetDescriptor  schema · PK · identidad · FreshnessVerdict
+GovernanceBlock    service · tags · classification · schemaVersionId
+                   └─ ProvenanceBlock  origin · sourceDatasetIds
+                                       counterparty · edcTransferId · agreementId
+CredentialSlot     hoy 'proxied' — ninguna llave llega al cómputo
+```
+
+⭐ **La procedencia lleva la frontera del dataspace incorporada** (`counterparty`,
+`edcTransferId`, `agreementId`): cuando un item entra por un conector EDC, **quién lo
+cedió y bajo qué acuerdo viaja con el item**, no en una tabla aparte.
+
+⚠️ **Y `tags` / `classification` existen en el contrato desde el día 1 — y no hay
+quien los produzca.** Es el hueco de [TAGS](README.md) visto desde el otro lado: **el
+sitio donde ponerlos ya está reservado**.
+
+### Los rechazos son un tipo cerrado
+
+```ts
+export type QueryRejection =
+  | 'unresolved-table'   | 'not-readable'    | 'no-tables'
+  | 'cross-workspace'    | 'no-workspace'    | 'write-not-enabled'
+  | 'verb-not-allowed'   | 'not-authorized'  | 'plan-failed'
+```
+
+**Nueve motivos, todos de GOBERNANZA o RESOLUCIÓN — el motor nunca los ve.** Y la
+distinción que los ordena: *la acción del usuario es distinta* (corregir el nombre ·
+no cruzar inquilinos · pedir un rol · corregir el SQL), y por eso son códigos y no
+mensajes.
+
+⭐ El par que mejor lo ilustra: **`not-readable`** («lo ves y no puedes leerlo») vs
+**`not-authorized`** («falta un privilegio»). Son dos respuestas distintas — *pedir
+acceso* vs *pedir un rol*.
+
+### El slot de credencial, reservado desde el día 1
+
+Hoy `'proxied'`: **ninguna llave se filtra al cómputo**. Y el destino declarado es
+**`remote-signing`**, no `vended-credentials` — *que se probó **ROTO** sobre R2*.
+
+⇒ Es la misma conclusión a la que llegó el mapa de gobernanza por otro camino
+([§8·7](../architecture/index-gobernanza-mapa.md)): **la palanca del vending ya está
+prevista en el contrato**.
+
+---
+
+## 🏁 La pieza, cerrada
+
+```
+un COMPOSITOR PURO · 2 entradas de alcance 11 vs 1 · 2.538 líneas + 510 de contrato
+lectura: el catálogo se filtra ANTES del SQL — la tenencia construye el universo
+escritura: el destino se declara o lo dice el PLAN · 3 verbos · 3 cerrojos
+control: la firma la pone la CARA · el auditor es un parser differential · ratify no corre
+contrato: sólo tipos, versionado por FORMA, con Substrate ⊥ Engine
+```
+
+### Las cinco deudas, por daño
+
+| | Deuda | Por qué duele |
+|---|---|---|
+| ⛔⛔ | **11 superficies entran por la facade y no pasan por la gobernanza de `runQuery`** | El trabajo de verbos, plan, grants y auditor cubre **una** de doce entradas |
+| ⛔ | **`ratify` no lo corre nadie** | La firma y la atribución están hechas y **el lazo no se cierra** |
+| ⚠️ | **El auditor en `shadow` con 7 discrepancias medidas** | El *parser differential* está identificado y **no se impide** |
+| ⚠️ | **`DML_VERBS_PERMITIDOS` en 3, con su condición de retirada cumplida** | Una prohibición global que ya podría ser un permiso por objeto |
+| ⚠️ | **Restos de la era DuckDB**: `buildDuckReadPlan`, dialecto por defecto, el brazo PG, la cabecera | Ninguno muerde hoy; **todos mienten al que viene a leer** |
 
 ---
 
@@ -334,6 +451,7 @@ capa 5 · EL CONTRATO   QueryRejection, estados terminales, y qué promete la pu
 
 | Versión | Fecha | |
 |---|---|---|
+| **v1.0** | 2026-08-12 | Capa 5: el contrato — **sólo tipos**, versionado por FORMA con ancla en runtime, y con `Substrate` ⊥ `Engine`, que es lo que permite el cómputo plural. El slot de credencial ya declara `remote-signing`, no vending |
 | v0.4 | 2026-08-12 | Capa 4: **firmar en la cara salió mejor que en el motor** (las tres vías del motor no firman), el auditor tiene nombre de la industria —*parser differential*— con 7 discrepancias medidas, y la atribución se la pregunta al catálogo |
 | v0.3 | 2026-08-12 | Capas 2-3: la tenencia se aplica **construyendo el universo**, el destino nunca sale del texto, y **restos de la era DuckDB en tres sitios** |
 | v0.1 | 2026-08-12 | Capa 1: compositor puro con **dos entradas de alcance desigual** (11 consumidores vs 1), y **el brazo PG residual** apuntando a una tabla borrada |
