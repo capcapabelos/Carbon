@@ -26,6 +26,7 @@
 import { datasetFqn, defaultIcebergNamespace } from './fqn';
 import { extractCteNames, rewriteDottedFromRefs, scanTableRefs, ALLOWED_TABLE_FUNCTIONS } from './sql-parse';
 import { qIdent, type PlanDialect } from './ident';
+import { resolverPorCoordenada } from './coordenada';
 import type { SchemaColumn } from '../../types/iceberg-decode';
 
 // ⭐ C1 · `PlanDialect` se re-exporta desde su nuevo hogar (`ident.ts`) para no romper a
@@ -228,7 +229,12 @@ export function buildDuckReadPlan(
     let out = collapsed;
     for (const token of tokens) {
       const atado = bindings?.[token.toLowerCase()];
-      const entry = atado ? porId.get(atado) : catalog.get(token.toLowerCase());
+      // ⭐⭐⭐ N·5 · aquí había un `catalog.get(token.toLowerCase())` a pelo, y eso
+      // significaba que **el régimen de coordenada era inerte en la LECTURA**: la clave
+      // cualificada del catálogo nunca se probaba y `NS_COORDENADA` sólo gobernaba la
+      // escritura. Con dos tablas homónimas, el token cualificado no casaba con nada y
+      // resolvía —o no— por donde tocara. Ahora pasa por la MISMA regla que el resto.
+      const entry = atado ? porId.get(atado) : (resolverPorCoordenada(catalog, token) ?? undefined);
       if (atado && !entry) {
         // La vista apunta a un objeto que este principal no ve.
         //
@@ -330,11 +336,29 @@ ${entry.inlineSql}
           // ⚠️ Y sin `sessionNamespace` NO se salta nada: el default seguro es el
           // comportamiento de siempre. Una optimización que se activa por ausencia de
           // dato es la forma más silenciosa de romper algo.
-          const resuelveSola = !!sessionNamespace && ns === sessionNamespace;
+          // ⚠️⚠️ N·5 · **Y sólo con el token PELADO.** Desde que la coordenada deja de
+          // colapsarse, un token cualificado llega aquí entero (`main.default.diets`).
+          // Saltarse su CTE dejaría en el SQL un `` FROM `main.default.diets` `` sin
+          // nada que lo defina, y Spark buscaría una tabla llamada literalmente así en
+          // el namespace de la sesión: no existe ⇒ la query fallaría. El atajo sólo es
+          // válido para el nombre corto, que es el caso que motivó el atajo.
+          const resuelveSola = !!sessionNamespace && ns === sessionNamespace && !token.includes('.');
 
           if (!resuelveSola && !emitted.has(key)) {
+            // ⭐⭐ N·5 · el CUERPO lleva el nombre LÓGICO de la tabla, no el token.
+            //
+            // Era `${ns}.${qIdent(token)}`, y con un token cualificado producía
+            // `main.default.`main.default.diets`` — la coordenada DUPLICADA. Vinculaba
+            // bien y emitía mal, que es la peor de las dos: el `baseTables` decía la
+            // tabla correcta mientras el SQL apuntaba a una que no existe.
+            //
+            // El nombre físico para Spark es el LÓGICO (la cara traduce lógico→físico),
+            // y de la coordenada ya se encarga `ns`. Así que el cuerpo necesita el
+            // último segmento y nada más; el alias sigue siendo el token entero, que es
+            // lo que hace que la referencia del usuario case.
+            const nombreLogico = token.split('.').pop() || token;
             ctes.push(
-              `${qIdent(token, 'spark')} AS (SELECT * FROM ${ns}.${qIdent(token, 'spark')})`,
+              `${qIdent(token, 'spark')} AS (SELECT * FROM ${ns}.${qIdent(nombreLogico, 'spark')})`,
             );
             emitted.add(key);
           }

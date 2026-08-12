@@ -17,23 +17,24 @@
  *
  * Sin red y sin motor: sólo el planificador y un catálogo de dos entradas.
  */
-import { buildDuckReadPlan } from '../../lib/warehouse/query/duck-plan';
-import type { CatalogoWarehouse, EntradaCatalogo } from '../../lib/warehouse/catalog-sql/relations';
+import { buildDuckReadPlan, type DuckCatalogEntry } from '../../lib/warehouse/query/duck-plan';
+
+type CatalogoWarehouse = Map<string, DuckCatalogEntry>;
 
 const WS = '7b500f4d-cd7b-44be-8850-f44eaae192d7';
 
-const entrada = (id: string, ns: string): EntradaCatalogo => ({
-  id, name: 'diets', display_name: 'diets',
+const entrada = (id: string, ns: string): DuckCatalogEntry => ({
+  id,
   schema: [{ name: 'calories_per_day', type: 'Int64' } as never],
   iceberg_namespace: ns, workspace_id: WS, legible: true,
-} as never);
+});
 
 const EN_TEST = entrada('abd230e9-b423-4171-9405-13ecfff2b051', 'main.test');
 const EN_DEFAULT = entrada('6bfc4167-19ac-413f-92fb-a7219f4ab206', 'main.default');
 
 /** El catálogo tal y como lo construye `catalogoDesde`: la clave PELADA (una gana) y
  *  las dos CUALIFICADAS. El orden de inserción decide quién ocupa la pelada. */
-function catalogo(ultimoGana: EntradaCatalogo, otro: EntradaCatalogo): CatalogoWarehouse {
+function catalogo(ultimoGana: DuckCatalogEntry, otro: DuckCatalogEntry): CatalogoWarehouse {
   const c: CatalogoWarehouse = new Map();
   c.set('main.test.diets', EN_TEST);
   c.set('main.default.diets', EN_DEFAULT);
@@ -48,12 +49,24 @@ function quien(id: string): string {
   return `??? (${id})`;
 }
 
+/** ⚠️ El resultado es `{ok:true, plan}` — las bases viven en `r.plan.baseTables`, NO en
+ *  `r.baseTables`. La primera versión de esta sonda leía la ruta equivocada y, como el
+ *  acceso a una propiedad ausente no lanza, imprimía `(sin bindings)` en los ocho casos
+ *  y parecía un hallazgo. Una sonda que no distingue «no hay» de «no supe mirar» no
+ *  mide: opina. */
 function probar(sql: string, cat: CatalogoWarehouse): string {
   const r = buildDuckReadPlan(sql, cat, { dialect: 'spark' });
   if (!r.ok) return `⛔ ${r.error?.slice(0, 60)}`;
-  const b = (r as any).bindings ?? (r as any).baseTables ?? [];
-  const ids: string[] = b.map((x: any) => x.datasetId ?? x.id).filter(Boolean);
-  return ids.length ? ids.map(quien).join(', ') : '(sin bindings)';
+  const bases = r.plan.baseTables ?? [];
+  if (!bases.length) return '(el plan no declaró ninguna base)';
+  return bases.map((b) => `${quien(b.datasetId)}`).join(', ');
+}
+
+/** El SQL que se le manda al motor — es donde se VE el mecanismo: el colapso al
+ *  nombre pelado y la CTE homónima que lo obliga. */
+function planDe(sql: string, cat: CatalogoWarehouse): string {
+  const r = buildDuckReadPlan(sql, cat, { dialect: 'spark' });
+  return r.ok ? r.plan.sql.replace(/\s+/g, ' ').trim() : `⛔ ${r.error?.slice(0, 70)}`;
 }
 
 function main() {
@@ -78,6 +91,13 @@ function main() {
       console.log(`    ${sql.padEnd(42)} → ${probar(sql, cat)}`);
     }
     console.log('');
+  }
+
+  console.log('  ── y el SQL que sale hacia el motor (aquí se ve el porqué) ──');
+  const cat = catalogo(EN_DEFAULT, EN_TEST);
+  for (const sql of ['SELECT * FROM main.default.diets', 'SELECT * FROM `main.default.diets`']) {
+    console.log(`    ${sql}`);
+    console.log(`      ⇒ ${planDe(sql, cat)}\n`);
   }
 
   console.log('─'.repeat(72));

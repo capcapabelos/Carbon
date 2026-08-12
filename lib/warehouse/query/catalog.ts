@@ -44,12 +44,6 @@ export async function buildWarehouseCatalog(principal: PrincipalWarehouse): Prom
   return catalogoDesde(await leerWarehouse(principal));
 }
 
-/** Quita las comillas dobles de un identificador SQL (`"a"` → `a`). */
-function unquoteIdent(s: string): string {
-  const t = s.trim();
-  return t.startsWith('"') && t.endsWith('"') ? t.slice(1, -1).replace(/""/g, '"') : t;
-}
-
 /**
  * ⭐⭐⭐ N·5 · EL RÉGIMEN DE LA COORDENADA.
  *
@@ -72,28 +66,17 @@ function unquoteIdent(s: string): string {
  * ⇒ En `permisiva`, `catalog.schema` es **un adorno con aspecto de frontera**. Se deja
  * como defecto para no romper nada al desplegar, y se dice qué significa dejarlo así.
  */
-export type RegimenCoordenada = 'permisiva' | 'estricta';
-
-export function regimenDeCoordenada(): RegimenCoordenada {
-  return (process.env.NS_COORDENADA ?? '').toLowerCase() === 'estricta' ? 'estricta' : 'permisiva';
-}
+// ⭐ N·5 (2026-08-12) · la regla se mudó a `./coordenada` — un módulo SIN dependencias,
+// para que el planificador (código puro, se prueba sin red) pueda usar exactamente la
+// misma y no una copia. Se re-exportan para no romper a quien las importe de aquí.
+import { resolverPorCoordenada, regimenDeCoordenada, type RegimenCoordenada } from './coordenada';
+export type { RegimenCoordenada };
+export { regimenDeCoordenada };
 
 export function resolveCatalogRef(
   catalog: WarehouseCatalog,
   ref: string,
   regimen: RegimenCoordenada = regimenDeCoordenada(),
 ): DatasetCatalogEntry | null {
-  const entry = catalog.get(ref.toLowerCase());
-  if (entry) return entry;
-
-  const partes = ref.split('.').map(unquoteIdent).filter(Boolean);
-
-  // ⭐ En ESTRICTA, una referencia CUALIFICADA sólo casa por su clave exacta: si el
-  // usuario escribió una coordenada, esa coordenada tiene que ser la suya. Un nombre
-  // pelado sigue resolviendo igual — la severidad es sobre lo que el usuario AFIRMA,
-  // no sobre lo que omite.
-  if (regimen === 'estricta' && partes.length > 1) return null;
-
-  const bare = partes.pop();
-  return (bare ? catalog.get(bare.toLowerCase()) : null) ?? null;
+  return resolverPorCoordenada<DatasetCatalogEntry>(catalog, ref, regimen);
 }

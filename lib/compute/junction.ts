@@ -517,7 +517,22 @@ function qualifyWriteTarget(sql: string, token: string, fqn: string): string {
 
   for (const forma of formas) {
     const ident = forma.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const target = new RegExp('^(?:"' + ident + '"|`' + ident + '`|' + ident + ')\\b', 'i');
+    // ⚠️⚠️ N·5 (2026-08-12) · **EL `\b` NO CASABA DETRÁS DE UNA COMILLA.**
+    //
+    // El ancla iba fuera del grupo, así que también se aplicaba a las dos formas
+    // CITADAS — y `\b` exige frontera palabra/no-palabra: entre el backtick de cierre
+    // y el espacio siguiente hay dos NO-palabra seguidas, o sea NINGUNA frontera. Las
+    // ramas citadas no podían casar jamás. No se notó porque hasta N·5 el destino
+    // nunca llegaba citado: el colapso lo dejaba pelado y casaba la tercera rama.
+    //
+    // Desde que la coordenada se conserva, `DELETE FROM \`main.test.ventas\`` es la
+    // forma normal ⇒ esto devolvía el SQL SIN cualificar (con su aviso, pero sin
+    // cualificar) y el motor habría buscado una tabla llamada literalmente así.
+    //
+    // Cada rama lleva ahora su propio cierre: las citadas se cierran con su comilla, y
+    // la pelada con un `(?![\w.])` — que además es más estricto que `\b`, porque impide
+    // casar `ventas` dentro de `ventas.otra`.
+    const target = new RegExp('^(?:"' + ident + '"|`' + ident + '`|' + ident + '(?![\\w.]))', 'i');
     if (target.test(site.rest)) return site.head + site.rest.replace(target, fqn);
   }
 

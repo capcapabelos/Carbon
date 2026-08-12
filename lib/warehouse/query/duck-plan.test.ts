@@ -317,14 +317,74 @@ describe('el dialecto de cualificación (duckdb vs spark)', () => {
     expect(a.ok && b.ok && a.plan.sql).toBe(b.ok ? b.plan.sql : null);
   });
 
-  it('⭐ spark: se emite un CTE de alias al FQN LÓGICO', () => {
+  // ⭐⭐⭐ N·5 (2026-08-12) · ESTE TEST FIJABA EL COLAPSO, que es lo que se retira.
+  //
+  // Antes esperaba `` `ventas` AS (…) `` y `FROM ventas`: la coordenada del usuario se
+  // tiraba y el CTE se llamaba como el nombre pelado. Con dos tablas homónimas eso
+  // hacía IMPOSIBLE direccionar (medido en `n4-la-coordenada-desambigua.ts`). Ahora el
+  // alias es el token ENTERO citado —que es lo que casa con la referencia del usuario—
+  // y el cuerpo lleva `ns` + el nombre LÓGICO, que es lo que la cara sabe traducir.
+  it('⭐ spark: el CTE conserva la COORDENADA, y su cuerpo lleva el nombre lógico', () => {
     const r = buildDuckReadPlan('SELECT * FROM main.default.ventas LIMIT 10', cat, { dialect: 'spark' });
     expect(r.ok).toBe(true);
     if (!r.ok) return;
-    // El cuerpo lleva la coordenada completa (lo que a Spark le faltaba) y el CTE
-    // conserva el token del usuario (para que su `FROM ventas` siga resolviendo).
-    expect(r.plan.sql).toContain('`ventas` AS (SELECT * FROM main.default.`ventas`)');
-    expect(r.plan.sql).toContain('SELECT * FROM ventas LIMIT 10');
+    expect(r.plan.sql).toContain('`main.default.ventas` AS (SELECT * FROM main.default.`ventas`)');
+    expect(r.plan.sql).toContain('SELECT * FROM `main.default.ventas` LIMIT 10');
+    // ⚠️ Y el cuerpo NO puede repetir la coordenada: `main.default.`main.default.ventas``
+    // fue el defecto real — vinculaba bien y emitía una tabla inexistente.
+    expect(r.plan.sql).not.toContain('main.default.`main.default.ventas`');
+  });
+
+  // ═══════════════════════════════════════════════════════════════════
+  // ⭐⭐⭐ N·5 · LOS GEMELOS — el control negativo que no existía.
+  //
+  // En el workspace del owner hay NUEVE nombres duplicados en esquemas distintos
+  // (`diets`, `animal_events`, `detalles_pedido`…). Hasta hoy nada fallaba si una
+  // coordenada devolvía la tabla equivocada: el escáner nunca la veía. La prueba de
+  // que el arreglo sirve es que **el resultado no dependa del orden del Map**, así
+  // que se construye dos veces con la clave pelada ganada por cada gemelo.
+  // ═══════════════════════════════════════════════════════════════════
+  describe('⭐⭐⭐ N·5 · dos tablas homónimas en esquemas distintos', () => {
+    const enTest = { ...ventas, id: 'aaaaaaaa-0000-0000-0000-000000000001', iceberg_namespace: 'main.test' };
+    const enDefault = { ...ventas, id: 'bbbbbbbb-0000-0000-0000-000000000002', iceberg_namespace: 'main.default' };
+
+    /** `ultimoGana` ocupa la clave PELADA — el orden de inserción decide quién. */
+    const gemelos = (ultimoGana: typeof enTest) => {
+      const c = makeCatalog({});
+      c.set('main.test.diets', enTest as never);
+      c.set('main.default.diets', enDefault as never);
+      c.set('diets', (ultimoGana === enTest ? enDefault : enTest) as never);
+      c.set('diets', ultimoGana as never);
+      return c;
+    };
+
+    const idDe = (sql: string, cat: ReturnType<typeof gemelos>) => {
+      const r = buildDuckReadPlan(sql, cat, { dialect: 'spark' });
+      return r.ok ? r.plan.baseTables.map((b) => b.datasetId).join(',') : `⛔ ${r.error}`;
+    };
+
+    for (const [etiqueta, cat] of [
+      ['la pelada la gana main.default', gemelos(enDefault)],
+      ['la pelada la gana main.test', gemelos(enTest)],
+    ] as const) {
+      it(`cada coordenada lee SU tabla — ${etiqueta}`, () => {
+        expect(idDe('SELECT * FROM main.default.diets', cat)).toBe(enDefault.id);
+        expect(idDe('SELECT * FROM main.test.diets', cat)).toBe(enTest.id);
+      });
+    }
+
+    it('y el JOIN de los dos gemelos lee las DOS tablas, no una dos veces', () => {
+      const cat = gemelos(enDefault);
+      const r = buildDuckReadPlan(
+        'SELECT * FROM main.default.diets a JOIN main.test.diets b ON a.x = b.x',
+        cat, { dialect: 'spark' },
+      );
+      expect(r.ok).toBe(true);
+      if (!r.ok) return;
+      expect(new Set(r.plan.baseTables.map((b) => b.datasetId))).toEqual(
+        new Set([enDefault.id, enTest.id]),
+      );
+    });
   });
 
   it('⭐ spark: un nombre PELADO también se cualifica — si no, Spark no lo encuentra', () => {

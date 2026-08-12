@@ -58,8 +58,27 @@ export function extractTableNames(sql: string): string[] {
  *  LITERAL en Spark (`doubleQuotedIdentifiers=false`) ⇒ ParseException. El citado
  *  tiene que ser el MISMO que el de la CTE que emite el plan, o la referencia no
  *  casa con su relación. Por eso los dos pasan por `ident.ts`. */
+/** Quita las comillas de UN segmento (`` `a` `` o `"a"` → `a`). Misma regla que
+ *  `coordenada.ts`, aplicada segmento a segmento en vez de al nombre entero. */
+function descitar(s: string): string {
+  if (s.startsWith('`') && s.endsWith('`')) return s.slice(1, -1).replace(/``/g, '`');
+  if (s.startsWith('"') && s.endsWith('"')) return s.slice(1, -1).replace(/""/g, '"');
+  return s;
+}
+
+/** Un segmento de coordenada: pelado, con backticks o con comillas dobles. */
+const SEGMENTO = String.raw`(?:[A-Za-z_]\w*|\`[^\`]+\`|"[^"]+")`;
+const REF_CUALIFICADA = new RegExp(
+  String.raw`(\b(?:FROM|JOIN)\s+)(${SEGMENTO}(?:\.${SEGMENTO})+)`, 'gi',
+);
+
 export function rewriteDottedFromRefs(sql: string, dialect: PlanDialect): string {
-  return sql.replace(/(\b(?:FROM|JOIN)\s+)([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+)/gi, (_m, kw, ref) => {
+  // ⚠️ N·5 · el patrón admite segmentos CITADOS, y no es un detalle: con
+  // `[A-Za-z_]\w*` a secas, `main.default.\`mi tabla\`` casaba sólo hasta
+  // `main.default` y la referencia salía PARTIDA — el escáner registraba
+  // `main.default` como si fuera la tabla. Lo cazó `check:plan-diferencial`
+  // comparando contra lo que el motor lee del plan, que es para lo que existe.
+  return sql.replace(REF_CUALIFICADA, (_m, kw, ref) => {
     // ⭐ M5 · N5 · `information_schema.<rel>` NO se colapsa al último segmento: se
     // colapsa al nombre ENTERO, citado. Aquí el prefijo no es una coordenada de
     // catálogo que se pueda ignorar —`tables` a secas no es nada—, es parte del
@@ -67,8 +86,41 @@ export function rewriteDottedFromRefs(sql: string, dialect: PlanDialect): string
     // nombre (`catalog-sql/inline-relation.ts`), igual que una FQN entrecomillada
     // casa con su clave del catálogo.
     if (/^information_schema\./i.test(ref)) return `${kw}${qIdent(ref.toLowerCase(), dialect)}`;
-    const last = ref.split('.').pop();
-    return `${kw}${last}`;
+
+    // ⭐⭐⭐ N·5 (2026-08-12) · **LA COORDENADA YA NO SE TIRA.**
+    //
+    // Esto colapsaba `a.b.c` → `c`, y el motivo era mecánico, no de diseño: el nombre
+    // tenía que quedar pelado para casar con la CTE homónima que el plan antepone. El
+    // precio era que el escáner **nunca veía la coordenada**, así que la clave
+    // CUALIFICADA del catálogo (`"main.default.diets"`) era inalcanzable y con dos
+    // tablas homónimas ganaba el orden del `Map`. Medido con los dos `diets` reales
+    // (`n4-la-coordenada-desambigua.ts`): `main.default.diets` devolvía la de
+    // `main.test` según qué entrada hubiera ocupado la clave pelada.
+    //
+    // Ahora se conserva ENTERO y citado — exactamente lo que la rama de arriba lleva
+    // haciendo en producción para `information_schema`, que es la prueba de que el
+    // mecanismo funciona. El citado hace tres cosas a la vez: llega intacto a
+    // `resolveCatalogRef` (que prueba la clave exacta ANTES del último segmento), casa
+    // con el alias de la CTE que emite el plan, y el escáner lo lee como UN nombre
+    // gracias a la rama del backtick de C1.
+    //
+    // ⚠️ Esto NO decide qué pasa cuando la coordenada es falsa: eso lo decide el
+    // régimen (`regimenDeCoordenada`). En `permisiva` sigue cayendo al último segmento
+    // igual que siempre; en `estricta` no resuelve. Aquí sólo se deja de destruir el
+    // dato antes de que nadie pueda decidir con él.
+    //
+    // ⚠️⚠️ **Y sólo para SPARK.** DuckDB resuelve el nombre PELADO con su propio AST
+    // (M2c) — no sabe nada de nuestras coordenadas lógicas, así que un
+    // `"main.default.ventas"` citado sería para él un nombre de tabla que no existe.
+    // Acotarlo al motor que de verdad lee (`elegirMotorDeLectura` devuelve `spark` en
+    // sus dos ramas) deja el camino de DuckDB **byte a byte como estaba**.
+    // Los segmentos se DESCITAN antes de recomponer: la coordenada es UN identificador
+    // lógico (`main.default.mi tabla`), no una cadena con comillas dentro. Así el
+    // nombre que ve el catálogo es el mismo que emite el lector del plan del motor.
+    const segmentos = (ref.match(new RegExp(SEGMENTO, 'g')) ?? [ref]).map(descitar);
+
+    if (dialect !== 'spark') return `${kw}${segmentos[segmentos.length - 1]}`;
+    return `${kw}${qIdent(segmentos.join('.'), dialect)}`;
   });
 }
 
