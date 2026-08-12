@@ -33,6 +33,7 @@ comando que la produjo.** Una pieza sin fecha de medición es una opinión con f
 | ⭐ **JUNCTION** | La puerta: compone, autoriza y despacha | 🏁 **v1.0 · las 5 capas** | [JUNCTION.md](JUNCTION.md) |
 | ⭐ **ICEBERG-FACE** | La cara REST gobernada: quién entra al catálogo | ⚠️ **v1.0 · viva, gobierna 1 de 4 carriles** | [ICEBERG-FACE.md](ICEBERG-FACE.md) |
 | ⭐ **COMPUTE** | Dónde se ejecuta el SQL — cluster, motores, puente | 🏁 **v1.0 · las 5 capas** | [COMPUTE.md](COMPUTE.md) |
+| ⭐⭐ **DATA-STORAGE** | El plano de bytes — el único sitio donde el dato ocupa espacio | ⚠️ **v1.0 · vivo · aislamiento armado y sin aplicar** | [DATA-STORAGE.md](DATA-STORAGE.md) |
 | **CATALOG-STORE** | El catálogo de registro y dónde se serializa el commit | ⏳ pendiente | `CATALOG-STORE.md` |
 | **TAGS** | Las etiquetas gobernadas — el sustantivo de la política | ⛔ **no existe** | `TAGS.md` |
 | **ROW-POLICY** | Filtro de fila · máscara de columna · proyección | ⛔ **no existe** | `ROW-POLICY.md` |
