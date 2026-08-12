@@ -175,7 +175,7 @@ Cada una con su gate. Ninguna se declara hecha sin él.
 |---|---|---|
 | **P·0** | **¿Qué devuelve `AnalyzePlan` de verdad?** Objetos estructurados o texto. Decide el coste de todo lo demás | una sonda contra el puente que imprima el plan resuelto de 5 formas (SELECT, UPDATE, MERGE, ALTER, CTAS) |
 | **P·1** | **El inventario de operaciones**: qué verbos queremos, y para cada uno *privilegio · objeto · grano · reconciliación en Index*. Es la tabla que sustituye a la regex | el documento, revisado — no hay código que lo pruebe |
-| **P·2** | **El autorizador por objetos**: una función que recibe `(principal, objetos resueltos, operación)` y decide. Sin tocar el camino vivo | tests con los objetos ya resueltos, sin SQL de por medio |
+| **P·2** | ⭐ **Enchufar OpenFGA como decisor** — NO escribir un autorizador. Una capa fina que traduce `(principal, objetos resueltos, operación)` a una consulta de OpenFGA | tests con los objetos ya resueltos, sin SQL de por medio · y un control negativo: denegar de verdad |
 | **P·3** | **El plan del motor pasa a MANDAR** en el descubrimiento de objetos (hoy sólo audita, incluso en `enforce`) | `check:plan-diferencial` a **0 discrepancias**, no a 7 |
 | **P·4** | **Retirar `locateDmlCommand` y la lista de 5 verbos.** Y con ella el desacuerdo con `classifyForRouting` | la lista no existe en el repo · trinquete |
 | **P·5** | **Los verbos nuevos**, uno a uno, cada uno con su reconciliación de Index. `ALTER TABLE … ADD COLUMN` es el primero | por verbo: e2e que escribe Y comprueba que Index no quedó rancio |
@@ -202,6 +202,43 @@ miente, y hasta que sean cero no se puede retirar al perdedor.
 4. **Index se vuelve el cuello de botella de la verdad.** Cuantos más verbos cambien
    esquema o metadata, más superficie de reconciliación. Sin ella, la riqueza de
    verbos compra divergencia.
+
+---
+
+## 8·bis · ⭐⭐ ¿No es esto construir por el camino malo? — y qué NO adoptamos
+
+La objeción es correcta y hay que contestarla fase por fase, porque **cuatro de las
+seis son medir, escribir y borrar**, no construir: P·0 es una sonda · P·1 es una tabla
+· P·3 usa el analizador de Spark · **P·4 BORRA nuestro parser**. La única pieza que
+sólo podemos hacer nosotros es P·5, porque nadie de fuera conoce Index.
+
+⛔ **Pero P·2 SÍ era el camino malo, y se corrige aquí.** Decía «una función que
+decide», o sea un motor de políticas propio. Y **OpenFGA ya está desplegado** —hoy
+autoriza a **Lakekeeper**, es decir al catálogo, que es exactamente el punto de acceso
+donde aplican Trino y UC—. En el repo no hay ni una línea suya: sólo un comentario en
+[`junction.ts:1473`](../../lib/compute/junction.ts) que lo aparca como Horizonte 2.
+⇒ P·2 es **enchufar lo que ya está de pie**, no escribir un decisor al lado.
+
+### Ranger: el patrón sí, el producto no
+
+| | |
+|---|---|
+| **Es una extensión JVM de Catalyst** | Nuestro Spark es una imagen de Stackable a la que hablamos por Spark Connect + puente Python. **No controlamos ese JVM** |
+| **Trae su propio almacén de políticas** (Admin + BD + Solr) | Sería una **segunda fuente de verdad**. La tesis de la casa es que la política emana del catálogo ⇒ cambiaríamos gobernanza por sincronización |
+| **Su modelo es de forma Hive** | Nuestra identidad es Clerk → workspace |
+| **No cabe** | `CPUS_ALL_REGIONS = 12`, cuatro pods en un nodo |
+
+⭐ **Y el matiz que decide:** Ranger autoriza **dentro** del motor, lo cual sólo sirve
+si controlas su JVM. El modelo de **Trino** —el motor analiza y **llama fuera**— es el
+que sí podemos hacer, y **la cara ya es ese punto de llamada.**
+
+### Y una aclaración que costó una confusión
+
+**Unity Catalog tiene pocos PRIVILEGIOS, no pocos VERBOS.** `ALTER TABLE … ADD COLUMN`
+funciona en Databricks sin ceremonia; lo que UC decide es que exige `MODIFY` sobre la
+tabla (o propiedad, según el cambio) más `USE SCHEMA`/`USE CATALOG` sobre sus
+contenedores. **El vocabulario pequeño es la CAUSA de que puedan permitirse muchos
+verbos**, no un límite. Carbon hoy tiene lo contrario: pocos verbos **y** sin retícula.
 
 ---
 
