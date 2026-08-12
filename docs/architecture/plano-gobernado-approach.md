@@ -455,6 +455,60 @@ justo el error que habríamos cometido: una política por cada etiqueta.
 
 ---
 
+## 7·sexies · ⭐⭐⭐ LOS GRANTS DE USUARIO — una pieza que falta en CINCO sitios
+
+Intuición del owner (2026-08-12), y al comprobarla resulta más fuerte de lo que parecía:
+**los grants no son «otra cosa de gobernanza» que compite con el producto. Son la pieza
+que bloquea cinco frentes distintos**, y por eso cada uno se atasca en un sitio que
+parece propio y no lo es.
+
+| Frente | Dónde se atasca | Por qué es lo MISMO |
+|---|---|---|
+| **Los verbos** | `DML_VERBS_PERMITIDOS` prohíbe verbos **globalmente** | Existe porque no se puede decir «*este* usuario puede borrar de *esta* tabla». Es una prohibición global que sustituye a una decisión por objeto |
+| **Las políticas de celda** | No se pueden ni probar | Una política sin sujetos no tiene a quién aplicarse (§7·q·4·②) |
+| **La superficie del cliente** (F·5) | No existe | «Que el cliente defina sus roles» **es** administrar grants |
+| **Las Actions** | Tienen su **propio** modelo (`can_execute_action_type`) | Se inventó porque el de verdad **no llegaba a los usuarios**. Dos motores de permisos por la misma causa |
+| **Los errores** | No se puede elegir entre «no existe» y «no puedes» | La forma del error es una decisión de autorización (`errores-gobernados-approach.md` §7) |
+
+> **Una sola pieza ausente explica cinco síntomas.** Y explica también por qué el
+> paradigma legacy inventó su propio permiso: **cuando el modelo de autorización no
+> alcanza, cada superficie se fabrica el suyo.**
+
+### Y por eso no es «gobernanza antes que producto»
+
+Es al revés de como suena: **el plano de gobernanza ES el sustrato del producto**. Sin
+él, toda superficie nueva —la UI de políticas, el editor, las Actions, los agentes—
+vuelve a inventarse su propio modelo de permisos, que es exactamente el error que
+estamos retirando.
+
+### ⚠️ Y la trampa contraria, que también hay que evitar
+
+De «todo depende de los grants» no se sigue «hagamos un proyecto enorme de grants».
+Eso sería el mismo error con el signo cambiado. **El paso mínimo se rige por el
+principio rector del §2: los grants tienen que DERIVAR de algo, no declararse.**
+
+```
+① DERIVAR el grant inicial de lo que YA existe:
+     workspace_members (rol)  +  propiedad del dataset  →  grants de usuario
+   No es una migración: es una proyección de datos que ya tenemos.
+
+② ENCENDER la comprobación para usuarios, con CONTROL NEGATIVO:
+     un usuario SIN grant recibe una denegación de verdad, no un permiso por omisión.
+
+③ Y sólo entonces, empezar a estrechar `DML_VERBS_PERMITIDOS` POR OBJETO
+     en vez de abrir verbos globalmente.
+```
+
+⇒ Es el mismo movimiento que hicimos con el paradigma de nombres: **no declarar, derivar.**
+Un grant declarado a mano para 8 inquilinos sería el legacy otra vez; un grant derivado
+de la membresía y la propiedad **ya es verdad hoy** y sólo hay que materializarlo.
+
+⭐ **Pasa a ser F·2·0** — antes que el modelo de políticas, porque sin sujetos ese modelo
+no se puede probar; y antes que P·4, porque la lista de verbos **no se retira borrando
+`locateDmlCommand`**: se retira cuando hay a quién conceder.
+
+---
+
 ## 8 · Bitácora
 
 > Una entrada por sesión. Lo que se midió, lo que se decidió, y lo que cambió de opinión.
@@ -505,6 +559,15 @@ justo el error que habríamos cometido: una política por cada etiqueta.
 - ⚠️ Y uno que se nos habría pasado entero: **listar políticas es una operación
   privilegiada** (`SHOW`/`DESCRIBE` exigen `MANAGE`), porque el catálogo de políticas
   filtra la forma del modelo de seguridad.
+- ⭐⭐⭐ **Los grants de usuario son la pieza que falta en CINCO sitios** (§7·sexies), y
+  eso reordena el trabajo: verbos, políticas, superficie del cliente, Actions y errores
+  se atascan en sitios que parecen propios y son el mismo. **Una pieza ausente, cinco
+  síntomas** — y explica por qué el legacy se fabricó su propio permiso: cuando el
+  modelo de autorización no alcanza, cada superficie inventa el suyo.
+- ⚠️ **Y la trampa contraria, anotada:** de ahí NO se sigue «un proyecto enorme de
+  grants». El paso mínimo se rige por el §2 — **derivar, no declarar**: el grant inicial
+  sale de `workspace_members` + propiedad del dataset, que ya es verdad hoy y sólo hay
+  que materializarla. Pasa a ser **F·2·0**.
 
 ---
 

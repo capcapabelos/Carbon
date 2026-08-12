@@ -1,15 +1,17 @@
 // components/workspace-carbon/queryhistory/QueryHistoryView.tsx
 // Vista nueva de "Query History" construida desde cero sobre Carbon Design
 // System — franja de insights (tiles + sparkline computados a partir de las
-// filas) + filtros + tabla ordenable con fila expandible, siguiendo el mismo
-// patron que components/workspace-carbon/files/FilesTab.tsx: seam de datos
-// via `entries?: T[]` con SAMPLE_ENTRIES como fallback, sin modo "live"
-// todavia — no existe /api/query-history ni tabla query_history. Enchufar un
-// backend real mas adelante es sustituir SAMPLE_ENTRIES por un fetch, sin
-// tocar esta UI.
+// filas) + filtros + tabla ordenable, siguiendo el mismo patron que
+// components/workspace-carbon/files/FilesTab.tsx: seam de datos via
+// `entries?: T[]` con SAMPLE_ENTRIES como fallback, sin modo "live" todavia —
+// no existe /api/query-history ni tabla query_history. Enchufar un backend
+// real mas adelante es sustituir SAMPLE_ENTRIES por un fetch, sin tocar esta
+// UI. Click en una fila abre QueryDetailPanel (panel lateral) con el detalle
+// completo — tipos y helpers compartidos con ese panel viven en ./shared.ts
+// para que ninguno de los dos módulos tenga que importar del otro.
 'use client';
 
-import { Fragment, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Button,
   IconButton,
@@ -27,46 +29,22 @@ import {
   TableHeader,
   TableBody,
   TableCell,
-  TableExpandHeader,
-  TableExpandRow,
-  TableExpandedRow,
 } from '@carbon/react';
+import { Renew, ArrowUp, ArrowDown } from '@carbon/icons-react';
 import {
-  Renew,
-  CheckmarkFilled,
-  ErrorFilled,
-  CircleDash,
-  Copy,
-  Checkmark,
-  Launch,
-  ArrowUp,
-  ArrowDown,
-} from '@carbon/icons-react';
+  type QueryHistoryEntry,
+  STATUS_META,
+  ENGINE_TAG_TYPE,
+  formatAbsolute,
+  formatRelative,
+  formatDuration,
+  formatCompactNumber,
+  numberFormatter,
+  initialsOf,
+  truncateEmail,
+} from './shared';
+import QueryDetailPanel from './QueryDetailPanel';
 import styles from './queryhistory.module.css';
-
-// ============================================================================
-// TYPES — forma ya alineada con lo que persistiria un backend real
-// (duracion, estado, motor, usuario, filas) para que enchufarlo despues sea
-// un cambio de fuente de datos, no de tabla.
-// ============================================================================
-
-export type QueryHistoryStatus = 'success' | 'error' | 'running';
-export type QueryEngine = 'duckdb' | 'spark' | 'trino';
-export type StatementType = 'select' | 'insert' | 'update' | 'delete' | 'ddl' | 'other';
-
-export interface QueryHistoryEntry {
-  id: string;
-  query: string;
-  status: QueryHistoryStatus;
-  errorMessage?: string | null;
-  /** ISO fija — igual que las fechas fijas de SAMPLE_ENTRIES en FilesTab. */
-  startedAt: string;
-  durationMs: number;
-  rows: number | null;
-  engine: QueryEngine;
-  statementType: StatementType;
-  user: { email: string };
-}
 
 interface QueryHistoryViewProps {
   /** Datos estaticos — cuando se pasa, el componente los usa tal cual (usado
@@ -104,69 +82,6 @@ export const SAMPLE_ENTRIES: QueryHistoryEntry[] = [
   { id: 'q17', query: 'SELECT * FROM `analytics`.`orders` WHERE `id` = 48213', status: 'success', durationMs: 52, rows: 1, engine: 'duckdb', statementType: 'select', user: ME, startedAt: '2026-08-06T09:44:08Z' },
   { id: 'q18', query: 'DROP VIEW `analytics`.`legacy_churn_v1`', status: 'success', durationMs: 88, rows: null, engine: 'duckdb', statementType: 'ddl', user: ME, startedAt: '2026-08-05T14:12:51Z' },
 ];
-
-// ============================================================================
-// HELPERS
-// ============================================================================
-
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
-function formatAbsolute(iso: string): string {
-  const d = new Date(iso);
-  const hour24 = d.getUTCHours();
-  const hour12 = String(hour24 % 12 || 12).padStart(2, '0');
-  const minute = String(d.getUTCMinutes()).padStart(2, '0');
-  const ampm = hour24 >= 12 ? 'PM' : 'AM';
-  return `${MONTHS[d.getUTCMonth()]} ${String(d.getUTCDate()).padStart(2, '0')}, ${d.getUTCFullYear()}, ${hour12}:${minute} ${ampm} UTC`;
-}
-
-function formatRelative(iso: string, nowMs: number): string {
-  const diffSec = Math.max(0, Math.round((nowMs - new Date(iso).getTime()) / 1000));
-  if (diffSec < 45) return 'just now';
-  if (diffSec < 3600) return `${Math.round(diffSec / 60)}m ago`;
-  if (diffSec < 86400) return `${Math.round(diffSec / 3600)}h ago`;
-  if (diffSec < 86400 * 7) return `${Math.round(diffSec / 86400)}d ago`;
-  const d = new Date(iso);
-  return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`;
-}
-
-function formatDuration(ms: number): string {
-  if (ms <= 0) return '–';
-  if (ms < 1000) return `${ms} ms`;
-  const s = ms / 1000;
-  return `${s.toFixed(s >= 10 ? 1 : 2)} s`;
-}
-
-function formatCompactNumber(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return String(n);
-}
-
-const numberFormatter = new Intl.NumberFormat('en-US');
-
-function initialsOf(email: string): string {
-  const local = email.split('@')[0] || email;
-  const parts = local.split(/[._-]/).filter(Boolean);
-  const chars = parts.length >= 2 ? [parts[0][0], parts[1][0]] : [local[0], local[1] ?? ''];
-  return chars.join('').toUpperCase();
-}
-
-function truncateEmail(email: string): string {
-  return email.length > 26 ? `${email.slice(0, 24)}…` : email;
-}
-
-const STATUS_META: Record<QueryHistoryStatus, { label: string; Icon: typeof CheckmarkFilled; colorVar: string }> = {
-  success: { label: 'Succeeded', Icon: CheckmarkFilled, colorVar: 'var(--cds-support-success)' },
-  error: { label: 'Failed', Icon: ErrorFilled, colorVar: 'var(--cds-support-error)' },
-  running: { label: 'Running', Icon: CircleDash, colorVar: 'var(--cds-support-info)' },
-};
-
-const ENGINE_TAG_TYPE: Record<QueryEngine, 'blue' | 'purple' | 'teal'> = {
-  duckdb: 'blue',
-  spark: 'purple',
-  trino: 'teal',
-};
 
 // ============================================================================
 // FILTER / PERIOD OPTIONS
