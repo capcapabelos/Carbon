@@ -30,7 +30,7 @@ comando que la produjo.** Una pieza sin fecha de medición es una opinión con f
 |---|---|---|---|
 | ⭐ **GRANTS** | Quién puede tocar qué objeto — la retícula | 🏁 **v1.0 · aplicando** | [GRANTS.md](GRANTS.md) |
 | **INDEX-CATALOG** | El plano de control: taxonomía, retícula, ledger, uso, política | ⏳ pendiente | `INDEX-CATALOG.md` |
-| ⭐ **JUNCTION** | La puerta: compone, autoriza y despacha | ⚠️ **v0.3 · capas 1-3 de 5** | [JUNCTION.md](JUNCTION.md) |
+| ⭐ **JUNCTION** | La puerta: compone, autoriza y despacha | ⚠️ **v0.4 · capas 1-4 de 5** | [JUNCTION.md](JUNCTION.md) |
 | ⭐ **ICEBERG-FACE** | La cara REST gobernada: quién entra al catálogo | ⚠️ **v1.0 · viva, gobierna 1 de 4 carriles** | [ICEBERG-FACE.md](ICEBERG-FACE.md) |
 | ⭐ **COMPUTE** | Dónde se ejecuta el SQL — cluster, motores, puente | 🏁 **v1.0 · las 5 capas** | [COMPUTE.md](COMPUTE.md) |
 | **CATALOG-STORE** | El catálogo de registro y dónde se serializa el commit | ⏳ pendiente | `CATALOG-STORE.md` |

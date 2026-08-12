@@ -2,12 +2,12 @@
 
 | | |
 |---|---|
-| **Versión** | **v0.3** — *capas 1-3 de 5* |
+| **Versión** | **v0.4** — *capas 1-4 de 5* |
 | **Estado** | 🏁 **Viva, y con dos entradas de alcance MUY desigual** |
 | **Última medición** | **2026-08-12** |
 
-> ⚠️ **Se traza por capas.** Van la **1 (qué es y sus entradas)**, la **2 (camino de
-> lectura)** y la **3 (camino de escritura)**. Faltan el plano de control y el contrato.
+> ⚠️ **Se traza por capas.** Van la **1 (qué es)**, la **2 (lectura)**, la **3
+> (escritura)** y la **4 (plano de control)**. Falta el contrato.
 
 ---
 
@@ -226,11 +226,106 @@ auditar.
 
 ---
 
-## Capas pendientes
+---
+
+## Capa 4 · El plano de control — **firma, auditor y atribución**
+
+Tres mecanismos independientes que contestan tres preguntas distintas:
 
 ```
-capa 4 · EL PLANO DE CONTROL   la firma del commit, el auditor en sombra y la atribución
-capa 5 · EL CONTRATO           QueryRejection, estados terminales, y qué promete la puerta
+LA FIRMA       «¿esta escritura es MÍA?»          → dentro del propio commit Iceberg
+EL AUDITOR     «¿va el motor a leer algo que la puerta NO vio?»
+LA ATRIBUCIÓN  «¿aterrizó la operación X?»        → se lo pregunta al CATÁLOGO
+```
+
+### ⭐⭐ La firma — y por qué la pone la CARA, no el motor
+
+`lib/governance/commit-signature.ts` · clave **`carbon.operation-id`**
+
+S5·1 demostró que un commit **puede llevar su procedencia dentro**: las opciones
+`snapshot-property.*` viajan **en el mismo commit que los datos**, así que *el dato y
+su marca no se pueden desincronizar*. Pero eso fue con `DataFrameWriterV2`, y **el SQL
+Editor manda SQL**: el puente hace `spark.sql(...)`, donde **no hay `.option()`**.
+
+⛔ Se midieron **tres vías el 2026-08-10 y ninguna firma**:
+
+```
+SET spark.sql.catalog.<cat>.snapshot-property.…      → SUCCEEDED, summary LIMPIO
+    …su variante con .write.                          → SUCCEEDED, summary LIMPIO
+SET spark.wap.id                                      → SUCCEEDED, summary LIMPIO
+```
+
+*(La API que sí serviría, `CommitMetadata.withCommitProperties`, es Java/Scala — y el
+puente es Python sobre Spark Connect, **que no expone la JVM**.)*
+
+⇒ **Pero el commit PASA POR LA CARA** (`updateTable` es operación gobernada), así que
+la firma se pone ahí. **Y sale mejor que en el motor:**
+
+1. ⭐ vale para **cualquier motor** —DuckDB, Karma, PyIceberg— **sin tocarlos**;
+2. ⭐ la cara es **el único sitio que sabe quién pregunta** (ya lo usa para
+   `access_events` y para acuñar la credencial);
+3. **sigue siendo el MISMO commit**: no se añade uno segundo, se **modifica el que ya
+   viaja** — la propiedad de S5·1 se conserva entera.
+
+⚠️ **Y el módulo no parsea ni serializa, a propósito.** Recibe el objeto ya parseado y
+lo devuelve mutado, para que el llamante use `parseLossless` — *«la única combinación
+que conserva los `snapshot-id` de 64 bits»*. Si hiciera el round-trip con `JSON.parse`
+reintroduciría el bug que **costó un bloqueante de escritura entero**: `…768 → …700`
+en silencio, y `CatalogCommitConflicts` **sin que exista concurrencia alguna**.
+
+### ⭐⭐⭐ El auditor — un *parser differential*, con su nombre de la industria
+
+`lib/compute/plan-auditor.ts` · `off` | `shadow` | `enforce` — **hoy en `shadow`**
+
+> La puerta decide sobre la lista de tablas que produce un **escáner de texto**
+> (`scanTableRefs`); el motor ejecuta lo que produce **su propio parser**.
+
+**Dos parsers distintos decidiendo sobre la misma entrada es una vulnerabilidad
+catalogada: *parser differential*.** Y no es una analogía nuestra — es el mecanismo de
+los **1.207 bypasses de WAF de WAFFLED (2026)** y de **CVE-2026-52747** en ModSecurity.
+**P·3 midió que en nuestro caso los dos parsers discrepan en 7 sitios.**
+
+Y el encuadre lo da la industria: se autoriza **en el analizador, sobre nombres
+resueltos y después de expandir las vistas** — PostgreSQL comprueba privilegios *tras*
+la reescritura (*«debido a la reescritura se acceden otras tablas que las de la
+consulta original»*), y Trino igual.
+
+⇒ Por eso el auditor pregunta por **el SQL EJECUTADO**, no por el que escribió el
+usuario, y compara contra `vioLaPuerta` (las tablas base + el destino). En `enforce`,
+un objeto `no-vista` se **deniega**; en `shadow`, se **anota**.
+
+### La atribución — la respuesta la da el CATÁLOGO
+
+`lib/lakehouse/attribution-client.ts` — la primitiva de `ratify`.
+
+> *«El camino feliz nunca fue el problema: el problema es cuando el proceso muere
+> ENTRE el commit y su registro.»*
+
+Antes, el `snapshot_id` se leía con `table.current_snapshot()` justo después de
+commitear ⇒ **sólo existía en la memoria de un proceso que ya no está**. Y *«el último
+snapshot de la tabla» no es la respuesta*: **bajo concurrencia puede ser el de otro
+escritor**.
+
+⇒ Se le pregunta **al catálogo**, buscando `carbon.operation-id` en el summary. Es la
+única autoridad sobre el hecho — y es lo que cierra el lazo con la firma: **firmar y
+atribuir son la misma decisión vista desde los dos extremos**.
+
+### Lo que esta capa deja ver
+
+| | |
+|---|---|
+| ⭐⭐ | **Firmar en la cara fue mejor que firmar en el motor**, y salió de un callejón: las tres vías del motor no firmaban. **La restricción produjo el mejor diseño**, no un apaño |
+| ⭐ | **El auditor sabe su propio nombre técnico** —*parser differential*— y sus CVE. Un riesgo con nombre se puede buscar; uno sin nombre se discute |
+| ⚠️ | **7 discrepancias medidas entre los dos parsers, y el auditor en `shadow`** ⇒ hoy se **anotan**, no se impiden |
+| ⚠️ | **La firma depende de una clave literal** (`carbon.operation-id`) compartida entre quien firma y `ratify`: *«cambiarla aquí rompería la verificación sin que nada falle»* |
+| ⛔ | Y el lazo se cierra **sólo si alguien corre `ratify`** — que [INGESTION](INGESTION.md) midió que **no lo llama nadie**: 5 txn `open` |
+
+---
+
+## Capa pendiente
+
+```
+capa 5 · EL CONTRATO   QueryRejection, estados terminales, y qué promete la puerta
 ```
 
 ---
@@ -239,5 +334,6 @@ capa 5 · EL CONTRATO           QueryRejection, estados terminales, y qué prome
 
 | Versión | Fecha | |
 |---|---|---|
+| v0.4 | 2026-08-12 | Capa 4: **firmar en la cara salió mejor que en el motor** (las tres vías del motor no firman), el auditor tiene nombre de la industria —*parser differential*— con 7 discrepancias medidas, y la atribución se la pregunta al catálogo |
 | v0.3 | 2026-08-12 | Capas 2-3: la tenencia se aplica **construyendo el universo**, el destino nunca sale del texto, y **restos de la era DuckDB en tres sitios** |
 | v0.1 | 2026-08-12 | Capa 1: compositor puro con **dos entradas de alcance desigual** (11 consumidores vs 1), y **el brazo PG residual** apuntando a una tabla borrada |
