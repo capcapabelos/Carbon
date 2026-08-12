@@ -31,6 +31,7 @@
 
 import supabaseAdmin from '@/lib/db/client';
 import { seedTenantGrants, type SeedResult } from '@/lib/governance/tenant-template';
+import { derivarGrantsDeMembresia } from '@/lib/governance/membership-grants-queries';
 import {
   ensureTenantRecord,
   needsDedicatedStorage,
@@ -94,6 +95,25 @@ export async function provisionTenant(
     // los necesita exactamente igual. Sin ellos el escritor recibe
     // `no-privilege: TABLE_WRITE_DATA` — medido el 2026-08-05.
     const grants = await seedTenantGrants(workspaceId, createdBy);
+
+    // ③·bis · ⭐⭐ F·2·0 · **Y LOS PERMISOS DE LAS PERSONAS**, derivados.
+    //
+    // El paso ③ siembra los SERVICIOS —el escritor, los motores, el
+    // mantenimiento— porque un servicio no está escrito en ninguna otra parte.
+    // Los humanos sí lo están: viven en `workspace_members`, y por eso aquí no se
+    // declara a nadie, se PROYECTA lo que Clerk ya mantiene.
+    //
+    // ⚠️ Va DESPUÉS de la plantilla y no antes: los roles derivados prestan los
+    // paquetes (`operator`, `writer`, `reader`…) que ③ acaba de crear. Al revés,
+    // nacerían sin permisos — existiendo y sin conceder nada, que es el modo de
+    // fallo que más cuesta ver.
+    //
+    // Best-effort: en el alta puede no haber ni un miembro todavía (Clerk manda
+    // `organization.created` antes que `organizationMembership.created`), y eso
+    // no es un fallo del alta. Cuando lleguen, el webhook reproyecta.
+    await derivarGrantsDeMembresia(workspaceId, { apply: true }).catch((e) => {
+      console.log(`[provision] la derivación de grants de usuario falló: ${(e as Error).message}`);
+    });
 
     // ④ el sello. `active` sólo cuando están los artefactos que le TOCAN.
     const { error } = await supabaseAdmin

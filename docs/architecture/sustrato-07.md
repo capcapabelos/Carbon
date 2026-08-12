@@ -133,13 +133,14 @@ escritura se le pregunta al plan en vez de sacarlo del texto, con **fallo cerrad
 ```
 datasets .................. 123        catalogs / schemas ..... 10 / 16
 workspaces / members ......  8 / 12
-principal_grants .......... 368        ⛔ de USUARIO: 0
+principal_grants .......... 368        🏁 de USUARIO: 12 sujetos (F·2·0, derivados)
 object_types / link / action  17 / 4 / 4
 objects ................... 27.042     action_type_executions ....... 4
 ```
 
 ⇒ La retícula **existe, tiene la forma correcta** (`securable_kind`+`securable_id`, con
-herencia por cadena) **y no tiene un solo sujeto humano**. §5·6.
+herencia por cadena) y **desde el 08-12 tiene sujetos humanos**: 12, todos **derivados**
+de `workspace_members` (F·2·0). §5·6 y §12.
 
 ### 3·6 · Producción — medida desde el propio runtime
 
@@ -293,8 +294,8 @@ check:plan-diferencial → 34 comparados · 13 discrepancias (0 nuevas)
 
 | | |
 |---|---|
-| ⭐⭐ **F·2·0 · los grants de USUARIO** | 0 de 368. Bloquea cinco frentes (§5·6). **Se DERIVA** de Clerk + propiedad, no se declara |
-| ⭐ **Future grants por esquema** | El mecanismo de «desde la ingesta». **No existe** |
+| 🏁 ~~**F·2·0 · los grants de USUARIO**~~ | **HECHO 08-12** (§12): 12 sujetos derivados · aplicador cableado y **apagado** (`USER_AUTHZ=off`) ⇒ queda **encenderlo** |
+| 🏁 ~~**Future grants por esquema**~~ | **NO HACEN FALTA** (§12): la herencia por la cadena ya lo es. Medido sobre los 123 datasets |
 | ⛔ **Política de celda** | No hay modelo, ni etiquetas, ni aplicador |
 | ⛔ **Un solo modelo de tipos y permisos** | Hoy hay dos planos que no se hablan (§3·7) |
 
@@ -322,7 +323,7 @@ inerte** · los 7 interruptores 🔴 sin pinnear · `CPUS_ALL_REGIONS = 12` ·
 
 ```
 P0 · lo que YA cobra intereses
-     1. F·2·0 · GRANTS DE USUARIO      ← desbloquea CINCO frentes
+     1. ⭐ ENCENDER `USER_AUTHZ`         ← los grants existen y NO gobiernan (§12)
      2. el BIGINT del transporte        ← corrompe dato de usuario, en silencio
      3. reintento ante conflicto        ← con agentes escribiendo, se nota el día 1
 
@@ -369,6 +370,24 @@ Las 45 anteriores siguen vigentes. **Lo que añadió el 08-12:**
 53. ⭐ **PREGUNTARLE AL ESTÁNDAR ES MÁS BARATO QUE DECIDIR.** F·1 se planteó como una
     decisión binaria y global; la industria ya la tenía resuelta **por tabla y
     automática** — mejor y más barata que la que íbamos a tomar.
+54. ⭐⭐⭐ **UNA SONDA QUE NO LLEGA AL CASO NO LO APRUEBA: LO IGNORA — Y SE LEE
+    IGUAL.** Los dos gates de F·2·0 salieron verdes sin haber medido nunca al
+    `viewer`, porque el único inquilino con datasets sólo tiene `owner` y `admin`.
+    Un verde con cobertura parcial es indistinguible de un verde completo, así que
+    **el gate tiene que decir sobre QUÉ pobló** — y un veredicto con **cero
+    comprobaciones no es un permiso**: es que no había nada que comprobar.
+55. ⭐⭐ **ANTES DE COPIAR UN MECANISMO, COMPROBAR SI SU PROBLEMA ES EL NUESTRO.**
+    Los *future grants* de Snowflake existen porque allí un grant de esquema no
+    alcanza a las tablas. El nuestro **hereda por la cadena** ⇒ la pieza entera
+    sobraba. Preguntarle al estándar es barato (53); **comprobar si su problema es
+    el tuyo sale gratis y ahorra más**.
+56. ⭐⭐ **UNA DERIVACIÓN QUE NO RETIRA NO ES UNA DERIVACIÓN: ES UN VOLCADO.** La
+    mitad que se olvida de una proyección es la `baja` — degradar a alguien tiene
+    que QUITARLE el rol viejo. Y por eso se cablea **donde el origen cambia**, no
+    en un script que hay que acordarse de correr.
+57. ⭐ **UNA COLUMNA CON NOMBRE DE DUEÑO NO ES EL DUEÑO.** `datasets.created_by`
+    mezcla usuarios y servicios: dice **quién lo tecleó**. Derivar autorización de
+    ella habría metido servicios como sujetos humanos.
 
 ---
 
@@ -410,15 +429,39 @@ curl -H "x-diag-key: $SECRET" https://app.paladio.io/api/diag/motor
 
 ## 11 · ⭐ Lo primero que hay que hacer en la próxima sesión
 
-**F·2·0 — los grants de usuario**, y en este orden, que es el del principio rector:
+🏁 **F·2·0 está HECHA** (§12). Lo siguiente es **la mitad que la convierte en
+gobierno**:
 
 ```
-① DERIVAR el grant inicial de lo que YA existe: workspace_members + propiedad
-② ENCENDER la comprobación con CONTROL NEGATIVO: sin grant, denegación de verdad
-③ FUTURE GRANTS por esquema: que un dataset ingerido NAZCA con sus permisos
+① ENCENDER `USER_AUTHZ=shadow` en producción y LEER a quién denegaría
+② el CANARY del camino entero — HTTP, no la función que la puerta llama
+③ y sólo entonces `enforce`, con su control negativo en vivo
 ```
 
-⚠️ **Y la trampa contraria, anotada:** de «todo depende de los grants» **no** se sigue
-un proyecto enorme de grants. Un grant declarado a mano sería el legacy otra vez; uno
-**derivado** de la membresía y la propiedad **ya es verdad hoy** — sólo hay que
-materializarlo.
+⚠️ **Hoy los grants existen y no gobiernan.** El aplicador está cableado en la puerta
+—lectura, escritura y `CREATE`— y nace en `off`. Encenderlo es un despliegue y una
+decisión del owner, y es lo que separa «modelado» de «gobernado».
+
+---
+
+## 12 · 🏁 F·2·0 — LOS GRANTS DE USUARIO (2026-08-12, sesión 2)
+
+**Detalle completo:** [`plano-gobernado-approach.md`](plano-gobernado-approach.md) §7·octies.
+
+| | Qué | Evidencia |
+|---|---|---|
+| 🏁 | ⭐⭐ **12 sujetos humanos en la retícula, ninguno declarado** — proyección de `workspace_members` | `g1-derivar-grants-de-usuario.ts --apply` → **24/24** |
+| 🏁 | ⭐⭐ **La separación de deberes, en vivo**: sólo `owner` concede; `admin` administra el dato y **no** la retícula | `g2-aplicador-de-usuario.ts` → **17/17** |
+| 🏁 | **El aplicador para HUMANOS** (`user-authz.ts`), cableado en lectura, escritura y `CREATE` · `USER_AUTHZ` `off`/`shadow`/`enforce` | `tsc` · 788 tests |
+| 🏁 | ⭐⭐ **Los future grants NO hacen falta**: la herencia por la cadena ya lo es | `g3-future-grants.ts` → **5/5** sobre los 123 datasets |
+| 🏁 | La proyección se rehace donde la membresía cambia (3 handlers de Clerk + el alta) | `clerk-webhook/route.ts` · `tenant-provisioning.ts` ③·bis |
+
+**Y tres cosas que sólo se supieron al medir:**
+
+1. ⛔ **`datasets.created_by` no es «el dueño»: es «quién lo tecleó»** — 14 datasets lo
+   tienen apuntando a un SERVICIO. Por eso la **propiedad** sale del primer corte con
+   motivo, no por olvido.
+2. ⭐⭐⭐ **El guardián del `CREATE` llevaba su condición de retirada escrita y caducó**
+   — *tercera* vez (regla 49).
+3. ⚠️ **Dos sondas verdes que no habían medido el caso `viewer`** — el único inquilino
+   con datos sólo tiene `owner` y `admin`. Ver la regla 54.

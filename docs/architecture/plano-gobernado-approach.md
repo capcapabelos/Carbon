@@ -207,7 +207,7 @@ contrato.
 |---|---|---|---|
 | 🏁 **F·0** | **¿Implementa Lakekeeper `planTableScan`?** → **NO** (§7·bis) | `scripts/warehouse/f0-scan-planning.ts` | **HECHO 2026-08-12** |
 | 🏁 **F·1** | **El vendado de credencial cuando hay política** → lo contesta el estándar, no nosotros (§7·ter) | la práctica de UC/Polaris/Dremio/Snowflake | **HECHO 2026-08-12** |
-| ⭐⭐ **F·2·0** | **LOS GRANTS DE USUARIO** — la pieza que falta en cinco sitios (§7·sexies), con el paradigma maduro del §7·septies. Tres partes: **(a)** el sujeto es un **rol derivado de Clerk**, no un `user_id` · **(b)** ⭐ **future grants por esquema** — lo que hace que un dataset **nazca** con sus permisos, sin paso manual · **(c)** la **propiedad es de un rol** y **conceder** es un privilegio separable de crear | `principal_grants` con filas `principal_kind='user'`/rol · **control negativo**: un usuario sin grant recibe denegación de verdad, no permiso por omisión · y un dataset ingerido nuevo llega **ya** con sus grants | ⏳ **SIGUIENTE** |
+| 🏁 **F·2·0** | **LOS GRANTS DE USUARIO** — la pieza que falta en cinco sitios (§7·sexies), con el paradigma maduro del §7·septies (§7·octies) | `g0-censo-de-sujetos.ts` · `g1-derivar-grants-de-usuario.ts --apply` → **24/24** · `g2-aplicador-de-usuario.ts` → **17/17** · `g3-future-grants.ts` → **5/5** · 20 tests puros | **HECHO 2026-08-12** · queda **encender** (`USER_AUTHZ=enforce`) |
 | **F·2** | **El modelo de políticas** con el vocabulario de UC: `tag`, `row_filter`, `column_mask`, `role` como objetos de Index | esquema + tests | ⏳ *depende de F·2·0* |
 | **F·3** | **Las etiquetas nacen en la ingesta** (contrato ODCS) | un dataset ingerido llega con sus etiquetas | ⏳ |
 | **F·4** | **El aplicador**: filtro y máscara donde se decidió en F·0/F·1 | un usuario ve **menos filas** y no puede esquivarlo · **con control negativo** | ⏳ |
@@ -617,6 +617,123 @@ su cuenta al no tenerla.
 
 ---
 
+## 7·octies · 🏁 F·2·0 — LOS GRANTS DE USUARIO, DERIVADOS (2026-08-12)
+
+**Los 368 grants de servicio pasan a tener compañía: 12 sujetos humanos, ninguno
+declarado a mano.** Y el orden fue el del principio rector: ⓪ medir el insumo →
+① derivar → ② encender con control negativo → ③ future grants.
+
+### 7·o·0 · ⓪ El censo — y tres hallazgos que cambiaron el diseño
+
+`scripts/governance/g0-censo-de-sujetos.ts`
+
+```
+12 usuarios · 3 workspaces con miembros · roles reales: owner 3 · admin 6 · viewer 3
+                                          `editor` y `guest`: CERO filas
+123 datasets · 109 con dueño humano · principal_grants: 368, de usuario 0
+```
+
+| | Hallazgo | Qué decidió |
+|---|---|---|
+| ⭐ | **Los 109 datasets con dueño humano los creó el `owner` de su workspace** | Derivar de la PROPIEDAD **no concedería ni un privilegio nuevo**: el owner ya lo recibe por membresía ⇒ la propiedad **sale del primer corte** |
+| ⛔ | **14 datasets tienen por dueño un SERVICIO** (`lakekeeper-spark-editor`, `f2-canary`) | **`datasets.created_by` no es «el dueño»: es «quién lo tecleó».** Derivar propiedad de esa columna metería servicios como sujetos humanos |
+| ⚠️ | Los 7 catalog roles ya existen en los 8 inquilinos (31 grants cada uno) | La derivación **presta paquetes que ya existen** — no inventa ni un privilegio |
+
+⇒ **§7·septies·② (la propiedad) queda medido y APLAZADO, no olvidado**: entra
+cuando exista una columna que signifique *dueño* y sea de un **rol**.
+
+### 7·o·1 · ① La derivación — una PROYECCIÓN, no una migración
+
+`lib/governance/membership-grants.ts` (puro) + `…-queries.ts` (I/O)
+
+```
+usuario ──▶ principal role (`ws-admin`) ──▶ catalog role (`writer`) ──▶ grant
+ (Clerk)     ← esto es lo que se DERIVA      ← esto ya existía (plantilla)
+```
+
+| Membresía | Rol derivado | Presta | Por qué |
+|---|---|---|---|
+| `owner` | `ws-owner` | `operator` | El **único** con `WORKSPACE_MANAGE_ACCESS` |
+| `admin` | `ws-admin` | `writer` | Administra el dato entero y **no puede repartirse permisos** |
+| `editor` | `ws-editor` | `reader` + `dml-writer` | La **misma composición que el SQL Editor** |
+| `viewer` | `ws-viewer` | `reader` | Metadata y datos. Nada de escritura |
+| `guest` | `ws-guest` | `catalog-browser` | Recorre; **no abre ninguna tabla** |
+
+⭐⭐ **`owner` y `admin` NO reciben lo mismo, y ahí está la separación de deberes**
+(§7·septies·⑤): *conceder* es un oficio distinto de *crear*. Clerk ya distingue
+los dos nombres, así que implementarla **no costó nada** — sólo verlo.
+
+⚠️ **`guest` es la única línea que no sale del dato, y se dice.** `useWorkspaceRole`
+afirma «todos pueden ver», que daría `reader`; pero eso es el permiso de la UI, no
+el del dato. Hoy la decisión es inocua —**0 miembros `guest`**— y por eso era el
+momento barato de tomarla.
+
+**Y es proyección porque reconcilia en las DOS direcciones.** `planDerivacion`
+calcula `alta` **y `baja`**: degradar de `admin` a `viewer` *quita* `ws-admin`.
+Sin esa mitad esto sería un volcado con fecha de caducidad. La reconciliación
+está cableada donde la membresía cambia —los tres handlers de
+`app/api/clerk-webhook/route.ts`— y en el alta (`tenant-provisioning.ts` ③·bis).
+
+**Aplicado:** `g1-derivar-grants-de-usuario.ts --apply` → 12 altas · 0 bajas ·
+**24 verdes / 0 rojos**, con control negativo.
+
+### 7·o·2 · ② El aplicador — y por qué nace apagado
+
+`lib/governance/user-authz.ts`, cableado en `junction.ts` (lectura, escritura y
+`CREATE`).
+
+> La cara Iceberg REST pregunta **«¿puede este MOTOR?»**. Esto pregunta **«¿puede
+> esta PERSONA?»** — que no se preguntaba en ningún sitio.
+
+⭐⭐⭐ **Y el guardián del `CREATE` llevaba su condición de retirada escrita, y
+caducó.** Decía literalmente: *«`principal_grants` tiene 360 filas y todas son de
+servicios; autorizar con `decidePrivilege(usuario,'TABLE_CREATE')` denegaría a
+todo el mundo»*. Era cierto **hasta que ①**. Es la **tercera** vez que una lista de
+prohibiciones se retira releyendo su propio motivo (regla 49).
+
+Interruptor `USER_AUTHZ` con tres modos —`off` (default) · `shadow` · `enforce`—,
+el mismo idioma que `modoDelAuditor` y `modoDelGuardian`. Nace en `off` porque el
+modo de fallo es asimétrico: un permiso de más no se nota, uno de menos tira el
+producto.
+
+**Gate:** `g2-aplicador-de-usuario.ts` → **17 verdes / 0 rojos**.
+
+### 7·o·3 · ③ Future grants — ⭐⭐ **NO HACEN FALTA**
+
+`scripts/governance/g3-future-grants.ts` → 5/5
+
+Snowflake necesita `GRANT … ON FUTURE TABLES IN SCHEMA` por una razón **de su
+modelo**: allí un grant sobre un esquema *no alcanza a sus tablas*. **El nuestro
+hereda por la cadena**, así que la pregunta era si eso ya cubre lo futuro. Medido:
+
+```
+① 123 datasets · TODAS las cadenas nacen en su workspace
+② 168 grants alcanzables desde los roles derivados · sobre `dataset` suelto: 0
+③ cadena workspace → catalog → schema → dataset · el permiso llega HEREDADO
+```
+
+> ⭐ **La herencia por la cadena YA ES el future grant.** Un dataset ingerido en un
+> contenedor concedido **nace cubierto**, sin paso manual y sin mecanismo nuevo.
+
+⚠️ **Lo que sí hace falta es el INVARIANTE que lo sostiene**, y por eso el gate se
+queda: *los grants derivados se conceden sobre CONTENEDORES*. El día que uno se
+conceda sobre un dataset suelto, ese rol deja de cubrir lo futuro **en silencio**.
+
+⇒ **§7·septies·④ se cierra sin construir la pieza**, que es el mejor resultado
+posible: preguntarle al estándar salió barato (regla 53), y comprobar si su
+problema es el nuestro salió **gratis**.
+
+### 7·o·4 · Lo que queda abierto de F·2·0
+
+| | |
+|---|---|
+| ⭐ **Encender** (`USER_AUTHZ=shadow` → `enforce` en Vercel) | Es la mitad que convierte los grants en gobierno. Exige despliegue ⇒ decisión del owner |
+| ⚠️ **El canary del camino entero** | `g2` mide la función que la puerta llama, **no el HTTP**. *«Un health-check dice que el proceso vive; sólo un e2e que ESCRIBA dice que el camino existe»* |
+| 🟡 La **propiedad** como eje (§7·septies·②) | Aplazada con motivo medido (§7·o·0) |
+| 🟡 Estrechar `DML_VERBS_PERMITIDOS` **por objeto** | Ahora ya hay a quién conceder. Es P·4 |
+
+---
+
 ## 8 · Bitácora
 
 > Una entrada por sesión. Lo que se midió, lo que se decidió, y lo que cambió de opinión.
@@ -676,6 +793,44 @@ su cuenta al no tenerla.
   grants». El paso mínimo se rige por el §2 — **derivar, no declarar**: el grant inicial
   sale de `workspace_members` + propiedad del dataset, que ya es verdad hoy y sólo hay
   que materializarla. Pasa a ser **F·2·0**.
+
+### 2026-08-12 · sesión 2 — F·2·0, ejecutada
+
+- 🏁 **F·2·0 HECHA** (§7·octies), en el orden del principio rector: ⓪ censo →
+  ① derivar → ② encender con control negativo → ③ future grants.
+- **Medido antes de derivar, y cambió el diseño:** los 109 datasets con dueño
+  humano **los creó el `owner`** ⇒ derivar de la propiedad no concedería nada
+  nuevo; y **14 datasets tienen por dueño un SERVICIO** ⇒ ⛔ **`created_by` no es
+  «el dueño», es «quién lo tecleó»**. La propiedad sale del primer corte **con
+  motivo**, no por olvido.
+- **12 grants de usuario, ninguno declarado**: proyección de `workspace_members`
+  sobre la cadena que ya existía. `principal_grants` pasa de *368 filas y cero
+  sujetos humanos* a tener sujetos.
+- ⭐⭐ **La separación de deberes salió gratis:** Clerk ya distingue `owner` de
+  `admin`, así que dar `WORKSPACE_MANAGE_ACCESS` sólo al primero **no costó
+  diseño, sólo verlo**. `admin` administra el dato y no puede repartirse permisos.
+- ⭐⭐⭐ **Y el guardián del `CREATE` llevaba su condición de retirada escrita, y
+  caducó** — tercera vez que pasa (regla 49). Decía «denegaría a todo el mundo
+  porque no hay grants de usuario»; ① lo invalidó.
+- ⭐⭐ **F·2·0·③ se cierra SIN construir la pieza:** los future grants de Snowflake
+  resuelven un problema **de su modelo** (allí un grant de esquema no alcanza a
+  las tablas). El nuestro hereda por la cadena ⇒ **la herencia YA es el future
+  grant**, medido sobre los 123 datasets. Lo que se construye en su lugar es el
+  **invariante**: los grants derivados van sobre CONTENEDORES, con su gate.
+- ⚠️ **Dos trampas de medición propias, y la misma las dos veces.** El gate de ①
+  y el de ② salieron verdes **sin haber medido el caso `viewer`**: el único
+  inquilino con datasets sólo tiene `owner` y `admin`. **Una sonda que no llega
+  al caso no lo aprueba, lo ignora** — y el resultado se lee igual. Se cerró
+  preguntando por la cadena del workspace (①) y por `crea`, que es la única
+  intención que no necesita dataset (②).
+- ⚠️ **Y un bug propio que cazó su test:** el normalizador quitaba el prefijo
+  `org:` **antes** de bajar a minúsculas, así que un `ORG:Admin` caía en el
+  default. En la UI es latente; aquí el default deniega ⇒ un admin habría perdido
+  la escritura.
+- **Estado:** `USER_AUTHZ` nace en `off`. Los grants existen y **todavía no
+  gobiernan**: encender es despliegue y decisión del owner.
+- **Verde:** 788 tests (51 ficheros) · `tsc` sin errores nuevos · gates
+  24/24 · 17/17 · 5/5.
 
 ---
 

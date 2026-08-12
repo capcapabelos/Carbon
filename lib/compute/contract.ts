@@ -492,6 +492,10 @@ export type QueryRejection =
   | 'no-workspace'          // no se pudo resolver workspace para las tablas
   | 'write-not-enabled'     // DML sin `writeTarget` declarado, o destino con el sink en `pg`
   | 'verb-not-allowed'      // D·2 · verbo que no preserva la identidad de fila (INSERT/UPDATE/CREATE)
+  // ⭐ F·2·0·② · falta un PRIVILEGIO. Separado de `not-readable` a propósito: aquél
+  // dice «no lo ves», y éste «lo ves y no puedes» — son dos respuestas distintas y
+  // la acción del usuario también (pedir acceso vs. pedir un rol).
+  | 'not-authorized'
   | 'plan-failed';          // el binding no se pudo construir (vista cíclica, etc.)
 
 /** LA 2ª ENTRADA — peer de `LoadItemForConsumption`. Toma SQL crudo; Junction

@@ -78,6 +78,9 @@ import type { PlanDialect } from '@/lib/warehouse/query/ident';
 import { auditarPlan, modoDelAuditor, anotarVeredicto, hechosDelPlan } from './plan-auditor';
 import { sesionDePlanificacion } from './planning-session';
 import { reconciliarEsquemaDeDataset } from '@/lib/governance/schema-reconcile';
+// ⭐⭐ F·2·0·② · la pregunta que faltaba: «¿puede esta PERSONA?». La cara Iceberg
+// REST pregunta por el MOTOR; esto pregunta por el humano que está detrás.
+import { autorizarUsuario, explicarRechazoDeUsuario, modoDeUsuario } from '@/lib/governance/user-authz';
 import type { Verbo } from '@/lib/warehouse/query/plan-facts';
 import { namespaceDeLectura } from '@/lib/warehouse/query/workspace-namespace';
 import {
@@ -1613,12 +1616,18 @@ const runQueryInner: RunQuery = async (rawSql, principal, opts) => {
   // el DDL — y quien lo autoriza contra el catálogo es ella también, con
   // `TABLE_CREATE` sobre el namespace.
   //
-  // ⚠️ **Lo que aquí se comprueba es la PERTENENCIA AL WORKSPACE, no un privilegio de
-  // usuario** — y se dice en vez de aparentar otra cosa. Medido el 08-10:
-  // `principal_grants` tiene 360 filas y **todas son de servicios**; ningún usuario
-  // tiene grants. Autorizar con `decidePrivilege(usuario, 'TABLE_CREATE')` denegaría
-  // a todo el mundo. Es exactamente el mismo nivel de autorización que la puerta ya
-  // aplica para leer y escribir, y subirlo es el Horizonte 2 (OpenFGA), no esta fase.
+  // ⭐⭐⭐ F·2·0 · **ESTE GUARDIÁN LLEVABA SU CONDICIÓN DE RETIRADA ESCRITA, Y
+  // CADUCÓ EL 2026-08-12.**
+  //
+  // Decía: *«lo que aquí se comprueba es la PERTENENCIA AL WORKSPACE, no un
+  // privilegio de usuario … `principal_grants` tiene 360 filas y todas son de
+  // servicios; autorizar con `decidePrivilege(usuario,'TABLE_CREATE')` denegaría a
+  // todo el mundo»*. Era cierto y ya no lo es: F·2·0·① sembró los sujetos
+  // **derivándolos de `workspace_members`**, así que la pregunta tiene respuesta.
+  //
+  // ⇒ La pertenencia sigue comprobándose (es la tenencia, y va primero), y encima
+  // se pregunta por el PRIVILEGIO — bajo `USER_AUTHZ`, que nace en `shadow`.
+  // Un `viewer` deja de poder crear tablas por el mero hecho de estar dentro.
   if (op === 'write' && dmlVerb(rawSql) === 'CREATE') {
     // ⛔ `CREATE OR REPLACE` NO es crear: es DESTRUIR y volver a crear, y sobre una
     // tabla con datos eso no tiene vuelta atrás. Sigue fuera, con su motivo tipado y
@@ -1644,6 +1653,20 @@ const runQueryInner: RunQuery = async (rawSql, principal, opts) => {
       );
     }
     const motorCreate = elegirMotorDeLectura(true);
+
+    // F·2·0·② · el privilegio, ahora que hay a quién preguntárselo. Va aquí y no
+    // más abajo porque este camino sale antes que todo lo demás — la misma razón
+    // por la que el `CREATE OR REPLACE` se ataja arriba.
+    const modoCrear = modoDeUsuario();
+    if (modoCrear !== 'off' && principal.userId) {
+      const v = await autorizarUsuario(principal.userId, wsCreate, { crea: true });
+      if (!v.allowed) {
+        console.log(`[user-authz:${modoCrear}] DENEGARÍA CREATE user=${principal.userId} ws=${wsCreate} falta=${v.missing}`);
+        if (modoCrear === 'enforce') {
+          throw new QueryRejectedError('not-authorized', explicarRechazoDeUsuario(v), { privilege: v.missing });
+        }
+      }
+    }
 
     // ⭐⭐ W4·4 · UN CTAS TIENE FUENTE, Y LA FUENTE HAY QUE RESOLVERLA.
     //
@@ -2022,6 +2045,39 @@ const runQueryInner: RunQuery = async (rawSql, principal, opts) => {
       `Las tablas resueltas pertenecen al workspace ${workspaceId}, y el principal está en ${principalWorkspaceId}.`,
       { workspaces: [workspaceId, principalWorkspaceId] },
     );
+  }
+
+  // ⭐⭐⭐ F·2·0·② · ¿PUEDE ESTA PERSONA? — el punto de aplicación para humanos.
+  //
+  // Hasta aquí la puerta ha comprobado **de quién son** las tablas (tenencia). Lo
+  // que nunca comprobó es **qué puede hacer este usuario con ellas**, y no por
+  // descuido: `principal_grants` no tenía ni un sujeto humano, así que preguntar
+  // habría denegado a todo el mundo. Sembrados los sujetos por derivación de la
+  // membresía (F·2·0·①), la pregunta ya tiene respuesta.
+  //
+  // Va DESPUÉS de la coherencia de workspace a propósito: preguntar por permisos
+  // antes de saber que el workspace es el suyo mezclaría dos rechazos distintos
+  // —«no es tuyo» y «no puedes»— y el mensaje diría el equivocado.
+  const modoUsuario = modoDeUsuario();
+  if (modoUsuario !== 'off' && principal.userId) {
+    const veredicto = await autorizarUsuario(principal.userId, workspaceId, {
+      lee: entries.map((e) => e.datasetId).filter(Boolean) as string[],
+      escribe: writeTarget?.datasetId ?? null,
+    });
+    if (!veredicto.allowed) {
+      console.log(
+        `[user-authz:${modoUsuario}] DENEGARÍA user=${principal.userId} ws=${workspaceId} ` +
+          `falta=${veredicto.missing} dataset=${veredicto.datasetId ?? '—'} ` +
+          `(${veredicto.comprobaciones} comprobaciones)`,
+      );
+      if (modoUsuario === 'enforce') {
+        throw new QueryRejectedError(
+          'not-authorized',
+          explicarRechazoDeUsuario(veredicto),
+          { privilege: veredicto.missing, datasetId: veredicto.datasetId ?? undefined },
+        );
+      }
+    }
   }
 
   // 3·ter · EL INTERRUPTOR de la escritura de motor: el sink del puerto

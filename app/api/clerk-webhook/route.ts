@@ -40,6 +40,9 @@ import {
   revokeOrganizationMembership,
 } from '@/lib/clerk/backend-api';
 import { slugify, isReservedSlug } from '@/lib/workspace/slug';
+// ⭐ F·2·0 · los grants de usuario DERIVAN de `workspace_members`, y este handler
+// es quien la mueve. Ver `lib/governance/membership-grants.ts`.
+import { derivarGrantsDeMembresia } from '@/lib/governance/membership-grants-queries';
 
 // ── Types — minimal shape of Clerk event payloads we consume ──────
 
@@ -276,6 +279,46 @@ async function verifyMembershipLegitimacy(
   }
 }
 
+/**
+ * ⭐⭐ F·2·0·③ · **REPROYECTAR LOS GRANTS DERIVADOS.**
+ *
+ * `workspace_members` es el ORIGEN de los grants de usuario (ver
+ * `lib/governance/membership-grants.ts`). Una proyección que sólo se calcula
+ * cuando alguien se acuerda de correr un script no es una derivación: es una
+ * copia con fecha de caducidad. Aquí es donde la membresía cambia, así que aquí
+ * es donde la proyección se rehace — alta, promoción, degradación y baja, las
+ * cuatro con la misma llamada, porque reconcilia el workspace entero.
+ *
+ * ⚠️ **Best-effort a propósito, y con el log a la vista.** Si esto lanzara, el
+ * webhook devolvería 5xx y Clerk reintentaría en bucle un evento cuya parte
+ * importante —la fila de `workspace_members`— ya está escrita. Es el mismo
+ * criterio que `seedTenantGrants`, que OMITE lo que aún no existe en vez de
+ * tumbar el alta. La red de seguridad es el barrido:
+ *   npx dotenv -e .env.local -- npx tsx scripts/governance/g1-derivar-grants-de-usuario.ts --apply
+ */
+async function reproyectarGrants(workspaceId: string, motivo: string) {
+  try {
+    const r = await derivarGrantsDeMembresia(workspaceId, { apply: true });
+    if (r.plan.alta.length || r.plan.baja.length) {
+      apiLogger.info(
+        { workspaceId, motivo, alta: r.plan.alta.length, baja: r.plan.baja.length },
+        '[clerk-webhook] grants derivados reproyectados',
+      );
+    }
+    if (r.paquetesAusentes.length) {
+      apiLogger.warn(
+        { workspaceId, paquetesAusentes: r.paquetesAusentes },
+        '[clerk-webhook] roles derivados SIN permisos: falta sembrar la plantilla de inquilino',
+      );
+    }
+  } catch (err) {
+    apiLogger.error(
+      { workspaceId, motivo, err: err instanceof Error ? err.message : String(err) },
+      '[clerk-webhook] la derivación de grants FALLÓ — corre g1-derivar-grants-de-usuario.ts',
+    );
+  }
+}
+
 async function handleMembershipCreated(data: ClerkMembershipData) {
   // Look up workspace_id + owner to resolve role correctly
   const { data: ws, error: wsErr } = await supabaseAdmin
@@ -339,6 +382,8 @@ async function handleMembershipCreated(data: ClerkMembershipData) {
     { workspaceId: ws.id, userId, role },
     '[clerk-webhook] member added',
   );
+
+  await reproyectarGrants(ws.id as string, 'membership.created');
 }
 
 async function handleMembershipUpdated(data: ClerkMembershipData) {
@@ -363,6 +408,11 @@ async function handleMembershipUpdated(data: ClerkMembershipData) {
     .eq('workspace_id', ws.id)
     .eq('user_id', data.public_user_data.user_id);
   if (error) throw new Error(`workspace_members update failed: ${error.message}`);
+
+  // ⭐ Degradar a alguien tiene que QUITARLE el rol viejo, no sólo darle el nuevo.
+  // Es la mitad que un script de siembra nunca tiene, y la que hace que esto sea
+  // una proyección — `planDerivacion` la calcula, aquí se aplica.
+  await reproyectarGrants(ws.id as string, 'membership.updated');
 }
 
 async function handleMembershipDeleted(data: ClerkMembershipData) {
@@ -385,6 +435,11 @@ async function handleMembershipDeleted(data: ClerkMembershipData) {
     { workspaceId: ws.id, userId: data.public_user_data.user_id },
     '[clerk-webhook] member removed',
   );
+
+  // ⛔ Y esto es lo que impide que un permiso sobreviva a la persona: quien deja
+  // el workspace pierde su rol derivado en el mismo evento, no en el próximo
+  // barrido. Sin esta línea, revocar en Clerk dejaría el grant vivo en Index.
+  await reproyectarGrants(ws.id as string, 'membership.deleted');
 }
 
 async function handleUserCreated(_data: ClerkUserData) {
