@@ -2,12 +2,12 @@
 
 | | |
 |---|---|
-| **Versión** | **v0.3** — *capas 1-3 de 5* |
+| **Versión** | **v0.4** — *capas 1-4 de 5* |
 | **Estado** | ⚠️ **Un nodo, al 88 % de CPU** |
 | **Última medición** | **2026-08-12** |
 
-> ⚠️ **Esta pieza se traza por capas.** Van la **1 (sustrato)**, la **2 (registro)** y
-> la **3 (elección)**. Faltan el puente y el protocolo.
+> ⚠️ **Esta pieza se traza por capas.** Van la **1 (sustrato)**, la **2 (registro)**, la
+> **3 (elección)** y la **4 (el puente)**. Falta el protocolo.
 >
 > **Y COMPUTE no es Junction.** Junction *elige* y *despacha*; COMPUTE es **lo que hay
 > al otro lado**. Junction tendrá su propia pieza.
@@ -247,11 +247,70 @@ equivocado»*.
 
 ---
 
+---
+
+## Capa 4 · El puente — **un servicio con estado, no un traductor**
+
+`services/spark-bridge/` — 3 ficheros: `app.py` (307 líneas), `sesiones.py`,
+`identidad.py`.
+
+### Por qué existe
+
+**No hay cliente de Spark Connect para Node.** Ésa es la razón entera, y es
+estructural: no es que Spark fuera más rápido, es que **desde Node no se le puede
+hablar**. El puente traduce HTTP → gRPC para que Junction pueda despachar.
+
+### ⭐⭐ Pero traducir no es su trabajo
+
+```
+B0 midió lo único que de verdad manda en el diseño:
+
+    primera query: 5.832 ms      ·      p50 en caliente: 125 ms      →  47×
+```
+
+> **Una sesión fría cuesta 47 veces más que una caliente.** De ahí que el puente sea
+> **un servicio CON ESTADO**: *su trabajo no es traducir HTTP a gRPC —eso es trivial—
+> sino **sostener sesiones calientes**.*
+
+### El pool
+
+```
+una sesión por INQUILINO · LRU con tope · caducidad por inactividad
+MAX_SESIONES  = 8          INACTIVIDAD_S = 1800 (30 min)
+estado vivo:  {"ok": true, "sesiones_vivas": 1}
+```
+
+⚠️ **Por qué hay tope, y no es prudencia genérica:** cada sesión consume memoria del
+**driver** de Spark, que es **un proceso único y el recurso que se agota primero**.
+Sin tope, con muchos inquilinos el driver muere **de golpe y sin señal previa**.
+
+⭐ **Y un detalle de protocolo que costó descubrir:** `newSession()` **no existe** en
+Spark Connect (`[JVM_ATTRIBUTE_NOT_SUPPORTED]`). La sesión nueva se pide con
+**`.create()`**; `.getOrCreate()` reutilizaría la activa — que es exactamente lo que
+rompería el aislamiento entre inquilinos.
+
+⭐ El TTL del token OAuth del catálogo se alinea con la inactividad del pool
+(`token-refresh.idle-timeout = PT1800S`), porque *«un editor SQL pasa minutos sin
+lanzar nada»*: si el token caducara antes que la sesión, la sesión seguiría **viva y
+sin poder leer**.
+
+### Lo que esta capa deja ver
+
+| | |
+|---|---|
+| ⛔ | **La imagen sigue siendo la provisional.** `python:3.12-slim` que hace `pip install` **en cada arranque desde PyPI**. Su propio manifiesto lo dice: *«vale para el gate de B1 y no vale para producción: cada reinicio depende de PyPI»* — y ahí sigue. **Una caída de PyPI deja el cómputo sin arrancar** |
+| ⛔⛔ | **1 réplica, y el pool es estado EN MEMORIA.** No es que «no escale»: es que **escalar horizontalmente rompería el diseño** — dos réplicas serían dos pools, el 47× se pagaría el doble, y la sesión de un inquilino viviría en una réplica y no en la otra |
+| ⚠️ | **`MAX_SESIONES = 8` y hay exactamente 8 inquilinos.** El tope está justo en el número de workspaces: **el noveno inquilino desaloja al menos activo** — funciona, pero es una frontera que nadie ha decidido mirar |
+| ⚠️ | **El secreto del puente es SIMÉTRICO**: *«quien lo tenga acuña tokens para CUALQUIER inquilino»*. Vive en Vercel y en el cluster — y es **el mismo** que abre `/api/diag/motor` |
+| ✅ | **`ClusterIP`**: sin exposición externa, que es lo que hace tolerable lo anterior |
+
+---
+
 ## Capas pendientes de esta pieza
 
 ```
-capa 4 · EL PUENTE       por qué existe, qué traduce, y el 47× de sesión fría
-capa 5 · EL PROTOCOLO    Spark Connect: sesión, catálogo, y quién la construye
+capa 5 · EL PROTOCOLO    Spark Connect: la sesión, el catálogo que se le monta,
+                         y quién la construye
 ```
 
 ---
@@ -260,6 +319,7 @@ capa 5 · EL PROTOCOLO    Spark Connect: sesión, catálogo, y quién la constru
 
 | Versión | Fecha | |
 |---|---|---|
+| v0.4 | 2026-08-12 | Capa 4: el puente — **con estado a propósito** (47× de sesión fría), pool LRU de 8 con 8 inquilinos, y la imagen provisional aún en producción |
 | v0.3 | 2026-08-12 | Capa 3: la elección — **una función que no elige** (`spark` en las dos ramas) y **sin fallback a propósito**: degradar de motor es degradar de semántica, y en escritura sería dato sin procedencia |
 | v0.2 | 2026-08-12 | Capa 2: el registro. 5 motores, 5 cableados, 3 con SQL, **1 elegido**. Y `available` = *cableado*, no *sano* |
 | v0.1 | 2026-08-12 | Capa 1: el sustrato físico. Un nodo al 88 %, Spark 4.1.2 sobre Stackable 26.7.0, todo `ClusterIP`, y Trino ya fuera |
