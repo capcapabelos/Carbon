@@ -1,0 +1,270 @@
+# El plano de datos gobernado — approach VIVO
+
+> **Documento de trabajo.** Se le van haciendo incisos sesión a sesión; cuando esté
+> maduro se funde en un **`sustrato-07`** limpio. Sustituye y absorbe a
+> `politicas-de-celda-approach.md`.
+>
+> **Regla de la casa: cada hecho lleva el comando que lo demuestra.** Lo que no lo lleva
+> va marcado como pendiente (⏳) u opinión.
+>
+> **Abierto: 2026-08-12.** Manda [`sustrato-06.md`](sustrato-06.md) donde discrepen —
+> hasta que nazca el 07.
+
+---
+
+## 1 · El norte, en dos frases
+
+> **Los bytes no saben de nadie. El catálogo lo sabe todo y es donde se APLICA. Todo lo
+> demás son proyecciones que leen por la misma puerta, y por eso heredan la política sin
+> reimplementarla.**
+
+> **Y la ontología no es un grafo con permisos encima: ES el paradigma de tipos,
+> permisos, validaciones y políticas.** El grafo es cómo se representa. Un agente no
+> consume un espacio de exploración: consume un **espacio de acción acotado**.
+
+```
+   ┌── PROYECCIONES ─────────────────────────────────────────────┐
+   │  SQL  ·  la ONTOLOGÍA (grafo)  ·  los agentes  ·  la API     │
+   │  ninguna copia el dato · todas entran por la misma puerta    │
+   └───────────────────────────┬─────────────────────────────────┘
+        ⭐ LA CINTURA GOBERNADA — el catálogo
+        nombres · tipos · ETIQUETAS · POLÍTICAS · linaje · contrato
+        y **el punto donde se aplica**:  planTableScan
+                               │
+                     bytes: Iceberg + R2
+                     no saben de nadie, y está bien así
+```
+
+---
+
+## 2 · ⭐⭐⭐ EL PRINCIPIO RECTOR — se toma prestado el MODELO, se deriva en NUESTRO sustrato
+
+Es la clave del éxito y merece estar antes que nada, porque **explica a la vez qué
+hacemos y qué error no repetimos**.
+
+### 2·1 · La distinción, en una frase
+
+> **Un tipo que no deriva del catálogo es una DECLARACIÓN. Un tipo derivado del catálogo
+> es un CONTRATO.**
+
+El plano ontológico legacy (`object_types`/`link_types`/`action_types`) copió **la forma
+de Foundry** sin tener plano de datos debajo. El resultado tiene el vocabulario correcto
+y no gobierna nada, porque **nada deriva de nada**. La lección no es «no copiar»: es que
+**copiar el modelo es barato y correcto; copiar la implementación sin su sustrato es lo
+que produce un plano muerto**.
+
+### 2·2 · Las tres capas de todo lo que adoptamos
+
+Para cada tecnología de referencia, siempre las mismas tres preguntas:
+
+| | Pregunta | Ejemplo |
+|---|---|---|
+| **① El MODELO** | ¿Qué conceptos y vocabulario tiene? | UC: privilegios sobre securables con herencia |
+| **② La DERIVACIÓN** | ¿De qué dato NUESTRO sale cada concepto? | el securable **es** una fila de `datasets`/`schemas` de Index |
+| **③ El PRODUCTO** | ¿Instalamos su implementación? | **casi siempre NO** |
+
+⇒ **①se estudia · ② se construye · ③ se evita salvo prueba en contrario.** Un modelo
+adoptado sin ② es exactamente el legacy que vamos a retirar.
+
+### 2·3 · La tabla de derivación — qué tomamos de cada uno y de qué sale
+
+| Fuente | ① Qué se TOMA (modelo) | ⛔ Qué NO se toma | ② De qué DERIVA en nuestro sustrato |
+|---|---|---|---|
+| **Unity Catalog OSS** | La retícula de privilegios (`SELECT`/`MODIFY`/`USE SCHEMA`…) sobre **securables** con **herencia** por contenedor · y **ABAC por etiquetas**: la política se escribe sobre clasificaciones, no sobre objetos uno a uno | Su metastore, su runtime, su modelo de identidad | El securable **ya existe**: `principal_grants(securable_kind, securable_id)`. La herencia **ya existe**: `decidePrivilege` resuelve por cadena. Falta el eje de **etiquetas** y los grants de **usuario** |
+| **Foundry** | La forma de **Action**: operación de escritura **tipada, validada, con permisos y auditada**, sobre un tipo de objeto | Su implementación (es lo que copió el legacy) · su idea de que el grafo es el producto | La Action **es un verbo gobernado** de los nuestros con parámetros y precondiciones: escribe **por la puerta**, hereda la política de celda y deja asiento en el ledger que ya tenemos |
+| **Apache Iceberg (spec REST)** | **`planTableScan`**: el catálogo planifica y devuelve sólo lo autorizado ⇒ un punto de aplicación para N motores | — (aquí sí adoptamos el estándar tal cual) | Nuestra **cara** (`/api/iceberg/v1`) ya es un Iceberg REST gobernado: es donde entra `planTableScan` |
+| **ODCS / Bitol** | El **contrato de activo**: propiedades con semántica de negocio **y atributos de gobernanza** (esto es PII, sólo estos roles) | Su tooling de vendors | El contrato **nace en la ingesta** y es lo que **define el tipo**. Se guarda en Index junto al dataset, no en un servicio aparte |
+| **Ontop (patrón VKG)** | La **proyección virtual**: SPARQL reescrito a SQL, **sin copiar el dato** | El producto, salvo que la reescritura salga cara de hacer | El grafo se proyecta desde el catálogo y **lee por la puerta** ⇒ hereda política sin implementarla |
+| **OpenFGA** | **ReBAC**: relaciones en vez de filas (equipos, propiedad, compartición, y gobernar el **traversing**) | Ser una segunda fuente de política | Es el **decisor** de la retícula que ya existe, no una retícula nueva |
+| **Apache Egeria** | Vocabulario de gobernanza: *governance actions*, clasificaciones, zonas | El runtime (cohortes Kafka) — desproporcionado | Se saquea el diccionario, se implementa sobre Index |
+| **Apache Atlas** | Su sistema de **tipos** (entidades, relaciones, clasificaciones, atributos), que fue pionero | Todo el producto: HBase + Solr + Kafka, era Hadoop | Se lee como referencia histórica del modelo de tipos, nada más |
+| **Spark (error conditions)** | Condición estable + **SQLSTATE** + **parámetros**, y la regla: *no manejes por el texto* | — (se reexporta tal cual, ver `errores-gobernados-approach.md`) | Nuestros rechazos pasan a tener condición y SQLSTATE propios en la clase `KD` |
+| ~~Apache Ranger~~ | El **patrón**: autorizar desde el plan analizado, con objetos ya resueltos | El producto: extensión JVM + su propio almacén de políticas | Ya adoptado: es lo que hace `plan-reader` + la puerta |
+
+### 2·4 · La prueba del algodón, para cada pieza nueva
+
+Antes de adoptar nada, tres preguntas. **Si la segunda no tiene respuesta, no se
+adopta:**
+
+1. **¿Qué problema nuestro resuelve, medido?** (no «qué hace bien»)
+2. ⭐ **¿De qué dato NUESTRO deriva?** Si la respuesta es «se declara», es el legacy otra
+   vez con otro nombre.
+3. **¿Podemos quedarnos con el modelo y no con el producto?** Si la respuesta es no, hay
+   que justificar el servicio nuevo con su coste de operación.
+
+---
+
+## 3 · Dónde estamos — medido
+
+### 3·1 · Lo que HAY y funciona
+
+| | Evidencia |
+|---|---|
+| Un punto de aplicación **por objeto**: la cara autoriza por inquilino y tabla en cada petición | `CATALOG_OPS` · `decidePrivilege` (herencia por cadena) |
+| Una retícula con **forma de securable**, poblada | `principal_grants`: 368 filas |
+| El **plan del motor** con objetos resueltos, privilegio y rol destino/fuente | P·0/P·1 · `plan-reader` |
+| **Verbos gobernados** con destino resuelto por el plan, y reconciliación de Index | `ALTER TABLE … ADD COLUMN` en producción (2026-08-12) |
+| Iceberg **1.11.0** en el cluster ⇒ el cliente de scan planning está puesto | `iceberg-spark-runtime-4.1_2.13-1.11.0.jar` |
+| Coordenada estricta y namespace opaco | `sustrato-06` §7·ter · N·5 |
+
+### 3·2 · Lo que NO hay
+
+| | Evidencia |
+|---|---|
+| **Roles y políticas definidos por el CLIENTE** | no existe superficie |
+| **Nivel de celda** (fila/columna) | Iceberg no lo da por diseño (§4) |
+| **Grants de usuario** | **368 de 368 son de servicios** |
+| **Etiquetas** sobre las que escribir política | no existen |
+| **Política desde la ingesta** | la ingesta escribe sin contrato ni etiquetas |
+| Un **solo** modelo de tipos y permisos | hay dos planos (§3·3) |
+
+### 3·3 · ⚠️ El plano ontológico legacy — censo y veredicto
+
+```
+object_types             17        action_types               4
+link_types                4        action_type_executions     4   ⚠️ CUATRO
+object_type_properties  247        objects               27.042
+```
+
+Tiene **la forma correcta** —`target_object_type_id`, `can_execute_action_type`,
+contrato, versiones, trazas, `denial_context`— y **dos defectos que lo invalidan**:
+
+1. `executeObjectActionType` / `syncOutputToOntology` **escriben en PG sin pasar por la
+   puerta** del Warehouse.
+2. `can_execute_action_type` es **su propio modelo de permisos** (role + submission),
+   distinto de `principal_grants`/`CATALOG_OPS`.
+
+⇒ Una **copia materializada con su propio motor de política**: dos motores divergen
+siempre, y cuando diverjan **el grafo enseñará lo que la tabla ocultaba**.
+
+🏁 **DECISIÓN (owner, 2026-08-12): se rehace.** Y es barato — **4 ejecuciones en toda su
+historia**: es arquitectura sin tráfico. 17 tipos y 247 propiedades se rehacen a mano.
+Los 27.042 objetos son el **residuo**, no el obstáculo: bajo el norte no deberían
+existir como copia.
+
+---
+
+## 4 · La pregunta de Iceberg, contestada
+
+> **La fricción NO es con Iceberg, y migrar de formato no quitaría nada.**
+
+Iceberg **no aplica seguridad de fila ni de columna, y es deliberado**: la seguridad
+pertenece al **catálogo y al motor**, no al formato. Lo mismo vale para Delta y Hudi.
+
+La fricción real es **dónde aplicamos**:
+
+> ⛔⛔ Hoy vendamos credencial STS (900 s) para que el motor lea el Parquet directo.
+> **Mientras eso siga así, cualquier política de fila es DECORATIVA.**
+
+### ⭐ Y el mecanismo que lo resuelve ya está estandarizado
+
+**Iceberg 1.11 metió el scan planning en el SERVIDOR**: el motor manda `POST …/plan`, el
+catálogo aplica **los filtros de fila y máscaras de columna que la política permita a
+ESE llamante**, y devuelve un plan que apunta sólo a datos autorizados. Una vez, en el
+catálogo, **para todos los motores**. Es lo que Unity Catalog expone como ABAC
+cross-engine.
+
+**Ya corremos Iceberg 1.11.0.** El lado cliente está puesto; falta el servidor → **F·0**.
+
+---
+
+## 5 · Lo que queda parcialmente OBSOLETO de nuestro paradigma
+
+| | Qué | Por qué |
+|---|---|---|
+| ⛔ | **«No dependeremos de server-side scan planning»** (07-08) | Se decidió porque Karma planificaba en cliente. Hoy es **el** mecanismo de la industria para política entre motores. **Reabrir** |
+| ⛔⛔ | **El vendado de credencial directo** | Incompatible con política de fila. No hay término medio → **F·1** |
+| 🟡 | «El cómputo es plural y desechable» | Sólo se sostiene **si la política se aplica en el catálogo**; en el motor, cada motor nuevo obliga a reimplementarla |
+| 🟡 | La retícula por securable **uno a uno** | El modelo maduro concede sobre **etiquetas**. La tabla no se tira: se le añade el eje |
+| 🟡 | **Karma** con índice y planificación propios | Quien planifica en cliente **se salta la política** |
+| 🟡 | **OpenMetadata como fuente de verdad** | El modelo de etiquetas debe vivir en Index (es lo que lee el motor de políticas). Se degrada a **productor de etiquetas iniciales**, y sólo si su detección ahorra trabajo medible |
+
+**Y lo que se REFUERZA:** la cintura estrecha en el catálogo · el trabajo de verbos
+gobernados (es el sustrato de las Actions, no un desvío) · el plan del motor como
+contrato.
+
+---
+
+## 6 · Los conceptos que hay que dominar
+
+| Concepto | Por qué nos afecta |
+|---|---|
+| **ABAC** vs **RBAC** vs **ReBAC** | La política madura se escribe sobre **etiquetas**, no sobre objetos. Es lo que hace que N tablas nuevas no cuesten N políticas |
+| **Etiquetas / clasificaciones** | El sustantivo de la política. Nacen en la **ingesta** |
+| **Row filter** y **column mask** como objetos de primera clase | Versionados, con dueño y auditoría. La diferencia entre una política y una costumbre |
+| **Server-side scan planning** | El punto donde la política deja de depender del motor |
+| **Credential vending vs enforcement** | La tensión de §4 |
+| **Policy as code** (Cedar / OPA-Rego) | Ya hay decisión previa por **Cedar**, sin activar |
+| **Data contracts** (ODCS) | Donde viven definiciones, validaciones y guardarraíles — y **lo que define el tipo** |
+| **Purpose-based access** | `Principal.purpose` existe y no se usa |
+| **SHACL** | Validación de formas **del grafo** (lo que se proyecta), frente a ODCS (lo que entra) |
+
+---
+
+## 7 · El plan
+
+| | Qué | Gate | Estado |
+|---|---|---|---|
+| **F·0** | **¿Implementa Lakekeeper `planTableScan`?** De la respuesta depende si aplicamos en el catálogo o en el motor | sonda contra Lakekeeper + su spec soportada | ⏳ |
+| **F·1** | **La decisión del vendado de credencial** cuando hay política | documento con las dos opciones y su coste medido | ⏳ |
+| **F·2** | **El modelo de políticas** con el vocabulario de UC: `tag`, `row_filter`, `column_mask`, `role` como objetos de Index | esquema + tests | ⏳ |
+| **F·3** | **Las etiquetas nacen en la ingesta** (contrato ODCS) | un dataset ingerido llega con sus etiquetas | ⏳ |
+| **F·4** | **El aplicador**: filtro y máscara donde se decidió en F·0/F·1 | un usuario ve **menos filas** y no puede esquivarlo · **con control negativo** | ⏳ |
+| **F·5** | **La superficie del cliente**: sus roles y sus políticas | un cliente crea rol y política sin que intervenga nadie | ⏳ |
+| **F·6** | **Unificar el plano de Actions** con el del Warehouse: un modelo de tipos, una retícula, escritura por la puerta | una Action hereda la política de celda sin implementarla | ⏳ |
+| **F·7** | **El grafo**, como proyección | — | ⏳ |
+
+⛔ **F·0 y F·1 son PREGUNTAS, no implementaciones**, y las dos pueden invalidar el resto.
+No se rehace el plano ontológico hasta contestarlas: si la política de celda no se puede
+aplicar en el catálogo, **una Action no puede heredarla**, y estaríamos construyendo el
+mismo error otra vez con mejor vocabulario.
+
+---
+
+## 8 · Bitácora
+
+> Una entrada por sesión. Lo que se midió, lo que se decidió, y lo que cambió de opinión.
+
+### 2026-08-12 · sesión 1 — el encuadre
+
+- **Medido:** Iceberg 1.11.0 en el cluster · retícula existente y poblada sólo de
+  servicios (368/368) · plano ontológico legacy con **4 ejecuciones** · Actions
+  escribiendo fuera de la puerta con su propio modelo de permisos.
+- **Decidido:** el plano ontológico legacy **se rehace** · OpenMetadata deja de ser
+  fuente de verdad · la fricción de Iceberg **no existe** (es de dónde aplicamos).
+- **Cambió de opinión:** la proyección **no** es el centro — el centro es el espacio de
+  acción acotado (corrección del owner) · «no dependeremos de scan planning servidor»
+  pasa a estar en revisión.
+
+---
+
+## 9 · Riesgos
+
+1. **Esto es producto nuevo**, no una fase más: modelo, API y UI. Compararlo con «añadir
+   un verbo» sería engañarnos.
+2. **La política de celda cuesta rendimiento**: planificar en servidor añade un salto en
+   el camino de toda lectura.
+3. **Si Lakekeeper no implementa el scan planning**, la alternativa es aplicar en el
+   motor — y vuelve el impuesto por motor, o hay que cambiar de catálogo.
+4. **Una etiqueta mal puesta gobierna mal.** Toda clasificación automática necesita
+   revisión humana antes de gobernar.
+5. **El estándar de intercambio de políticas no existe todavía** — los trabajos siguen
+   abiertos y la gobernanza sigue fragmentada entre fabricantes. Por eso el **modelo**
+   debe ser el de UC: para que migrar mañana sea traducir, no rehacer.
+
+---
+
+## 10 · Fuentes
+
+- [Securing Iceberg con control de acceso de fila/columna](https://iceberglakehouse.com/posts/iceberg-row-column-access-control/) ·
+  [Gobernanza de tablas Iceberg](https://datalakehousehub.com/blog/2024-10-governing-apache-iceberg-tables/)
+- [Iceberg 1.11.0 — novedades](https://lakeops.dev/blog/apache-iceberg-1-11-whats-new) ·
+  [Announcing Iceberg 1.11.0](https://opensource.googleblog.com/2026/05/announcing-apache-iceberg-1110.html) ·
+  [Scan planning en el REST catalog](https://medium.com/data-engineering-with-dremio/iceberg-rest-catalog-overview-7-scan-planning-4b4bf2a46e4d)
+- [Row filters y column masks — Databricks](https://docs.databricks.com/aws/en/data-governance/unity-catalog/filters-and-masks/) ·
+  [Unity Catalog y la nueva era de Iceberg](https://www.databricks.com/blog/unity-catalog-and-next-era-apache-icebergtm)
+- [Comparativa de catálogos](https://www.onehouse.ai/blog/comprehensive-data-catalog-comparison) ·
+  [Estado de los catálogos Iceberg, junio 2026](https://dev.to/alexmercedcoder/the-state-of-apache-iceberg-catalogs-in-june-2026-265e)
+- [Open Data Contract Standard (Bitol / LF AI & Data)](https://bitol-io.github.io/open-data-contract-standard/v3.0.1/home/) ·
+  [Data contracts en OpenMetadata](https://docs.open-metadata.org/v1.12.x/how-to-guides/data-contracts/spec)
+- [Ontop — Virtual Knowledge Graph](https://github.com/ontop/ontop)
