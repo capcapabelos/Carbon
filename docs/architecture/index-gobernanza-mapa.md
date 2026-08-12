@@ -304,16 +304,205 @@ directo, **cualquier política de fila se esquiva pidiendo la llave**.
 
 ---
 
-## 8 · Las preguntas abiertas que este mapa deja
+## 8 · 🏁 LAS SEIS PREGUNTAS, CONTESTADAS CONTRA EL ESTÁNDAR (2026-08-12)
 
-| | Pregunta | Por qué importa |
+> Ninguna se contesta por criterio propio si la industria ya la tiene resuelta. Y
+> donde la respuesta sale de **nuestro propio código**, va con el fichero y la línea.
+
+### 8·1 · ⭐⭐ ¿Gravitino en vez de Lakekeeper? — **HOY NO, y el motivo no es el que parecía**
+
+**Lo que GANARÍAMOS**
+
+| | |
+|---|---|
+| ⭐ `planTableScan` **en servidor** (1.2.0, marzo 2026) | El punto de aplicación que la industria eligió, **disponible hoy en OSS**. DuckDB y Spark ya delegan en él |
+| ⭐⭐ **La MALLA** | Un *metalake* sobre Iceberg + Hive + RDBMS + Kafka + ficheros + **activos de IA**, con **un solo modelo RBAC** y un solo juego de ganchos de gobernanza |
+| Etiquetas y gobernanza sobre todo eso | No sólo sobre tablas Iceberg |
+
+**Lo que PERDERÍAMOS — y es más de lo que parecía**
+
+| | |
+|---|---|
+| ⛔⛔ **La autorización que ya tenemos en el catálogo** | Lakekeeper trae **OpenFGA como sistema por defecto**, **OPA bridge** para motores como Trino, **Cedar** en su edición +, y **permisos heredados hasta tabla y vista**. No es un catálogo «sin gobernanza»: es exactamente nuestra retícula, ya resuelta |
+| ⛔ **La superficie de operación** | Lakekeeper = **un binario Rust, sin JVM ni Python**. Gravitino = servidor JVM + capa de conectores + **topología de federación** — «una superficie de configuración grande» |
+| ⛔ **Remote signing para S3 con *role assumption*** | Que es **la palanca del paso 5** (§8·7) |
+| ⛔ Protección de borrado, aislamiento por proyecto/warehouse | Piezas pequeñas que ya usamos |
+| ⛔⛔ **La migración del control-plane entero** | ~82-84 tablas Iceberg · 9 warehouses · la cara `/api/iceberg` · Keycloak · el perímetro de storage |
+
+> **Veredicto: no compensa, y el motivo es que lo ÚNICO que Gravitino nos daría —el
+> scan planning— es precisamente la pieza que ya decidimos construir para MUDARSE**
+> (§6·1). Cambiar de catálogo para conseguir un punto de aplicación, y a cambio
+> perder el punto de aplicación que ya tenemos, es un intercambio que se paga dos
+> veces.
+
+⭐ **Y aparece una salida B que estaba mal valorada:** Lakekeeper es **Apache-2.0 y
+Rust**, y `planTableScan` es **un endpoint de una spec estabilizada en 1.11**.
+Contribuirlo dejó de ser «calendario ajeno indefinido» para ser un alcance acotado.
+`[medir el coste]`
+
+⚠️ **Pero la pregunta de verdad no es de gobernanza, es de ALCANCE de producto:** si
+lo que construimos es una **malla** de activos de Data **+ AI**, Gravitino está
+construido para eso y Lakekeeper explícitamente **no** (se declara «opinionado sobre
+seguir siendo pequeño»). Esa decisión no la resuelve este documento y **no hay que
+tomarla hoy** — pero sí hay que dejar de asumir que Lakekeeper es para siempre.
+
+### 8·2 · ¿La etiqueta se ata al workspace o al catálogo? → **TAXONOMÍA GLOBAL, aplicación por securable**
+
+**Lo que hace el estándar, literal:** en UC las *governed tags* son **pares
+clave-valor definidos a nivel CUENTA** y se **aplican** a catálogos, esquemas,
+tablas, columnas, modelos y volúmenes. En Lake Formation, las **LF-Tags** son
+igualmente del **Data Catalog de la cuenta**. Los dos separan lo mismo:
+
+```
+la TAXONOMÍA   (qué etiquetas existen)      →  global, de la plataforma
+la APLICACIÓN  (qué objeto lleva cuál)      →  por securable, por inquilino
+```
+
+⇒ **Para nosotros:** la taxonomía es de **plataforma**, no por workspace. Si cada
+inquilino inventara su propio `PII`, **ninguna política sería portable** y la
+clasificación automática no tendría contra qué clasificar.
+
+⭐ **Y el matiz que lo hace viable en multiinquilino** —que UC ya resuelve con
+permisos, no con jerarquía—: `CREATE` de etiquetas a nivel cuenta · `ASSIGN` sobre
+la etiqueta **y** `APPLY TAG` sobre el objeto para poder ponerla. ⇒ un cliente puede
+etiquetar sin poder inventar vocabulario; y si necesita el suyo, entra **con el
+namespace de su workspace**, no en la taxonomía común.
+
+### 8·3 · ¿Las columnas heredan etiquetas de su tabla? → **NO. Y hay que copiar el NO**
+
+**El estándar es explícito y asimétrico:** los securables **heredan** las etiquetas
+de su catálogo o esquema padre, y la herencia **se puede sobreescribir en todos los
+niveles salvo en columnas**; ⭐ **las columnas NO heredan de su tabla — hay que
+aplicarlas directamente**. Y las funciones de introspección lo refuerzan:
+`has_tag()` sobre una tabla mira etiquetas directas **e heredadas**, pero **sobre una
+columna sólo las directas**.
+
+**Por qué**, y es la parte que se entiende mal: si una columna heredara `PII` de su
+tabla, **etiquetar una tabla enmascararía TODAS sus columnas** — y la etiqueta
+dejaría de decir *qué* es sensible para decir sólo *dónde hay algo* sensible. La
+herencia sirve para **alcanzar** objetos; el grano de columna sirve para
+**identificarlos**, y son cosas distintas.
+
+⇒ **Copiamos el modelo entero, asimetría incluida.** Y con él viene su coste: la
+clasificación de columnas **no sale gratis** — la produce el contrato de la ingesta
+(§4·13) o un clasificador, nunca la jerarquía.
+
+### 8·4 · ¿`agent` y `job` son principales de primera clase? → **SÍ, y la industria va tarde**
+
+**Lo que dice la industria en 2026:** Microsoft, Okta y Google han enviado
+primitivas de identidad de agente y OWASP publicó su **NHI Top 10** — y aun así
+**sólo el 28 % de las organizaciones puede trazar las acciones de un agente hasta un
+humano patrocinador**, y sólo el 18 % confía en que su IAM aguante agentes. La
+recomendación es unánime y operativa:
+
+> **Identidad propia por agente, nunca una cuenta de servicio compartida — porque
+> «la atribución no se puede retrofitear».**
+
+**Nuestra posición:** el vocabulario **ya los admite** (`'user' | 'service' |
+'agent' | 'job'`, el mismo que `access_events`) y **no hay ni un sujeto de esos dos
+tipos**. Así que el cabo suelto **no es el tipo**: son dos cosas que faltan alrededor.
+
+1. ⭐⭐ **El PATROCINADOR humano.** Un agente que escribe tiene que poder atribuirse a
+   la persona que lo lanzó. Es la métrica que la industria mide (28 %) y hoy no la
+   tenemos. Es una relación, no una fila — ⇒ **es el primer caso de uso real de
+   OpenFGA** (§8·5).
+2. ⭐ **El PROPÓSITO acotado.** `Principal.purpose` **existe en el código y no se
+   usa** (§3·6·4). Es literalmente lo que la literatura de 2026 llama *delegation and
+   scope*: el agente no hereda los permisos de su patrocinador, hereda **un
+   subconjunto declarado**.
+
+⚠️ Y esto no es futuro lejano: **nuestro norte es que los agentes consuman contexto
+gobernado**. El día que uno escriba, la pregunta «¿quién fue?» tiene que tener
+respuesta, y la atribución no se añade después.
+
+### 8·5 · OpenFGA: ¿cabida o sobre-iterar? → **AMBAS, y depende de POR DÓNDE entre**
+
+⭐⭐⭐ **El hallazgo que lo decide: Lakekeeper usa OpenFGA como su sistema de
+autorización por defecto**, con permisos «heredados hasta tablas y vistas
+individuales» y modelos RBAC/ReBAC/ABAC. Es decir: **en nuestro stack OpenFGA ya
+tiene dueño, y no somos nosotros.**
+
+| Por dónde entraría | Veredicto |
+|---|---|
+| ⛔ **Como decisor de la RETÍCULA** (nuestros grants) | **SOBRE-ITERAR.** Tendríamos **dos ReBAC sobre el mismo árbol** —el de Lakekeeper y el nuestro— y el estado de autorización en dos sitios. Es el anti-patrón que la propia literatura nombra: *«cada servicio haciendo su propia autorización»* y *«mantener el estado en varios sitios»*. Y es exactamente el error que estamos retirando del plano ontológico |
+| ⭐⭐ **Como decisor del TRAVERSING del grafo** | **SÍ, y es su caso canónico.** *«Puedo ver esta entidad porque estoy relacionado con aquélla»* es lo que una retícula jerárquica **no sabe expresar** y ReBAC sí. Cuando la ontología se proyecte, gobernar el recorrido es un problema de relaciones, no de filas |
+| 🟡 Como registro del **patrocinador** de un agente | **SÍ** (§8·4·1): «este agente actúa por cuenta de esta persona» es una relación |
+
+⇒ **OpenFGA no entra por debajo: entra por arriba.** Y hasta entonces, que siga
+**inerte es la decisión correcta**, no un pendiente. Lo que sí hay que corregir es la
+frase del approach que lo pinta como *«el decisor de la retícula que ya existe»*:
+ese puesto **ya está ocupado por `decidePrivilege` y por el OpenFGA de Lakekeeper**.
+
+### 8·6 · ¿El grant de `workspace` debe alcanzar al dato? → **SÍ. La divergencia era de NOMBRE, no de modelo**
+
+**El estándar:** en UC los grants a nivel **metastore NO se heredan a los hijos** —
+gobiernan operaciones de ámbito metastore (`CREATE CATALOG`), **no el acceso al
+dato**. Los grants de **catálogo**, en cambio, **sí heredan hacia abajo**.
+
+**La comparación correcta**, que es donde estaba el error:
+
+```
+UC:        cuenta  →  metastore  →  CATÁLOGO  →  esquema  →  tabla
+                      (no hereda)   (SÍ hereda al dato)
+nosotros:            workspace   →  catalog   →  schema   →  dataset
+                      ↑ juega el papel del CATÁLOGO de UC, no el del metastore
+```
+
+⇒ **Nuestra herencia es correcta y coincide con el estándar.** Lo que engaña es el
+nombre: `workspace` suena a *cuenta* y funciona como *contenedor de catálogos*.
+
+⚠️ **Pero deja un cabo REAL, y es concreto:** en el mismo nivel conviven hoy
+`WORKSPACE_MANAGE_CONTENT` (que **hereda al dato**, correctamente) y
+`WORKSPACE_MANAGE_ACCESS` (que gobierna **la retícula**, y no debería tener nada que
+ver con el dato). Son **los dos ejes de UC metidos en un solo nivel**. Hoy no hace
+daño porque `MANAGE_ACCESS` no implica nada; el día que se le cuelgue una
+implicación, heredaría por donde no debe. ⇒ **anotarlo como invariante con test**, no
+como refactor.
+
+### 8·7 · ⛔ Y DOS HALLAZGOS EN NUESTRO CÓDIGO QUE TOCAN A LO ANTERIOR
+
+#### ① La afirmación «hoy vendamos credencial STS» **NO está medida**
+
+`lib/storage/tenant-warehouse.ts:125-126` construye el perfil de almacenamiento con:
+
+```ts
+'sts-enabled': false,
+'remote-signing-enabled': false,
+```
+
+**Ni vending temporal ni firma remota.** Y hay un segundo matiz que lo complica: esa
+ruta sólo corre para **warehouses dedicados**, y hoy **no tiene ninguno** (`pool`, no
+`silo`) ⇒ **el warehouse compartido —el que de verdad sirve— se configuró fuera de
+este código**.
+
+⇒ ⛔ **`sustrato-07` §5·3 y `plano-gobernado` §4 afirman «vendamos credencial STS
+(900 s)» y esa frase no tiene comando detrás.** Puede ser cierta, falsa, o cierta por
+otra vía. **Hay que medirla contra Lakekeeper antes de construir nada encima**,
+porque el paso 5 entero cuelga de ella. `[medir]`
+
+#### ② La palanca del paso 5 **ya existe, y es un flag**
+
+Lakekeeper soporta **remote signing para S3 con *role assumption*** — y el estándar
+lo describe como *«control de acceso por fichero más fuerte, a cambio de latencia»*,
+frente al vending, que entrega la llave y se aparta. **Con firma remota el catálogo
+sigue en el camino de lectura de cada fichero.**
+
+⇒ **«Conmutar el vendado» (§7·5) puede no ser una obra: puede ser cambiar
+`remote-signing-enabled` por tabla con política.** Eso rebaja radicalmente el coste
+del paso que ahora mismo bloquea toda la política de celda. `[medir la latencia]`
+
+---
+
+## 8·bis · Lo que queda ABIERTO de verdad tras contestar las seis
+
+| | Cabo | Qué lo cierra |
 |---|---|---|
-| **1** | ⭐ ¿**Lakekeeper** es el catálogo definitivo, ahora que Gravitino planifica en servidor? | Decide si el aplicador de F·4 es un puente o un destino |
-| **2** | ¿La etiqueta se ata al **workspace** (nuestra «cuenta») o al catálogo? | UC las hace de nivel cuenta. Elegir mal duplica la taxonomía por inquilino |
-| **3** | ¿Las columnas **heredan** etiquetas de su tabla? | UC dice **NO**, deliberadamente. Copiarlo mal abre PII sin querer |
-| **4** | ¿`agent` y `job` son principales de primera clase? | El vocabulario ya los admite y **no hay ni un sujeto**. Con agentes escribiendo, se nota el día 1 |
-| **5** | ¿Dónde entra **OpenFGA**: decisor de esta retícula o del **traversing** del grafo? | Está desplegado e inerte. Si acaba siendo una segunda fuente de política, es el error del §3·3 otra vez |
-| **6** | ¿El grant de `workspace` debe seguir alcanzando al dato? | Es nuestra única divergencia deliberada con UC (§3·6·5) |
+| ⛔ | **¿Vendamos STS de verdad?** | Un `GET` al warehouse compartido de Lakekeeper. **Bloquea el paso 5** |
+| ⛔ | **¿Cuánto cuesta la firma remota?** | Medir latencia de una query real con `remote-signing-enabled` |
+| 🟡 | **¿Contribuir `planTableScan` a Lakekeeper?** | Leer su código de rutas y estimar. La salida B bajó de precio |
+| 🟡 | **¿El producto es una malla Data+AI?** | **No es una decisión de gobernanza.** Si la respuesta es sí, Gravitino vuelve a la mesa |
+| 🟡 | **El patrocinador humano de un agente** | Primer caso de uso de OpenFGA, y la métrica que la industria falla (28 %) |
+| 🟡 | `WORKSPACE_MANAGE_ACCESS` vs `_CONTENT` en el mismo nivel | Un test de invariante, no un refactor |
 
 ---
 
