@@ -175,7 +175,7 @@ Cada una con su gate. Ninguna se declara hecha sin él.
 |---|---|---|
 | **P·0** | **¿Qué devuelve `AnalyzePlan` de verdad?** Objetos estructurados o texto. Decide el coste de todo lo demás | una sonda contra el puente que imprima el plan resuelto de 5 formas (SELECT, UPDATE, MERGE, ALTER, CTAS) |
 | **P·1** | **El inventario de operaciones**: qué verbos queremos, y para cada uno *privilegio · objeto · grano · reconciliación en Index*. Es la tabla que sustituye a la regex | el documento, revisado — no hay código que lo pruebe |
-| **P·2** | ⭐ **Enchufar OpenFGA como decisor** — NO escribir un autorizador. Una capa fina que traduce `(principal, objetos resueltos, operación)` a una consulta de OpenFGA | tests con los objetos ya resueltos, sin SQL de por medio · y un control negativo: denegar de verdad |
+| **P·2** | ⭐ **Los GRANTS DE USUARIO** — no un autorizador nuevo, y tampoco OpenFGA todavía. El mapa (`CATALOG_OPS`) y el decisor (`decidePrivilege`) ya existen; lo que no existe es un solo grant de usuario, así que la retícula no se puede encender | `principal_grants` con filas `principal_kind='user'` · y el control negativo: un usuario SIN grant recibe una denegación de verdad, no un `allow` por omisión |
 | **P·3** | **El plan del motor pasa a MANDAR** en el descubrimiento de objetos (hoy sólo audita, incluso en `enforce`) | `check:plan-diferencial` a **0 discrepancias**, no a 7 |
 | **P·4** | **Retirar `locateDmlCommand` y la lista de 5 verbos.** Y con ella el desacuerdo con `classifyForRouting` | la lista no existe en el repo · trinquete |
 | **P·5** | **Los verbos nuevos**, uno a uno, cada uno con su reconciliación de Index. `ALTER TABLE … ADD COLUMN` es el primero | por verbo: e2e que escribe Y comprueba que Index no quedó rancio |
@@ -231,6 +231,65 @@ donde aplican Trino y UC—. En el repo no hay ni una línea suya: sólo un come
 ⭐ **Y el matiz que decide:** Ranger autoriza **dentro** del motor, lo cual sólo sirve
 si controlas su JVM. El modelo de **Trino** —el motor analiza y **llama fuera**— es el
 que sí podemos hacer, y **la cara ya es ese punto de llamada.**
+
+### ⭐⭐⭐ Y una corrección de bulto: LA RETÍCULA YA EXISTE
+
+Este documento dijo que Carbon tiene *«pocos verbos y sin retícula»*. **La segunda
+mitad es falsa**, y comprobarla cambia el orden de las fases.
+
+[`catalog-authz.ts:58`](../../lib/governance/catalog-authz.ts) es literalmente el
+patrón de Trino y UC — un mapa declarativo *operación → privilegio → alcance*:
+
+```
+listNamespaces → SCHEMA_LIST            scope: namespace  resolve
+createTable    → TABLE_CREATE           scope: namespace  ddl
+updateTable    → TABLE_WRITE_DATA       scope: table      write
+dropTable      → TABLE_DROP             scope: table      ddl
+loadTable      → TABLE_READ_PROPERTIES  (+ TABLE_READ_DATA si delega credencial)
+```
+
+Y el decisor también existe: `decidePrivilege(chain, grants, p)` resuelve **por
+cadena**, o sea con herencia por contenedor. Medido el 2026-08-12:
+
+```
+principal_grants ......... 368 filas
+por tipo de principal .... service 368   ⛔ CERO de usuario
+privilegios concedidos ... 17 distintos
+columnas ................. workspace_id · principal_kind · principal_id
+                           principal_role · catalog_role · privilege
+                           securable_kind · securable_id
+```
+
+`securable_kind` + `securable_id` **es el modelo de securables de Unity Catalog.**
+
+⇒ **La cadena de la industria es: objetos resueltos → mapa → decisor. Nosotros ya
+tenemos el segundo y el tercero.** Lo que falta es **el primero** (que es todo el
+problema del parser y de N·5) y **los grants de usuario**.
+
+⇒ Y de ahí la conclusión que reordena el trabajo: **los verbos YA emanan de la
+retícula — para todo lo que pasa por la cara.** Lo que no emana es la
+pre-autorización de Node en el editor, que es justo la capa de interceptación que
+esta spec retira. **Hacer más retícula no desbloquea verbos. Quitar la
+interceptación, sí.**
+
+### ⚠️ Entonces, ¿OpenFGA primero?
+
+Es tentador —«dejo la retícula lista y de ahí emana todo»— pero el orden falla por
+dos sitios medidos:
+
+1. **No es el eslabón que falta.** OpenFGA **mejora el decisor** (ReBAC a escala, y
+   hoy autoriza a Lakekeeper). El decisor no es el cuello de botella: de los cuatro
+   defectos de la noche del 08-11, **los cuatro fueron de RESOLUCIÓN y ninguno de
+   decisión**.
+2. **OpenFGA exige un modelo de autorización** (tipos y relaciones en su DSL) que no
+   se puede escribir bien sin saber qué objetos y operaciones hay que cubrir — y ese
+   conocimiento es justamente `CATALOG_OPS` + `securable_kind`. Escribir el modelo
+   antes es adivinarlo, y un modelo de OpenFGA mal puesto se re-migra caro.
+
+⭐ **Lo que SÍ hay que hacer ya, y es la parte buena de la intuición:** los **grants
+de usuario**. Con 368/368 de servicios, `decidePrivilege(usuario, …)` **denegaría a
+todo el mundo**, así que la retícula no se puede encender aunque esté perfecta. Eso
+es independiente de OpenFGA y bloquea cualquier operación gobernada de usuario.
 
 ### Y una aclaración que costó una confusión
 
