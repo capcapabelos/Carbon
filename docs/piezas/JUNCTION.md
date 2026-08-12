@@ -2,12 +2,12 @@
 
 | | |
 |---|---|
-| **Versión** | **v0.1** — *capa 1 de N: qué es y sus dos entradas* |
+| **Versión** | **v0.3** — *capas 1-3 de 5* |
 | **Estado** | 🏁 **Viva, y con dos entradas de alcance MUY desigual** |
 | **Última medición** | **2026-08-12** |
 
-> ⚠️ **Se traza por capas.** Ésta es la primera: **qué es, sus dos entradas y quién
-> las usa**. El camino de escritura, el plano de control y el auditor vienen después.
+> ⚠️ **Se traza por capas.** Van la **1 (qué es y sus entradas)**, la **2 (camino de
+> lectura)** y la **3 (camino de escritura)**. Faltan el plano de control y el contrato.
 
 ---
 
@@ -114,13 +114,123 @@ primera cosa que lee quien viene a entender la pieza**.
 
 ---
 
+---
+
+## Capa 2 · El camino de LECTURA
+
+```
+ ① clasificar        classifyForRouting(sql) → read | write
+                     deny-by-default: lo que no abre con verbo de lectura es escritura
+ ② exigir sujeto     principal.userId + principal.workspaceId, o se rechaza
+ ③ namespace         namespaceDeLectura(workspaceId)      ← el opaco `{env}.w_{ws}`
+ ④ CATÁLOGO          buildWarehouseCatalog({userId, workspaceId})
+                        └─ leerWarehouse → filtroDeTenencia() → workspace_id = el tuyo
+                        ⇒ sólo entran objetos de TU inquilino, antes de mirar el SQL
+ ⑤ relaciones inline información de catálogo (`information_schema`) como CTE literal
+ ⑥ PLAN              buildDuckReadPlan(sql, catalog, { dialect })
+                        pre-cualifica FQN · expande vistas a CTEs · sensible al DIALECTO
+ ⑦ TENENCIA por tabla resolveCatalogRef(catalog, token) + régimen de coordenada (ESTRICTA)
+ ⑧ coherencia        una query = un workspace  ·  y ese workspace = el del principal
+ ⑨ PRIVILEGIO        user-authz → TABLE_READ_DATA por dataset      ⭐ `enforce` desde hoy
+ ⑩ contexto          GovernanceContext
+ ⑪ motor             elegirMotorDeLectura(false) → spark
+ ⑫ auditor           en `shadow`: mide el plan y no impide
+```
+
+### Las tres propiedades que lo sostienen
+
+| | |
+|---|---|
+| ⭐ **El catálogo se filtra ANTES de mirar el SQL** | La tenencia no es un `WHERE` añadido al final: **es el universo con el que se resuelven los nombres**. Un nombre de otro inquilino no «se deniega»: **no existe** |
+| ⭐ **La coherencia se comprueba DOS veces** | Que todas las tablas sean de un workspace, **y** que ese workspace sea el del principal. La segunda es redundante por construcción — y está ahí porque *«"por construcción" es lo que este pilar ha aprendido a no dar por bueno»* |
+| ⭐ **El plan es sensible al DIALECTO** | `buildDuckReadPlan(…, { dialect })` — el mismo planificador emite para DuckDB o para Spark |
+
+⚠️ **Y una deuda de nombre que despista:** la función se sigue llamando
+**`buildDuckReadPlan`** y vive en `duck-plan.ts`, pero **planifica para Spark**, que
+es el único motor elegible. El `dialect` por defecto sigue siendo `'duckdb'`. Es
+inofensivo hoy y es exactamente la clase de resto que hizo falso el `engine` del
+ledger (§capa 3).
+
+---
+
+## Capa 3 · El camino de ESCRITURA
+
+### El `CREATE` sale por su propia puerta, y antes que todo
+
+Un `CREATE TABLE` **no declara destino** —no existe todavía— y **no tiene `FROM`**, así
+que ni podría declararlo ni saldría del plan de lectura. Camino corto: verificar
+tenencia → privilegio `TABLE_CREATE` → despachar. **Quien lo materializa es la CARA**,
+que es la única que tiene el esquema sin parsear el DDL.
+
+⛔ **`CREATE OR REPLACE` se ataja ahí mismo**: *no crea, REEMPLAZA* — y sobre una tabla
+con datos eso es destructivo y sin vuelta atrás. Se comprueba **arriba del todo**
+porque este camino sale antes que los demás: *«sin esta línea, abrir el `CREATE`
+habría abierto también el replace, en silencio»*.
+
+### Los tres cerrojos del DML
+
+| | Cerrojo | Estado |
+|---|---|---|
+| ① | **El destino se DECLARA, no se parsea** (`opts.writeTarget`) — *«la diferencia entre autorizar lo que el usuario dijo que escribe y autorizar lo que su texto resulte que escriba»* | ⚠️ su mitad de refuerzo *«duck-server lo impone server-side»* quedó atrás: **desde W2 escribe Spark**, no duck-server |
+| ② | **El destino se resuelve por el MISMO catálogo del principal** y debe vivir en el mismo workspace que las tablas leídas | ✅ |
+| ③ | **El interruptor es el sink del puerto `sql-editor.dml`** — mientras resuelva a `pg`, la escritura de motor está apagada. *Es el mismo canary por dataset que gobierna al resto de escritores, no un flag nuevo* | ✅ |
+
+⭐ **Y una tercera vía que no es «parsear el texto»: preguntárselo al MOTOR.** Con
+`PLAN_MANDA` encendido —y lo está en producción— el destino sale de
+`destinoDelPlan()`: el plan **nombra** el destino y además **dice qué privilegio
+exige**. Un `writeTarget` declarado sigue ganando; el plan lo hace *opcional*, que es
+lo que permitió entrar a los verbos que ninguna regex supo leer (`ALTER TABLE … ADD
+COLUMN`, `INSERT OVERWRITE`).
+
+### La lista de verbos
+
+```ts
+const DML_VERBS_PERMITIDOS = new Set(['DELETE', 'MERGE', 'UPDATE']);
+```
+
+**Tres.** Y es una **prohibición global** que existe porque no había a quién conceder
+por objeto — es el «sucedáneo» que [GRANTS](GRANTS.md) nombra. Con los grants ya
+aplicando, **su condición de retirada está cumplida y la lista sigue ahí**.
+
+### El plano de control del DML
+
+`withDmlControlPlane` abre una `dataset_transactions` **antes** de ejecutar, con su
+metadata, y la cierra después:
+
+```ts
+{ sink: 'iceberg_native',
+  engine: target.engine,          // ⭐ el motor que escribió
+  writer: 'sql-editor.dml',
+  write_target: target.fqn,
+  attributable: esVerificable(target.engine) }
+```
+
+⭐⭐ **Y el comentario de `engine` es la mejor lección de la pieza:**
+
+> Era el literal `'duckdb'` — cierto hasta W2 y falso desde entonces: la puerta elegía
+> Spark y **el ledger seguía apuntando DuckDB**. *No es un adorno: es la columna con
+> la que se responde «¿qué motor produjo este dato?» en una auditoría, y **un censo
+> del ledger la habría leído como verdad**.*
+
+⚠️ **Un dato falso en el ledger no falla: MIENTE.** Y miente exactamente a quien va a
+auditar.
+
+### Lo que estas dos capas dejan ver
+
+| | |
+|---|---|
+| ✅ | **La tenencia se aplica por CONSTRUCCIÓN del universo**, no por filtro posterior. Es la propiedad más fuerte del camino de lectura |
+| ✅ | **El destino de escritura nunca sale del texto** — se declara o se le pregunta al plan |
+| ⚠️ | **Restos de la era DuckDB en tres sitios**: el nombre `buildDuckReadPlan`, el dialecto por defecto `'duckdb'`, y la mitad del cerrojo ① que apela a duck-server |
+| ⚠️ | **`DML_VERBS_PERMITIDOS` sigue en 3** con su condición de retirada ya cumplida |
+
+---
+
 ## Capas pendientes
 
 ```
-capa 2 · EL CAMINO DE LECTURA   catálogo → plan → tenencia por tabla → despacho
-capa 3 · EL CAMINO DE ESCRITURA los tres cerrojos, el destino declarado y el plan que manda
-capa 4 · EL PLANO DE CONTROL    ledger, firma del commit, y el auditor en sombra
-capa 5 · EL CONTRATO            QueryRejection, los estados terminales y qué promete la puerta
+capa 4 · EL PLANO DE CONTROL   la firma del commit, el auditor en sombra y la atribución
+capa 5 · EL CONTRATO           QueryRejection, estados terminales, y qué promete la puerta
 ```
 
 ---
@@ -129,4 +239,5 @@ capa 5 · EL CONTRATO            QueryRejection, los estados terminales y qué p
 
 | Versión | Fecha | |
 |---|---|---|
+| v0.3 | 2026-08-12 | Capas 2-3: la tenencia se aplica **construyendo el universo**, el destino nunca sale del texto, y **restos de la era DuckDB en tres sitios** |
 | v0.1 | 2026-08-12 | Capa 1: compositor puro con **dos entradas de alcance desigual** (11 consumidores vs 1), y **el brazo PG residual** apuntando a una tabla borrada |
