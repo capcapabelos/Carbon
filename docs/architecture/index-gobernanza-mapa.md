@@ -732,6 +732,81 @@ abierto:
 
 ---
 
+## 8·quater·bis · ⭐⭐⭐ DÓNDE VIVE LA BASE DEL CATÁLOGO — las opciones, medidas
+
+### Los números, tomados desde el cómputo (GKE `europe-west1`)
+
+| Destino | Conexión TCP | Total |
+|---|---|---|
+| **Lakekeeper (Railway)** — *el catálogo de HOY* | 46 ms | **222 ms** |
+| **Supabase `us-east-1`** — *donde vive Index* | **119 ms** | — |
+| Cloudflare R2 (WEUR) — *los bytes* | 30 ms | 66 ms |
+| ⭐ **Gravitino IRC, mismo nodo** | **1,3 ms** | **5,2 ms** |
+
+> ⭐⭐ **El catálogo en el cluster es ~40× más rápido que el de hoy.** Y no es una
+> optimización: **una query de N tablas hace ≥ N cargas de tabla**, así que la
+> latencia del catálogo se multiplica por el ancho de la consulta. Con 5 tablas,
+> 222 ms pasan a ser **más de un segundo antes de leer un solo byte**.
+
+⛔ **Y el número que descarta una opción entera: 119 ms a `us-east-1`.** Una base de
+catálogo ahí haría **varios** viajes por carga de tabla. Sería peor que hoy.
+
+### El censo de Index — y el hallazgo que reordena las opciones
+
+```
+541 MB · 258 tablas · 316 políticas RLS · 308 funciones · 133 triggers
+⚠️ 6 esquemas del PROVEEDOR (auth · storage · realtime · vault · graphql · extensions)
+   + extensiones propias: supabase_vault · pg_cron · pg_net · vector
+
+Las 3 tablas más pesadas:  brain_embeddings 293 MB · chat_sessions 105 MB · objects 71 MB
+                           = 469 MB, el 87 % del total
+```
+
+⭐⭐ **Y ninguna de esas tres es gobernanza.** `brain_embeddings` y `chat_sessions` son
+producto; `objects` son los 27.042 del plano ontológico legacy **que se rehace**.
+
+> **El plano de catálogo y gobernanza de Index pesa unos pocos MB** — `datasets`
+> (123), `catalogs`, `schemas`, `privilege_grants`, `dataset_transactions` (2,4 MB),
+> `access_events` (2,2 MB). **Lo que hace pesado a Index no tiene nada que ver con el
+> catálogo.**
+
+⇒ Eso abre una opción que no estaba sobre la mesa, y que resulta ser **la que usa el
+estándar**: en UC y en Snowflake **el metastore es su propia base**, no la base de la
+aplicación.
+
+### Las cinco opciones, sin maquillar
+
+| | Opción | Latencia | Coste | Cierra §4·4 | Veredicto |
+|---|---|---|---|---|---|
+| **A** | **Cloud SQL PostgreSQL en `europe-west1`** — sólo para el catálogo | ~1-3 ms | ~25-50 €/mes · backups y PITR incluidos · **no consume `CPUS_ALL_REGIONS`** | ⛔ No (Index sigue lejos) | ⭐ **El paso inmediato** |
+| **B** | **PostgreSQL dentro del cluster** (StatefulSet + PVC) | ~0,5 ms | ⛔ Consume del nodo (**al 82 %**) ⇒ 2º nodo ≈ +70 €/mes, **y del techo de 12 CPU** | ⛔ No | ⛔ **No.** Seríamos dueños de la HA, los backups y las actualizaciones **de la base donde vive la atomicidad del lakehouse** — y un PVC ya nos dejó un worker muerto para siempre |
+| **C** | **Seguir en Supabase `us-east-1`** | ⛔ 119 ms × N | 0 | ⛔ No | ⛔ **Descartada por medición** |
+| **D** | **Mover Index ENTERO a Europa** | ~1-3 ms | Alto | ✅ Sí | ⛔ **No es una tarde**: 316 RLS + 308 funciones + 6 esquemas de proveedor + `supabase_vault`/`pg_cron`/`pg_net`/`vector`, y Supabase **no cambia región in-place**. Y arrastraría 469 MB que **no son gobernanza** |
+| ⭐⭐ **E** | **SEPARAR el plano de catálogo+gobernanza a su propia base en `europe-west1`** — catálogo y las tablas de Index que gobiernan, juntos | ~1-3 ms | Como A | ✅ **SÍ** | ⭐⭐ **El destino.** Es lo que hacen UC y Snowflake: **el metastore es su propia base** |
+
+### ⇒ La recomendación, y por qué en dos pasos
+
+```
+PASO 1 (ahora)  ·  A — Cloud SQL en europe-west1, sólo para el catálogo
+                    ganas los 40× de latencia HOY, sin tocar Index,
+                    y es reversible (una cadena de conexión)
+
+PASO 2 (después) ·  E — el plano de gobernanza se muda a ESA MISMA base
+                    y entonces el commit y su asiento caben en UNA transacción
+                    ⇒ §4·4 se cierra sin protocolo de dos fases
+```
+
+**A es exactamente E sin la segunda mitad**, así que el paso 1 **no es trabajo
+tirado**: es la misma base, ocupada primero por el catálogo y después por la
+gobernanza.
+
+⚠️ **Y lo único que hay que medir antes del paso 2:** cuánto se cruzan hoy las
+tablas de gobernanza con las de producto. Si `datasets` hace `JOIN` con
+`project_files` —y hay una deuda conocida de *«desacoplar dataset de
+project_files»*— ese acoplamiento es el precio real de E, no los bytes. `[medir]`
+
+---
+
 ## 8·quinquies · ⭐⭐⭐ LAS TRES PREGUNTAS DEL OWNER, Y RESULTAN SER UNA
 
 ### ① «¿IRC e Index son una sola unidad?» → **Sí en el PLANO, no en el ESQUEMA**
