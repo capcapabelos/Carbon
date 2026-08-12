@@ -768,11 +768,37 @@ async function esAlterDeEsquema(
   principal: Principal,
   signal?: AbortSignal,
 ): Promise<boolean> {
-  if (!planManda()) return false;
+  return (await diagnosticarAlterDeEsquema(motor, rawSql, principal, signal)).es;
+}
+
+/**
+ * ⚠️⚠️ La misma pregunta, pero **diciendo POR QUÉ NO** cuando la respuesta es no.
+ *
+ * `esAlterDeEsquema` devolvía un booleano, y con él el rechazo salía siempre como
+ * «El SQL Editor no admite "ALTER"» — que es **falso en dos de los tres casos**:
+ *
+ *   · el flag está apagado            → el verbo SÍ está admitido, pero no en este deploy
+ *   · el plan no se pudo leer         → no sabemos ni qué verbo es
+ *   · el plan dice que no es un ALTER → entonces sí, el mensaje era correcto
+ *
+ * Un mensaje que da el mismo motivo para tres causas distintas manda al usuario —y a
+ * quien depure— al sitio equivocado. Es exactamente lo que este repositorio acaba de
+ * documentar en `errores-gobernados-approach.md`: **el texto no puede ser la
+ * identidad**, y menos si es el texto de una causa que no es la real.
+ */
+async function diagnosticarAlterDeEsquema(
+  motor: Parameters<typeof hechosDelPlan>[0]['engine'],
+  rawSql: string,
+  principal: Principal,
+  signal?: AbortSignal,
+): Promise<{ es: boolean; porque: string | null }> {
+  if (!planManda()) return { es: false, porque: 'PLAN_MANDA no está activo en este despliegue' };
   const h = await hechosDelPlan({
     engine: motor, sqlEjecutado: rawSql, session: sesionDePlanificacion(principal), signal,
   });
-  return h.ok && h.hechos.verbo === 'ALTER_SCHEMA';
+  if (!h.ok) return { es: false, porque: `el motor no pudo planificar la sentencia (${h.estado}: ${h.motivo})` };
+  if (h.hechos.verbo !== 'ALTER_SCHEMA') return { es: false, porque: null };
+  return { es: true, porque: null };
 }
 
 /** El verbo efectivo de un DML ya clasificado como escritura. */
@@ -2015,8 +2041,8 @@ const runQueryInner: RunQuery = async (rawSql, principal, opts) => {
     //
     // Es la regla §12·43: un guardián con condición de retirada escrita hay que
     // releerla cuando el mundo cambia, en vez de dejarlo bloqueando para siempre.
-    const alterDeEsquema = await esAlterDeEsquema(motor, rawSql, principal, opts?.signal);
-    if (!DML_VERBS_PERMITIDOS.has(verbo) && !alterDeEsquema) {
+    const diagAlter = await diagnosticarAlterDeEsquema(motor, rawSql, principal, opts?.signal);
+    if (!DML_VERBS_PERMITIDOS.has(verbo) && !diagAlter.es) {
       throw new QueryRejectedError(
         'verb-not-allowed',
         `El SQL Editor no admite "${verbo}" sobre una tabla del Warehouse. ` +
@@ -2033,10 +2059,16 @@ const runQueryInner: RunQuery = async (rawSql, principal, opts) => {
               ? 'Su fuente (`SELECT … FROM …`) no se resuelve: el camino de escritura cualifica el ' +
                 'destino pero no los nombres que lee, así que el motor recibiría un nombre lógico.'
               : verbo.startsWith('ALTER')
-                ? 'Cambiar el esquema exige pasar por el contrato de esquema de Index, o el catálogo ' +
-                  'y la tabla derivan en silencio.'
+                // ⭐ P·5 · el DDL de esquema YA está admitido — con su reconciliación de
+                // Index, que era la condición escrita en este mismo mensaje. Si aun así
+                // se rechaza, el motivo NO es el verbo, y decirlo mal manda a depurar al
+                // sitio equivocado.
+                ? (diagAlter.porque
+                  ? `El DDL de esquema está admitido, pero no se pudo aplicar aquí: ${diagAlter.porque}.`
+                  : 'Ese `ALTER` no es un cambio de esquema (p. ej. `RENAME TO` renombra el OBJETO: '
+                    + 'lo contesta la gramática de catálogo, no el motor).')
                 : 'La matriz está MEDIDA en docs/warehouse-sql/carbon-sql-verbos.md.'),
-        { verb: verbo, allowed: Array.from(DML_VERBS_PERMITIDOS) },
+        { verb: verbo, allowed: Array.from(DML_VERBS_PERMITIDOS), alterDiag: diagAlter.porque },
       );
     }
     const sink = await resolveDatasetRowSink('sql-editor.dml', writeTarget.datasetId, { workspaceId });

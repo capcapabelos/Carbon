@@ -44,7 +44,9 @@
 import { timingSafeEqual } from 'node:crypto';
 import { NextResponse, type NextRequest } from 'next/server';
 import { listEngines, availableSqlEngines } from '@/lib/compute/engines';
-import { elegirMotorDeLectura } from '@/lib/compute/junction';
+import { elegirMotorDeLectura, planManda } from '@/lib/compute/junction';
+import { modoDelAuditor } from '@/lib/compute/plan-auditor';
+import { regimenDeCoordenada } from '@/lib/warehouse/query/coordenada';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -98,6 +100,20 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({
     // ⭐ Lo que de verdad se pregunta: qué motor elige la puerta AQUÍ.
     seleccion: { lectura, escritura },
+    // ⭐⭐ P·5 (2026-08-12) · LOS INTERRUPTORES, porque «está encendido en Vercel» no
+    // es lo mismo que «llega al runtime», y esa diferencia ya costó una tarde.
+    //
+    // Un `ALTER TABLE … ADD COLUMN` rechazado con `verb-not-allowed` tiene DOS causas
+    // posibles —el flag apagado, o un plan que no se pudo leer— y sin esto no hay
+    // forma de distinguirlas desde fuera. Se reporta si están puestos, **nunca su
+    // valor**: son `Encrypted` por algo.
+    interruptores: {
+      planManda: planManda(),
+      auditor: modoDelAuditor(),
+      coordenada: regimenDeCoordenada(),
+      // «¿está definida?», que es la pregunta que separa «no propagó» de «mal valor».
+      PLAN_MANDA_definida: process.env.PLAN_MANDA !== undefined,
+    },
     motores: listEngines().map((a) => {
       const c = a.capabilities();
       return {
