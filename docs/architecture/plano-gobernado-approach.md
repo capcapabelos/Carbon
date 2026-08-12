@@ -329,6 +329,72 @@ Y la regla de conmutación, que es todo el mecanismo:
 
 ---
 
+## 7·quater · F·2 — el ENCUADRE antes de ejecutar: ¿qué políticas implementamos?
+
+🏁 **Decisión del owner (2026-08-12):** se prescinde del vending de credenciales para
+tablas **y vistas** con política de fila o permisos. Es el patrón de UC y de Snowflake,
+y de este último **también nos alimentamos** para el modelo.
+
+### 7·q·1 · La taxonomía real — son CINCO, no dos
+
+Investigado en Snowflake y Unity Catalog. Yo venía hablando de «filtro de fila y máscara
+de columna» como si fueran todo; hay tres más, y dos son baratas para nosotros:
+
+| Tipo | Qué hace | Grano |
+|---|---|---|
+| **Máscara de columna** | Enmascara o redacta el valor **en cada sitio donde la columna aparece** | columna |
+| **Filtro de fila** | Expresión booleana sobre columnas de la tabla: `TRUE` = la sesión puede ver esa fila | fila |
+| ⭐ **Política de proyección** | Decide si una columna **puede aparecer en el resultado** — pero se puede seguir usando para filtrar y unir | columna |
+| **Política de agregación** | Obliga a que la consulta sea agregada, con **tamaño mínimo de grupo** (anti-reidentificación) | tabla |
+| ⭐⭐ **Etiquetas** (*governed tags*) | La política se ata a una **etiqueta**, no a un objeto. En UC son pares clave-valor sobre catálogos, esquemas, tablas, **columnas**, modelos y volúmenes | transversal |
+
+**Y la regla de composición, que hay que copiar tal cual:** *una consulta debe satisfacer
+TODAS las políticas aplicables*, y **una fila excluida por el filtro de fila tampoco
+cuenta en los agregados**. Sin esa segunda parte, la agregación se convierte en un canal
+lateral para leer lo que el filtro ocultó.
+
+### 7·q·2 · Qué nos conviene a NOSOTROS, y por qué
+
+Aplicado a nuestro sustrato — donde **leemos el plan** antes de ejecutar (`plan-reader`),
+que es una ventaja que Snowflake y UC dan por supuesta y nosotros acabamos de ganar:
+
+| | Coste para nosotros | Valor | Veredicto |
+|---|---|---|---|
+| **Máscara de columna** | Bajo: reescribir la proyección del plan | Alto (PII) | ⭐ **F·2·a — primero** |
+| **Filtro de fila** | Medio: inyectar predicado y garantizar que no se esquiva | Alto (multi-inquilino, región) | ⭐ **F·2·b — segundo** |
+| ⭐ **Política de proyección** | **Bajo, y es el regalo**: el plan ya distingue lo PROYECTADO de lo usado en predicados. Para Snowflake es un objeto aparte; para nosotros casi cae solo | Medio-alto: permite unir por `email` sin poder leerlo | 🟡 **F·2·c — barata, entra pronto** |
+| **Política de agregación** | Alto: exige contar grupos y razonar sobre el resultado | Medio: sólo en escenarios de reidentificación | ⏳ **fuera del primer corte** |
+| ⭐⭐ **Etiquetas** | Medio: modelo nuevo en Index + propagación desde la ingesta | **El multiplicador**: sin ellas, cada política es por objeto y no escala | ⭐⭐ **F·2·0 — antes que ninguna política** |
+
+⇒ **Orden: etiquetas → máscara → filtro → proyección.** Y la agregación se documenta
+como conocida y aplazada, no como olvidada.
+
+### 7·q·3 · Las cuatro decisiones de diseño que hay que tomar en F·2
+
+1. ⭐ **¿Expresión inline o función (UDF)?** UC exige una **UDF registrada** con permiso
+   `EXECUTE`, o una función SQL inline. Una UDF nos obligaría a un registro de funciones
+   en el motor; **inline encaja con que nosotros reescribimos el plan**. Propuesta:
+   **inline primero**, y UDF cuando alguien necesite lógica reutilizable.
+2. **¿A quién se aplica?** UC usa una cláusula `TO` con usuarios y grupos. Nosotros
+   tenemos `principal_grants` con `principal_kind` — encaja, **pero sigue sin haber ni un
+   grant de usuario** (§3·2). La política sin sujetos no se puede probar.
+3. **¿Quién puede administrar políticas?** En UC hace falta **`MANAGE` sobre el
+   securable, o ser su dueño**. Nosotros ya tenemos la familia `*_MANAGE_*` en los 17
+   privilegios concedidos: se reutiliza, no se inventa.
+4. **¿Dónde vive el objeto?** En Index, como securable de primera clase con **dueño y
+   versión** — porque el catálogo tiene que **saber que la tabla tiene política para
+   negarse a vender credencial** (§7·ter). Si vive fuera, esa comprobación es una llamada
+   de red en el camino de toda lectura.
+
+### 7·q·4 · Lo que NO se copia
+
+- **La sintaxis `CREATE POLICY`** no es prioritaria: la superficie del cliente es F·5, y
+  llegar por SQL antes que por UI invertiría el objetivo del producto.
+- **Las políticas sobre modelos y volúmenes** de UC: nuestro catálogo aún no las
+  gobierna igual. Entra cuando entren.
+
+---
+
 ## 8 · Bitácora
 
 > Una entrada por sesión. Lo que se midió, lo que se decidió, y lo que cambió de opinión.
@@ -361,6 +427,16 @@ Y la regla de conmutación, que es todo el mecanismo:
   renunciar a nada en el resto del catálogo.
 - **Fuentes de las fuentes:** las fuentes de §10 con las notas de UC/Polaris/Dremio/
   Snowflake.
+- 🏁 **Decidido por el owner:** se prescinde del vending para tablas **y vistas** con
+  política de fila o permisos.
+- ⭐ **Encuadre de F·2 medido (§7·quater): son CINCO tipos de política, no dos.** Se me
+  habían quedado fuera la **política de proyección** (ver la columna en un `JOIN` pero
+  no en el resultado) y la **de agregación** (tamaño mínimo de grupo). Y la regla de
+  composición que hay que copiar entera: **una fila excluida por el filtro tampoco
+  cuenta en los agregados** — sin eso, la agregación es un canal lateral.
+- ⭐ **Y una ventaja nuestra que ellos dan por supuesta:** como leemos el PLAN antes de
+  ejecutar, la política de PROYECCIÓN nos sale casi gratis — el plan ya distingue lo
+  proyectado de lo usado en predicados. En Snowflake es un objeto aparte.
 
 ---
 
@@ -398,3 +474,9 @@ Y la regla de conmutación, que es todo el mecanismo:
   [Credential vending en Dremio](https://www.dremio.com/blog/iceberg-credential-vending/) ·
   [Securing your Iceberg lakehouse (Dremio)](https://www.dremio.com/blog/securing-your-apache-iceberg-data-lakehouse/) ·
   [Snowflake Horizon vs Unity Catalog](https://www.snowflake.com/en/blog/engineering/iceberg-catalog-snowflake-horizon-vs-unity-catalog/)
+- **Taxonomía de políticas:** [row access policies](https://docs.snowflake.com/en/user-guide/security-row-intro) ·
+  [aggregation policies](https://docs.snowflake.cn/en/user-guide/aggregation-policies) ·
+  [projection y masking en la práctica](https://cloudyard.in/2024/11/data-security-with-snowflake-row-access-masking-and-projection-policies/) ·
+  [ABAC en Unity Catalog — conceptos](https://docs.databricks.com/aws/en/data-governance/unity-catalog/abac/core-concepts) ·
+  [crear políticas ABAC](https://docs.databricks.com/gcp/en/data-governance/unity-catalog/abac/policies) ·
+  [ABAC, governed tags y clasificación, ya GA](https://www.databricks.com/blog/abac-row-filtering-and-column-masking-policies-governed-tags-and-data-classification-are-now)
