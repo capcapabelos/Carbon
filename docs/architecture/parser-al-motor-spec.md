@@ -230,7 +230,7 @@ Cada una con su gate. Ninguna se declara hecha sin él.
 | 🏁 **P·0** | **¿Qué devuelve `AnalyzePlan` de verdad?** — **HECHO 2026-08-12**. Hipótesis refutada: no hay API estructurada. Pero el plan de texto lleva coordenada segmentada, privilegio requerido y rol destino/fuente (§5) | corrido en el pod del puente contra `spark 4.1.2-stackable26.7.0`, las 5 formas |
 | **P·1** | **El inventario de operaciones**: qué verbos queremos, y para cada uno *privilegio · objeto · grano · reconciliación en Index*. ⭐ Más barato de lo previsto: **el motor ya emite el privilegio de escritura por relación**, así que P·1 es sobre todo *traducir* su vocabulario al nuestro (`TABLE_WRITE_DATA`…), no inventarlo | el documento, revisado · y una sonda que compare lo que el plan dice exigir contra lo que `CATALOG_OPS` exige hoy |
 | **P·2** | ⭐ **Los GRANTS DE USUARIO** — no un autorizador nuevo, y tampoco OpenFGA todavía. El mapa (`CATALOG_OPS`) y el decisor (`decidePrivilege`) ya existen; lo que no existe es un solo grant de usuario, así que la retícula no se puede encender | `principal_grants` con filas `principal_kind='user'` · y el control negativo: un usuario SIN grant recibe una denegación de verdad, no un `allow` por omisión |
-| **P·3** | **El plan del motor pasa a MANDAR** en el descubrimiento de objetos (hoy sólo audita, incluso en `enforce`) | `check:plan-diferencial` a **0 discrepancias**, no a 7 |
+| **P·3** | **El plan del motor pasa a MANDAR** en el descubrimiento de objetos (hoy sólo audita, incluso en `enforce`) | ⚠️ **el criterio se corrigió** — ver §7·bis. No es «0 discrepancias»: es **0 sin veredicto**, más el privilegio completo y el coste medido |
 | **P·4** | **Retirar `locateDmlCommand` y la lista de 5 verbos.** Y con ella el desacuerdo con `classifyForRouting` | la lista no existe en el repo · trinquete |
 | **P·5** | **Los verbos nuevos**, uno a uno, cada uno con su reconciliación de Index. `ALTER TABLE … ADD COLUMN` es el primero | por verbo: e2e que escribe Y comprueba que Index no quedó rancio |
 
@@ -238,6 +238,63 @@ Cada una con su gate. Ninguna se declara hecha sin él.
 lector del plan es cambiar un mecanismo medido por uno sin medir. Hoy el diferencial
 dice **7 discrepancias**: cada una es una decisión pendiente sobre cuál de los dos
 miente, y hasta que sean cero no se puede retirar al perdedor.
+
+---
+
+## 7·bis · P·3 — el criterio que escribí estaba mal, y lo hecho el 2026-08-12
+
+### ⛔ «`check:plan-diferencial` a 0 discrepancias» era insatisfacible
+
+Las 10 discrepancias **no son defectos que arreglar**: en las 10 gana el lector nuevo, y
+el viejo no puede alcanzarle **por construcción** — `scanTableRefs` sólo mira tras
+`FROM`/`JOIN`, así que jamás verá el destino de un `UPDATE`. Llegar a 0 exigiría
+mejorar el escáner que P·4 va a **borrar**.
+
+⇒ **El criterio correcto es «0 discrepancias SIN VEREDICTO»**, que es lo que el
+trinquete ya mide (`nuevas 0`). Cada diferencia investigada y con su ganador nombrado.
+Un número redondo como meta era, otra vez, un umbral sin derivar (§12·38).
+
+### 🏁 Lo hecho, con su medición
+
+| | Qué | Evidencia |
+|---|---|---|
+| 🏁 | ⭐⭐ **El privilegio compuesto ya no se corta** | la clase `[A-Z_]+` no incluía la coma ⇒ `INSERT OVERWRITE` se leía `INSERT` (**el borrado desaparecía**) y `MERGE` se leía `UPDATE` (la inserción, invisible). Ahora `privilegiosRequeridos: string[]` |
+| 🏁 | **Dos casos nuevos en el corpus, capturados del motor real** | `insert-overwrite` → `['INSERT','DELETE']` · `merge-con-insert` → `['UPDATE','INSERT']` · 33 fixtures |
+| 🏁 | ⭐ **Otro verbo perdido por la regex** | `extractDmlTarget` devuelve `null` para `INSERT OVERWRITE`: `locateDmlCommand` busca `INSERT INTO` y un overwrite no lleva `INTO`. Mismo accidente que bloquea `ALTER TABLE … ADD COLUMN` |
+| 🏁 | **El coste de esperar el plan, medido** | ver abajo |
+
+### ⭐ El coste de que el plan MANDE — medido, y es una sorpresa
+
+Contra el motor real, sesión caliente, dentro del pod del puente:
+
+```
+SELECT 1 (ejecutar)               p50  54.2 ms
+EXPLAIN EXTENDED de un SELECT     p50  34.0 ms
+EXPLAIN EXTENDED de un UPDATE     p50  35.5 ms
+EXPLAIN EXTENDED de un MERGE      p50  31.3 ms
+```
+
+**Esperar el plan cuesta ~35 ms y es MÁS BARATO que ejecutar `SELECT 1`**, porque no
+lanza job. Y es plano: no crece con la complejidad de la sentencia, porque el plan
+*parsed* es anterior a la resolución.
+
+⇒ El motivo escrito para que `shadow` no espere —*«medir no puede costarle latencia al
+usuario»*— **se sostiene mucho menos de lo que parecía**. Y el trabajo del motor ya se
+está pagando hoy: en `shadow` el `EXPLAIN` se lanza igual, sólo que sin esperarlo. Lo
+que P·3 añade no es carga: es **35 ms de latencia**.
+
+⚠️ Medido *dentro del pod*: excluye el salto HTTP de Vercel al puente. El número de
+punta a punta hay que medirlo aparte antes de flipar nada.
+
+### Lo que queda de P·3
+
+El **cableado**: que `route.ts` y `junction.ts` tomen los objetos del plan en vez de
+`scanTableRefs`/`extractDmlTarget`. No está hecho, y arrastra dos decisiones de
+comportamiento que hay que tomar a propósito, no de rebote:
+
+1. **Fail-closed de verdad**: si el motor no contesta, **no se ejecuta**. Hoy la query
+   sale igual porque el auditor no puede ser un modo de fallo.
+2. **Los 35 ms** pasan a estar en el camino de toda query.
 
 ---
 

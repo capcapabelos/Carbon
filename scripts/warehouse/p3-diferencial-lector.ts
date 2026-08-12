@@ -121,6 +121,23 @@ const ESTUDIADAS: Record<string, string> = {
   'merge:tablas': 'ídem: el viejo no veía NI destino NI origen del MERGE.',
   'insert-values:tablas': 'ídem.',
   'insert-select:tablas': 'ídem: el viejo veía sólo la FUENTE.',
+  'insert-overwrite:tablas': 'ídem: el viejo veía sólo la FUENTE.',
+  'merge-con-insert:tablas': 'ídem: el viejo no veía NI destino NI origen del MERGE.',
+
+  // ── ⭐⭐⭐ P·3 · Y UNA SUBFAMILIA NUEVA: el verbo que no está en la lista ────
+  //
+  // `insert-overwrite:destino` no es «el viejo se descompone»: es que el viejo
+  // **no reconoce la sentencia en absoluto**. `locateDmlCommand` busca `INSERT\s+INTO`,
+  // y un `INSERT OVERWRITE` no lleva `INTO` ⇒ `extractDmlTarget` devuelve `null`.
+  //
+  // ⇒ Es EXACTAMENTE el mismo accidente que bloquea `ALTER TABLE … ADD COLUMN`:
+  // `classifyForRouting` dice «esto escribe», la lista de verbos no sabe leer su
+  // destino, y la ruta responde «no declara un destino reconocible» culpando al SQL del
+  // usuario. Otro verbo perdido por una regex, no por una decisión.
+  //
+  // Veredicto: **gana el nuevo, y de calle.** El motor no sólo nombra el destino: lo
+  // anota con `INSERT,DELETE`, que además dice que ese verbo BORRA.
+  'insert-overwrite:destino': 'el viejo NO reconoce el verbo (busca `INSERT INTO`, y un OVERWRITE no lleva INTO). Gana el nuevo.',
 
   // ── ⭐⭐ La que decide de verdad ───────────────────────────────────────────
   //

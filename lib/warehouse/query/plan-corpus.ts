@@ -48,7 +48,7 @@ export interface CasoDelPlan {
 
 /** Azúcar para no repetir los campos vacíos en cada lectura. */
 const lee = (referencias: string[][], extra: Partial<HechosDelPlan> = {}): HechosDelPlan => ({
-  verbo: 'SELECT', destino: null, privilegioRequerido: null, argumentos: null,
+  verbo: 'SELECT', destino: null, privilegiosRequeridos: null, argumentos: null,
   referencias, funcionesDeTabla: [], ...extra,
 });
 
@@ -151,31 +151,31 @@ export const PLAN_CORPUS: CasoDelPlan[] = [
   // ── escrituras ────────────────────────────────────────────────────────────
   {
     id: 'update-pelado', sql: 'UPDATE diets SET kcal = 1 WHERE id = 2',
-    espera: lee([['diets']], { argumentos: "[assignment('kcal, 1)], ('id = 2)", verbo: 'UPDATE', destino: ['diets'], privilegioRequerido: 'UPDATE' }),
+    espera: lee([['diets']], { argumentos: "[assignment('kcal, 1)], ('id = 2)", verbo: 'UPDATE', destino: ['diets'], privilegiosRequeridos: ['UPDATE'] }),
     confianza: 'estandar',
     porque: 'El destino y el privilegio, los dos del plan. Hoy el destino lo saca `extractDmlTarget` y el privilegio no lo sabe nadie.',
   },
   {
     id: 'update-cualificado', sql: 'UPDATE main.default.diets SET kcal = 1 WHERE id = 2',
-    espera: lee([['main', 'default', 'diets']], { argumentos: "[assignment('kcal, 1)], ('id = 2)", verbo: 'UPDATE', destino: ['main', 'default', 'diets'], privilegioRequerido: 'UPDATE' }),
+    espera: lee([['main', 'default', 'diets']], { argumentos: "[assignment('kcal, 1)], ('id = 2)", verbo: 'UPDATE', destino: ['main', 'default', 'diets'], privilegiosRequeridos: ['UPDATE'] }),
     confianza: 'estandar',
     porque: '⭐ El destino YA cualificado. Es la regresión que llegó a producción: `qualifyWriteTarget` lo cualificaba otra vez → `main.default.main.default.diets`.',
   },
   {
     id: 'delete-simple', sql: 'DELETE FROM diets WHERE id = 2',
-    espera: lee([['diets']], { argumentos: "('id = 2)", verbo: 'DELETE', destino: ['diets'], privilegioRequerido: 'DELETE' }),
+    espera: lee([['diets']], { argumentos: "('id = 2)", verbo: 'DELETE', destino: ['diets'], privilegiosRequeridos: ['DELETE'] }),
     confianza: 'estandar',
     porque: 'El caso base del borrado.',
   },
   {
     id: 'delete-igualdad-negada', sql: "DELETE FROM diets WHERE nombre <> 'x'",
-    espera: lee([['diets']], { argumentos: "NOT ('nombre = x)", verbo: 'DELETE', destino: ['diets'], privilegioRequerido: 'DELETE' }),
+    espera: lee([['diets']], { argumentos: "NOT ('nombre = x)", verbo: 'DELETE', destino: ['diets'], privilegiosRequeridos: ['DELETE'] }),
     confianza: 'estandar',
     porque: '⭐⭐ **La sentencia de P·6.** Es la que borra las filas NULL sin decirlo (C3). Aquí sólo se capturan sus hechos; que el PREDICADO sea legible en el plan es lo que decidirá si P·6 puede mitigar.',
   },
   {
     id: 'cte-antes-de-dml', sql: 'WITH x AS (SELECT 1 AS n) UPDATE diets SET kcal = 1 WHERE id = 2',
-    espera: lee([['diets']], { argumentos: "[assignment('kcal, 1)], ('id = 2)", verbo: 'UPDATE', destino: ['diets'], privilegioRequerido: 'UPDATE' }),
+    espera: lee([['diets']], { argumentos: "[assignment('kcal, 1)], ('id = 2)", verbo: 'UPDATE', destino: ['diets'], privilegiosRequeridos: ['UPDATE'] }),
     confianza: 'estandar',
     porque: '⭐ El prólogo que el ancla `^` de `qualifyWriteTarget` no veía, y que la dejaba '
       + 'devolver el SQL intacto EN SILENCIO. ✅ MEDIDO: el `UpdateTable` cuelga del nodo '
@@ -197,31 +197,57 @@ export const PLAN_CORPUS: CasoDelPlan[] = [
   },
   {
     id: 'merge', sql: 'MERGE INTO destino d USING origen o ON d.id = o.id WHEN MATCHED THEN UPDATE SET d.v = o.v',
-    espera: lee([['destino'], ['origen']], { argumentos: "('d.id = 'o.id), [updateaction(None, assignment('d.v, 'o.v), false)], false", verbo: 'MERGE', destino: ['destino'], privilegioRequerido: 'UPDATE' }),
+    espera: lee([['destino'], ['origen']], { argumentos: "('d.id = 'o.id), [updateaction(None, assignment('d.v, 'o.v), false)], false", verbo: 'MERGE', destino: ['destino'], privilegiosRequeridos: ['UPDATE'] }),
     confianza: 'estandar',
     porque: '⚠️ El MERGE tiene destino Y origen. Cuál sea el privilegio declarado con sólo un WHEN MATCHED es justo lo que hay que medir.',
   },
+  // ── ⭐⭐⭐ P·3 · EL PRIVILEGIO COMPUESTO ──────────────────────────────────
+  //
+  // Los dos casos que P·1 destapó midiendo el motor real: hay escrituras que declaran
+  // MÁS DE UN privilegio, separados por coma. Mientras el lector los cortaba en la
+  // primera coma, un `INSERT OVERWRITE` se reportaba como un `INSERT` a secas y **el
+  // borrado desaparecía del parte**. Con el lector auditando eso era un dato incompleto;
+  // en cuanto MANDE, es conceder lo que nadie miró.
+  {
+    id: 'insert-overwrite', sql: 'INSERT OVERWRITE destino SELECT * FROM origen',
+    espera: lee([['destino'], ['origen']], {
+      argumentos: "'UnresolvedRelation [destino], [__required_write_privileges__=INSERT,DELETE], false, true, false, false",
+      verbo: 'INSERT', destino: ['destino'], privilegiosRequeridos: ['INSERT', 'DELETE'],
+    }),
+    confianza: 'estandar',
+    porque: '⭐⭐ El motor declara **INSERT,DELETE**: un overwrite BORRA, y quien autorice sólo el INSERT está autorizando un borrado sin verlo.',
+  },
+  {
+    id: 'merge-con-insert',
+    sql: 'MERGE INTO destino d USING origen o ON d.id = o.id WHEN MATCHED THEN UPDATE SET d.v = o.v WHEN NOT MATCHED THEN INSERT *',
+    espera: lee([['destino'], ['origen']], {
+      argumentos: "('d.id = 'o.id), [updateaction(None, assignment('d.v, 'o.v), false)], [insertstaraction(None)], false",
+      verbo: 'MERGE', destino: ['destino'], privilegiosRequeridos: ['UPDATE', 'INSERT'],
+    }),
+    confianza: 'estandar',
+    porque: '⭐ El MERGE con `WHEN NOT MATCHED` declara **UPDATE,INSERT** — y el de arriba, sin esa cláusula, sólo UPDATE. El privilegio depende de las RAMAS del merge, no del verbo.',
+  },
   {
     id: 'insert-values', sql: 'INSERT INTO diets VALUES (1, 2)',
-    espera: lee([['diets']], { argumentos: "'UnresolvedRelation [diets], [__required_write_privileges__=INSERT], false, false, false, false", verbo: 'INSERT', destino: ['diets'], privilegioRequerido: 'INSERT' }),
+    espera: lee([['diets']], { argumentos: "'UnresolvedRelation [diets], [__required_write_privileges__=INSERT], false, false, false, false", verbo: 'INSERT', destino: ['diets'], privilegiosRequeridos: ['INSERT'] }),
     confianza: 'estandar',
     porque: '⚠️ INSERT está FUERA del contrato v1, pero se captura: el día que entre, su forma ya estará medida.',
   },
   {
     id: 'insert-select', sql: 'INSERT INTO destino SELECT * FROM origen',
-    espera: lee([['destino'], ['origen']], { argumentos: "'UnresolvedRelation [destino], [__required_write_privileges__=INSERT], false, false, false, false", verbo: 'INSERT', destino: ['destino'], privilegioRequerido: 'INSERT' }),
+    espera: lee([['destino'], ['origen']], { argumentos: "'UnresolvedRelation [destino], [__required_write_privileges__=INSERT], false, false, false, false", verbo: 'INSERT', destino: ['destino'], privilegiosRequeridos: ['INSERT'] }),
     confianza: 'estandar',
     porque: '⭐ El que quedó fuera porque «la fuente no se resuelve». Aquí se ve si el plan da fuente y destino por separado — que era el único obstáculo real.',
   },
   {
     id: 'ctas', sql: 'CREATE TABLE nueva AS SELECT * FROM origen',
-    espera: lee([['origen']], { argumentos: "unresolvedtablespec(None, optionlist(), None, None, None, None, false), false, false", verbo: 'CTAS', destino: ['nueva'], privilegioRequerido: null }),
+    espera: lee([['origen']], { argumentos: "unresolvedtablespec(None, optionlist(), None, None, None, None, false), false, false", verbo: 'CTAS', destino: ['nueva'], privilegiosRequeridos: null }),
     confianza: 'estandar',
     porque: '⭐ El CTAS es el caso donde `splitCtas` parte el SQL a mano. Si el plan da cabecera y cuerpo separados, esa pieza sobra.',
   },
   {
     id: 'create-table', sql: 'CREATE TABLE nueva (id INT, v STRING) USING iceberg',
-    espera: lee([], { argumentos: "[columndefinition(id, IntegerType, true, None, None, None, None, {}), columndefinition(v, StringType, true, None, None, None, None, {})], unresolvedtablespec(Some(iceberg), optionlist(), None, None, None, None, false), false", verbo: 'CREATE_TABLE', destino: ['nueva'], privilegioRequerido: null }),
+    espera: lee([], { argumentos: "[columndefinition(id, IntegerType, true, None, None, None, None, {}), columndefinition(v, StringType, true, None, None, None, None, {})], unresolvedtablespec(Some(iceberg), optionlist(), None, None, None, None, false), false", verbo: 'CREATE_TABLE', destino: ['nueva'], privilegiosRequeridos: null }),
     confianza: 'estandar',
     porque: 'Sin FROM y sin plan de tablas — el tercer camino que W4 abrió en la puerta.',
   },

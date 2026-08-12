@@ -177,7 +177,7 @@ export function leerPlan(explicacion: string): LecturaDelPlan {
   const referencias: Ref[] = [];
   const vistas = new Set<string>();
   let destino: Ref | null = null;
-  let privilegioRequerido: string | null = null;
+  let privilegiosRequeridos: string[] | null = null;
 
   for (const m of txt.matchAll(/'?UnresolvedRelation \[([^\]]*)\], \[([^\]]*)\]/g)) {
     const ref = partes(m[1]!);
@@ -187,8 +187,19 @@ export function leerPlan(explicacion: string): LecturaDelPlan {
     // ⭐ El destino de escritura lo marca el PROPIO Spark. No se deduce de la posición
     // en el texto —que es lo que hacía `extractDmlTarget`— sino de lo que el motor
     // declara que va a necesitar.
-    const priv = anot.match(/__required_write_privileges__=([A-Z_]+)/)?.[1];
-    if (priv && destino === null) { destino = ref; privilegioRequerido = priv; }
+    // ⚠️⚠️ P·3 · la clase de carácter llevaba `[A-Z_]+`, **sin la coma**, y eso CORTABA
+    // el privilegio compuesto. Medido en P·1 contra el motor real:
+    //
+    //   INSERT OVERWRITE → `INSERT,DELETE`   se leía `INSERT`   ⇒ el borrado, invisible
+    //   MERGE            → `UPDATE,INSERT`   se leía `UPDATE`   ⇒ la inserción, invisible
+    //
+    // No importaba mientras el lector sólo AUDITABA. En cuanto mande, autorizar por un
+    // privilegio incompleto **concede lo que nadie miró**, que es peor que denegar.
+    const priv = anot.match(/__required_write_privileges__=([A-Z_,]+)/)?.[1];
+    if (priv && destino === null) {
+      destino = ref;
+      privilegiosRequeridos = priv.split(',').map((s) => s.trim()).filter(Boolean);
+    }
 
     // La CTE se excluye por su nombre simple; una tabla del Warehouse cualificada
     // (`main.default.x`) nunca puede ser una CTE, porque una CTE no lleva coordenada.
@@ -227,7 +238,7 @@ export function leerPlan(explicacion: string): LecturaDelPlan {
   }
 
   const hechos: HechosDelPlan = {
-    verbo, destino, privilegioRequerido, referencias, funcionesDeTabla, argumentos,
+    verbo, destino, privilegiosRequeridos, referencias, funcionesDeTabla, argumentos,
   };
   return { ok: true, hechos };
 }

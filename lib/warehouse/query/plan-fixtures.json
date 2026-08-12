@@ -157,6 +157,16 @@
       "sql": "SELECT * FROM information_schema.tables",
       "ok": true,
       "parsed": "'Project [*]\n+- 'UnresolvedRelation [information_schema, tables], [], false"
+    },
+    "insert-overwrite": {
+      "sql": "INSERT OVERWRITE destino SELECT * FROM origen",
+      "ok": true,
+      "parsed": "'InsertIntoStatement 'UnresolvedRelation [destino], [__required_write_privileges__=INSERT,DELETE], false, true, false, false\n+- 'Project [*]\n   +- 'UnresolvedRelation [origen], [], false"
+    },
+    "merge-con-insert": {
+      "sql": "MERGE INTO destino d USING origen o ON d.id = o.id WHEN MATCHED THEN UPDATE SET d.v = o.v WHEN NOT MATCHED THEN INSERT *",
+      "ok": true,
+      "parsed": "'MergeIntoTable ('d.id = 'o.id), [updateaction(None, assignment('d.v, 'o.v), false)], [insertstaraction(None)], false\n:- 'SubqueryAlias d\n:  +- 'UnresolvedRelation [destino], [__required_write_privileges__=UPDATE,INSERT], false\n+- 'SubqueryAlias o\n   +- 'UnresolvedRelation [origen], [], false"
     }
   }
 }

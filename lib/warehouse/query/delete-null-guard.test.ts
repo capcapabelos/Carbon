@@ -12,7 +12,7 @@ import { riesgoDeBorradoConNulos, explicarRiesgo, modoDelGuardian } from './dele
 import type { HechosDelPlan } from './plan-facts';
 
 const del = (argumentos: string): HechosDelPlan => ({
-  verbo: 'DELETE', destino: ['t'], privilegioRequerido: 'DELETE',
+  verbo: 'DELETE', destino: ['t'], privilegiosRequeridos: ['DELETE'],
   referencias: [['t']], funcionesDeTabla: [], argumentos,
 });
 

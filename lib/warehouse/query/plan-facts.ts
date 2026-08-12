@@ -23,9 +23,19 @@ export interface HechosDelPlan {
   verbo: Verbo;
   /** El destino de ESCRITURA, ya partido. `null` en una lectura. */
   destino: Ref | null;
-  /** ⭐ Lo que el propio Spark declara que hace falta (`__required_write_privileges__`).
-   *  Es el dato exacto que la puerta usa para autorizar, y no lo inventamos nosotros. */
-  privilegioRequerido: string | null;
+  /**
+   * ⭐ Lo que el propio Spark declara que hace falta (`__required_write_privileges__`).
+   * Es el dato exacto que la puerta usa para autorizar, y no lo inventamos nosotros.
+   *
+   * ⚠️⚠️ **Es una LISTA, y eso no es cosmética.** Medido en P·1 contra el motor real:
+   * el privilegio viene COMPUESTO en dos de las seis escrituras de datos —
+   * `INSERT OVERWRITE` declara `INSERT,DELETE` y un `MERGE` declara `UPDATE,INSERT`.
+   * Mientras esto fue `string`, la expresión que lo leía cortaba en la coma y el
+   * `OVERWRITE` se reportaba como un `INSERT` a secas: **el borrado desaparecía del
+   * parte**. Autorizar por un privilegio incompleto es peor que no autorizar, porque
+   * concede lo que nadie miró.
+   */
+  privilegiosRequeridos: string[] | null;
   /**
    * TODA referencia en posición de tabla, resuelva o no.
    *
