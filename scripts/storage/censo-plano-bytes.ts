@@ -99,17 +99,32 @@ async function main(): Promise<void> {
   })).json()) as any).warehouses ?? []) as { id: string; name: string }[];
   console.log(`warehouses en el catálogo: ${warehouses.length} — ${warehouses.map((w) => w.name).join(', ')}\n`);
 
+  // ⚠️ **Y hay que SEGUIR LA PAGINACIÓN.** El `/v1/config` sirve
+  // `rest-page-size: 100` y `main.default` tiene **99 tablas**: una más y este
+  // censo truncaría en silencio, exactamente igual que truncó al recorrer un solo
+  // warehouse. Un listado que no sigue el `next-page-token` no mide de menos:
+  // mide mal y no lo dice.
+  async function paginado(ruta: string, campo: 'namespaces' | 'identifiers', tok: string): Promise<any[]> {
+    const acc: any[] = [];
+    let pageToken: string | undefined;
+    do {
+      const sep = ruta.includes('?') ? '&' : '?';
+      const r = await api(pageToken ? `${ruta}${sep}pageToken=${encodeURIComponent(pageToken)}` : ruta, tok);
+      acc.push(...(r?.[campo] ?? []));
+      pageToken = r?.['next-page-token'] ?? undefined;
+    } while (pageToken);
+    return acc;
+  }
+
   const vivas: { wh: string; ns: string; name: string; loc: string; md: any }[] = [];
   for (const w of warehouses) {
     PREFIX = w.id;
-    const nss: string[][] = [];
-    for (const n of (await api('namespaces', tok)).namespaces ?? []) nss.push(n);
+    const nss: string[][] = await paginado('namespaces', 'namespaces', tok);
     for (const n of [...nss])
-      for (const h of (await api(`namespaces?parent=${encodeURIComponent(n.join(NS_SEP))}`, tok)).namespaces ?? [])
-        nss.push(h);
+      nss.push(...(await paginado(`namespaces?parent=${encodeURIComponent(n.join(NS_SEP))}`, 'namespaces', tok)));
     for (const ns of nss) {
       const enc = encodeURIComponent(ns.join(NS_SEP));
-      for (const t of (await api(`namespaces/${enc}/tables`, tok)).identifiers ?? []) {
+      for (const t of await paginado(`namespaces/${enc}/tables`, 'identifiers', tok)) {
         const lt = await api(`namespaces/${enc}/tables/${encodeURIComponent(t.name)}`, tok);
         if (!lt?.metadata) continue;
         vivas.push({ wh: w.name, ns: ns.join('.'), name: t.name, loc: lt.metadata.location ?? '', md: lt.metadata });

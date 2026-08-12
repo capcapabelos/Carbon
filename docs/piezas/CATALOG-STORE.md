@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Versión** | **v0.4** — *capas 1 a 4 de 5* |
-| **Estado** | 🚧 **En trazado** · capas 1-4 medidas · ⛔ **la ventana de recuperación está vacía** |
+| **Versión** | **v1.0** — *las cinco capas* |
+| **Estado** | 🏁 **Trazada y medida** · ⛔ **la ventana de recuperación está vacía** |
 | **Última medición** | **2026-08-12** |
 
 > Se traza por capas: **1 el sustrato · 2 el commit · 3 el ciclo de vida · 4 quién
@@ -466,11 +466,115 @@ aquellos a los que apunta el `warehouse_id` de Index. Su única asignación es
 
 ---
 
-## Lo que falta por trazar
+## Capa 5 · El contrato
 
-| Capa | La pregunta que responde |
+### ① Lo que declara, y la trampa que lleva dentro
+
+```json
+// GET /v1/config?warehouse=lakehouse
+"overrides": { "uri": "https://…railway.app/catalog", "idempotency-key-lifetime": "PT30M" },
+"defaults":  { "prefix": "4fb824d4-…", "rest-page-size": "100", "s3.delete-enabled": "false" },
+"endpoints": [ …25… ]
+```
+
+La distinción no es cosmética: **`overrides` manda sobre lo que el cliente tenga
+configurado; `defaults` sólo rellena huecos.** Y en `overrides` va **`uri`**.
+
+> ⭐⭐ **Si la cara reenviara este `/config` tal cual, cada motor se
+> auto-redirigiría a Lakekeeper en su primera llamada** — y toda la gobernanza se
+> saltaría sola, por diseño del protocolo y sin que nadie hiciera nada mal.
+>
+> Medido: **no lo reenvía.** Nuestro `/config` no lleva `uri`.
+> ```bash
+> curl -s https://app.paladio.io/api/iceberg/v1/config
+> {"defaults":{},"overrides":{"oauth2-server-uri":"…/realms/lakehouse/…","scope":"openid"},
+>  "endpoints":[], "index-catalog":"declara el inquilino con `warehouse=w_<workspace…>`"}
+> ```
+
+### ② La cara cubre 13 de 25 — y falla cerrada
+
+`routeCatalogRequest` reconoce **13 operaciones**. Lo que el catálogo ofrece y la
+cara **no** enruta:
+
+| No enrutado | Qué se pierde por la puerta |
 |---|---|
-| **5 · el contrato** | Los **25 endpoints** que declara (frente a los `[]` de nuestra cara), qué no existe (`…/plan`), y qué de eso nos ata |
+| ⭐ `POST /v1/{prefix}/transactions/commit` | **El commit multi-tabla** que la capa 2 encontró: existe, y por la puerta es inalcanzable |
+| ⭐ `POST /v1/{prefix}/tables/rename` · `…/views/rename` | Renombrar. Lo hace el ciclo W1 — **yendo directo a Lakekeeper** |
+| ⭐ `POST …/namespaces/{ns}/register` | Registrar una tabla existente. Lo usa `register_service.py`, también por fuera |
+| ⭐ `GET …/tables/{table}/credentials` | **La vía estándar y separada de pedir credencial.** Un motor que la use en vez de la cabecera de delegación se queda sin llave |
+| `HEAD` de namespace, tabla y vista | Comprobar existencia |
+| `POST …/namespaces/{ns}/properties` | Propiedades de namespace |
+| `POST …/tables/{table}/metrics` | Los informes de escaneo del motor |
+| `POST …/views/{view}` | Actualizar una vista |
+
+Lo no enrutado **se rechaza, no se reenvía**:
+
+```ts
+if (!routed) return 404 'operación no gobernada: ${método} /v1/${ruta}'
+```
+
+Eso está bien —fallar cerrado es la decisión correcta— y tiene un precio que
+conviene decir en voz alta: **la puerta es más estrecha que el catálogo**, y las
+capacidades que hoy usamos de las bloqueadas (renombrar, registrar) funcionan
+**porque van por fuera de ella**. No falta la capacidad: falta *por la puerta*.
+
+> ⚠️ **Y el `404` vuelve a ser el mismo.** «No existe» (capa 5), «no puedes»
+> (capa 4) y «no está enrutado» comparten código de error. Tres causas distintas,
+> un solo síntoma — y la primera hipótesis de cualquiera será siempre la
+> equivocada.
+
+### ③ `endpoints: []` — no declaramos nada
+
+La spec REST usa ese campo desde 1.6 para que el cliente sepa qué pedir. **El
+nuestro está vacío**, así que un motor moderno sólo puede descubrir por ensayo y
+error… y todos los errores son `404`. Declararlo con las 13 reales es barato y
+convierte un misterio en un contrato.
+
+### ④ La paginación: a **una tabla** del corte
+
+```
+rest-page-size: 100          main.default: 99 tablas
+con ?pageSize=10  →  next-page-token: SÍ, hay más
+```
+
+La paginación funciona y el catálogo la anuncia. **El censo de
+[DATA-STORAGE](DATA-STORAGE.md) no la seguía**: una tabla más en `main.default` y
+habría truncado en silencio — el mismo fallo que ya cometió al recorrer un solo
+warehouse, esperando a repetirse.
+
+⇒ **Arreglado hoy** (`censo-plano-bytes.ts` sigue el `next-page-token`), con el
+mismo resultado: 188.
+
+### ⑤ Capacidades completas y sin estrenar
+
+| | |
+|---|---|
+| **Vistas** | 7 endpoints en el catálogo, 4 enrutados por la cara, **0 vistas** en todo el warehouse |
+| **Formato v3** | `allowed-format-versions: [1,2,3]`, y **las 188 tablas son v2** |
+| **Métricas de escaneo** | el catálogo acepta los informes que los motores emiten; **nadie los manda**, y son la materia prima de cualquier decisión de compactación |
+| **Idempotencia** | anunciada (`PT30M`), tabla vacía — capa 2·④ |
+
+### ⑥ Qué de todo esto nos ata
+
+| | |
+|---|---|
+| ⛔ **No existe `…/plan`** | Sin *server-side scan planning* la planificación la paga el cliente leyendo **1.271 manifiestos**. Es además la costura por donde entraría la política de celda: sin ese endpoint, no hay dónde ponerla |
+| ⛔⛔ **El catálogo es la fuente, no un índice** (capa 2) | Cambiar de catálogo **no es copiar ficheros**: los `metadata.json` de R2 son salidas, y el estado vivo —refs, snapshots, logs, propiedades— está en 44 tablas de un Postgres. Migrar es *reconstruir*, y hoy nadie lo ha ensayado |
+| 🟡 **Un contrato estándar de verdad** | Salvo `…/plan`, lo que declara es la spec. Un motor cualquiera habla con esto sin saber que existimos — que era el objetivo, y se cumple |
+
+---
+
+## Lo que falta — con su gate
+
+| | Qué | Gate |
+|---|---|---|
+| ⛔⛔ | **Recuperación real**: o el borrado blando protege bytes, o se deja de prometer 7 días | Dropear una tabla, esperar, `undrop`, y **leer sus filas** |
+| ⛔⛔ | **Dar de alta al writer y a la cara en los 4 warehouses `carbon-prod-w-*`**, o retirarlos | El `404` de la capa 4 pasa a `200` para `warehouse-writer` |
+| ⛔ | **Mandar la clave de idempotencia** en el commit, o decidir que el JOP la sustituye | Un reintento del mismo commit con `idempotency_record` a 1 fila |
+| ⛔ | **Declarar `endpoints[]` en nuestra cara** | `/api/iceberg/v1/config` lista las 13 |
+| ⛔ | **Recoger los tags `carbon-precomp-…`** | Un barrido que los caduque sin tocar los vivos |
+| 🟡 | **Roles en vez de 13 aristas por sujeto** | Revocar el acceso de un servicio en **una** operación |
+| 🟡 | **Un `oidc~trino-junction` que no existe** | Que las asignaciones sólo nombren sujetos del censo |
 
 ---
 
@@ -478,6 +582,7 @@ aquellos a los que apunta el `warehouse_id` de Index. Su única asignación es
 
 | Versión | Fecha | |
 |---|---|---|
+| **v1.0** | 2026-08-12 | Capa 5 y **pieza cerrada**. El contrato: **`overrides.uri` apunta a Lakekeeper ⇒ reenviar el `/config` tal cual haría que cada motor se auto-redirigiese fuera de la puerta** (medido: no lo reenvía). **La cara cubre 13 de 25 endpoints y falla cerrada** — pero renombrar y registrar funcionan hoy *porque van por fuera*, y el `commit` multi-tabla es inalcanzable por la puerta. **`rest-page-size: 100` con `main.default` a 99 tablas**: el censo de DATA-STORAGE no seguía la paginación y estaba a una tabla de truncar en silencio — arreglado. Y lo que ata: **sin `…/plan` la planificación la paga el cliente (1.271 manifiestos), y como el catálogo es la fuente y no un índice, migrar de catálogo es reconstruir, no copiar** |
 | **v0.4** | 2026-08-12 | Capa 4 medida. **La retícula del catálogo APLICA** —probado con control positivo y negativo sobre tres identidades— **y niega con `404`, no con `403`**, así que un fallo de permiso se lee como «no existe». **⛔ Y agrava la mina de DATA-STORAGE: los 4 warehouses a los que apunta Index no tienen ninguna concesión** — ni el writer ni la cara ni duck pueden verlos. Además: **8 sujetos y `roles: []`** (revocar a un servicio son 13 operaciones), **3 cuentas sin concesiones** —una de ellas un fósil sin credencial—, una asignación a `oidc~trino-junction`, **un id que no existe**, y la aclaración de que `select` no es «poder leer»: `modify` también entrega la llave del dato |
 | **v0.3** | 2026-08-12 | Capa 3 medida. **⛔ El hallazgo grave: la ventana de recuperación de 7 días está VACÍA** — las 6 tablas que el catálogo se compromete a restaurar hasta mañana no tienen un solo byte en R2, así que un `undrop` devuelve el registro y no el dato. Y **corrige a DATA-STORAGE: el catálogo SÍ borra bytes** (14 de 14 expiradas sin objetos, con control positivo) — `push-s3-delete-disabled` no significa «no borra», y la advertencia ya estaba escrita en `w1-sort-order-repair.ts`. Además: **`tabular_purge` no ha corrido nunca**, `task_config` está vacía (todo por defecto), y **las 2 ramas `carbon-precomp-…` son tags del `compensate` del JOP que nadie recoge** |
 | **v0.2** | 2026-08-12 | Capa 2 medida. **La pregunta que dejó abierta la capa 1 queda resuelta con un diferencial en frío: el catálogo NO sirve el `metadata.json`, lo reconstruye** — misma longitud, otro orden de snapshots, y **cinco `loadTable` seguidos dan cinco respuestas distintas** ⇒ el fichero de R2 es una salida del commit, no su fuente, y ningún hash sobre la respuesta del catálogo sirve. Además: **el CAS es sobre `table_refs`, no sobre un contador de versión** (que sólo existe en los objetos de gobierno); **`idempotency_record` está vacía** mientras el catálogo anuncia `PT30M`; y aparecen **2 ramas Iceberg propias `carbon-precomp-…`** que no estaban en ninguna pieza |
