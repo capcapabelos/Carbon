@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Versión** | **v1.2** — imagen completa + los 7 módulos estudiados |
+| **Versión** | **v2.0** — 🏁 **los 24 módulos leídos**: la imagen está completa |
 | **Estado** | ⚠️ **Cinco pilares construidos · dos de ellos APAGADOS · uno vacío** |
 | **Última medición** | **2026-08-12** |
 
@@ -12,12 +12,9 @@
 > la Management API y su **404 en producción** · los interruptores en el código · y las
 > cifras de C2 y C3 contra la base.
 >
-> 🏁 **Y los siete que faltaban YA ESTÁN estudiados** (v1.2 — 1.096 líneas leídas):
-> `policy-queries` · `credential-vending` · `storage-vending` · `write-claim` ·
-> `schema-reconcile` · `r2-local-sign` · `lossless-json`.
->
-> **Sigue sin leer el interior de:** `access-event`, `catalog-names`, `catalog-tenant`,
-> `management-api`, `table-materialise`, `tenant-template` (leído en GRANTS).
+> 🏁 **v2.0 — LOS 24 MÓDULOS LEÍDOS.** Ya no queda alcance por declarar: las 4.668
+> líneas de `lib/governance/` están estudiadas, y cada afirmación de esta pieza sale
+> del fuente o de una medición contra la base.
 
 ---
 
@@ -296,6 +293,101 @@ se **RESUELVE contra la BD**; no se deriva de nombres ni se asume»*.
 
 ---
 
+### Y los cinco últimos — la imagen ya está completa
+
+*(1.074 líneas más. Con esto, **los 24 módulos leídos**.)*
+
+**`access-event.ts` · la telemetría que no puede tumbar el producto.**
+
+> **R1 — EMITIR NUNCA PUEDE ROMPER LA LECTURA.** *«Una telemetría que tumba el camino
+> caliente se apaga en la primera incidencia, y entonces no hay telemetría.»*
+
+Por eso **nada lanza hacia fuera**: `recordAccessEvent` es **síncrono**, no devuelve
+promesa que esperar, y *«su peor caso es descontar un evento en un contador»*.
+
+```
+buffer acotado   BUFFER_LIMIT = 500   ← al llenarse DESCARTA y CUENTA (`dropped`)
+vaciado          FLUSH_AT = 100       ← dispara sin esperar al siguiente tick
+```
+
+⭐ *«Perder telemetría es aceptable; crecer sin límite en el proceso no.»*
+
+⚠️ **Y una guarda que su propia prueba destapó:** sin el cerrojo de «vaciado en
+curso», `BUFFER_LIMIT` **era código muerto** — `flush` hace el `splice` *antes* del
+primer `await`, o sea de forma síncrona, así que el buffer se vaciaba al tocar el
+umbral y **jamás llegaba al tope**.
+
+**Y tres decisiones de contenido que valen más que la mecánica:**
+
+| | |
+|---|---|
+| ⭐ **R4 · el literal NUNCA se guarda** | Un `WHERE email = 'ana@x.com'` metería **PII en la tabla de auditoría**. Se guarda el **hash de la FORMA** — suficiente para «qué se lee», «quién lee» y «qué no toca nadie» |
+| ⭐ **R5** | *«El intento denegado es el evento más valioso, y casi nadie lo guarda.»* ⇒ los **456 `denied`** medidos |
+| ⚠️ **`null` = «no se sabe», NUNCA 0** | *«Tres de nuestros cuatro motores no pueden reportar filas ni bytes.»* Un 0 fingido convertiría «no medido» en «no leyó nada» |
+
+**`catalog-tenant.ts` · cómo un motor declara en nombre de quién pregunta.** La cara
+sacaba el inquilino **del nombre del namespace**, y eso **estaba roto**: los namespaces
+vivos son `main.default` y `main.test` —*«el canary opaco nunca se encendió»*— así que
+**toda operación de namespace devolvía 403**. Y hay un caso que **ninguna forma de
+nombre arregla**: `listNamespaces` (el `SHOW SCHEMAS` de cualquier motor) **no lleva
+namespace**.
+
+⭐ **La solución no es nuestra: es de la spec.** El `prefix` de Iceberg REST — el motor
+pide `/v1/config?warehouse=w_<ws>`, la cara le devuelve el `prefix`, y desde ahí
+**todas sus rutas lo llevan**. *Lakekeeper lo usa para su warehouse-id; nosotros para
+el inquilino.* ⇒ **el inquilino viaja en TODAS las operaciones, `listNamespaces`
+incluida.**
+
+**`catalog-names.ts` · y aquí Unity nos corrige un detalle de diseño.** Hasta el
+2026-08-10 el nombre lógico sólo existía en Index y la cara exponía `ds_<uuid>` **como
+nombre de tabla**. Funcionaba porque duck-server lo resolvía con su propio AST — *«y
+dejó de funcionar en cuanto entró un segundo motor»*: Spark recibía
+`SELECT * FROM diets` y contestaba `TABLE_OR_VIEW_NOT_FOUND`.
+
+> ⭐⭐ *«**Unity Catalog** — el cliente pide la tabla POR NOMBRE y el catálogo resuelve
+> su ubicación; el directorio físico lleva un nombre **generado al azar** para evitar
+> colisiones. Es exactamente nuestro `ds_<uuid>`… sólo que **ellos lo ponen en la
+> UBICACIÓN y nosotros lo pusimos en el NOMBRE**.»*
+
+Y el argumento que lo cierra: traducir en la capa de arriba obliga a repetirlo **una
+vez por motor y otra por superficie**.
+
+**`table-materialise.ts` · por qué materializa la CARA y no la puerta.** El approach lo
+planteó al revés, y al hacerlo apareció el motivo: **la puerta no tiene el esquema** —
+está dentro del DDL, así que habría que **parsear SQL en la puerta**, *«que es lo que
+este repo evita en todas partes: el destino se DECLARA, no se parsea»*.
+
+**La cara lo recibe ya estructurado**, en el body del `createTable`. **Cero parseo.**
+
+```
+motor → createTable {name:"ventas", schema:{…}}
+  cara → resuelve el schema de Index desde el namespace (main.test → schema `test`)
+       → CREA el dataset en Index                      ⇒ uuid
+       → reescribe el body con name: ds_<uuid>
+       → reenvía a Lakekeeper
+```
+
+**`management-api.ts` · y el invariante que justifica que existan DOS APIs.**
+
+> ⭐⭐⭐ *«La superficie de Index es una **SPEC ABIERTA**, nunca una API propietaria.
+> Index puede ser el punto único **PORQUE habla Iceberg REST**; el día que hable sólo
+> lo suyo, **es lock-in con otro nombre**.»*
+
+El plano de control de Index **era Next**, es decir una API propietaria — justo lo que
+ese invariante prohíbe. C4 lo calca de la **Management API de Polaris**, y fija la
+separación como invariante:
+
+```
+la API de DATOS    nunca muta gobernanza
+la API de CONTROL  nunca sirve datos
+```
+
+*«No es estética: son dos superficies con perfiles de riesgo, de latencia y de
+auditoría distintos. **Mezclarlas es cómo un `GET` acaba pudiendo conceder un
+permiso**.»*
+
+---
+
 ## ⭐⭐⭐ De qué DEPENDE Index para existir
 
 Y aquí está el punto de inflexión de esta pieza:
@@ -357,6 +449,7 @@ conversación sobre Index**, no sobre una pieza de infraestructura ajena.
 
 | Versión | Fecha | |
 |---|---|---|
-| **v1.2** | 2026-08-12 | ⭐⭐⭐ Estudiados los 7 módulos pendientes. **El trío del vending reencuadra ICEBERG-FACE**: la ingesta no esquiva la cara por descuido — con la spec REST *no se puede declarar intención de escritura*, así que era **la única forma de que escribiera**. Y `write-claim` ata el pool de sesiones de COMPUTE con la firma del ledger |
+| **v2.0** | 2026-08-12 | 🏁 **Los 5 módulos restantes** ⇒ los 24 leídos. `access-event` (R1: emitir no puede romper la lectura · el literal nunca se guarda · `null` ≠ 0) · `catalog-tenant` (el `prefix` de la spec, porque `listNamespaces` no lleva namespace) · `catalog-names` (**Unity pone el uuid en la UBICACIÓN; nosotros lo pusimos en el NOMBRE**) · `table-materialise` (materializa la cara porque la puerta no tiene el esquema) · `management-api` (**«el día que hable sólo lo suyo, es lock-in con otro nombre»**) |
+| v1.2 | 2026-08-12 | ⭐⭐⭐ Estudiados los 7 módulos pendientes. **El trío del vending reencuadra ICEBERG-FACE**: la ingesta no esquiva la cara por descuido — con la spec REST *no se puede declarar intención de escritura*, así que era **la única forma de que escribiera**. Y `write-claim` ata el pool de sesiones de COMPUTE con la firma del ledger |
 | v1.1 | 2026-08-12 | **Corrección**: las cifras de C3 sumaban dos unidades distintas (`368+12`); las reales son 248 filas de grant · 413 en la vista · 45 de usuario · 12 sujetos. Y C2 se daba por encendido **por la existencia de su variable** — medido de verdad: 470 eventos/24 h y **456 denegaciones** desde **3** superficies |
 | v1.0 | 2026-08-12 | Primera imagen completa. **Cinco pilares: uno aplicando, uno con datos, uno vacío, uno apagado, uno parcial.** Y la constatación de que **Index depende del catálogo de registro para existir** — por eso Lakekeeper↔Gravitino es una decisión sobre Index |
