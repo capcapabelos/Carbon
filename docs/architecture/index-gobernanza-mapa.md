@@ -751,28 +751,41 @@ abierto:
 ⛔ **Y el número que descarta una opción entera: 119 ms a `us-east-1`.** Una base de
 catálogo ahí haría **varios** viajes por carga de tabla. Sería peor que hoy.
 
-### El censo de Index — y el hallazgo que reordena las opciones
+### ⛔ La corrección: QUÉ ES INDEX CATALOG (y qué medí mal)
+
+> **El primer censo midió `pg_database_size()` —541 MB— y lo llamó «Index». Es
+> falso.** Eso es el proyecto de Supabase entero: producto (`brain_embeddings`
+> 293 MB, `chat_sessions` 105 MB), legacy (`objects` 71 MB, del plano ontológico
+> **que se rehace**) y los esquemas del propio proveedor.
+>
+> ⭐ **Index Catalog no es una base de datos: es un conjunto concreto de tablas** —
+> el plano de control del Warehouse. Medir el continente y llamarlo contenido es
+> la misma clase de error que comparar folletos: el número sale, y no mide lo que
+> dice medir.
+
+**Index Catalog, medido de verdad** (`g2b-index-catalog-real.ts`):
+
+| Pilar | Tablas | Filas |
+|---|---|---|
+| **Taxonomía** — qué existe | `catalogs` · `schemas` · `datasets` · `tenant_warehouses` | 10 · 16 · 123 · 8 |
+| **Retícula** — quién puede | `principal_roles` · `principal_role_members` · `catalog_roles` · `catalog_role_bindings` · `privilege_grants` | 96 · 76 · 56 · 120 · 248 |
+| **Ledger** — qué se escribió | `dataset_transactions` · `iceberg_sync_log` · `dataset_schema_versions` | 988 · 237 · 71 |
+| **Uso** — quién tocó qué | `access_events` | 4.558 |
+| **Política** — bajo qué regla | `policies` · `policy_attachments` | 0 · 0 |
 
 ```
-541 MB · 258 tablas · 316 políticas RLS · 308 funciones · 133 triggers
-⚠️ 6 esquemas del PROVEEDOR (auth · storage · realtime · vault · graphql · extensions)
-   + extensiones propias: supabase_vault · pg_cron · pg_net · vector
-
-Las 3 tablas más pesadas:  brain_embeddings 293 MB · chat_sessions 105 MB · objects 71 MB
-                           = 469 MB, el 87 % del total
+INDEX CATALOG  ......  6,5 MB · 6.607 filas · 15 tablas
+la BASE que lo aloja   541 MB
+⇒ Index Catalog es el 1,21 % de la base donde vive.
 ```
 
-⭐⭐ **Y ninguna de esas tres es gobernanza.** `brain_embeddings` y `chat_sessions` son
-producto; `objects` son los 27.042 del plano ontológico legacy **que se rehace**.
+> ⭐⭐⭐ **Mover Index Catalog NO es mover Supabase.** Son cosas de escala distinta, y
+> confundirlas hacía parecer una migración de plataforma lo que son **6,5 MB**. Las
+> 316 políticas RLS, las 308 funciones y los 6 esquemas del proveedor **son de lo
+> otro**, no de esto.
 
-> **El plano de catálogo y gobernanza de Index pesa unos pocos MB** — `datasets`
-> (123), `catalogs`, `schemas`, `privilege_grants`, `dataset_transactions` (2,4 MB),
-> `access_events` (2,2 MB). **Lo que hace pesado a Index no tiene nada que ver con el
-> catálogo.**
-
-⇒ Eso abre una opción que no estaba sobre la mesa, y que resulta ser **la que usa el
-estándar**: en UC y en Snowflake **el metastore es su propia base**, no la base de la
-aplicación.
+⇒ Y eso pone sobre la mesa la opción que usa el estándar: en UC y en Snowflake **el
+metastore es su propia base**, no la base de la aplicación.
 
 ### Las cinco opciones, sin maquillar
 
@@ -781,29 +794,28 @@ aplicación.
 | **A** | **Cloud SQL PostgreSQL en `europe-west1`** — sólo para el catálogo | ~1-3 ms | ~25-50 €/mes · backups y PITR incluidos · **no consume `CPUS_ALL_REGIONS`** | ⛔ No (Index sigue lejos) | ⭐ **El paso inmediato** |
 | **B** | **PostgreSQL dentro del cluster** (StatefulSet + PVC) | ~0,5 ms | ⛔ Consume del nodo (**al 82 %**) ⇒ 2º nodo ≈ +70 €/mes, **y del techo de 12 CPU** | ⛔ No | ⛔ **No.** Seríamos dueños de la HA, los backups y las actualizaciones **de la base donde vive la atomicidad del lakehouse** — y un PVC ya nos dejó un worker muerto para siempre |
 | **C** | **Seguir en Supabase `us-east-1`** | ⛔ 119 ms × N | 0 | ⛔ No | ⛔ **Descartada por medición** |
-| **D** | **Mover Index ENTERO a Europa** | ~1-3 ms | Alto | ✅ Sí | ⛔ **No es una tarde**: 316 RLS + 308 funciones + 6 esquemas de proveedor + `supabase_vault`/`pg_cron`/`pg_net`/`vector`, y Supabase **no cambia región in-place**. Y arrastraría 469 MB que **no son gobernanza** |
-| ⭐⭐ **E** | **SEPARAR el plano de catálogo+gobernanza a su propia base en `europe-west1`** — catálogo y las tablas de Index que gobiernan, juntos | ~1-3 ms | Como A | ✅ **SÍ** | ⭐⭐ **El destino.** Es lo que hacen UC y Snowflake: **el metastore es su propia base** |
+| **D** | **Mover el proyecto de Supabase ENTERO** | ~1-3 ms | Alto | ✅ Sí | ⛔ **No**, y ya no por el motivo que dije: arrastraría 534 MB **que no son Index Catalog** (producto y legacy), más 316 RLS, 308 funciones y 6 esquemas del proveedor. **Es mover otra cosa** |
+| ⭐⭐ **E** | **INDEX CATALOG y el catálogo, juntos en su propia base en `europe-west1`** | ~1-3 ms | Como A | ✅ **SÍ** | ⭐⭐ **El destino, y son 6,5 MB.** Es lo que hacen UC y Snowflake: **el metastore es su propia base**, no la de la aplicación |
 
-### ⇒ La recomendación, y por qué en dos pasos
+### ⇒ La recomendación — y con el número correcto, cambia
 
 ```
-PASO 1 (ahora)  ·  A — Cloud SQL en europe-west1, sólo para el catálogo
-                    ganas los 40× de latencia HOY, sin tocar Index,
-                    y es reversible (una cadena de conexión)
+PASO 1  ·  A — una base en europe-west1 para el catálogo de Gravitino
+              ganas los 40× de latencia, sin tocar nada más, reversible
 
-PASO 2 (después) ·  E — el plano de gobernanza se muda a ESA MISMA base
-                    y entonces el commit y su asiento caben en UNA transacción
-                    ⇒ §4·4 se cierra sin protocolo de dos fases
+PASO 2  ·  E — Index Catalog (6,5 MB · 15 tablas) se muda a ESA MISMA base
+              ⇒ commit y asiento en UNA transacción ⇒ §4·4 cerrada
 ```
 
-**A es exactamente E sin la segunda mitad**, así que el paso 1 **no es trabajo
-tirado**: es la misma base, ocupada primero por el catálogo y después por la
-gobernanza.
+**A es E sin su segunda mitad**, así que el paso 1 no es trabajo tirado: es la misma
+base, ocupada primero por el catálogo y después por la gobernanza.
 
-⚠️ **Y lo único que hay que medir antes del paso 2:** cuánto se cruzan hoy las
-tablas de gobernanza con las de producto. Si `datasets` hace `JOIN` con
-`project_files` —y hay una deuda conocida de *«desacoplar dataset de
-project_files»*— ese acoplamiento es el precio real de E, no los bytes. `[medir]`
+⭐ **Y con 6,5 MB medidos, los dos pasos pueden ser uno solo.** Lo que separaba a A
+de E no era el tamaño —eso era el error de medición—: es **el acoplamiento**. Lo
+único que hay que medir antes de fusionarlos es **cuántas consultas cruzan hoy las 15
+tablas de Index Catalog con las tablas de producto** (hay una deuda conocida de
+*«desacoplar dataset de project_files»*). **Ése es el precio real, y son consultas, no
+bytes.** `[medir]`
 
 ---
 
