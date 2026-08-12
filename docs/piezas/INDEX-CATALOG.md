@@ -6,6 +6,17 @@
 | **Estado** | ⚠️ **Cinco pilares construidos · dos de ellos APAGADOS · uno vacío** |
 | **Última medición** | **2026-08-12** |
 
+> ⚠️ **ALCANCE DE ESTE ESTUDIO, dicho antes de nada.** Está **medido**: las 15 tablas
+> con sus filas · el listado de módulos y sus 4.668 líneas · las cabeceras de los cinco
+> pilares · `PolicyType` y `SECURABLE_HIERARCHY` leídos del fuente · los 8 recursos de
+> la Management API y su **404 en producción** · los interruptores en el código · y las
+> cifras de C2 y C3 contra la base.
+>
+> **NO está hecho:** un estudio módulo a módulo de los 24 ficheros. De `policy-queries`,
+> `credential-vending`, `storage-vending`, `write-claim`, `schema-reconcile`,
+> `r2-local-sign` y `lossless-json` **sólo se ha leído la cabecera**. Lo que se afirme
+> de su interior en versiones futuras necesita medición propia.
+
 ---
 
 ## Qué es
@@ -47,10 +58,48 @@ qué regla de retención rige. Eso es Index.
 | | Pilar | Qué gobierna | Estado |
 |---|---|---|---|
 | **C1** | **POLICY** — política tipada, adjuntable y **heredable** | La regla que rige un securable | ⚠️ **construido y VACÍO**: 0 políticas, 0 adjuntos |
-| **C2** | **ACCESS EVENTS** — los hechos de uso | Quién tocó qué, y si se le negó | ✅ **4.558 eventos** · `ENABLE_ACCESS_EVENTS` puesto |
-| **C3** | **PRIVILEGE** — vocabulario y cadena de roles | Quién puede qué | 🏁 **380 grants · aplicando** ([GRANTS](GRANTS.md)) |
+| **C2** | **ACCESS EVENTS** — los hechos de uso | Quién tocó qué, y si se le negó | ✅ **VIVO**: 470 eventos en 24 h · **456 denegaciones** |
+| **C3** | **PRIVILEGE** — vocabulario y cadena de roles | Quién puede qué | 🏁 **248 filas de grant · aplicando** ([GRANTS](GRANTS.md)) |
 | **C4** | **MANAGEMENT API** — el plano de control | Administrar todo lo anterior por API | ⛔ **APAGADO**: `/api/management/v1/*` → **404** |
 | **C5** | **LA CARA** — cómo Index habla con Lakekeeper | El punto de aplicación | ✅ viva, **1 de 4 carriles** ([ICEBERG-FACE](ICEBERG-FACE.md)) |
+
+### Las cifras de C3, cada una con su unidad
+
+```
+privilege_grants        248 filas   ← los GRANTS (privilegio × securable × catalog role)
+principal_grants        413 filas   ← la VISTA aplanada (principal × rol × grant)
+   de ellas, de usuario  45
+sujetos `user` distintos  12
+```
+
+⚠️ **Son unidades distintas y no se suman.** *(Corrección: una versión anterior de esta
+pieza decía «380 grants», que era `368 + 12` — el conteo de la vista **antes** de la
+derivación más el número de **sujetos**. Dos magnitudes diferentes sumadas como si
+fueran la misma.)*
+
+### C2, medido de verdad — no por la existencia de su variable
+
+```
+total 4.558 · últimas 24 h: 470 · últimos 7 días: 4.474
+más reciente: 2026-08-12 11:14
+por desenlace:    ok = 4.102   ·   ⭐ denied = 456
+por superficie:   iceberg-rest = 3.338 · storage-vending = 1.137 · plan-auditor = 83
+```
+
+⭐⭐ **Tres cosas que sólo se ven con este detalle:**
+
+1. **456 denegaciones registradas.** La gobernanza no sólo se declara: **deja rastro de
+   lo que impidió**.
+2. **Emite desde TRES superficies**, no una: la cara Iceberg, **el vending de
+   almacenamiento** (1.137 — la acuñación de credencial también deja asiento) y **el
+   propio auditor del plan** (83, en `shadow`: mide y anota).
+3. ⭐ **La tabla ya tiene columna `policy_id`.** El cruce «qué se usó / bajo qué
+   política» **está pre-cableado** — esperando a que C1 tenga filas.
+
+⚠️ *(Y la lección de método: la versión anterior daba C2 por «encendido» porque
+`ENABLE_ACCESS_EVENTS` **existía** en Vercel. Es el mismo error que esta arquitectura
+ya tiene catalogado — `available` = cableado ≠ funcionando. Lo que lo prueba son los
+470 eventos de hoy, no la variable.)*
 
 ### ⭐⭐ Y el patrón que comparten todos: **puro + I/O, separados**
 
@@ -161,8 +210,8 @@ conversación sobre Index**, no sobre una pieza de infraestructura ajena.
 | Política como objeto **versionado con dueño** | ✅ | ⚠️ objeto sí, **0 filas**, y **sin tipos de acceso** |
 | **Etiquetas / ABAC** | ✅ (GA 2026) | ⛔ **no existe** — y el hueco ya está reservado en el contrato de la puerta |
 | Filtro de fila · máscara de columna | ✅ | ⛔ |
-| Linaje | ✅ | 🟡 parcial (`sourceDatasetIds` en la procedencia) |
-| Auditoría de acceso | ✅ | ✅ **C2, con 4.558 eventos** |
+| Linaje | ✅ | 🟡 parcial (`sourceDatasetIds` en la procedencia) · `[sin medir en esta versión]` |
+| Auditoría de acceso | ✅ | ✅ **C2 vivo**: 470 eventos/24 h, **456 denegaciones**, 3 superficies, y `policy_id` ya pre-cableado |
 | **API de administración** | ✅ | ⚠️ **escrita y apagada** |
 | Contrato / calidad del activo | 🟡 | ⛔ |
 
@@ -189,4 +238,5 @@ conversación sobre Index**, no sobre una pieza de infraestructura ajena.
 
 | Versión | Fecha | |
 |---|---|---|
-| **v1.0** | 2026-08-12 | Primera imagen completa. **Cinco pilares: uno aplicando, uno con datos, uno vacío, uno apagado, uno parcial.** Y la constatación de que **Index depende del catálogo de registro para existir** — por eso Lakekeeper↔Gravitino es una decisión sobre Index |
+| v1.1 | 2026-08-12 | **Corrección**: las cifras de C3 sumaban dos unidades distintas (`368+12`); las reales son 248 filas de grant · 413 en la vista · 45 de usuario · 12 sujetos. Y C2 se daba por encendido **por la existencia de su variable** — medido de verdad: 470 eventos/24 h y **456 denegaciones** desde **3** superficies |
+| v1.0 | 2026-08-12 | Primera imagen completa. **Cinco pilares: uno aplicando, uno con datos, uno vacío, uno apagado, uno parcial.** Y la constatación de que **Index depende del catálogo de registro para existir** — por eso Lakekeeper↔Gravitino es una decisión sobre Index |
