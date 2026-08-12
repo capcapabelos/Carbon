@@ -651,12 +651,23 @@ export default function CarbonSqlEditor({ onMountTrackRecent }: CarbonSqlEditorP
     [],
   );
 
+  // Copia el resultado como JSON — un array de objetos `{columna: valor}`, no TSV.
+  //
+  // ⭐ Y no es sólo un cambio de separador: el TSV aplanaba con `String(v)`, así que
+  // un struct o un array de Spark se copiaba como `[object Object]`. JSON los conserva.
+  //
+  // ⚠️ `bigint` NO es serializable por `JSON.stringify` — lanza `TypeError`. Sin el
+  // replacer, la excepción caería en el `catch` de abajo y **la copia fallaría en
+  // silencio**: ni portapapeles ni aviso. Se emite como cadena, que además es la única
+  // forma de no perder los 64 bits (el defecto abierto del BIGINT en el transporte).
   const copyOutput = useCallback(async (visibleRows: { cells: { value: any }[] }[], visibleHeaders: { key: string }[]) => {
     if (visibleRows.length === 0) return;
-    const header = visibleHeaders.map((h) => h.key).join('\t');
-    const body = visibleRows.map((r) => r.cells.map((c) => (c.value == null ? '' : String(c.value))).join('\t')).join('\n');
+    const objetos = visibleRows.map((r) =>
+      Object.fromEntries(visibleHeaders.map((h, i) => [h.key, r.cells[i]?.value ?? null])),
+    );
     try {
-      await navigator.clipboard.writeText(`${header}\n${body}`);
+      const texto = JSON.stringify(objetos, (_k, v) => (typeof v === 'bigint' ? v.toString() : v), 2);
+      await navigator.clipboard.writeText(texto);
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     } catch { /* clipboard bloqueado */ }
@@ -935,7 +946,7 @@ export default function CarbonSqlEditor({ onMountTrackRecent }: CarbonSqlEditorP
                           <IconButton
                             kind="ghost"
                             size="sm"
-                            label={copied ? 'Copied' : 'Copy (TSV)'}
+                            label={copied ? 'Copied' : 'Copy (JSON)'}
                             align="bottom"
                             onClick={() => copyOutput(rows as any, headers)}
                           >
