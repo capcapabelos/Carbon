@@ -386,7 +386,67 @@ como conocida y aplazada, no como olvidada.
    negarse a vender credencial** (§7·ter). Si vive fuera, esa comprobación es una llamada
    de red en el camino de toda lectura.
 
-### 7·q·4 · Lo que NO se copia
+### 7·q·4 · 🏁 Los cuatro cabos, contestados por el estándar (2026-08-12)
+
+#### ① Inline vs UDF → **la pregunta real es otra**
+
+UC admite **las dos**, y añade el matiz que importa: **las UDF de SQL son las
+recomendadas porque el optimizador puede inlinearlas**; las de **Python también valen
+pero el optimizador NO puede inlinearlas ni optimizarlas**. Y en Snowflake el cuerpo de
+la política **es** una expresión SQL — que puede llevar subconsultas, `EXISTS` y joins.
+
+⇒ El estándar no dice «inline o función»: dice **el cuerpo tiene que ser SQL que el
+optimizador pueda meter dentro del plan**.
+
+**Para nuestro sustrato:** expresión **inline** desde el principio —es literalmente lo
+que nuestro aplicador sabe inyectar, porque reescribimos el plan— y si algún día entran
+funciones, **sólo funciones SQL**. Una UDF de Python en el camino de lectura sería
+importar el problema que ellos ya documentan.
+
+#### ② ¿A quién se aplica? → ⭐⭐ **NO se enumera en la política: se JOINEA**
+
+Éste es el que cambia el diseño. El patrón canónico de Snowflake **no mete los sujetos
+dentro de la política**: los deja en una **tabla de mapeo / matriz RBAC** y la política
+se une a ella. Su propia recomendación: así **se actualizan las entitlements sin tocar
+la política**. Y para la condición recomiendan `IS_ROLE_IN_SESSION` en vez de
+`CURRENT_ROLE`, **para que la jerarquía y la herencia de roles funcionen**.
+
+⇒ **Encaja exactamente con lo que ya tenemos**: `principal_grants` **es** esa tabla de
+mapeo, y `decidePrivilege` ya resuelve **por cadena**, que es la herencia de rol que
+Snowflake persigue con `IS_ROLE_IN_SESSION`.
+
+⭐ **Y desactiva el bloqueo del cabo ②:** seguimos necesitando grants de usuario para
+*probar*, pero **el modelo de políticas no depende de que los sujetos estén
+enumerados** — la política se escribe una vez y los sujetos cambian debajo.
+
+#### ③ ¿Quién administra? → `MANAGE` o propiedad… **y también para MIRAR**
+
+UC exige **`MANAGE` sobre el securable o ser su dueño** para *todas* las operaciones de
+política — y la lista incluye **`SHOW` y `DESCRIBE`**. Más `EXECUTE` sobre la UDF si se
+usa una.
+
+⇒ Reutilizamos la familia `*_MANAGE_*` que ya está en los 17 privilegios concedidos. Y
+⚠️ **copiamos algo que se nos habría pasado: LISTAR las políticas es una operación
+privilegiada.** Si no, se filtra la forma del modelo de seguridad —qué columnas están
+enmascaradas, qué tablas tienen filtro— a quien no debería verla.
+
+#### ④ ¿Dónde vive? → etiqueta arriba, política en el objeto… **y parametrizada**
+
+En UC las **etiquetas gobernadas son de nivel cuenta** y se aplican a catálogos,
+esquemas, tablas, **columnas**, modelos y volúmenes; la política se ata a catálogo,
+esquema o tabla. En Snowflake las políticas son objetos **de nivel esquema**.
+
+⭐⭐ **Y el hallazgo de diseño:** las **funciones de introspección de etiqueta extraen el
+VALOR de la etiqueta y se lo pasan a la función** (cláusula `USING COLUMNS`), de modo
+que **una sola política y una sola función cubren MUCHOS valores de etiqueta**, en vez
+de una política por valor.
+
+⇒ Para nosotros: la etiqueta vive a nivel **workspace** (nuestro equivalente de cuenta),
+la política se ata al securable, y **el valor de la etiqueta es un PARÁMETRO de la
+política, no una política nueva**. Es lo que mantiene el número de políticas bajo — y es
+justo el error que habríamos cometido: una política por cada etiqueta.
+
+### 7·q·5 · Lo que NO se copia
 
 - **La sintaxis `CREATE POLICY`** no es prioritaria: la superficie del cliente es F·5, y
   llegar por SQL antes que por UI invertiría el objetivo del producto.
@@ -437,6 +497,14 @@ como conocida y aplazada, no como olvidada.
 - ⭐ **Y una ventaja nuestra que ellos dan por supuesta:** como leemos el PLAN antes de
   ejecutar, la política de PROYECCIÓN nos sale casi gratis — el plan ya distingue lo
   proyectado de lo usado en predicados. En Snowflake es un objeto aparte.
+- 🏁 **Los 4 cabos de F·2, contestados por el estándar** (§7·q·4). Dos cambian el
+  diseño: **los sujetos NO se enumeran en la política, se JOINEAN** a una tabla de
+  mapeo —que para nosotros ya existe, `principal_grants`, con herencia por cadena— y
+  **el valor de la etiqueta es un PARÁMETRO de la política**, no una política nueva por
+  valor. Ese segundo era el error que íbamos a cometer.
+- ⚠️ Y uno que se nos habría pasado entero: **listar políticas es una operación
+  privilegiada** (`SHOW`/`DESCRIBE` exigen `MANAGE`), porque el catálogo de políticas
+  filtra la forma del modelo de seguridad.
 
 ---
 
@@ -480,3 +548,8 @@ como conocida y aplazada, no como olvidada.
   [ABAC en Unity Catalog — conceptos](https://docs.databricks.com/aws/en/data-governance/unity-catalog/abac/core-concepts) ·
   [crear políticas ABAC](https://docs.databricks.com/gcp/en/data-governance/unity-catalog/abac/policies) ·
   [ABAC, governed tags y clasificación, ya GA](https://www.databricks.com/blog/abac-row-filtering-and-column-masking-policies-governed-tags-and-data-classification-are-now)
+- **Los 4 cabos:** [usar row access policies](https://docs.snowflake.com/en/user-guide/security-row-using) ·
+  [CREATE ROW ACCESS POLICY](https://docs.snowflake.com/en/sql-reference/sql/create-row-access-policy) ·
+  [row access policies con tabla de mapeo](https://avinashpandey15192.medium.com/snowflake-row-access-policies-using-mapping-table-4e76f9860ced) ·
+  [crear y gestionar políticas ABAC](https://learn.microsoft.com/en-us/azure/databricks/data-governance/unity-catalog/abac/policies) ·
+  [tutorial de ABAC](https://docs.databricks.com/aws/en/data-governance/unity-catalog/abac/tutorial)
