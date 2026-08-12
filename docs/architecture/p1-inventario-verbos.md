@@ -153,6 +153,36 @@ todo el producto**, no sólo para el editor.
 
 ---
 
+## 5·bis · ⭐ El SEGUNDO verbo — y otro guardián con la condición caducada
+
+Medido el 2026-08-12, en frío, tras cerrar N·5 y el primer verbo:
+
+```
+INSERT INTO dst SELECT * FROM src
+  → WITH `src` AS (SELECT * FROM prod.w_abc.`src`) INSERT INTO dst SELECT * FROM src
+INSERT OVERWRITE dst SELECT * FROM src
+  → WITH `src` AS (SELECT * FROM prod.w_abc.`src`) INSERT OVERWRITE dst SELECT * FROM src
+```
+
+**La fuente SE RESUELVE**: le sale su CTE apuntando al namespace físico. Y el motivo
+que `junction.ts` da para dejar `INSERT` fuera es exactamente:
+
+> *«Su fuente (`SELECT … FROM …`) no se resuelve: el camino de escritura cualifica el
+> destino pero no los nombres que lee, así que el motor recibiría un nombre lógico.»*
+
+⇒ **Caducado.** Era cierto antes del mecanismo de CTE; hoy el destino lo cualifica
+`qualifyWriteTarget` —que desde P·5 también reconoce `ALTER TABLE`— y la fuente la
+resuelve el prólogo. Es **el mismo patrón que desbloqueó el `ALTER`**: un guardián con
+su condición de retirada escrita en su propio mensaje, y el mundo movido debajo (§12·43
+del `sustrato-06`).
+
+⚠️ **Sin verificar en vivo.** Esto es una medición en frío del plan; falta el canary con
+control negativo antes de abrirlo. Pero dice que el segundo verbo es **barato**, y que
+el coste real de cada verbo nuevo no está en el motor: está en las **tres listas** que
+todavía hay que tocar (§6).
+
+---
+
 ## 6 · Lo que P·1 deja decidido
 
 1. **La riqueza de verbos no hay que construirla: hay que dejar de bloquearla.** 28 de
