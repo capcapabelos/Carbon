@@ -8,6 +8,22 @@
 > Alimenta a [`plano-gobernado-approach.md`](plano-gobernado-approach.md) y a
 > [`parser-al-motor-spec.md`](parser-al-motor-spec.md). **La interacción de las
 > POLÍTICAS con la escritura es una iteración aparte** y no se trata aquí.
+>
+> ---
+>
+> ⚠️ **INCISO 2026-08-12 · este documento se escribió ANTES de decidir absorber
+> Gravitino.** Releído desde el mapa
+> ([`index-gobernanza-mapa.md`](index-gobernanza-mapa.md) §8·septies), el veredicto
+> es: **seis de las siete debilidades NO las toca el cambio de catálogo** —son del
+> cliente, del ejecutor o del parser, no del sitio donde se commitea—.
+>
+> ⭐⭐ **La séptima sí, y es la grande: §4·4** (fallo parcial con reconciliación
+> manual). Existe **porque el commit y su asiento viven en dos bases**. Si el
+> catálogo pasa a compartir Postgres con Index —en la misma región—, **el commit y
+> su asiento caben en una transacción** y el agujero se cierra de raíz, sin
+> inventar un protocolo de dos fases.
+>
+> ⇒ **No es una debilidad de escritura: es una consecuencia de la topología.**
 
 ---
 

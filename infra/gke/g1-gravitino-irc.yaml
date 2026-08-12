@@ -1,0 +1,135 @@
+# ═══════════════════════════════════════════════════════════════════
+# infra/gke/g1-gravitino-irc.yaml
+#
+# ⭐⭐ G·1 — **EL SERVIDOR ICEBERG REST DE GRAVITINO, ABSORBIDO EN EL CLUSTER.**
+# Mapa: docs/architecture/index-gobernanza-mapa.md §8·1·e-g
+#
+# ── QUÉ ENTRA, Y SOBRE TODO QUÉ NO ─────────────────────────────────
+# Entra **sólo el IRC server** —el artefacto pequeño—, que es lo que sustituye a
+# Lakekeeper y lo que trae `POST …/tables/{table}/plan`. **NO entra el servidor
+# Gravitino completo** (el metalake federado con Hive, Kafka, filesets, modelos y
+# UDFs): ése entra el día que la malla Data+AI sea el producto, y hacerlo por
+# etapas es lo que mantiene la decisión REVERSIBLE.
+#
+# ── ⚠️ POR QUÉ NACE INERTE, Y QUÉ SIGNIFICA «INERTE» AQUÍ ──────────
+# Nadie le apunta: ni Spark, ni la cara, ni el puente. Está desplegado para poder
+# MEDIRLO desde dentro del cluster —que es donde vivirá— antes de moverle una sola
+# tabla. Es el mismo patrón que OpenFGA en F4·0, y por el mismo motivo.
+#
+# ── ⛔⛔ LA DECISIÓN QUE ESTE FICHERO NO TOMA: EL ALMACÉN DE REGISTRO ─
+#
+# Un catálogo Iceberg es, sobre todo, **el sitio donde se serializa el commit**
+# (el CAS sobre el puntero de metadata). Eso lo guarda su backend JDBC, y elegirlo
+# es elegir dónde vive la atomicidad del lakehouse. Hoy hay dos cosas medidas que
+# lo impiden decidir aquí:
+#
+#   1. ⛔ **El Postgres de control está en `us-east-1` (Supabase) y el cómputo en
+#      `europe-west1`.** El catálogo está en el camino de TODA lectura ⇒ apuntarlo
+#      ahí sería un salto transatlántico por query. (Y ya hay una sospecha
+#      registrada de que ese cruce mató workers de Trino.)
+#   2. ⛔ **La imagen NO trae driver de PostgreSQL** — sólo `sqlite-jdbc`. Meterlo
+#      exige initContainer o imagen propia, y eso es una decisión de suministro.
+#
+# ⇒ Aquí el backend es **SQLite sobre `emptyDir`: EFÍMERO Y A PROPÓSITO**. Sirve
+# para medir el servidor —que arranca, que habla R2, que declara y sirve `/plan`—
+# y **es incapaz de ser el catálogo de registro**, que es justo lo que se quiere
+# mientras la decisión esté abierta. Un backend que se pierde al reiniciar no
+# puede confundirse con producción por accidente.
+#
+# ── LO QUE SÍ SE DECIDE AQUÍ ───────────────────────────────────────
+#  · **Co-locado con Spark** (mismo cluster): el scan planning está en el camino
+#    de lectura de toda query, así que cada salto de red se paga en cada una.
+#  · **Sin exposición externa** (`ClusterIP`): no hay Gateway, no hay LB, no hay
+#    ruta desde internet. Lo que entre, entra por la cara.
+#  · **1.2.0 fijada, NO `latest`**: medido el 08-12, `latest` (1.3.x) muere con
+#    `NoSuchMethodError` de Jackson en cuanto se crea algo.
+#
+#   kubectl apply -f infra/gke/g1-gravitino-irc.yaml
+#   kubectl -n catalog port-forward svc/gravitino-irc 9001:9001
+# ═══════════════════════════════════════════════════════════════════
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: catalog
+  labels:
+    app.kubernetes.io/part-of: carbon-warehouse
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gravitino-irc
+  namespace: catalog
+  labels: { app: gravitino-irc }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: gravitino-irc }
+  template:
+    metadata:
+      labels: { app: gravitino-irc }
+    spec:
+      containers:
+        - name: irc
+          # ⚠️ Fijada. `latest` está roto (Jackson) — medido el 2026-08-12.
+          image: apache/gravitino-iceberg-rest:1.2.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - { name: http, containerPort: 9001 }
+          env:
+            # ── El backend: efímero A PROPÓSITO (ver la cabecera) ──
+            - { name: GRAVITINO_CATALOG_BACKEND, value: "jdbc" }
+            - { name: GRAVITINO_URI, value: "jdbc:sqlite:/data/irc.db" }
+            - { name: GRAVITINO_JDBC_DRIVER, value: "org.sqlite.JDBC" }
+            - { name: GRAVITINO_JDBC_USER, value: "sa" }
+            - { name: GRAVITINO_JDBC_PASSWORD, value: "sa" }
+            # ── El almacenamiento: NUESTRO R2, medido en R1 ──
+            # `_probe-gravitino` es un prefijo de sondeo, NO el warehouse real.
+            # Mientras esté aquí, este servidor no puede tocar dato de producción.
+            - { name: GRAVITINO_WAREHOUSE, value: "s3://lakehouse/_probe-gravitino" }
+            - { name: GRAVITINO_IO_IMPL, value: "org.apache.iceberg.aws.s3.S3FileIO" }
+            # ⭐ Las tres que R2 (Cloudflare) exige a la vez, y la razón por la
+            # que Polaris quedó descartado: endpoint propio, región `auto` y
+            # **path-style**. En Gravitino entró por #6504 → PR #6541 (0.9.0).
+            - { name: GRAVITINO_S3_REGION, value: "auto" }
+            - { name: GRAVITINO_S3_PATH_STYLE_ACCESS, value: "true" }
+            - name: GRAVITINO_S3_ENDPOINT
+              valueFrom: { secretKeyRef: { name: gravitino-r2, key: endpoint } }
+            - name: GRAVITINO_S3_ACCESS_KEY
+              valueFrom: { secretKeyRef: { name: gravitino-r2, key: accessKeyId } }
+            - name: GRAVITINO_S3_SECRET_KEY
+              valueFrom: { secretKeyRef: { name: gravitino-r2, key: secretAccessKey } }
+          volumeMounts:
+            - { name: data, mountPath: /data }
+          # El nodo va al 82 % de CPU con Spark dentro. Las `requests` son
+          # deliberadamente modestas: si no cabe, que lo diga el planificador y
+          # decida el autoescalado — no que lo pague Spark con un desalojo.
+          resources:
+            requests: { cpu: "250m", memory: "1Gi" }
+            limits:   { cpu: "1500m", memory: "2560Mi" }
+          readinessProbe:
+            httpGet: { path: /iceberg/v1/config, port: http }
+            initialDelaySeconds: 25
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /iceberg/v1/config, port: http }
+            initialDelaySeconds: 60
+            periodSeconds: 30
+      volumes:
+        # ⚠️ `emptyDir`: el catálogo se PIERDE en cada reinicio. Es la propiedad
+        # que impide que esto se convierta en producción sin una decisión.
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gravitino-irc
+  namespace: catalog
+spec:
+  # ⭐ ClusterIP a propósito: **sin ruta desde fuera**. La gobernanza depende de
+  # que los motores no puedan saltarse la cara, y eso es infraestructura, no
+  # código — «la parte más barata y más olvidable del trabajo».
+  type: ClusterIP
+  selector: { app: gravitino-irc }
+  ports:
+    - { name: http, port: 9001, targetPort: http }

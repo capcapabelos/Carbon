@@ -696,6 +696,190 @@ del paso que ahora mismo bloquea toda la política de celda. `[medir la latencia
 
 ---
 
+## 8·quater · 🏁 G·1 — EL IRC, ABSORBIDO (2026-08-12)
+
+`infra/gke/g1-gravitino-irc.yaml` · gate `scripts/warehouse/g1-irc-gate.ts`
+
+```
+namespace catalog · gravitino-irc 1/1 Running · ClusterIP, SIN ruta externa
+nodo: el MISMO que Spark  (no hizo falta un segundo nodo)
+✅ metadata.json escrito en R2 DESDE DENTRO DEL CLUSTER, verificado listando el bucket
+```
+
+**El estado del cluster que lo hizo posible, medido antes:** el namespace `trino`
+está **vacío** — Trino ya salió, y con él bajó de 3 nodos a **1 × `n2-standard-4`**.
+El nodo estaba al **82 % de CPU y 79 % de memoria**, y el IRC cupo con `requests`
+deliberadamente modestas (250m/1Gi): si no hubiera cabido, quería que lo dijera el
+planificador y no que lo pagara Spark con un desalojo.
+
+⚠️ **Nace inerte, y «inerte» aquí significa tres cosas concretas:** nadie le apunta ·
+`ClusterIP` sin Gateway ni LB · y el backend es **SQLite sobre `emptyDir`, efímero a
+propósito** — un catálogo que se pierde al reiniciar **no puede confundirse con
+producción por accidente**.
+
+### ⛔⛔ La decisión que G·1 NO toma, y que es la más grande
+
+**El almacén de registro.** Un catálogo Iceberg es, sobre todo, **el sitio donde se
+serializa el commit** (el CAS sobre el puntero de metadata). Dos medidas lo dejan
+abierto:
+
+1. ⛔ **El Postgres de control está en `us-east-1` (Supabase) y el cómputo en
+   `europe-west1`.** El catálogo está en el camino de **toda** lectura ⇒ apuntarlo
+   ahí es un salto transatlántico por query. *(Y ya había una sospecha registrada de
+   que ese cruce mató workers de Trino.)*
+2. ⛔ **La imagen no trae driver de PostgreSQL** — sólo `sqlite-jdbc`. Meterlo exige
+   initContainer o imagen propia.
+
+---
+
+## 8·quinquies · ⭐⭐⭐ LAS TRES PREGUNTAS DEL OWNER, Y RESULTAN SER UNA
+
+### ① «¿IRC e Index son una sola unidad?» → **Sí en el PLANO, no en el ESQUEMA**
+
+La intuición es correcta y conviene afilar en qué sentido:
+
+| | ¿Una unidad? | Por qué |
+|---|---|---|
+| **Como plano lógico** | ⭐ **SÍ** | Los dos responden *«qué existe y quién puede tocarlo»*. Partirlo es tener dos verdades sobre el mismo objeto |
+| **Como esquema de base de datos** | ⛔ **NO** | Las tablas del catálogo las versiona **su** migración. Fundirlas ata nuestras migraciones a las suyas — y es justo el acoplamiento que el §2·③ evita |
+| ⭐⭐ **Como frontera de FALLO y de LATENCIA** | **SÍ, Y ES LO QUE HOY NO SE CUMPLE** | Ver abajo |
+
+⭐⭐ **Y ahí está el hallazgo:** hoy Index vive en `us-east-1` y el cómputo en
+`europe-west1`. **La «unidad» ya está partida, y por un océano.** La pregunta
+correcta no es si fusionarlos, es **dónde vive el par** — porque de esa distancia
+depende que la comprobación *«¿esta tabla tiene política?»* sea un `JOIN` local o una
+llamada de red **en el camino de toda lectura** (§7·q·3·④).
+
+⇒ **La unidad es la BASE DE DATOS y la REGIÓN, no el esquema.** El catálogo y el
+Index en el mismo Postgres, en la misma región que el cómputo, en **esquemas
+separados**.
+
+### ② «¿Es Index el que se proyecta a la retícula de Gravitino?» → **DEPENDE DE UNA SOLA DECISIÓN**
+
+Y no son dos preguntas, son dos ramas de la misma:
+
+```
+RAMA A · LA CARA SIGUE DELANTE          (lo de hoy, con Lakekeeper detrás)
+   motor ─▶ /api/iceberg (autoriza) ─▶ Gravitino IRC ─▶ R2
+   · Index es la ÚNICA retícula · NO se proyecta NADA · la autorización de
+     Gravitino se queda APAGADA, igual que la de Lakekeeper hoy
+   · ⛔ y el Spark Connector NO se puede usar (③)
+
+RAMA B · GRAVITINO APLICA
+   motor ─▶ Gravitino (autoriza con SU retícula) ─▶ R2
+   · hay que PROYECTAR Index ─▶ retícula de Gravitino (como él proyecta a Ranger)
+   · ⭐ se gana que `/plan` autorice de verdad, y el Spark Connector
+   · ⛔ se gana también un segundo sitio con estado de autorización
+```
+
+> **Recomendación: entrar por A y diseñar para B.** A es un cambio de pieza detrás de
+> una puerta que no se mueve —el riesgo está acotado y la migración es contenida—.
+> B es el destino, porque es lo que hace que `/plan` valga para algo… **y por eso el
+> día que se proyecte, la proyección tiene que ser DERIVADA de Index, no una segunda
+> declaración.** Exactamente el movimiento de F·2·0, con otro destino.
+
+### ③ El **Gravitino Spark Connector** — y por qué hoy sería un RETROCESO
+
+**Medido en su documentación:**
+
+```
+spark.plugins                = org.apache.gravitino.spark.connector.plugin.GravitinoSparkPlugin
+spark.sql.gravitino.uri      = http://<servidor Gravitino>:8090     ← el servidor COMPLETO
+spark.sql.gravitino.metalake = <metalake>                            ← concepto del servidor
+spark.sql.gravitino.enableIcebergSupport = true
+```
+
+⇒ ⛔ **NO funciona con el IRC standalone** (puerto 9001): exige el **servidor
+Gravitino completo** y su API de metalake. G·1 **no** lo habilita, y eso está bien.
+
+**Y lo que de verdad importa, que es lo que el owner intuía: sí cambia el modelo de
+lectura y escritura, y hoy en la dirección equivocada.**
+
+| | Hoy (catálogo REST detrás de la cara) | Con el Spark Connector |
+|---|---|---|
+| Quién configura el catálogo en Spark | **Nosotros**, apuntando a la cara | **Gravitino**, que le entrega hasta las propiedades de storage |
+| Por dónde pasa la lectura | ⭐ **Por la cara, que autoriza** | **Directo a Gravitino** |
+| Quién aplica | Index | La retícula de Gravitino |
+
+> ⛔⛔ **El connector PUENTEA la cara.** Y la cara es donde vive toda nuestra
+> gobernanza — su propio módulo lo dice: *«no cierra la red; si los motores pueden
+> apuntar al catálogo directamente, esto no aplica nada»*.
+>
+> ⇒ **El Spark Connector no es una mejora que se activa: es la RAMA B entera.** Sólo
+> es adoptable cuando la retícula esté proyectada dentro de Gravitino. Antes de eso,
+> encenderlo sería quitar el punto de aplicación a cambio de comodidad.
+
+⭐ **Y lo que sí gana cuando llegue:** federación real en Spark —Hive, JDBC, Paimon,
+Glue y Iceberg **bajo un `USE catalog`**—, que es el diagrama de ETL del owner y el
+sustrato de Carbon Flows. Sus operaciones cubren `INSERT/OVERWRITE`, `MERGE INTO`,
+`DELETE`, `UPDATE`, `CALL` y *time travel*. ⚠️ **No** cubre vistas, tablas de
+metadata Iceberg, ni `CREATE OR REPLACE` atómico — tres cosas que hoy sí usamos.
+
+---
+
+## 8·sexies · ⭐⭐ QUÉ HACE LAKEKEEPER HOY — el inventario de lo que se retira
+
+| Papel | ¿Lo usamos? | Al migrar |
+|---|---|---|
+| ⭐⭐⭐ **El catálogo de registro** (nombre → puntero de metadata) | **SÍ, es el núcleo** | Lo asume Gravitino |
+| ⭐⭐⭐ **El CAS del commit** — *donde vive la atomicidad* | **SÍ.** Invariante nº4: *«Index nunca serializa escrituras; el CAS es suyo»* | Lo asume el backend JDBC de Gravitino |
+| Los endpoints de la spec REST | SÍ | **Idénticos** — es estándar |
+| **Warehouses** (9, uno por inquilino) | SÍ | ⚠️ Concepto propio: en Gravitino son *catálogos* del metalake. **Hay que traducir** |
+| OIDC con Keycloak | SÍ | Hay que rehacerlo |
+| `POST /transactions/commit` | Declarado, **sin estrenar** | Se pierde/gana según lo declare Gravitino `[medir]` |
+| Protección de borrado | Sí, pasiva | Comprobar equivalente |
+| **OpenFGA / OPA / Cedar** | ⛔ **NO** — inerte, de Trino, e inexistente en el OSS | **No se retira nada: no estaba encendido** |
+| `/management/v1/warehouse` | Sólo la ruta de warehouses dedicados, **que no usa nadie** | Único acoplamiento de API |
+
+⭐ **Y migrar no mueve datos:** las tablas son punteros a metadata en R2 y la spec
+tiene `POST …/namespaces/{ns}/register`. Es **un bucle de re-registro**.
+
+---
+
+## 8·septies · ⭐⭐⭐ EL PLANO DE ESCRITURA, VISTO DESDE ARRIBA
+
+`escrituras-sustrato-debilidades.md` se escribió **antes** de saber que íbamos a
+absorber Gravitino. Releído desde aquí, **seis de sus siete debilidades no cambian —
+y la séptima se puede cerrar de raíz.**
+
+| | Debilidad | ¿La toca Gravitino? |
+|---|---|---|
+| 4·1 | Una escritura toca **una** tabla | ⛔ **No.** El commit multi-tabla es de la spec, no del producto |
+| 4·2 | Sin reintento ante conflicto | ⛔ **No.** Iceberg es optimista: reintentar es del **cliente** |
+| 4·3 | Sin nivel de aislamiento declarado | ⛔ **No** |
+| ⭐⭐ **4·4** | **Fallo parcial con reconciliación MANUAL** (`ControlPlaneUnrecordedError`) | 🏁 **SÍ — Y ES LA GRANDE** |
+| 4·5 | Una sentencia por ejecución | ⛔ **No.** Es nuestro ejecutor |
+| 4·6 | El verbo, por la primera palabra del texto | ⛔ **No.** Es nuestro parser |
+| 4·7 | Guardianes con condición caducada | ⛔ **No.** Es disciplina nuestra |
+
+### ⭐⭐⭐ Por qué 4·4 es exactamente la intuición de «una sola unidad»
+
+El agujero de 4·4 existe **porque el commit y su asiento viven en dos sistemas**: el
+catálogo commitea en su base, e Index anota en la suya. Entre las dos hay una
+ventana, y cuando falla ahí, alguien reconcilia **a mano**.
+
+```
+HOY      catálogo (su PG) ──✂── Index (nuestro PG)     ⇒ ventana ⇒ reconciliación manual
+DESTINO  catálogo (esquema A) ── Index (esquema B) en el MISMO Postgres
+         ⇒ el commit y su asiento pueden caber en UNA transacción
+```
+
+> ⭐⭐ **«Una sola unidad» no era una preferencia de despliegue: era la única forma de
+> cerrar 4·4 sin inventar un protocolo de dos fases.**
+
+⚠️ **Con dos condiciones que hay que decir enteras:** ① el backend del catálogo tiene
+que ser **nuestro** Postgres (no SQLite ni una base ajena) y ② **en la misma región
+que el cómputo** — hoy no se cumple ninguna de las dos. Y ③ escribir en las tablas
+del catálogo dentro de nuestra transacción **es acoplarse a su esquema interno**, así
+que el asiento se hace **alrededor**, no dentro: misma conexión, misma transacción,
+tablas distintas.
+
+⇒ **El orden se reordena solo:** el paso siguiente no es «pasar tablas a Gravitino»,
+es **decidir dónde vive su base**. De esa decisión cuelgan la latencia de toda
+lectura y la única debilidad de escritura que la absorción puede cerrar.
+
+---
+
 ## 9 · Fuentes
 
 - **Unity Catalog / ABAC (GA mayo 2026):**
