@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Versión** | **v1.1** — ⚠️ **corregida**: el censo de v1.0 recorría **un solo warehouse** y por eso vio 174 de las 188 tablas. Ver el historial |
+| **Versión** | **v1.2** — ⚠️ **corregida dos veces**: el censo de v1.0 recorría **un solo warehouse**, y v1.1 daba por hecho que el catálogo no borra. Ver el historial |
 | **Estado** | 🏁 **Vivo y en uso** · bucket limpio · **el aislamiento por inquilino funcionó en `test/` mientras el plano de control apunta a `prod/`** |
 | **Última medición** | **2026-08-12** — `npx tsx scripts/storage/censo-plano-bytes.ts` |
 
@@ -250,7 +250,8 @@ es `lakehouse`, el compartido, y ése **es a propósito**.)
 
 | Vía | Estado |
 |---|---|
-| `DROP TABLE` | ⛔ **No libera nada.** Los 13 warehouses llevan `push-s3-delete-disabled: true` y el `/v1/config` sirve `s3.delete-enabled: false` ⇒ **Lakekeeper tiene prohibido emitir DELETE contra R2.** Su `delete-profile` es `soft`/**7 días**, y eso sólo afecta al registro del catálogo |
+| `DROP TABLE` **con purga** | ✅ **SÍ borra los objetos.** *(Corregido el 2026-08-12 por la [capa 3 de CATALOG-STORE](CATALOG-STORE.md): 14 de 14 tablas expiradas se quedaron sin un solo objeto, con control positivo.)* `push-s3-delete-disabled: true` **no significa «no borra»** — y `w1-sort-order-repair.ts` ya lo advertía en el repo |
+| `DROP TABLE` **sin purga** | Borrado blando de **7 días** en el registro del catálogo. ⛔ Y ese colchón **hoy está vacío**: las 6 tablas dentro de la ventana no tienen bytes |
 | Expiración de snapshots | ⛔ **Metadata-only.** El job existe (`lib/workers/lakehouse/retention-scheduler.ts`, diario, opt-in, arranca en *dry-run*), pero en pyiceberg 0.11.1 expirar **quita snapshots de la lista y no borra un fichero**. Acota la ventana recuperable y el tamaño del `metadata.json`, no el bucket |
 | Compactación / limpieza de huérfanos | ⛔ **No existe el mecanismo.** Existe el **vocabulario**: `compaction` y `orphan_cleanup` son tipos de política con su esquema en `lib/governance/policy.ts` — se pueden declarar y no los ejecuta nadie |
 | Ciclo de vida del bucket | ⛔ **Una sola regla**, el aborto de multipart a 7 días. Ninguna de expiración |
@@ -261,22 +262,23 @@ curl -sH "authorization: Bearer $CLOUDFLARE_API_TOKEN" \
   "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/r2/buckets/lakehouse/lifecycle"
 ```
 
-> ⭐⭐ **En la práctica el plano de bytes es de sólo-añadir.** Ningún camino
-> automático quita nada de forma comprobada; la única purga que consta fue
-> **manual y con el SDK**. Y como *el catálogo no puede listar lo que ya no le
+> ⭐⭐ **Hay exactamente UNA vía que libera bytes: `DROP` con purga.** Todo lo demás
+> —expirar snapshots, compactar, recoger huérfanos, el ciclo de vida del bucket—
+> **no quita nada**. Y como *el catálogo no puede listar lo que ya no le
 > pertenece*, el único censo que encuentra lo suelto es **bucket ∖ locations
 > vivas** — el ② del script de esta pieza.
+>
+> ⚠️ El corolario incómodo: **la única vía que borra es la irreversible**, y la que
+> debería ser reversible —el borrado blando de 7 días— hoy no protege nada.
 
 **Huérfanos hoy: 4 objetos sueltos · 0,00 MB.** Ni uno es una tabla: son un
 marcador de directorio y tres restos de sonda (`_probe-gravitino/`, `edc-test/`).
 **El bucket está limpio.** Eran el 16 % el 2026-08-06; la purga manual funcionó.
 
-⚠️ **Y hay una purga pendiente que este documento no puede dar por descontada.**
-El catálogo tiene **6 tablas en borrado blando que expiran el 2026-08-13**, y
-declara las colas `tabular_expiration` y **`tabular_purge`**. Si esa purga llega a
-borrar objetos —con `push-s3-delete-disabled: true` puesto— entonces «nada borra un
-byte» es demasiado tajante. **Se resuelve mirándolo mañana**, y es lo que hará la
-pieza [CATALOG-STORE](CATALOG-STORE.md).
+⛔⛔ **Y el colchón de recuperación no existe.** El catálogo tiene **6 tablas en
+borrado blando que expiran el 2026-08-13** y se compromete a poder restaurarlas
+hasta entonces: **ninguna de las seis conserva un byte**. Un `undrop` devolvería el
+registro y no el dato. Ver [CATALOG-STORE §capa 3·③](CATALOG-STORE.md).
 
 ---
 
@@ -322,5 +324,6 @@ fuera del `app/`.
 
 | Versión | Fecha | |
 |---|---|---|
+| **v1.2** | 2026-08-12 | ⚠️ **Segunda corrección, desde la [capa 3 de CATALOG-STORE](CATALOG-STORE.md).** «Nada borra un byte» era falso: **`DROP` con purga SÍ borra los objetos** —14 de 14 medidas, con control positivo— y `push-s3-delete-disabled: true` no significa lo que asumí. La advertencia ya estaba escrita en `scripts/governance/w1-sort-order-repair.ts`: **contradije una nota del propio repo por no buscarla**. La imagen correcta: una sola vía libera bytes, y es la irreversible; mientras, **el borrado blando de 7 días no protege nada** porque las 6 tablas en su ventana ya no tienen bytes |
 | **v1.1** | 2026-08-12 | ⚠️ **Corrección medida, el mismo día.** El censo de v1.0 pedía el `prefix` de **un** warehouse y recorría sólo ése ⇒ vio **174 de 188** tablas, y las 14 que faltaban eran justo **las que sí viven en el prefijo de su inquilino**. De ahí salió una conclusión falsa —«ninguna tabla está en el espacio de su organización»— y 18 falsos huérfanos que eran tablas vivas. **Es la trampa del namespace equivocado, un nivel más arriba: medir un warehouse y llamarlo el catálogo.** Corregido el script (recorre los 13) y las cifras: huérfanos reales **4 objetos, 0,00 MB**; el hallazgo pasa a ser **el aislamiento se ejerció en `test/` mientras el plano de control apunta a `prod/`** |
 | **v1.0** | 2026-08-12 | Primera imagen trazada y medida, con censo reproducible (`scripts/storage/censo-plano-bytes.ts`). **Tres hallazgos:** la metadata pesa más que el dato (2.286 objetos vs 513); **ni una de las 174 tablas vivas está en el prefijo de su inquilino**, y el aislamiento está armado en 7 organizaciones vacías y desarmado en la única con datos; y el trinquete del perímetro lleva rojo en `main` porque su definición caducó, no porque haya una fuga |

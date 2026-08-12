@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Versión** | **v0.2** — *capas 1 y 2 de 5* |
-| **Estado** | 🚧 **En trazado** · capas 1-2 medidas |
+| **Versión** | **v0.3** — *capas 1 a 3 de 5* |
+| **Estado** | 🚧 **En trazado** · capas 1-3 medidas · ⛔ **la ventana de recuperación está vacía** |
 | **Última medición** | **2026-08-12** |
 
 > Se traza por capas: **1 el sustrato · 2 el commit · 3 el ciclo de vida · 4 quién
@@ -254,11 +254,121 @@ Y el reintento está declarado en la tabla, no en el cliente: `commit.retry.*` e
 
 ---
 
+## Capa 3 · El ciclo de vida
+
+### ① Las tres colas, y cuál de ellas trabaja
+
+```sql
+SELECT queue_name, status, count(*) FROM task_log GROUP BY 1,2;
+```
+
+| Cola | Ejecuciones | |
+|---|---|---|
+| `task_log_cleanup` | **44** · a diario desde el 2026-06-30 | limpia su propio registro |
+| `tabular_expiration` | **14 con éxito** (7-9 ago) · **2 canceladas** | la que de verdad borra |
+| ⛔ `tabular_purge` | **CERO. Nunca ha corrido** | declarada en `/management/v1/info` y sin una sola entrada |
+
+Y `task_config` está **vacía**: no hay configuración por warehouse ni por cola.
+**Todo el ciclo de vida del catálogo corre con los valores por defecto**, sin que
+nadie lo haya decidido.
+
+Lo que hay en cola ahora mismo — y es lo que interesa:
+
+```
+tabular_expiration · scheduled · 2026-08-13T13:10 · task_data: { deletion_kind: 'purge' }   × 6
+```
+
+### ② ⭐⭐ El catálogo SÍ borra bytes — y esto corrige a [DATA-STORAGE](DATA-STORAGE.md)
+
+La pieza del plano de bytes afirmó que *«Lakekeeper tiene prohibido emitir DELETE
+contra R2»* apoyándose en `push-s3-delete-disabled: true`. **Es falso**, y se
+comprueba con las 14 expiraciones que ya se ejecutaron: se listan sus prefijos en
+el bucket.
+
+```
+CONTROL POSITIVO · una tabla viva      683 obj · 4.867 KB   CONSERVA BYTES
+las 14 que tabular_expiration ejecutó    0 obj              0 de 14 conservan bytes
+```
+
+**14 de 14 sin un solo objeto**, con control positivo al lado. Y descartada la
+explicación alternativa: en el repo **no hay ninguna ruta que borre objetos de R2**
+salvo dos gates que limpian su propio prefijo de sondeo, y ninguno tocó estas
+tablas.
+
+> ⭐ **La evidencia estaba en el propio repo y no la miré.**
+> `scripts/governance/w1-sort-order-repair.ts` lleva escrito, en mayúsculas, que un
+> `DROP` con `purgeRequested=true` **borraría los Parquet** — y por eso manda
+> `false` explícitamente y aborta si no puede. La afirmación de ayer contradecía una
+> advertencia que ya estaba escrita.
+
+⇒ La imagen correcta del borrado: **hay exactamente una vía que libera bytes, y es
+`DROP` con purga.** `push-s3-delete-disabled` no significa «no borra».
+
+### ③ ⛔⛔ La ventana de 7 días está vacía
+
+El `delete-profile` es `soft`/604.800 s: durante siete días el catálogo dice que
+una tabla borrada se puede recuperar. Es **el único colchón que tenemos** — no hay
+Fail-safe como en Snowflake. Se comprueba igual, sobre las 6 que expiran mañana:
+
+```
+las 6 en BORRADO BLANDO (purga programada 2026-08-13)
+   0 obj · 0 de 6 conservan bytes
+```
+
+> ⛔⛔⛔ **Las seis tablas que el catálogo se compromete a poder restaurar hasta
+> mañana no tienen un solo byte en R2.** Un `undrop` devolvería la tabla y no el
+> dato: el registro, sus esquemas y su historia de snapshots apuntando a ficheros
+> que ya no existen.
+
+Es el reverso exacto del riesgo de los dos pasos que ya conocíamos. Sabíamos que
+*dropear sin borrar deja bytes huérfanos*; esto es lo contrario y es peor:
+**borrar los bytes a mano deja al registro prometiendo una recuperación que no
+puede cumplir**, y sin ninguna señal de que no puede.
+
+Y mañana a las 13:10 la purga correrá contra objetos que ya no están.
+
+### ④ Qué cancela una expiración — el borrado blando sí es reversible *en el catálogo*
+
+Las 2 canceladas del 2026-08-10 son la misma tabla dos veces:
+`ds_ce4901bb…` y `ds_ce4901bb…__w1old`. Es el ciclo de reparación W1 —drop sin
+purga, renombrar, recuperar—: **recuperar o renombrar cancela la tarea programada**.
+
+⇒ El mecanismo de vuelta atrás funciona; lo que no existe es lo que devolvería los
+bytes.
+
+### ⑤ Las dos ramas propias son TAGS, y son del JOP
+
+```sql
+carbon-precomp-f3a67bae-…   retention {"type":"tag"}   main.test.ds_38b26211…
+carbon-precomp-afee2b56-…   retention {"type":"tag"}   main.test.ds_38b26211…
+                            ambas creadas el 2026-08-10T14:51:54.572Z, `updated_at` NULL
+```
+
+Las crea `services/ml-runner/app/routers/lakehouse.py:771` —
+`tag = f"carbon-precomp-{body.operation_id}"` — el verbo `compensate`. Y el tag no
+es decorativo: **PyIceberg excluye de la expiración los snapshots con tag**, así
+que la promesa de que un estado compensado sobrevive no descansa en una
+convención sino en el motor.
+
+> ⭐ **Carbon usa el catálogo como registro de su propia recuperación**, y eso no
+> estaba escrito en ninguna pieza. Con una cola suelta: **nadie las recoge**. Dos
+> tags de agosto sin política de retención ni fecha de caducidad — y cada uno
+> ancla su snapshot para siempre.
+
+### ⑥ Lo que no tiene cola en absoluto
+
+| | |
+|---|---|
+| Compactación | no existe, ni cola ni política ejecutable |
+| Ficheros sin referencia **dentro de una tabla viva** | no existe. Es el único hueco donde el almacenamiento crece sin techo |
+| Expiración de snapshots | **la hacemos nosotros** desde `ml-runner`, y es *metadata-only*: encoge esta base de datos, no el bucket |
+
+---
+
 ## Lo que falta por trazar
 
 | Capa | La pregunta que responde |
 |---|---|
-| **3 · el ciclo de vida** | Las tres colas: qué hace `tabular_purge` con `push-s3-delete-disabled: true`. **Hay 6 tablas que expiran el 2026-08-13** — se mira en vivo. Y las **2 ramas `carbon-precomp-…`**: quién las crea y quién las recoge |
 | **4 · quién entra** | `authz-backend: openfga` con **`roles: []`** y 11 asignaciones directas sobre 4 cuentas de servicio. Qué puede cada una, y por qué el writer tiene `modify` y no `select` |
 | **5 · el contrato** | Los **25 endpoints** que declara (frente a los `[]` de nuestra cara), qué no existe (`…/plan`), y qué de eso nos ata |
 
@@ -268,5 +378,6 @@ Y el reintento está declarado en la tabla, no en el cliente: `commit.retry.*` e
 
 | Versión | Fecha | |
 |---|---|---|
+| **v0.3** | 2026-08-12 | Capa 3 medida. **⛔ El hallazgo grave: la ventana de recuperación de 7 días está VACÍA** — las 6 tablas que el catálogo se compromete a restaurar hasta mañana no tienen un solo byte en R2, así que un `undrop` devuelve el registro y no el dato. Y **corrige a DATA-STORAGE: el catálogo SÍ borra bytes** (14 de 14 expiradas sin objetos, con control positivo) — `push-s3-delete-disabled` no significa «no borra», y la advertencia ya estaba escrita en `w1-sort-order-repair.ts`. Además: **`tabular_purge` no ha corrido nunca**, `task_config` está vacía (todo por defecto), y **las 2 ramas `carbon-precomp-…` son tags del `compensate` del JOP que nadie recoge** |
 | **v0.2** | 2026-08-12 | Capa 2 medida. **La pregunta que dejó abierta la capa 1 queda resuelta con un diferencial en frío: el catálogo NO sirve el `metadata.json`, lo reconstruye** — misma longitud, otro orden de snapshots, y **cinco `loadTable` seguidos dan cinco respuestas distintas** ⇒ el fichero de R2 es una salida del commit, no su fuente, y ningún hash sobre la respuesta del catálogo sirve. Además: **el CAS es sobre `table_refs`, no sobre un contador de versión** (que sólo existe en los objetos de gobierno); **`idempotency_record` está vacía** mientras el catálogo anuncia `PT30M`; y aparecen **2 ramas Iceberg propias `carbon-precomp-…`** que no estaban en ninguna pieza |
 | **v0.1** | 2026-08-12 | Capa 1 medida. **El hallazgo: no guarda un puntero — guarda la metadata Iceberg normalizada en 44 tablas**, con el `jsonb` de respaldo vacío en las 194 filas. Y dos hechos de sustrato que no estaban escritos: **su Postgres comparte servidor con el de OpenFGA y está expuesto por proxy TCP público**, y **el catálogo pesa casi lo mismo (16 MB) que el warehouse que describe (18,77 MB)** — porque crece con la historia, no con el inventario |
