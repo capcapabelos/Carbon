@@ -206,7 +206,7 @@ contrato.
 | | Qué | Gate | Estado |
 |---|---|---|---|
 | 🏁 **F·0** | **¿Implementa Lakekeeper `planTableScan`?** → **NO** (§7·bis) | `scripts/warehouse/f0-scan-planning.ts` | **HECHO 2026-08-12** |
-| **F·1** | **La decisión del vendado de credencial** cuando hay política | documento con las dos opciones y su coste medido | ⏳ **ahora es la que manda** |
+| 🏁 **F·1** | **El vendado de credencial cuando hay política** → lo contesta el estándar, no nosotros (§7·ter) | la práctica de UC/Polaris/Dremio/Snowflake | **HECHO 2026-08-12** |
 | **F·2** | **El modelo de políticas** con el vocabulario de UC: `tag`, `row_filter`, `column_mask`, `role` como objetos de Index | esquema + tests | ⏳ |
 | **F·3** | **Las etiquetas nacen en la ingesta** (contrato ODCS) | un dataset ingerido llega con sus etiquetas | ⏳ |
 | **F·4** | **El aplicador**: filtro y máscara donde se decidió en F·0/F·1 | un usuario ve **menos filas** y no puede esquivarlo · **con control negativo** | ⏳ |
@@ -272,6 +272,63 @@ credencial y leyendo el Parquet. Es F·1, y ya no se puede aplazar.
 
 ---
 
+## 7·ter · 🏁 F·1 — CONTESTADA POR EL ESTÁNDAR, y mi encuadre era peor
+
+Planteé F·1 como una decisión binaria y **global**: *«¿cerramos el vendado de credencial
+o renunciamos a la política de fila?»*. **La industria no la plantea así, y su respuesta
+es mejor.**
+
+### La frase que lo decide
+
+> **«Tables with row filters or column masks are NOT supported when using credential
+> vending for external system access.»** — documentación de Unity Catalog, 2026.
+
+No lo reconcilian ni lo negocian: **una tabla con política de celda no se sirve por
+credencial vendida.** El vendado sigue existiendo para todo lo demás.
+
+⇒ **La decisión no es global: es POR TABLA, y automática.** La existencia de una
+política cambia el modo de servir esa tabla. Eso es mucho más barato que lo que yo había
+descrito, y no obliga a renunciar a nada en el 95 % del catálogo.
+
+### El patrón de los tres, que coincide
+
+| Quién | Qué hace |
+|---|---|
+| **Unity Catalog** | Implementa Iceberg REST con vending… **y deshabilita el vending en tablas con filtros o máscaras** |
+| **Apache Polaris** | **No soporta** filtrado de fila ni máscaras: un rol da la tabla entera o no la da. Para grano fino, *«necesitas la capa del motor»* |
+| **Dremio** | Lo dice como arquitectura: **el catálogo aplica la frontera GRUESA, el motor aplica el grano FINO, y la metadata aporta la clasificación que alimenta la política** |
+| **Snowflake Horizon** | Políticas nativas en sus queries **+ una Scan Plan API** para extender el grano fino a motores compatibles — el mismo movimiento que el scan planning de Iceberg |
+
+### ⭐ El modelo que se deriva, y encaja con lo que tenemos
+
+```
+   metadata   →  las ETIQUETAS que alimentan la política        (F·3, contrato ODCS)
+   catálogo   →  frontera GRUESA: ¿puede ver esta tabla?  + vending SI no hay política
+   motor      →  grano FINO: filtros de fila y máscaras de columna
+```
+
+Y la regla de conmutación, que es todo el mecanismo:
+
+> **Si una tabla tiene política de celda, el catálogo NO vende credencial para ella: su
+> lectura pasa obligatoriamente por el motor gobernado. Si no la tiene, se sirve como
+> hoy.**
+
+### Lo que esto confirma y lo que corrige
+
+- ✅ **Confirma la recomendación A** de §7·bis (aplicar en el motor): es exactamente lo
+  que hacen Dremio y lo que hacía Snowflake antes de su Scan Plan API.
+- ✅ **Confirma construirlo para que B/C sea un cambio de sitio**: Snowflake y UC están
+  migrando el grano fino hacia el scan planning. Vamos detrás de donde va el estándar,
+  no en contra.
+- ⚠️ **Corrige mi encuadre**: no hay que «cerrar el vendado». Hay que **condicionarlo a
+  la existencia de política**, que es un cambio acotado en la cara — donde ya se acuña
+  la credencial (`GET …/tables/{table}/credentials`).
+- ⛔ **Y deja una obligación**: el catálogo tiene que **saber** qué tablas tienen
+  política para poder negarse. Eso es Index, y refuerza que el modelo de políticas viva
+  ahí (F·2) y no en un servicio aparte.
+
+---
+
 ## 8 · Bitácora
 
 > Una entrada por sesión. Lo que se midió, lo que se decidió, y lo que cambió de opinión.
@@ -293,6 +350,17 @@ credencial y leyendo el Parquet. Es F·1, y ya no se puede aplazar.
   LÓGICA (`main.default.diets`) contra el catálogo FÍSICO, que es opaco desde N·3 —
   y el 404 de la tabla se confundía con el 404 de la ruta. Se separó el veredicto: se
   apoya en `endpoints[]`, no en el POST.
+- 🏁 **F·1 contestada, y por el estándar, no por criterio propio** (§7·ter). UC
+  **deshabilita el vending en tablas con filtros o máscaras**; Polaris no tiene grano
+  fino y manda a la capa del motor; Dremio lo declara como arquitectura (catálogo =
+  frontera gruesa, motor = grano fino, metadata = clasificación). ⇒ el patrón es de
+  **tres capas**.
+- ⚠️ **Y me corrigió el encuadre:** planteé F·1 como binaria y GLOBAL («cerrar el
+  vendado o renunciar a la política»). Es **por tabla y automática**: la existencia de
+  política conmuta el modo de servir esa tabla. Mucho más barato, y no obliga a
+  renunciar a nada en el resto del catálogo.
+- **Fuentes de las fuentes:** las fuentes de §10 con las notas de UC/Polaris/Dremio/
+  Snowflake.
 
 ---
 
@@ -326,3 +394,7 @@ credencial y leyendo el Parquet. Es F·1, y ya no se puede aplazar.
 - [Open Data Contract Standard (Bitol / LF AI & Data)](https://bitol-io.github.io/open-data-contract-standard/v3.0.1/home/) ·
   [Data contracts en OpenMetadata](https://docs.open-metadata.org/v1.12.x/how-to-guides/data-contracts/spec)
 - [Ontop — Virtual Knowledge Graph](https://github.com/ontop/ontop)
+- [Credential vending de Unity Catalog para acceso externo](https://docs.databricks.com/aws/en/external-access/credential-vending) ·
+  [Credential vending en Dremio](https://www.dremio.com/blog/iceberg-credential-vending/) ·
+  [Securing your Iceberg lakehouse (Dremio)](https://www.dremio.com/blog/securing-your-apache-iceberg-data-lakehouse/) ·
+  [Snowflake Horizon vs Unity Catalog](https://www.snowflake.com/en/blog/engineering/iceberg-catalog-snowflake-horizon-vs-unity-catalog/)
