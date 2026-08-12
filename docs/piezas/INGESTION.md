@@ -60,6 +60,61 @@
 
 ---
 
+## De dónde sale la credencial, y quién decide su destino
+
+```
+ ⓪ EL ALTA — app/api/integrations/[service]/connect/route.ts
+    Paso 1 del asistente → `user_credentials`  (encrypted_data · workspace_id · created_by)
+    Paso 2 del asistente → el DESTINO en el Warehouse (catálogo + esquema)
+       └─ se guarda en `user_credentials.metadata.warehouse_destination`
+          { catalogId · schemaId · catalogName · schemaName }
+      │
+ ③′ QUIÉN LO LEE — DatasetWriter.ensureWorkspaceId()
+    lee la credencial UNA vez y se lleva de paso el destino
+       └─ ensureTargetSchemaId():
+            1. `warehouse_destination.schemaId`   ← lo que eligió el usuario
+            2. si no hay → el `main.default` del workspace   ← decisión IMPLÍCITA
+```
+
+⇒ **El destino lo decide el usuario en el alta, y si no lo decide, lo decide el
+código.** No hay un tercer sitio: la coordenada se acuña en `findOrCreateDataset` con
+lo que salga de ahí.
+
+### Lo medido (2026-08-12)
+
+```
+user_credentials ............ 26
+   con warehouse_destination .  9      ⇒ 17 fuentes (65 %) SIN destino elegido
+datasets sin schema_id ......  0      ✅ la coordenada está completa
+```
+
+⚠️ **Las 17 sin destino no están rotas: están en `main.default`.** Pero es un destino
+que **nadie eligió** — y como el paso 2 del asistente es opcional y se persiste
+*best-effort* (un fallo sólo escribe un `warn`), **la diferencia entre «lo eligió» y
+«se lo pusimos» no queda registrada en ninguna parte**.
+
+### ⛔ Y un bug real en el camino de respaldo
+
+`dataset-writer.ts` resuelve el workspace desde la credencial; si no la hay, cae a
+«el workspace que este usuario posee»:
+
+```ts
+.from('workspace_members').select('workspace_id')
+.eq('created_by', this.userId)      // ⛔ esa columna NO EXISTE
+.eq('role', 'owner')
+```
+
+**`workspace_members` es `(workspace_id, user_id, role, invited_by, invited_at,
+joined_at)`** — no tiene `created_by`. Quien lo tiene es `user_credentials`, de donde
+probablemente se copió. El predicado correcto es `user_id`.
+
+⇒ Ese respaldo **no puede funcionar nunca**, y el error que produce —*«No credential
+and no owned workspace found»*— **manda a buscar al sitio equivocado**: dice que no
+hay workspace cuando lo que hay es una columna mal escrita. Hoy no muerde porque
+todas las rutas llegan con credencial.
+
+---
+
 ## Lo que el trazado destapa
 
 ### ⛔⛔ ① La ingesta NO pasa por la cara — ninguna puerta la gobierna
@@ -120,6 +175,8 @@ nuevo.
 |---|---|---|
 | ⛔⛔ | **Meter la ingesta por la cara** — que `warehouse-writer` apunte a `/api/iceberg` en vez de a Lakekeeper | Una escritura de ingesta que deje **asiento en `access_events`**. Hoy no deja ninguno |
 | ⛔ | **Retirar el sink `pg`** y su SQL contra `dataset_rows` | `grep dataset_rows lib/workers/` → 0 · y el trinquete que lo mantenga a 0 |
+| ⛔ | **`created_by` → `user_id`** en el respaldo de `ensureWorkspaceId` | Un test que resuelva el workspace **sin credencial** |
+| 🟡 | **Registrar si el destino se ELIGIÓ o se asumió** | Hoy 17 de 26 fuentes están en `main.default` sin que nadie lo decidiera, y no hay forma de distinguirlo |
 | 🟡 | **Contrato en la ingesta** (ODCS) — que el dataset nazca con su semántica y sus etiquetas | Un dataset ingerido llega con clasificación, no sólo con columnas |
 | 🟡 | ¿Debe la ingesta pasar a Spark? | **Decisión abierta**: hoy PyIceberg funciona y hace streaming. Migrar sin motivo medido sería mover por uniformidad |
 
