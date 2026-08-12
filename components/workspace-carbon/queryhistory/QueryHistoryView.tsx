@@ -330,22 +330,18 @@ export default function QueryHistoryView({ entries: entriesProp }: QueryHistoryV
     return sortDirection === 'DESC' ? -cmp : cmp;
   };
 
-  const [copiedId, setCopiedId] = useState<string | null>(null);
-  const copyQuery = async (id: string, text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopiedId(id);
-      window.setTimeout(() => setCopiedId((v) => (v === id ? null : v)), 1500);
-    } catch { /* portapapeles bloqueado */ }
-  };
+  // ── Panel de detalle (lateral) — click en una fila lo abre ──
+  const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const byId = useMemo(() => new Map(filtered.map((e) => [e.id, e])), [filtered]);
+  const selectedEntry = selectedId ? (byId.get(selectedId) ?? entries.find((e) => e.id === selectedId) ?? null) : null;
 
   const pageStart = (page - 1) * pageSize;
   const pagedRowIds = useMemo(() => new Set(rows.slice(pageStart, pageStart + pageSize).map((r) => r.id)), [rows, pageStart, pageSize]);
 
   return (
     <div className={styles.container}>
+    <div className={styles.scrollArea}>
       <div className={styles.header}>
         <div className={styles.titleBlock}>
           <h1 className={styles.title}>Query History</h1>
@@ -472,12 +468,11 @@ export default function QueryHistoryView({ entries: entriesProp }: QueryHistoryV
           </div>
         ) : (
           <DataTable rows={rows} headers={HEADERS} isSortable sortRow={sortRowCompare} size="sm" useZebraStyles>
-            {({ rows: tRows, headers: tHeaders, getHeaderProps, getRowProps, getTableProps, getExpandHeaderProps }) => (
+            {({ rows: tRows, headers: tHeaders, getHeaderProps, getRowProps, getTableProps }) => (
               <TableContainer>
                 <Table {...getTableProps()} className={styles.table}>
                   <TableHead>
                     <TableRow>
-                      <TableExpandHeader {...getExpandHeaderProps()} />
                       {tHeaders.map((header) => (
                         header.key === 'status' ? null : (
                           <TableHeader {...getHeaderProps({ header })} key={header.key}>{header.header}</TableHeader>
@@ -491,76 +486,63 @@ export default function QueryHistoryView({ entries: entriesProp }: QueryHistoryV
                       if (!e) return null;
                       const meta = STATUS_META[e.status];
                       const StatusIcon = meta.Icon;
+                      const rowProps = getRowProps({ row });
                       return (
-                        <Fragment key={row.id}>
-                          <TableExpandRow {...getRowProps({ row })}>
-                            {row.cells.map((cell) => {
-                              if (cell.info.header === 'status') return null;
-                              if (cell.info.header === 'query') {
-                                return (
-                                  <TableCell key={cell.id}>
-                                    <span className={styles.queryCell}>
-                                      <span className={styles.statusDot} title={meta.label}>
-                                        <StatusIcon size={16} style={{ fill: meta.colorVar }} className={e.status === 'running' ? styles.spin : undefined} />
-                                      </span>
-                                      <span className={styles.queryText} title={e.query}>{e.query.replace(/\s+/g, ' ')}</span>
+                        <TableRow
+                          {...rowProps}
+                          key={row.id}
+                          onClick={() => setSelectedId(e.id)}
+                          className={`${styles.rowClickable} ${e.id === selectedId ? styles.rowSelected : ''}`}
+                        >
+                          {row.cells.map((cell) => {
+                            if (cell.info.header === 'status') return null;
+                            if (cell.info.header === 'query') {
+                              return (
+                                <TableCell key={cell.id}>
+                                  <span className={styles.queryCell}>
+                                    <span className={styles.statusDot} title={meta.label}>
+                                      <StatusIcon size={16} style={{ fill: meta.colorVar }} className={e.status === 'running' ? styles.spin : undefined} />
                                     </span>
-                                  </TableCell>
-                                );
-                              }
-                              if (cell.info.header === 'startedAt') {
-                                return <TableCell key={cell.id} title={formatAbsolute(e.startedAt)}>{formatRelative(e.startedAt, now)}</TableCell>;
-                              }
-                              if (cell.info.header === 'durationMs') {
-                                const pct = e.status === 'running' ? 0 : Math.max(4, (e.durationMs / maxDurationVisible) * 100);
-                                return (
-                                  <TableCell key={cell.id}>
-                                    <span className={styles.durationCell}>
-                                      <span className={styles.durationBarTrack}>
-                                        <span className={styles.durationBarFill} style={{ width: `${pct}%` }} />
-                                      </span>
-                                      <span className={styles.durationLabel}>{e.status === 'running' ? '…' : formatDuration(e.durationMs)}</span>
+                                    <span className={styles.queryText} title={e.query}>{e.query.replace(/\s+/g, ' ')}</span>
+                                  </span>
+                                </TableCell>
+                              );
+                            }
+                            if (cell.info.header === 'startedAt') {
+                              return <TableCell key={cell.id} title={formatAbsolute(e.startedAt)}>{formatRelative(e.startedAt, now)}</TableCell>;
+                            }
+                            if (cell.info.header === 'durationMs') {
+                              const pct = e.status === 'running' ? 0 : Math.max(4, (e.durationMs / maxDurationVisible) * 100);
+                              return (
+                                <TableCell key={cell.id}>
+                                  <span className={styles.durationCell}>
+                                    <span className={styles.durationBarTrack}>
+                                      <span className={styles.durationBarFill} style={{ width: `${pct}%` }} />
                                     </span>
-                                  </TableCell>
-                                );
-                              }
-                              if (cell.info.header === 'rows') {
-                                return <TableCell key={cell.id} className={styles.numCell}>{e.rows == null ? '–' : numberFormatter.format(e.rows)}</TableCell>;
-                              }
-                              if (cell.info.header === 'engine') {
-                                return <TableCell key={cell.id}><Tag type={ENGINE_TAG_TYPE[e.engine]} size="sm">{e.engine}</Tag></TableCell>;
-                              }
-                              if (cell.info.header === 'user') {
-                                return (
-                                  <TableCell key={cell.id}>
-                                    <span className={styles.userCell} title={e.user.email}>
-                                      <span className={styles.userAvatar}>{initialsOf(e.user.email)}</span>
-                                      {truncateEmail(e.user.email)}
-                                    </span>
-                                  </TableCell>
-                                );
-                              }
-                              return <TableCell key={cell.id}>{String(cell.value ?? '')}</TableCell>;
-                            })}
-                          </TableExpandRow>
-                          <TableExpandedRow colSpan={tHeaders.length} className={styles.expandedRow}>
-                            {e.status === 'error' && e.errorMessage && (
-                              <div className={styles.expandedError}>{e.errorMessage}</div>
-                            )}
-                            <pre className={styles.expandedSql}>{e.query}</pre>
-                            <div className={styles.expandedActions}>
-                              <Button
-                                kind="ghost"
-                                size="sm"
-                                renderIcon={copiedId === e.id ? Checkmark : Copy}
-                                onClick={() => copyQuery(e.id, e.query)}
-                              >
-                                {copiedId === e.id ? 'Copied' : 'Copy SQL'}
-                              </Button>
-                              <Button kind="ghost" size="sm" renderIcon={Launch}>Open in editor</Button>
-                            </div>
-                          </TableExpandedRow>
-                        </Fragment>
+                                    <span className={styles.durationLabel}>{e.status === 'running' ? '…' : formatDuration(e.durationMs)}</span>
+                                  </span>
+                                </TableCell>
+                              );
+                            }
+                            if (cell.info.header === 'rows') {
+                              return <TableCell key={cell.id} className={styles.numCell}>{e.rows == null ? '–' : numberFormatter.format(e.rows)}</TableCell>;
+                            }
+                            if (cell.info.header === 'engine') {
+                              return <TableCell key={cell.id}><Tag type={ENGINE_TAG_TYPE[e.engine]} size="sm">{e.engine}</Tag></TableCell>;
+                            }
+                            if (cell.info.header === 'user') {
+                              return (
+                                <TableCell key={cell.id}>
+                                  <span className={styles.userCell} title={e.user.email}>
+                                    <span className={styles.userAvatar}>{initialsOf(e.user.email)}</span>
+                                    {truncateEmail(e.user.email)}
+                                  </span>
+                                </TableCell>
+                              );
+                            }
+                            return <TableCell key={cell.id}>{String(cell.value ?? '')}</TableCell>;
+                          })}
+                        </TableRow>
                       );
                     })}
                   </TableBody>
@@ -581,6 +563,9 @@ export default function QueryHistoryView({ entries: entriesProp }: QueryHistoryV
           />
         )}
       </div>
+    </div>
+
+    <QueryDetailPanel entry={selectedEntry} onClose={() => setSelectedId(null)} />
     </div>
   );
 }

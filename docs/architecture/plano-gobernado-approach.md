@@ -509,6 +509,105 @@ no se puede probar; y antes que P·4, porque la lista de verbos **no se retira b
 
 ---
 
+## 7·septies · El paradigma MADURO de grants — qué dicen los líderes
+
+Investigado en Snowflake y Unity Catalog (2026-08-12). Seis reglas, y las tres últimas
+nos faltan enteras.
+
+### ① Los grants NUNCA van a usuarios — van a ROLES o GRUPOS
+
+- **Snowflake:** *«Snowflake no ata privilegios directamente a usuarios. Los usuarios
+  heredan roles, y los roles llevan los grants.»*
+- **UC:** usa **grupos** para conceder acceso y **para asignar la propiedad** de la
+  mayoría de securables. Y una regla operativa explícita: **«no modifiques los grupos en
+  Databricks: usa tu IdP»** (SCIM).
+
+⇒ **Para nosotros:** el sujeto de un grant tiene que ser un **rol**, no un `user_id`.
+`principal_grants` ya tiene `principal_role` y `catalog_role`, así que la forma está.
+Y **los grupos derivan de Clerk** —organización y rol—, no se administran en el
+catálogo: exactamente el §2, derivar en vez de declarar.
+
+### ② La PROPIEDAD es de primera clase… y es de un ROL, no de una persona
+
+- **Snowflake:** *«Los roles poseen objetos, no los usuarios. Cuando Kim crea una tabla
+  usando `data_engineer_role`, ese rol es el dueño.»*
+- **UC:** el dueño tiene automáticamente todos los privilegios **sobre ese objeto** — y
+  ⚠️ **la propiedad NO se hereda hacia abajo**.
+
+⇒ ⛔ **Gap nuestro:** `datasets.created_by` es un **usuario**. En el modelo maduro sería
+un **rol**. Es un cambio de forma pequeño con consecuencias grandes: cuando esa persona
+se va, el objeto no se queda huérfano.
+
+### ③ La herencia baja por la jerarquía… con una excepción que habríamos fallado
+
+UC: los privilegios **se heredan hacia abajo** por la jerarquía de securables. **PERO**
+los grants a nivel *metastore* **no se heredan a los hijos**: gobiernan operaciones de
+ámbito metastore (`CREATE CATALOG`), **no el acceso a los datos**.
+
+⇒ ⚠️ **Es justo el error que íbamos a cometer**: dar un grant a nivel workspace y que
+implicara acceso a todo lo de dentro. **El grant de workspace gobierna operaciones DE
+workspace**, no el dato.
+
+### ④ ⭐⭐ FUTURE GRANTS — cómo un objeto nace ya con sus permisos
+
+Snowflake permite **definir el juego inicial de privilegios sobre los objetos que se
+creen** en un esquema (p. ej. `SELECT` sobre todas las tablas futuras de `myschema` para
+un rol).
+
+⇒ **Esto ES el mecanismo de «desde la ingesta»** que buscábamos, y es derivación pura:
+un dataset ingerido en un esquema **hereda los grants futuros de ese esquema**, sin paso
+manual y sin que nadie tenga que acordarse. ⛔ **No tenemos nada equivalente.**
+
+### ⑤ Separación de deberes: conceder es un oficio distinto de crear
+
+- **Snowflake:** `USERADMIN` crea usuarios y roles · `SECURITYADMIN` gestiona los
+  grants · `SYSADMIN` crea bases, esquemas y tablas. *«Mantén fronteras claras entre los
+  roles que gestionan roles y los que gestionan datos.»*
+- **UC:** sólo los admin del metastore, **los dueños**, y quien tenga **`MANAGE`** sobre
+  el objeto pueden conceder.
+
+⇒ ⛔ **Gap nuestro:** hoy el dueño del workspace lo hace todo. **Quién puede conceder es
+en sí un privilegio**, y debe poder separarse de quién crea datos.
+
+### ⑥ El sustrato: metadata del catálogo + identidad del IdP. **Ningún servicio nuevo**
+
+Ni Snowflake ni UC montan un servicio de políticas aparte: **los grants son metadata del
+catálogo**, y la identidad y los grupos vienen del **proveedor de identidad**.
+
+⇒ Encaja con lo que tenemos y **confirma no meter una pieza más**: los grants viven en
+**Index** (ya están), la identidad y los grupos en **Clerk** (ya están). OpenFGA entra
+después, como *decisor* de esa retícula cuando las relaciones superen a las filas — no
+como almacén paralelo.
+
+### 🧭 Cómo casa con el resto del plano
+
+```
+IdP (Clerk)   →  usuarios y grupos                        identidad
+    ↓
+ROLES         →  a quién se concede                       nunca a personas
+    ↓
+GRANTS        →  privilegio × securable, con herencia     grano GRUESO: ¿puedes tocar el objeto?
+    ↓                                                      + FUTURE GRANTS para lo que nazca
+POLÍTICAS     →  filtro de fila · máscara · proyección    grano FINO: ¿qué ves DENTRO?
+    ↓
+ACTIONS       →  operación tipada sobre un objeto         «¿puede este rol ESTA operación aquí?»
+```
+
+⇒ **Las Actions no necesitan un modelo de permisos propio**: necesitan que la pregunta
+*«¿puede este rol hacer esta operación sobre este objeto?»* tenga respuesta — que es
+exactamente lo que da esta retícula, y lo que `can_execute_action_type` se fabricó por
+su cuenta al no tenerla.
+
+### Los tres gaps, en orden de lo que desbloquean
+
+| | Gap | Qué desbloquea |
+|---|---|---|
+| **1** | **El sujeto es un rol, derivado de Clerk** (hoy no hay ni un grant de usuario) | Todo lo demás |
+| **2** | **Future grants por esquema** | «Desde la ingesta» sin paso manual |
+| **3** | **La propiedad es de un rol** y **conceder es un privilegio aparte** | Que el cliente administre lo suyo sin poder pisar lo ajeno |
+
+---
+
 ## 8 · Bitácora
 
 > Una entrada por sesión. Lo que se midió, lo que se decidió, y lo que cambió de opinión.
@@ -616,3 +715,8 @@ no se puede probar; y antes que P·4, porque la lista de verbos **no se retira b
   [row access policies con tabla de mapeo](https://avinashpandey15192.medium.com/snowflake-row-access-policies-using-mapping-table-4e76f9860ced) ·
   [crear y gestionar políticas ABAC](https://learn.microsoft.com/en-us/azure/databricks/data-governance/unity-catalog/abac/policies) ·
   [tutorial de ABAC](https://docs.databricks.com/aws/en/data-governance/unity-catalog/abac/tutorial)
+- **Paradigma de grants:** [Snowflake — buenas prácticas de control de acceso](https://docs.snowflake.com/en/user-guide/security-access-control-considerations) ·
+  [visión general del control de acceso](https://docs.snowflake.com/en/user-guide/security-access-control-overview) ·
+  [UC — buenas prácticas](https://learn.microsoft.com/en-us/azure/databricks/data-governance/unity-catalog/best-practices) ·
+  [UC — gestionar privilegios](https://docs.databricks.com/aws/en/data-governance/unity-catalog/manage-privileges/) ·
+  [UC — modelo de permisos](https://learn.microsoft.com/en-us/azure/databricks/data-governance/unity-catalog/access-control/permissions-concepts)
