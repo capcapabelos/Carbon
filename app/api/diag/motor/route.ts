@@ -46,6 +46,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { listEngines, availableSqlEngines } from '@/lib/compute/engines';
 import { elegirMotorDeLectura, planManda } from '@/lib/compute/junction';
 import { modoDelAuditor } from '@/lib/compute/plan-auditor';
+import { modoDeUsuario } from '@/lib/governance/user-authz';
 import { regimenDeCoordenada } from '@/lib/warehouse/query/coordenada';
 
 export const dynamic = 'force-dynamic';
@@ -111,8 +112,15 @@ export async function GET(req: NextRequest) {
       planManda: planManda(),
       auditor: modoDelAuditor(),
       coordenada: regimenDeCoordenada(),
+      // ⭐ F·2·0·② · el aplicador de USUARIO. `off` | `shadow` | `enforce`.
+      // Es el interruptor que separa «los grants existen» de «los grants gobiernan»,
+      // y por eso tiene que poder mirarse desde fuera: en `shadow` no hay ningún
+      // síntoma visible en producto — la puerta mide y calla —, así que sin esto
+      // no habría forma de saber si está midiendo o si la variable no llegó.
+      userAuthz: modoDeUsuario(),
       // «¿está definida?», que es la pregunta que separa «no propagó» de «mal valor».
       PLAN_MANDA_definida: process.env.PLAN_MANDA !== undefined,
+      USER_AUTHZ_definida: process.env.USER_AUTHZ !== undefined,
     },
     motores: listEngines().map((a) => {
       const c = a.capabilities();
