@@ -341,7 +341,7 @@ export default function QueryHistoryView({ entries: entriesProp }: QueryHistoryV
 
   return (
     <div className={styles.container}>
-    <div className={styles.scrollArea}>
+      <div className={styles.scrollArea}>
       <div className={styles.header}>
         <div className={styles.titleBlock}>
           <h1 className={styles.title}>Query History</h1>

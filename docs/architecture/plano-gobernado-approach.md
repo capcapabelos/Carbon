@@ -207,14 +207,23 @@ contrato.
 |---|---|---|---|
 | 🏁 **F·0** | **¿Implementa Lakekeeper `planTableScan`?** → **NO** (§7·bis) | `scripts/warehouse/f0-scan-planning.ts` | **HECHO 2026-08-12** |
 | 🏁 **F·1** | **El vendado de credencial cuando hay política** → lo contesta el estándar, no nosotros (§7·ter) | la práctica de UC/Polaris/Dremio/Snowflake | **HECHO 2026-08-12** |
-| **F·2** | **El modelo de políticas** con el vocabulario de UC: `tag`, `row_filter`, `column_mask`, `role` como objetos de Index | esquema + tests | ⏳ |
+| ⭐⭐ **F·2·0** | **LOS GRANTS DE USUARIO** — la pieza que falta en cinco sitios (§7·sexies), con el paradigma maduro del §7·septies. Tres partes: **(a)** el sujeto es un **rol derivado de Clerk**, no un `user_id` · **(b)** ⭐ **future grants por esquema** — lo que hace que un dataset **nazca** con sus permisos, sin paso manual · **(c)** la **propiedad es de un rol** y **conceder** es un privilegio separable de crear | `principal_grants` con filas `principal_kind='user'`/rol · **control negativo**: un usuario sin grant recibe denegación de verdad, no permiso por omisión · y un dataset ingerido nuevo llega **ya** con sus grants | ⏳ **SIGUIENTE** |
+| **F·2** | **El modelo de políticas** con el vocabulario de UC: `tag`, `row_filter`, `column_mask`, `role` como objetos de Index | esquema + tests | ⏳ *depende de F·2·0* |
 | **F·3** | **Las etiquetas nacen en la ingesta** (contrato ODCS) | un dataset ingerido llega con sus etiquetas | ⏳ |
 | **F·4** | **El aplicador**: filtro y máscara donde se decidió en F·0/F·1 | un usuario ve **menos filas** y no puede esquivarlo · **con control negativo** | ⏳ |
 | **F·5** | **La superficie del cliente**: sus roles y sus políticas | un cliente crea rol y política sin que intervenga nadie | ⏳ |
 | **F·6** | **Unificar el plano de Actions** con el del Warehouse: un modelo de tipos, una retícula, escritura por la puerta | una Action hereda la política de celda sin implementarla | ⏳ |
 | **F·7** | **El grafo**, como proyección | — | ⏳ |
 
-⛔ **F·0 y F·1 son PREGUNTAS, no implementaciones**, y las dos pueden invalidar el resto.
+⛔ **F·0 y F·1 eran PREGUNTAS, no implementaciones** — las dos contestadas el 08-12.
+
+⭐⭐ **Y F·2·0 va por delante de F·2 Y de P·4**, y conviene decir por qué de las dos
+formas, porque son distintas:
+- **por delante de F·2** — una política sin sujetos **no se puede probar**;
+- **por delante de P·4** — la lista de verbos **no se retira borrando `locateDmlCommand`**:
+  se retira cuando hay **a quién conceder**. Mientras la autorización sea global, cada
+  verbo seguirá siendo una decisión de plataforma en vez de una concesión de permiso
+  (`escrituras-sustrato-debilidades.md` §3).
 No se rehace el plano ontológico hasta contestarlas: si la política de celda no se puede
 aplicar en el catálogo, **una Action no puede heredarla**, y estaríamos construyendo el
 mismo error otra vez con mejor vocabulario.
