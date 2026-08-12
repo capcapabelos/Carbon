@@ -36,7 +36,7 @@ comando que la produjo.** Una pieza sin fecha de medición es una opinión con f
 | **TAGS** | Las etiquetas gobernadas — el sustantivo de la política | ⛔ **no existe** | `TAGS.md` |
 | **ROW-POLICY** | Filtro de fila · máscara de columna · proyección | ⛔ **no existe** | `ROW-POLICY.md` |
 | **CONTRACT** | El contrato de activo (ODCS) que nace en la ingesta | ⛔ **no existe** | `CONTRACT.md` |
-| **INGESTION** | De la fuente al lakehouse — el principio del flujo | ⏳ pendiente | `INGESTION.md` |
+| ⭐ **INGESTION** | De la fuente al bucket — el principio del flujo | ⚠️ **v0.1 · paradigma anterior** | [INGESTION.md](INGESTION.md) |
 | **ONTOLOGY** | Tipos, acciones y la proyección a grafo | ⚠️ legacy, se rehace | `ONTOLOGY.md` |
 
 **Leyenda:** 🏁 en producción y medido · ⏳ existe y falta documentarlo · ⛔ no existe
@@ -44,32 +44,30 @@ todavía · ⚠️ existe y hay que rehacerlo.
 
 ---
 
-## 3 · La plantilla — qué lleva TODA pieza
+## 3 · Cómo se escribe una pieza
 
-Ocho secciones, siempre las mismas y siempre en este orden. Que sean iguales es lo
-que hace el atlas navegable: se sabe dónde mirar sin leer.
+⛔ **No hay plantilla, y es deliberado.** Cada pieza del stack tiene **su propia
+naturaleza**: una retícula de permisos, un formato de fichero, un motor de cómputo y
+un flujo de ingesta no se explican con la misma forma. Forzarlas a un molde común
+produce secciones vacías rellenas por obligación — que es ruido con aspecto de rigor.
 
-```
-0 · CABECERA      versión · estado · última medición · qué manda sobre ella
-1 · QUÉ ES        en una frase. Y **qué NO es** — que ahorra más que la definición
-2 · SU NATURALEZA el modelo, en un diagrama. La forma antes que los detalles
-3 · DÓNDE VIVE    ficheros, tablas, servicios — con rutas reales
-4 · QUIÉN LA EJERCE  los puntos de aplicación, y qué pregunta hace cada uno
-5 · LO MEDIDO     números, cada uno con el comando que lo produce
-6 · EL ESTÁNDAR   qué hace la industria · qué tomamos · qué NO
-7 · LO QUE FALTA  con su gate: cómo se sabrá que está hecho
-8 · HISTORIAL     una línea por versión
-```
+**Lo que sí es obligatorio, y es poco:**
 
-### Las tres reglas de la casa, aplicadas aquí
+| | |
+|---|---|
+| **Una cabecera** | versión · estado · **fecha de la última medición** |
+| ⭐ **Una imagen limpia de su naturaleza** | qué es, y **qué no es**. Sobria: la forma antes que el detalle |
+| **Cada hecho con su comando** | lo que no lo lleva va marcado como pendiente u opinión |
+| **Un historial** | una línea por versión — y la versión sube cuando cambia **la naturaleza**, no cuando cambia un número |
 
-1. **Cada hecho lleva su comando.** Lo que no lo lleva va marcado como pendiente
-   (§7) u opinión.
-2. **Qué NO es, antes que qué es.** La mayoría de los errores de esta arquitectura
-   vinieron de confundir una pieza con otra —medir la base y llamarla Index, contar
-   como propia una capacidad del folleto—. La sección «qué no es» es el antídoto.
-3. **La versión sube cuando cambia la NATURALEZA, no cuando cambia un número.**
-   Remedir no es una versión nueva; cambiar dónde se aplica, sí.
+Todo lo demás —diagramas, tablas, secciones— lo decide **la pieza**, según lo que
+haya que explicar de ella.
+
+⭐ **La única sección que conviene repetir en todas: «qué NO es».** La mayoría de los
+errores caros de esta arquitectura vinieron de confundir una pieza con otra —medir la
+base de datos y llamarla Index, contar como propia una capacidad que sólo estaba en
+el folleto—. Y muchas piezas **casan entre sí**: decir dónde termina cada una es lo
+que evita que se solapen en silencio.
 
 ---
 
