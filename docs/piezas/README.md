@@ -29,7 +29,7 @@ comando que la produjo.** Una pieza sin fecha de medición es una opinión con f
 | Pieza | Qué gobierna | Estado | Doc |
 |---|---|---|---|
 | ⭐ **GRANTS** | Quién puede tocar qué objeto — la retícula | 🏁 **v1.0 · aplicando** | [GRANTS.md](GRANTS.md) |
-| **INDEX-CATALOG** | El plano de control: taxonomía, retícula, ledger, uso, política | ⏳ pendiente | `INDEX-CATALOG.md` |
+| ⭐⭐ **INDEX-CATALOG** | El plano de control — el tercer vértice del tridente | ⚠️ **v1.0 · 5 pilares: 1 aplicando, 1 vacío, 1 apagado** | [INDEX-CATALOG.md](INDEX-CATALOG.md) |
 | ⭐ **JUNCTION** | La puerta: compone, autoriza y despacha | 🏁 **v1.0 · las 5 capas** | [JUNCTION.md](JUNCTION.md) |
 | ⭐ **ICEBERG-FACE** | La cara REST gobernada: quién entra al catálogo | ⚠️ **v1.0 · viva, gobierna 1 de 4 carriles** | [ICEBERG-FACE.md](ICEBERG-FACE.md) |
 | ⭐ **COMPUTE** | Dónde se ejecuta el SQL — cluster, motores, puente | 🏁 **v1.0 · las 5 capas** | [COMPUTE.md](COMPUTE.md) |
