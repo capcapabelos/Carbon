@@ -25,8 +25,8 @@ de nada más. No sabe qué es una tabla, ni una fila, ni un inquilino.
   por eso **un commit de 1 TB y uno de 1 KB le cuestan lo mismo**. Ver
   [ICEBERG-FACE](ICEBERG-FACE.md) y [INDEX-CATALOG](INDEX-CATALOG.md).
 - **No es el formato.** Iceberg decide qué ficheros hay y qué significan; el
-  storage sólo los guarda. Un `DROP TABLE` es una operación de catálogo y **no
-  toca un byte de aquí** (§«Nada borra un byte»).
+  storage sólo los guarda. Y **no decide su propio borrado**: quién quita bytes de
+  aquí lo manda el catálogo (§«Quién borra un byte, y quién no»).
 - **No es Index.** Index dice quién puede pedir la llave; el bucket no sabe quién
   entra — de hecho **no puede saberlo**: R2 devuelve el `accessKeyId` del token
   padre en todos los accesos, así que **la atribución sólo existe en
@@ -244,9 +244,9 @@ es `lakehouse`, el compartido, y ése **es a propósito**.)
 
 ---
 
-## Nada borra un byte
+## Quién borra un byte, y quién no
 
-**Las cuatro vías por las que el almacenamiento podría liberarse, y su estado real:**
+**Las vías por las que el almacenamiento podría liberarse, y su estado real:**
 
 | Vía | Estado |
 |---|---|
