@@ -32,6 +32,7 @@
  *   npx dotenv -e .env.local -- npx tsx scripts/dataspaces/f2-canary.ts
  *   npx dotenv -e .env.local -- npx tsx scripts/dataspaces/f2-canary.ts --drop
  */
+import { prefijoDeCara } from '@/lib/storage/tenant-coordinates';
 import supabaseAdmin from '../../lib/db/client';
 import { workerDb } from '../../lib/db/worker-pool';
 import { createDatasetArtifact } from '../../lib/workers/pipelines/dataset-output-materialiser';
@@ -194,7 +195,7 @@ async function main() {
   console.log(`  warehouse : ${wh!.warehouseName}  (prefijo ${wh!.warehouseId})`);
   console.log(`  namespace : ${ns}`);
   console.log(`  tabla     : ${tabla}`);
-  console.log(`\n  prefijo para la cara: w_${WORKSPACE.replace(/-/g, '')}`);
+  console.log(`\n  prefijo para la cara: ${prefijoDeCara(WORKSPACE)}`);
 }
 
 main().then(() => process.exit(0)).catch((e) => { console.error('\x1b[31m' + e.message + '\x1b[0m'); process.exit(1); });

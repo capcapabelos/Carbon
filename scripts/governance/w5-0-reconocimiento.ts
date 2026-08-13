@@ -26,6 +26,7 @@
 //       Es reconciliación FORENSE: evidencia sobre el conjunto, no sobre cada una.
 // ═══════════════════════════════════════════════════════════════════
 
+import { prefijoDeCara } from '@/lib/storage/tenant-coordinates';
 import supabaseAdmin from '../../lib/db/client';
 import { ratifyTransaction, RATIFY_MAX_ABORTS_PER_CYCLE } from '../../lib/compute/ratify';
 import { getTableStatus } from '../../lib/lakehouse/table-status-client';
@@ -48,7 +49,7 @@ async function snapshots(workspaceId: string, namespace: string, tabla: string) 
     body: new URLSearchParams({ grant_type: 'client_credentials', client_id: id!, client_secret: r.join(':'), scope: 'openid' }),
   });
   const tok = ((await tr.json()) as { access_token: string }).access_token;
-  const cara = `https://app.paladio.io/api/iceberg/v1/w_${workspaceId.replace(/-/g, '')}`;
+  const cara = `https://app.paladio.io/api/iceberg/v1/${prefijoDeCara(workspaceId)}`;
   const res = await fetch(`${cara}/namespaces/${encodeURIComponent(namespace.split('.').join(US))}/tables/${tabla}`, {
     headers: { authorization: `Bearer ${tok}` },
   });

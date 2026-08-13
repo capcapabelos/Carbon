@@ -51,27 +51,15 @@ const EL_DERIVADOR = ['lib/storage/tenant-coordinates.ts', 'lib/storage/tenant-c
  * Los de `scripts/` son sondas y gates — menos peligrosos, pero cuentan igual,
  * porque una sonda que compone su propia coordenada puede medir la equivocada.
  */
-const DEUDA: Record<string, number> = {
-  // ── lib · el plano que corre en producción ──
-  //
-  // ⭐ SON CINCO, uno por codificación, y ésa es la foto del problema: el mismo
-  // hecho compuesto en cinco sitios distintos, cada uno con su propia lectura del
-  // entorno. El trinquete no los prohíbe hoy — los CUENTA, para que D·5 los vacíe
-  // y para que no aparezca un sexto.
-  'lib/storage/tenant-warehouse.ts': 2,      // warehouseName + keyPrefix
-  'lib/storage/tenant-bucket.ts': 1,         // warehouseName (el bucket por inquilino)
-  'lib/lakehouse/opaque-namespace.ts': 1,    // el segmento del namespace opaco
-  'lib/governance/catalog-tenant.ts': 1,     // el prefijo de la cara
-  // ── scripts · sondas, gates y canaries ──
-  'scripts/governance/w5-b-reconciliacion-forense.ts': 1,
-  'scripts/governance/w5-0-reconocimiento.ts': 1,
-  'scripts/governance/w4-0-gate-no-esta.ts': 2,
-  'scripts/governance/w2-gate-escritura-firmada.ts': 1,
-  'scripts/governance/w1-repair-cycle.ts': 1,
-  'scripts/dataspaces/f2-canary.ts': 1,
-  'scripts/warehouse/n2-que-es-w-uuid.ts': 1,
-  'scripts/storage/d3-donde-estan-los-bytes.ts': 0,
-};
+// 🏁 **VACÍA desde D·5 (2026-08-13)** — y que lo esté es el resultado, no un
+// detalle: mientras tuviera entradas, el trinquete sólo impedía que la deriva
+// CRECIERA. Con la lista a cero, **cualquier aparición es una violación**, que es
+// una garantía distinta y mucho más fuerte.
+//
+// Se conserva el mecanismo, no por si acaso, sino porque el día que alguien
+// necesite componer de verdad en un sitio nuevo, la forma de decirlo es añadirlo
+// aquí **con su motivo** — una decisión anotada, no un descuido silencioso.
+const DEUDA: Record<string, number> = {};
 
 interface Forma { nombre: string; re: RegExp }
 

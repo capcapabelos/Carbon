@@ -27,6 +27,7 @@
 //   ③ tabla de OTRO inquilino             → 403  (el aislamiento no se toca)
 // ═══════════════════════════════════════════════════════════════════
 
+import { prefijoDeCara } from '@/lib/storage/tenant-coordinates';
 import supabaseAdmin from '../../lib/db/client';
 import { datasetTableName } from '../../lib/warehouse/query/fqn';
 
@@ -48,7 +49,7 @@ async function token(): Promise<string> {
 }
 
 async function loadTable(tok: string, wsId: string, ns: string, tabla: string) {
-  const url = `${CARA}/w_${wsId.replace(/-/g, '')}/namespaces/${encodeURIComponent(ns.split('.').join(US))}/tables/${encodeURIComponent(tabla)}`;
+  const url = `${CARA}/${prefijoDeCara(wsId)}/namespaces/${encodeURIComponent(ns.split('.').join(US))}/tables/${encodeURIComponent(tabla)}`;
   const res = await fetch(url, { headers: { authorization: `Bearer ${tok}` } });
   const cuerpo = await res.text();
   let tipo: string | null = null;
@@ -119,7 +120,7 @@ async function main(): Promise<void> {
     console.log('   ⚠️ no hay otro workspace: el negativo NO se pudo medir');
     fallos.push('el negativo de aislamiento no se pudo medir — un gate sin él aprueba una cara que no aísla');
   } else {
-    console.log(`   prefijo ajeno: w_${String(wsAjeno.id).replace(/-/g, '')} (${wsAjeno.name})`);
+    console.log(`   prefijo ajeno: ${prefijoDeCara(String(wsAjeno.id))} (${wsAjeno.name})`);
     const c = await loadTable(tok, wsAjeno.id, propia.iceberg_namespace, datasetTableName(propia.id));
     console.log(`   ${c.status} ${c.tipo ?? ''} · ${c.cuerpo}`);
     if (c.status !== 403) {

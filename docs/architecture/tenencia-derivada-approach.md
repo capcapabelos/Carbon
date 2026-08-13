@@ -109,7 +109,8 @@ filas que se contradicen es taparlas.
 | 🏁 **D·2** | **El censo, GENERADO por ella** | **HECHO 2026-08-13** · `scripts/storage/d2-censo-de-tenencia.ts` · §7·ter |
 | 🏁 **D·3** | ⚠️ **Dónde están los bytes** | **HECHO 2026-08-13** — y la respuesta no era ninguno de los dos (§7·quater) |
 | 🏁 **D·4** | **La reparación** | **HECHO 2026-08-13** — 4 campos · D·2 verifica **8/8 coherentes** (§7·quinquies) |
-| **D·5** | **Retirar lo almacenado** — `warehouse_name` y `key_prefix` dejan de ser fuente. Index guarda **sólo lo que no deriva**: `warehouse_id` (lo asigna Lakekeeper), `dedicated_storage`, `bucket`, `jurisdiction`, `state` | `grep` de quien componga esas cadenas fuera del derivador → **0** |
+| 🏁 **D·5·a** | **Un solo composer** — los 5 de `lib` + las 8 sondas, redirigidos | **HECHO 2026-08-13** · `check:tenencia-derivada` → **0** (§7·octies) |
+| **D·5·b** | **Retirar lo almacenado** — `warehouse_name` y `key_prefix` dejan de ser columnas. Index guarda **sólo lo que no deriva**: `warehouse_id` (lo asigna Lakekeeper), `dedicated_storage`, `bucket`, `jurisdiction`, `state` | migración + ningún lector de esas columnas |
 | 🏁 **D·6** | **El trinquete** — `check:tenencia-derivada` | **HECHO 2026-08-13** · verde, congelado en 13 sitios (§7·septies) |
 | **D·7** | ⛔⛔ **Mudar al inquilino que tiene el dato** (`7b500f4d`, 123 datasets, hoy en el compartido) | `dedicated_storage: true` **y** los bytes bajo su prefijo |
 | **D·8** | **El namespace, la 6ª codificación** — deja de ser portador de tenencia; la cara ya prefiere el prefijo | Nadie lee el inquilino del namespace salvo como respaldo declarado |
@@ -506,6 +507,64 @@ metiendo un fichero que compone `w_${ws.replace(/-/g,'')}`:
   (`replace(` de guiones, o un nombre tipo `hex`/`bare`/`ws`). Sin eso marcaría
   `w_${Date.now()}` de un id de widget — y un trinquete con falsos positivos se
   desactiva a la semana.
+
+---
+
+## 7·octies · 🏁 D·5·a — UN SOLO COMPOSER (2026-08-13)
+
+```
+check:tenencia-derivada →  0 sitios en 0 ficheros   ✅
+```
+
+**Trece sitios redirigidos**: los 5 de `lib` y las 8 sondas. La deuda del trinquete
+queda **vacía**, y eso cambia lo que garantiza:
+
+> Con entradas, el trinquete sólo impedía que la deriva **creciera**. Con la lista a
+> cero, **cualquier aparición es una violación**.
+
+### La decomposición que lo hizo seguro
+
+Cada composer legacy conserva **su validación y su error propio** —los llamantes
+cazan `TenantWarehouseError`, `TenantBucketError`, `OpaqueNamespaceError`— y delega
+**sólo la forma**:
+
+```ts
+export function tenantWarehouseName(workspaceId, env = process.env) {
+  return coordenadasDeInquilino(hex(workspaceId), envToken(env)).warehouseName;
+}
+```
+
+> ⭐ **De dónde sale el entorno y cómo se da forma a la cadena son dos cosas
+> distintas.** D·5 unifica la segunda; la primera ya la había resuelto D·1 al negarse
+> a leer `process.env`. Fundirlas habría cambiado los tipos de error de cinco
+> módulos, que es una migración distinta disfrazada de refactor.
+
+### `prefijoDeCara()` — la consolidación que un comentario ya pedía
+
+Dos sitios necesitaban `w_<hex>` **sin saber el entorno**: el prefijo de la cara y el
+segmento del namespace opaco. `catalog-tenant.ts` ya decía que su forma era la misma
+*«a propósito: un solo vocabulario para el inquilino»*. **Ahora también es el mismo
+código**, que es lo que impide que dejen de serlo.
+
+*(Se exportó aparte en vez de exigir un `env` que no interviene: un parámetro que no
+se usa acaba usándose mal.)*
+
+### Verde
+
+```
+262 tests (20 ficheros) en lib/storage · lib/lakehouse · lib/governance   ✅
+suite amplia: 61/63 ficheros — los 2 rojos son los 4 fallos PREEXISTENTES de
+              read-client / namespace-resolution (sustrato-07 §7), verificados
+              por stash el 08-13
+tsc: 26 errores, TODOS de la clase preexistente «scripts sin import comparten
+     scope global y colisionan en main()». Ninguno en lo tocado.
+```
+
+⚠️ **Y una nota honesta sobre ese 26:** antes eran 25. El delta está en
+`g2-gravitino-federacion-gate.ts`, un fichero que este trabajo **no toca**; su error
+es de la misma clase, y aparece porque al cambiar el conjunto de ficheros TS reasigna
+a cuál de los colisionantes se lo achaca. Se dice en vez de dejar el número moverse
+sin explicación.
 
 ---
 

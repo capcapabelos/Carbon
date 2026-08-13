@@ -40,6 +40,7 @@
 //   … --todas    ← recorre las que tengan huérfanos en el namespace dado
 // ═══════════════════════════════════════════════════════════════════
 
+import { prefijoDeCara } from '@/lib/storage/tenant-coordinates';
 import { S3Client, GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { createHmac } from 'node:crypto';
@@ -49,7 +50,7 @@ const args = process.argv.slice(2).filter((a) => !a.startsWith('--'));
 const [NS_ARG, TABLA] = args;
 const US = String.fromCharCode(31);
 const WS = process.env.W1_WORKSPACE ?? '7b500f4d-cd7b-44be-8850-f44eaae192d7';
-const CARA = `https://app.paladio.io/api/iceberg/v1/w_${WS.replace(/-/g, '')}`;
+const CARA = `https://app.paladio.io/api/iceberg/v1/${prefijoDeCara(WS)}`;
 
 if (!NS_ARG || !TABLA) { console.error('uso: … w1-repair-cycle.ts <ns> <tabla> [--apply]'); process.exit(64); }
 const NS_URL = encodeURIComponent(NS_ARG.split('.').join(US));

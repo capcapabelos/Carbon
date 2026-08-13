@@ -127,6 +127,22 @@ export function coordenadasDeInquilino(workspaceId: string, env: string): Coorde
   };
 }
 
+/**
+ * ⭐ El segmento de inquilino SIN entorno — `w_<hex>`.
+ *
+ * Existe aparte porque hay dos sitios que lo necesitan **sin saber el entorno**:
+ * el prefijo que la cara devuelve en `/v1/config` y el segmento de tenant del
+ * namespace opaco. Su forma es la misma **a propósito** —`catalog-tenant.ts` ya lo
+ * decía: *«un solo vocabulario para el inquilino»*— y ahora también es el mismo
+ * código, que es lo que impide que dejen de serlo.
+ *
+ * Obligar a inventar un `env` para obtenerlo habría sido pedir un dato que no
+ * interviene, y un parámetro que no se usa acaba usándose mal.
+ */
+export function prefijoDeCara(workspaceId: string): string {
+  return `w_${hexDe(workspaceId)}`;
+}
+
 // ── LOS LECTORES INVERSOS ────────────────────────────────────────────────────
 //
 // No son simetría por gusto: son lo que permite **detectar divergencia** sin

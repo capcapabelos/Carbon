@@ -22,6 +22,7 @@
  * ⇒ La pregunta que decide todo: para cada inquilino, ¿la cara le manda a SU warehouse
  * o al COMPARTIDO? Eso es lo que dice si «8 warehouses activos y vacíos» es verdad.
  */
+import { prefijoDeCara } from '@/lib/storage/tenant-coordinates';
 import supabaseAdmin from '../../lib/db/client';
 import { tenantWarehouseName, tenantKeyPrefix } from '../../lib/storage/tenant-warehouse';
 
@@ -105,7 +106,7 @@ async function main() {
     const conId = fila && Boolean(fila.warehouse_id);
     const sirve = Boolean(activo && motivo && conId);
     if (sirve) propios++;
-    console.log(`    ${String((w as any).name ?? '').slice(0, 22).padEnd(24)} w_${id.replace(/-/g, '')}`);
+    console.log(`    ${String((w as any).name ?? '').slice(0, 22).padEnd(24)} ${prefijoDeCara(id)}`);
     console.log(`      → en Lakekeeper: ${encontrado ? `✅ ${encontrado}` : `⛔ ninguno de [${candidatos.join(', ')}]`}`);
     console.log(`      → Index: ${fila ? `state=${fila.state} · dedicated=${fila.dedicated_storage} · jurisdiction=${fila.jurisdiction ?? 'default'} · id=${fila.warehouse_id ? 'sí' : 'NO'}` : '— SIN FILA —'}`);
     console.log(`      → ⭐ la cara le sirve: ${sirve ? 'SU warehouse' : 'el COMPARTIDO'}${activo && !motivo ? '   ⚠️ activo pero SIN MOTIVO' : ''}`);

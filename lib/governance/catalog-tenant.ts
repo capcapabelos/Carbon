@@ -34,6 +34,9 @@
 // ═══════════════════════════════════════════════════════════════════
 
 import supabaseAdmin from '@/lib/db/client';
+// ⭐ D·5 · El ÚNICO sitio que compone la coordenada del inquilino. Ver
+// docs/architecture/tenencia-derivada-approach.md y `check:tenencia-derivada`.
+import { prefijoDeCara } from '@/lib/storage/tenant-coordinates';
 
 /** El prefijo de inquilino: `w_` + uuid sin guiones. La MISMA forma que el
  *  segmento de tenant de `opaque-namespace.ts`, a propósito: un solo vocabulario
@@ -52,7 +55,10 @@ export function workspaceFromPrefix(prefix: string | null | undefined): string |
 /** El prefijo de un workspace — lo que la cara devuelve en `/v1/config`. */
 export function tenantPrefix(workspaceId: string): string | null {
   const bare = workspaceId.trim().replace(/-/g, '').toLowerCase();
-  return /^[0-9a-f]{32}$/.test(bare) ? `w_${bare}` : null;
+  // D·5 · La forma sale del derivador; el `null` se queda aquí porque es el
+  // contrato de ESTA función —«un inquilino que no se sabe leer no se sirve»— y
+  // el derivador, en cambio, lanza. Convertir uno en otro es la traducción.
+  return /^[0-9a-f]{32}$/.test(bare) ? prefijoDeCara(bare) : null;
 }
 
 /**

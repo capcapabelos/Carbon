@@ -33,6 +33,9 @@
 
 import supabaseAdmin from '@/lib/db/client';
 import { upstreamToken } from '@/lib/governance/catalog-upstream';
+// ⭐ D·5 · El ÚNICO sitio que compone la coordenada. Ver
+// docs/architecture/tenencia-derivada-approach.md y `check:tenencia-derivada`.
+import { coordenadasDeInquilino } from './tenant-coordinates';
 
 export class TenantWarehouseError extends Error {
   readonly code = 'TENANT_WAREHOUSE';
@@ -77,12 +80,15 @@ function hex(workspaceId: string): string {
  * cuando algo va mal.
  */
 export function tenantKeyPrefix(workspaceId: string, env: NodeJS.ProcessEnv = process.env): string {
-  return `${envToken(env)}/w_${hex(workspaceId)}`;
+  // D·5 · La FORMA la compone el derivador; aquí se queda de dónde sale el
+  // entorno y la validación con su error propio (los llamantes cazan
+  // `TenantWarehouseError`, no el del derivador).
+  return coordenadasDeInquilino(hex(workspaceId), envToken(env)).keyPrefix;
 }
 
 /** El nombre del warehouse en Lakekeeper. Único por proyecto. */
 export function tenantWarehouseName(workspaceId: string, env: NodeJS.ProcessEnv = process.env): string {
-  return `carbon-${envToken(env)}-w-${hex(workspaceId)}`;
+  return coordenadasDeInquilino(hex(workspaceId), envToken(env)).warehouseName;
 }
 
 /** `test/w_7b50…` → el uuid del workspace, o `null` si no tiene la forma. */

@@ -36,6 +36,10 @@
 // ante un token de entorno inválido en vez de caer a un default: un default
 // silencioso es exactamente cómo se acuñaría basura para siempre.
 
+// ⭐ D·5 · El ÚNICO sitio que compone la coordenada del inquilino. Ver
+// docs/architecture/tenencia-derivada-approach.md y `check:tenencia-derivada`.
+import { prefijoDeCara } from '@/lib/storage/tenant-coordinates';
+
 /** Las DOS únicas variables que este módulo lee. Tiparlas al mínimo —en vez de
  *  `NodeJS.ProcessEnv`— hace explícita la dependencia y deja el módulo probable sin
  *  fabricar un entorno entero. Una función que lee dos variables no debería exigir
@@ -86,7 +90,11 @@ export function workspaceSegment(workspaceId: string): string {
         'se pinea de forma permanente; no se acuña sobre un id que no se reconoce.',
     );
   }
-  return `w_${bare}`;
+  // D·5 · La forma sale del derivador. Es LA MISMA que el prefijo de la cara, y
+  // eso ya estaba dicho aquí y en `catalog-tenant.ts` («un solo vocabulario para
+  // el inquilino») — ahora también es el mismo código, que es lo que impide que
+  // dejen de coincidir.
+  return prefijoDeCara(bare);
 }
 
 /** ¿Está el canary encendido para este workspace?

@@ -35,6 +35,10 @@
 // misma: el nombre lleva lo inmutable, incluido el entorno.
 // ═══════════════════════════════════════════════════════════════════
 
+// ⭐ D·5 · El ÚNICO sitio que compone la coordenada del inquilino. Ver
+// docs/architecture/tenencia-derivada-approach.md y `check:tenencia-derivada`.
+import { coordenadasDeInquilino } from './tenant-coordinates';
+
 export class TenantBucketError extends Error {
   readonly code = 'TENANT_BUCKET';
   constructor(message: string) {
@@ -90,7 +94,9 @@ export function tenantBucketName(
         'para las tablas que nazcan dentro; no se acuña sobre un id que no se reconoce.',
     );
   }
-  const name = `carbon-${token}-w-${bare}`;
+  // D·5 · La forma la compone el derivador; la validación y el error se quedan
+  // aquí, porque un nombre de BUCKET tiene además restricciones de R2 (abajo).
+  const name = coordenadasDeInquilino(bare, token).warehouseName;
   if (!BUCKET_RE.test(name)) {
     throw new TenantBucketError(`el nombre acuñado no es válido para R2: ${name}`);
   }

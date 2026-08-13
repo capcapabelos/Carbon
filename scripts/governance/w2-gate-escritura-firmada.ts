@@ -21,13 +21,14 @@
 //         significaría «alguien escribió esto» y no serviría para auditar).
 // ═══════════════════════════════════════════════════════════════════
 
+import { prefijoDeCara } from '@/lib/storage/tenant-coordinates';
 import { createHmac } from 'node:crypto';
 
 const WS = process.env.W2_WORKSPACE ?? '7b500f4d-cd7b-44be-8850-f44eaae192d7';
 const NS = 'main.test';
 const TABLA = 'censo_poblacional';
 const PUENTE = (process.env.SPARK_BRIDGE_URL ?? 'https://sql.paladio.io').replace(/\/$/, '');
-const CARA = `https://app.paladio.io/api/iceberg/v1/w_${WS.replace(/-/g, '')}`;
+const CARA = `https://app.paladio.io/api/iceberg/v1/${prefijoDeCara(WS)}`;
 const US = String.fromCharCode(31);
 
 const fatal = (m: string, c = 1): never => { console.error(`⛔ ${m}`); process.exit(c); };
