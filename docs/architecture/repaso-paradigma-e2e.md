@@ -1,0 +1,315 @@
+# 🧭 REPASO DEL PARADIGMA — de la ingesta al catálogo
+
+> **Qué es esto.** Una lectura **transversal** de las ocho piezas de
+> [`docs/piezas/`](../piezas/README.md), hecha de una sentada, para responder a dos
+> preguntas que ninguna pieza puede contestar sola:
+>
+> ① **¿qué se repite?** — los patrones de inmadurez que aparecen en piezas distintas
+> y por tanto no son de ninguna;
+> ② **¿dónde encaja cambiar de catálogo?** — con Polaris sobre la mesa, por encima
+> de Gravitino.
+>
+> **No es una pieza** (no describe un componente) y **no es un approach** (no propone
+> un plan). Es un repaso: qué imagen sale de juntar las ocho, y qué decisiones cambia.
+>
+> **Fecha: 2026-08-12.** Todo lo que afirma sale de las piezas, y cada pieza lleva su
+> medición con el comando que la produjo.
+
+---
+
+## 1 · El recorrido, y por dónde NO pasa
+
+```
+  FUENTE (Postgres del cliente)
+     │  Node · streaming real (fetch batch → yield)
+     ▼
+  COORDENADA en Index          ← el único punto donde la ingesta toca gobernanza ✅
+     │
+     ▼
+  warehouse-writer (PyIceberg) ──⛔ NO pasa por la cara ──▶  CATALOG-STORE (Lakekeeper)
+     │  llave estática RW de todo el bucket                        │  commit = CAS sobre `table_refs`
+     ▼                                                             ▼
+  DATA-STORAGE (R2)  ◀───────────────────────────────────── el metadata.json es una SALIDA
+
+
+  SQL Editor ──▶ JUNCTION ──▶ COMPUTE (Spark) ──▶ ICEBERG-FACE ──▶ CATALOG-STORE
+                  ✅ la persona          ✅ el motor        ✅ 1 de 4 carriles
+```
+
+⭐ **La imagen tiene una asimetría que lo explica casi todo:** el carril **de lectura
+del producto** está gobernado de punta a punta, y el carril **por el que entra el
+100 % del dato nuevo** no pasa por ninguna puerta.
+
+---
+
+## 2 · Los seis patrones que se repiten
+
+No son ocho listas de pendientes: son **seis formas de fallar** que aparecen en
+piezas distintas. Ordenados por lo que cuestan.
+
+### P1 · Declarado y no aplicado
+
+Lo más frecuente, con diferencia. La decisión está tomada, escrita y visible — y no
+actúa.
+
+| Dónde | Qué |
+|---|---|
+| DATA-STORAGE | `dedicated_storage` armado en **7 organizaciones vacías** y desarmado en la única con datos |
+| DATA-STORAGE | `target-file-size = 256 MiB` sobre un fichero medio de **17,7 KB** (~15.000×) |
+| DATA-STORAGE | política de retención declarada en **33 de 188** tablas; layout en 83 de 188 |
+| CATALOG-STORE | `idempotency-key-lifetime: PT30M` anunciado · `idempotency_record` **vacía** |
+| CATALOG-STORE | `task_config` vacía: **todo el ciclo de vida corre con los defaults**, sin decidirlo |
+| ICEBERG-FACE | `endpoints: []` — la cara no declara ninguna capacidad |
+| INDEX-CATALOG | Cedar decidido y sin activar · OpenFGA desplegado e inerte **en Carbon** |
+| DATA-STORAGE | `compaction` y `orphan_cleanup` existen como **tipos de política** con esquema… y sin ejecutor |
+
+> **El coste no es que falte la función: es que el documento y el sistema dicen cosas
+> distintas, y el documento gana en las reuniones.**
+
+### P2 · Construido y sin disparador
+
+La mitad cara está hecha. Falta la barata.
+
+| Dónde | Qué |
+|---|---|
+| ⛔⛔ INGESTION | `ratifyOpenTransactions` — escrito, probado, **y sólo lo llama su test**. Hay **5 txn `open`** esperando |
+| DATA-STORAGE | el `retention-scheduler` es opt-in y arranca en *dry-run* |
+| CATALOG-STORE | `tabular_purge` declarada y **nunca ejecutada** |
+| DATA-STORAGE | nadie recoge ficheros sin referencia dentro de una tabla viva |
+| CATALOG-STORE | nadie recoge los tags `carbon-precomp-…` del JOP |
+| DATA-STORAGE | `check:storage-perimeter` **rojo en `main`** y corriendo en CI |
+
+> *«No es una debilidad de diseño: el diseño está resuelto. Es un barrido sin
+> disparador — la mitad más barata y la que falta.»* (INGESTION)
+
+### P3 · Traducido y no registrado
+
+Se toma una decisión por el usuario y **no queda rastro de que se tomó**.
+
+- Un tipo desconocido cae a `string` **sin aviso**; `Decimal → decimal(38,9)` pierde
+  escala en silencio (INGESTION).
+- **17 de 26 fuentes** están en `main.default` sin que nadie lo eligiera, y *«lo
+  eligió»* y *«se lo pusimos»* **son indistinguibles** (INGESTION).
+- El `accessKeyId` de R2 es el del token padre ⇒ **en los logs del bucket todos los
+  inquilinos se ven iguales** (DATA-STORAGE).
+- ⭐ Y el caso más caro: **el `404` significa tres cosas** — *no existe*, *no puedes*
+  y *no está enrutado* (CATALOG-STORE capas 4 y 5). Tres causas, un síntoma, y la
+  primera hipótesis de cualquiera será la equivocada.
+
+### P4 · El mismo conocimiento en dos sitios, sostenido por un comentario
+
+- `JSON_ENCODED_BASE_TYPES` existe en TypeScript y en Python con un `# MUST mirror`
+  encima y **ningún trinquete** que lo compare. Si divergen, una columna se escribe
+  codificada y se lee sin decodificar: **texto JSON donde el usuario espera un
+  objeto, sin error** (INGESTION).
+- `tenant_warehouses.key_prefix` en Index y `key-prefix` en Lakekeeper: **ya
+  divergieron**, en 4 de 8 filas (DATA-STORAGE).
+
+> El repo ya sabe cómo se arregla esto —el espejo de namespaces se retiró **con
+> trinquete**— y esa solución no se ha aplicado a los dos casos que quedan.
+
+### P5 · Medir una parte y llamarlo el todo
+
+El patrón que más veces ha producido una conclusión **falsa**, no incompleta:
+
+| | |
+|---|---|
+| El censo de DATA-STORAGE recorría **un warehouse** y lo llamó el catálogo | vio 174 de 188 tablas y concluyó «ninguna está en el prefijo de su inquilino». Había 14 |
+| `main.test` frente a `main.default` | *«medir con el namespace equivocado es medir otro warehouse»* |
+| «R2 no soporta vending» | se midió **una implementación** y se concluyó sobre **una capacidad** |
+| «Perderíamos OpenFGA, Cedar y OPA si dejamos Lakekeeper» | eran capacidades del folleto que **nuestro despliegue no enciende** |
+| El primer diferencial de metadata | usó `JSON.parse` y dio todo igual: **estaban mal los dos igual** |
+
+⚠️ Y uno **esperando a repetirse**: `rest-page-size: 100` con `main.default` a **99
+tablas** — cualquier listado que no siga `next-page-token` está a una tabla de
+truncar en silencio (arreglado en el censo, **no** en el resto del repo).
+
+### P6 · La puerta es más estrecha que lo que gobierna
+
+- La cara enruta **13 de 25** endpoints del catálogo, y falla cerrada. Lo que
+  usamos de lo bloqueado —renombrar, registrar— funciona **porque va por fuera de
+  ella** (CATALOG-STORE capa 5).
+- La cara gobierna **1 de 4 carriles**; los otros tres apuntan a Lakekeeper directo
+  (ICEBERG-FACE).
+- Junction pregunta *«¿puede esta persona?»* sólo en el carril del SQL Editor.
+
+---
+
+## 3 · El sustrato legacy que queda, con nombre
+
+| | Qué | Dónde |
+|---|---|---|
+| ⛔ | el sink `pg` con SQL contra **`dataset_rows`**, tabla que **ya no existe** | `lib/workers/polling/dataset-writer.ts` |
+| ⛔ | `__row_index` / `__row_id` grabados en **127 de 188** tablas | el Parquet, no el código |
+| ⛔ | 4 warehouses `carbon-test-w-*` **vivos en Lakekeeper y no registrados en Index** | CATALOG-STORE |
+| ⚠️ | cuenta de servicio `…-ml-runner` **fósil**: sin concesiones y sin credencial | CATALOG-STORE capa 4 |
+| ⚠️ | una asignación a `oidc~trino-junction`, **un id que no existe** | CATALOG-STORE capa 4 |
+| ⚠️ | `LAKEHOUSE_S3_*` de `.env.local` **muerta** (401 en un LIST) | DATA-STORAGE |
+| ⚠️ | la llave RW en el entorno de `duck-server`, inerte pero presente | DATA-STORAGE |
+| ⚠️ | políticas Cedar en `infra/lakekeeper/policies/` — **el OSS no tiene Cedar** | mapa §8·1·a |
+
+---
+
+## 4 · Y entonces: **¿Polaris como sustrato de catálogo?**
+
+### 4·1 · Lo primero, porque ordena el resto
+
+**De los ~40 pendientes repartidos por las ocho piezas, cambiar de catálogo arregla
+tres**: el `/plan`, la compactación/expiración programada, y —si además se cambia el
+modelo— la unidad de tenencia. **Todo lo demás sigue igual el día después.**
+
+⇒ La pregunta no es *«¿es Polaris mejor que Lakekeeper?»*. Es **«¿qué de nuestros
+problemas es del catálogo?»** — y la respuesta medida es: *pocos, y ninguno de los
+dos que más duelen* (la ingesta sin puerta, y la recuperación que no recupera).
+
+### 4·2 · ⭐ El argumento que descartó a Polaris ha CADUCADO
+
+`index-catalog-sota.md` (2026-08-03), fortaleza **F6**:
+
+> *«Vending para R2 — Lakekeeper lo hace; Polaris es AWS-céntrico (STS AssumeRole).*
+> ***Somos mejores para NUESTRO almacenamiento, y es la razón por la que no
+> adoptamos Polaris.»***
+
+**Medido hoy: nadie consume el vending del catálogo.**
+
+| Quién | Cómo obtiene la llave |
+|---|---|
+| `warehouse-writer` | **llave estática** de bucket entero · `LAKEHOUSE_REST_VENDING=0` |
+| `duck-server` | **llave estática** de sólo lectura, `DUCK_S3_SCOPE=s3://lakehouse/` |
+| Spark, por la cara | **la acuñamos nosotros** — `r2-local-sign.ts`, JWT firmado en proceso, ~1 ms |
+
+El warehouse tiene `sts-enabled: true` y **no lo pide nadie**.
+
+> ⭐⭐ **La única fortaleza que se citaba como razón para no adoptar Polaris es una
+> capacidad del catálogo que no encendemos.** Es —exactamente— el error que el propio
+> mapa corrigió al comparar con Gravitino: *«un argumento construido sobre capacidades
+> que no hemos encendido no compara dos sistemas: compara dos folletos.»*
+
+### 4·3 · ⛔ Queda **un** argumento vivo, y es el único que nunca hemos medido
+
+> *«R1 · ¿Soporta Cloudflare R2? …* ***Es la misma razón por la que se descartó
+> Polaris.*** *Si no soporta R2, no hay conversación.»* (mapa §8·1·d)
+
+Gravitino tenía **ese mismo riesgo** y se resolvió en un día: contenedor, backend
+embebido, nuestro bucket, prefijo aislado, y **verificación listando el bucket** en
+vez de creerle al servidor.
+
+**A Polaris no se le ha hecho esa sonda nunca.** La afirmación *«Polaris no soporta
+R2»* viene de un documento, no de una medición nuestra — y es el patrón **P5** con
+nombre y apellidos.
+
+### 4·4 · Lo que CATALOG-STORE añade y no estaba en la mesa el 3 de agosto
+
+El 08-03 el coste de salida se estimó así: *«no hay atadura de API; el coste real es
+el registro»*. **Ahora sabemos cuánto es ese registro, y qué clase de cosa es:**
+
+- el catálogo **es la fuente, no un índice**: la metadata Iceberg vive **normalizada
+  en 44 tablas** de su Postgres, y el `metadata.json` de R2 es una **salida**
+  (probado con diferencial en frío);
+- el estado vivo son **194 tabulars · 619 snapshots · 851 entradas de metadata-log ·
+  181 refs · 13 warehouses · 2 tags del JOP**;
+- ⇒ **migrar de catálogo no es re-apuntar una URI: es reconstruir el estado.** Y la
+  operación con la que se reconstruiría —`register`— **es una de las 12 que nuestra
+  cara no enruta.**
+
+⚠️ Y hay una prueba que nadie ha hecho, para ninguno de los tres candidatos:
+**registrar una tabla existente en un catálogo nuevo y comprobar que conserva su
+historia** (snapshots, refs, tags). Sin eso, «migrable» es una opinión.
+
+### 4·5 · La asimetría que de verdad decide, y no es de almacenamiento
+
+**Dónde pone cada uno la frontera del inquilino:**
+
+| | Unidad de tenencia |
+|---|---|
+| **Carbon, hoy** | ⭐ **el WAREHOUSE** — `carbon-<env>-w-<workspace>` con su `key-prefix`. Sellado en Index (`tenant_warehouses`), en la cara (`warehouse=w_<ws>`) y en el prefijo del bucket |
+| **Apache Polaris** | **el CATÁLOGO** — múltiples catálogos independientes, cada uno con **su propia configuración de almacenamiento**, más *realms* |
+| **Gravitino (IRC server)** | el catálogo, pero el servidor IRC **sustituye pieza por pieza** sin obligar a mover la frontera |
+
+> ⭐⭐ **Absorber Polaris cambia la unidad de tenencia**, y eso no toca el catálogo:
+> toca **Index**, la **cara** y el **prefijo del bucket** — las tres a la vez, y las
+> tres acaban de quedar documentadas como el sitio donde ya hay una divergencia
+> abierta (4 filas de `tenant_warehouses` que no casan).
+>
+> **El coste de Polaris no está en el catálogo. Está en Index.**
+
+Eso no es un «no». Es que **si el motivo para ir a Polaris es su modelo**
+—multi-catálogo, realms, madurez de vending, comunidad— entonces la decisión que se
+está tomando no es *«qué catálogo»* sino *«dónde vive la frontera del inquilino»*, y
+merece evaluarse como tal.
+
+Si el motivo es **`/plan`**, la comparación es otra: Gravitino ya lo tiene medido,
+desplegado en el cluster, y con el endpoint **autorizado por principal leído en la
+fuente**. Polaris tendría que empatar eso desde cero.
+
+### 4·6 · ⛔ Y el orden importa más que la elección
+
+> **Antes de cambiar de catálogo, la ingesta tiene que pasar por la cara.**
+
+Tres razones, todas medidas:
+
+1. Hoy entra por fuera **el 100 % del dato nuevo**. Cambiar lo que hay debajo de una
+   puerta que la ingesta no cruza **no la protege**.
+2. **La cara es la capa que absorbe el cambio.** Ya traduce nombres, resuelve
+   inquilino y sustituye el prefijo. Cuando Trino dejó de hablar con Lakekeeper y
+   pasó a hablar con ella, **no hubo que cambiar nada más**. Es la prueba de que la
+   abstracción funciona — y de que conviene tenerla delante de todos los carriles
+   *antes* de mover el sustrato.
+3. Si se cambia primero el catálogo, el trabajo de meter la ingesta por la cara
+   **hay que hacerlo igual, después**, y encima contra un sustrato recién movido.
+
+---
+
+## 5 · Lo que este repaso propone — con su gate
+
+| Orden | Qué | Gate |
+|---|---|---|
+| **①** | ⛔⛔ **La ingesta por la cara** (`warehouse-writer` → `/api/iceberg`) | Una escritura de ingesta con **asiento en `access_events`**. Hoy no deja ninguno |
+| **②** | ⛔⛔ **Darle disparador al reconciliador** — 5 txn `open` con su reparador escrito y sin llamar | La cola de `open` con más de 1 h a **0** |
+| **③** | ⛔⛔ **Recuperación real**: o el borrado blando protege bytes, o se deja de prometer 7 días | Dropear, esperar, `undrop`, **y leer las filas** |
+| **④** | ⭐ **La sonda de Polaris — la misma que se le hizo a Gravitino** | ↓ §5·1 |
+| **⑤** | **La prueba de mudanza**, para el candidato que gane | `register` de una tabla existente en el catálogo nuevo **conservando snapshots, refs y tags** |
+| **⑥** | Reconciliar las 4 filas de `tenant_warehouses` y dar de alta al writer en los 4 warehouses desiertos | el `404` de la capa 4 pasa a `200` |
+
+### 5·1 · La sonda de Polaris, para que sea comparable
+
+Misma disciplina que R1 de Gravitino, o no vale:
+
+```
+· contenedor oficial, versión FIJADA (no `:latest` — a Gravitino le rompió Jackson)
+· backend embebido, sin tocar nada nuestro
+· apuntando a NUESTRO bucket, con un prefijo aislado (`_probe-polaris/`)
+· endpoint R2 + region=auto + path-style-access
+```
+
+Y las cuatro comprobaciones que la hacen concluyente:
+
+| | |
+|---|---|
+| ⭐ | **verificar LISTANDO el bucket**, no creyéndole al servidor — el backend en memoria de Gravitino dio «verde» con **cero objetos** |
+| ⭐ | leer su **`endpoints[]`** del `/v1/config`: es lo autoritativo, no la documentación |
+| ⭐ | **control negativo**: escribir fuera del prefijo debe fallar |
+| | anotar el contrato de variables de **esa versión** — a Gravitino le cambió entre 1.2 y 1.3 |
+
+⚠️ **Docker Desktop no está arrancado** en la máquina (`dockerDesktopLinuxEngine` no
+responde); la sonda necesita levantarlo, o correrla en el cluster como se hizo con
+`g1-gravitino-irc`.
+
+---
+
+## 6 · La frase que resume el repaso
+
+> **El catálogo no es donde duele.** Duele que el dato entre sin puerta, que el
+> reparador no tenga quien lo llame, y que la recuperación que prometemos no exista.
+> Cambiar de catálogo es una decisión legítima —y el argumento que descartó a Polaris
+> ya no se sostiene— pero **no arregla ninguno de los tres**, y hacerlo antes que
+> ellos multiplica el trabajo en vez de dividirlo.
+
+---
+
+## Relacionado
+
+`docs/piezas/` (las ocho piezas) · [index-gobernanza-mapa.md](index-gobernanza-mapa.md) §8·1
+(la evaluación de Gravitino, con R1 y R2 medidos) · [index-catalog-sota.md](index-catalog-sota.md)
+(el análisis de Polaris del 2026-08-03, cuya F6 este repaso caduca) ·
+[f2-catalog-substrate-approach.md](f2-catalog-substrate-approach.md) (los modelos de tenencia).

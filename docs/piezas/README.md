@@ -44,6 +44,11 @@ comando que la produjo.** Una pieza sin fecha de medición es una opinión con f
 **Leyenda:** 🏁 en producción y medido · ⏳ existe y falta documentarlo · ⛔ no existe
 todavía · ⚠️ existe y hay que rehacerlo.
 
+⭐ **Y una lectura transversal de todas ellas:**
+[`../architecture/repaso-paradigma-e2e.md`](../architecture/repaso-paradigma-e2e.md)
+— los **seis patrones de inmadurez** que se repiten entre piezas, el sustrato legacy
+con nombre, y dónde encaja (y dónde no) cambiar de catálogo.
+
 ---
 
 ## 3 · Cómo se escribe una pieza
