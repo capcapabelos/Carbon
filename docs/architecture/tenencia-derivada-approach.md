@@ -110,7 +110,7 @@ filas que se contradicen es taparlas.
 | 🏁 **D·3** | ⚠️ **Dónde están los bytes** | **HECHO 2026-08-13** — y la respuesta no era ninguno de los dos (§7·quater) |
 | 🏁 **D·4** | **La reparación** | **HECHO 2026-08-13** — 4 campos · D·2 verifica **8/8 coherentes** (§7·quinquies) |
 | **D·5** | **Retirar lo almacenado** — `warehouse_name` y `key_prefix` dejan de ser fuente. Index guarda **sólo lo que no deriva**: `warehouse_id` (lo asigna Lakekeeper), `dedicated_storage`, `bucket`, `jurisdiction`, `state` | `grep` de quien componga esas cadenas fuera del derivador → **0** |
-| **D·6** | **El trinquete** — `check:tenencia-derivada`, hermano de `check:storage-perimeter` | Falla si alguien vuelve a componer una codificación a mano |
+| 🏁 **D·6** | **El trinquete** — `check:tenencia-derivada` | **HECHO 2026-08-13** · verde, congelado en 13 sitios (§7·septies) |
 | **D·7** | ⛔⛔ **Mudar al inquilino que tiene el dato** (`7b500f4d`, 123 datasets, hoy en el compartido) | `dedicated_storage: true` **y** los bytes bajo su prefijo |
 | **D·8** | **El namespace, la 6ª codificación** — deja de ser portador de tenencia; la cara ya prefiere el prefijo | Nadie lee el inquilino del namespace salvo como respaldo declarado |
 
@@ -448,6 +448,64 @@ Reparado: se soltaron las 14 tablas huérfanas. Y el arreglo destapó dos cosas 
    fallo. Una tabla soltada deja una tarea de purga pendiente, y hasta que corra el
    warehouse no se retira. Es el diseño funcionando — y explica por qué B queda a
    medias por calendario, no por error.
+
+---
+
+## 7·septies · 🏁 D·6 — EL TRINQUETE (2026-08-13)
+
+```bash
+npm run check:tenencia-derivada
+```
+
+### ⭐ Es un TRINQUETE, no una prohibición — y la diferencia es que se respeta
+
+Hoy hay composición a mano en sitios reales. Exigir que desaparezca toda de golpe
+haría que el check **naciera rojo, es decir ignorado**. Lo que hace en su lugar:
+**congela la superficie para que no crezca**, y deja la lista a la vista para que
+D·5 la vacíe.
+
+```
+⛔ falla si   un fichero fuera de la deuda compone una de las formas
+⛔ falla si   un fichero de la deuda compone MÁS veces que las registradas
+✅ nunca      por componer MENOS — eso es progreso, y lo dice para bajar el número
+```
+
+### ⭐⭐ Lo que destapó al escribirlo: son CINCO composers, uno por codificación
+
+```
+lib/storage/tenant-warehouse.ts     2   warehouseName + keyPrefix
+lib/storage/tenant-bucket.ts        1   warehouseName (el bucket por inquilino)
+lib/lakehouse/opaque-namespace.ts   1   el segmento del namespace opaco
+lib/governance/catalog-tenant.ts    1   el prefijo de la cara
+```
+
+**Cinco codificaciones, cinco composers independientes, cada uno con su propia
+lectura del entorno.** Ésa es la foto del mecanismo — el §1 lo describía; esto lo
+cuenta. Y dos de los cinco (`tenant-bucket`, `catalog-tenant`) **no estaban en el
+censo original**: aparecieron sólo al buscarlos con una herramienta.
+
+Más 9 en `scripts/` — sondas y gates. Cuentan igual: **una sonda que compone su
+propia coordenada puede medir la equivocada.**
+
+### El control negativo
+
+Un trinquete verde sin control negativo es indistinguible de uno roto. Se probó
+metiendo un fichero que compone `w_${ws.replace(/-/g,'')}`:
+
+```
+⛔ NUEVOS — scripts/__tmp-control-negativo.ts:1  [facePrefix]
+⛔ ROJO — la superficie de composición a mano ha CRECIDO.
+```
+
+### Dos decisiones de precisión, dichas
+
+- **Los tests se saltan.** Un test que afirma `carbon-prod-w-${HEX}` está **pineando
+  la forma**, que es lo contrario de dejarla derivar. Meterlos llenaría la deuda de
+  ruido y escondería los sitios que sí importan.
+- **La forma del prefijo de cara exige que la interpolación huela a workspace**
+  (`replace(` de guiones, o un nombre tipo `hex`/`bare`/`ws`). Sin eso marcaría
+  `w_${Date.now()}` de un id de widget — y un trinquete con falsos positivos se
+  desactiva a la semana.
 
 ---
 
