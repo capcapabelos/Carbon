@@ -13,7 +13,8 @@
 > un plan). Es un repaso: qué imagen sale de juntar las ocho, y qué decisiones cambia.
 >
 > **Fecha: 2026-08-12.** Todo lo que afirma sale de las piezas, y cada pieza lleva su
-> medición con el comando que la produjo.
+> medición con el comando que la produjo. **§4·3 añade una medición propia**: la sonda
+> de Polaris contra nuestro R2 (`scripts/warehouse/p1-polaris-r2-gate.ts`).
 
 ---
 
@@ -185,18 +186,95 @@ El warehouse tiene `sts-enabled: true` y **no lo pide nadie**.
 > mapa corrigió al comparar con Gravitino: *«un argumento construido sobre capacidades
 > que no hemos encendido no compara dos sistemas: compara dos folletos.»*
 
-### 4·3 · ⛔ Queda **un** argumento vivo, y es el único que nunca hemos medido
+### 4·3 · 🏁 El argumento que quedaba vivo — **MEDIDO: Polaris habla R2**
 
 > *«R1 · ¿Soporta Cloudflare R2? …* ***Es la misma razón por la que se descartó
 > Polaris.*** *Si no soporta R2, no hay conversación.»* (mapa §8·1·d)
 
-Gravitino tenía **ese mismo riesgo** y se resolvió en un día: contenedor, backend
-embebido, nuestro bucket, prefijo aislado, y **verificación listando el bucket** en
-vez de creerle al servidor.
+**Sonda lanzada el 2026-08-12**, misma disciplina que la R1 de Gravitino:
 
-**A Polaris no se le ha hecho esa sonda nunca.** La afirmación *«Polaris no soporta
-R2»* viene de un documento, no de una medición nuestra — y es el patrón **P5** con
-nombre y apellidos.
+```bash
+docker run -d --name polaris-probe -p 18181:8181 \
+  -e POLARIS_BOOTSTRAP_CREDENTIALS=POLARIS,root,s3cr3t \
+  -e polaris.persistence.type=in-memory \
+  -e AWS_ACCESS_KEY_ID=$R2_KEY -e AWS_SECRET_ACCESS_KEY=$R2_SECRET -e AWS_REGION=auto \
+  apache/polaris:1.7.0
+npx tsx scripts/warehouse/p1-polaris-r2-gate.ts --clean
+```
+
+```
+① config: endpoint propio + path-style + region=auto, sin roleArn   ✅ aceptada
+③ createNamespace 200 · createTable 200
+④ ⭐ LISTANDO EL BUCKET:
+     _probe-polaris/probe/r2_gate_…/metadata/00000-….metadata.json    ✅ ESCRITO
+⑤ control negativo: fuera de `allowedLocations` → 403, y 0 objetos    ✅
+═══ 🏁 POLARIS HABLA R2 ═══
+```
+
+**La pieza es `stsUnavailable: true`, y la dice el propio servidor.** Sin ella
+intenta acuñar por STS y muere con `StsException` — que es exactamente el fallo que
+se leyó en su día como *«es AWS-céntrico»*. Su aviso de arranque es literal:
+
+> *«For S3-compatible storage without STS, set `stsUnavailable: true` on the storage
+> config instead.»*
+
+⇒ **El almacenamiento S3-compatible sin STS es un camino de primera clase en
+Polaris, no un apaño.** Y la afirmación que lo descartó era, otra vez, el patrón
+**P5**: *se midió un error de una configuración y se concluyó sobre una capacidad*.
+
+⚠️ **Con una consecuencia que sí hay que anotar: Polaris sobre R2 no vende llaves.**
+
+```
+loadTable + X-Iceberg-Access-Delegation: vended-credentials
+  → 400 «Credential vending was requested … but no credentials are available»
+  → remote-signing: 400 «Unsupported access delegation mode»
+  → sin delegación: 200
+```
+
+Es el comportamiento honesto —sin STS no hay credencial acotada, así que **se niega
+en vez de entregar la llave ambiente**— y para nosotros **no cambia nada**: la
+acuñamos en la puerta desde P4-bis. Pero cierra la puerta a que algún día la venda
+el catálogo.
+
+### 4·3·bis · ⭐⭐⭐ Y la sonda destapó lo que no íbamos buscando
+
+El `endpoints[]` de Polaris **declara 36**, frente a 25 de Lakekeeper y 24 de
+Gravitino. Los 12 de diferencia no son relleno:
+
+| | Polaris 1.7.0 |
+|---|---|
+| ⭐⭐⭐ **8 endpoints de POLÍTICAS** | `GET/POST/PUT/DELETE …/namespaces/{ns}/policies` · `…/policies/{n}/mappings` · **`GET /polaris/v1/{prefix}/applicable-policies`** |
+| ⭐ **4 de tablas no-Iceberg** | `generic-tables` — la «malla» que vende Gravitino, dentro del catálogo Iceberg |
+| ⛔ **scan planning** | **NINGUNO.** Polaris 1.7.0 **no declara `/plan`** |
+
+**Y la API de políticas funciona, medida en la misma sonda:**
+
+```
+system.data-compaction        → CREADA
+system.snapshot-expiry        → CREADA
+system.orphan-file-removal    → CREADA
+mapping política → tabla      → 204
+applicable-policies(tabla)    → [{ "policy-type":"system.data-compaction",
+                                   "inheritable":true, "inherited":false }]
+```
+
+> ⭐⭐⭐ **Eso es, literalmente, lo que el atlas tiene como `TAGS.md ⛔ no existe` y
+> `ROW-POLICY.md ⛔ no existe`** — y lo que `lib/governance/policy.ts` reimplementa a
+> mano en Index (adjuntar una política a un securable, una por tipo, y resolver la
+> cadena con `override`/`union`). **Polaris lo trae en el catálogo, con herencia y
+> con un endpoint de resolución que cualquier motor puede llamar.**
+>
+> Y los tres tipos que trae de fábrica —compactación, expiración de snapshots,
+> limpieza de huérfanos— son **exactamente los tres que DATA-STORAGE documenta como
+> «vocabulario sin ejecutor»**.
+
+⇒ **El eje de la decisión ya no es el almacenamiento: es qué se quiere del catálogo.**
+
+| Si el criterio es… | Gana |
+|---|---|
+| **`/plan`** — la costura donde poner la política de celda | ⭐ **Gravitino** (lo declara, autorizado por principal, y está desplegado) |
+| **La política EN el catálogo** — adjuntar, heredar y resolver | ⭐⭐⭐ **Polaris**, y no está cerca |
+| **Vending desde el catálogo contra R2** | Lakekeeper — *y no lo usa nadie* |
 
 ### 4·4 · Lo que CATALOG-STORE añade y no estaba en la mesa el 3 de agosto
 
@@ -267,43 +345,46 @@ Tres razones, todas medidas:
 | **①** | ⛔⛔ **La ingesta por la cara** (`warehouse-writer` → `/api/iceberg`) | Una escritura de ingesta con **asiento en `access_events`**. Hoy no deja ninguno |
 | **②** | ⛔⛔ **Darle disparador al reconciliador** — 5 txn `open` con su reparador escrito y sin llamar | La cola de `open` con más de 1 h a **0** |
 | **③** | ⛔⛔ **Recuperación real**: o el borrado blando protege bytes, o se deja de prometer 7 días | Dropear, esperar, `undrop`, **y leer las filas** |
-| **④** | ⭐ **La sonda de Polaris — la misma que se le hizo a Gravitino** | ↓ §5·1 |
+| **④** | 🏁 **La sonda de Polaris** — hecha, verde | `scripts/warehouse/p1-polaris-r2-gate.ts` |
 | **⑤** | **La prueba de mudanza**, para el candidato que gane | `register` de una tabla existente en el catálogo nuevo **conservando snapshots, refs y tags** |
 | **⑥** | Reconciliar las 4 filas de `tenant_warehouses` y dar de alta al writer en los 4 warehouses desiertos | el `404` de la capa 4 pasa a `200` |
 
-### 5·1 · La sonda de Polaris, para que sea comparable
+### 5·1 · 🏁 La sonda, y lo que queda después de ella
 
-Misma disciplina que R1 de Gravitino, o no vale:
+`scripts/warehouse/p1-polaris-r2-gate.ts` — sólo lectura salvo dentro de
+`_probe-polaris/`, idempotente, y **con las cuatro comprobaciones que la hacen
+concluyente**: verificar listando el bucket, leer `endpoints[]`, control negativo
+fuera del prefijo, y versión fijada (`apache/polaris:1.7.0`, no `:latest`).
 
-```
-· contenedor oficial, versión FIJADA (no `:latest` — a Gravitino le rompió Jackson)
-· backend embebido, sin tocar nada nuestro
-· apuntando a NUESTRO bucket, con un prefijo aislado (`_probe-polaris/`)
-· endpoint R2 + region=auto + path-style-access
-```
+**Lo que sigue sin medirse, para ninguno de los tres candidatos:**
 
-Y las cuatro comprobaciones que la hacen concluyente:
+| | Qué | Por qué decide |
+|---|---|---|
+| ⛔ | **La prueba de mudanza**: `register` de una tabla existente **conservando snapshots, refs y tags** | CATALOG-STORE capa 2: el catálogo es la fuente ⇒ migrar es **reconstruir**. Sin esta prueba, «migrable» es una opinión |
+| ⛔ | **Polaris con persistencia real** (`relational-jdbc` sobre Postgres), no `in-memory` | La sonda usó el metastore de pruebas — el propio servidor lo avisa. Prueba la capacidad, no la operación |
+| ⛔ | **Multi-inquilino**: un catálogo por organización con su `allowedLocations` | Es el cambio de unidad de tenencia de §4·5, y es donde está el coste real |
 
-| | |
-|---|---|
-| ⭐ | **verificar LISTANDO el bucket**, no creyéndole al servidor — el backend en memoria de Gravitino dio «verde» con **cero objetos** |
-| ⭐ | leer su **`endpoints[]`** del `/v1/config`: es lo autoritativo, no la documentación |
-| ⭐ | **control negativo**: escribir fuera del prefijo debe fallar |
-| | anotar el contrato de variables de **esa versión** — a Gravitino le cambió entre 1.2 y 1.3 |
+## 6 · Las dos frases que resumen el repaso
 
-⚠️ **Docker Desktop no está arrancado** en la máquina (`dockerDesktopLinuxEngine` no
-responde); la sonda necesita levantarlo, o correrla en el cluster como se hizo con
-`g1-gravitino-irc`.
-
----
-
-## 6 · La frase que resume el repaso
-
-> **El catálogo no es donde duele.** Duele que el dato entre sin puerta, que el
+> **① El catálogo no es donde duele.** Duele que el dato entre sin puerta, que el
 > reparador no tenga quien lo llame, y que la recuperación que prometemos no exista.
-> Cambiar de catálogo es una decisión legítima —y el argumento que descartó a Polaris
-> ya no se sostiene— pero **no arregla ninguno de los tres**, y hacerlo antes que
-> ellos multiplica el trabajo en vez de dividirlo.
+> Cambiar de catálogo **no arregla ninguno de los tres**, y hacerlo antes que ellos
+> multiplica el trabajo en vez de dividirlo.
+
+> **② Pero la sonda encontró algo que sí cambia el paradigma, y no era lo que
+> buscábamos.** No es el almacenamiento —eso sólo era el peaje— sino que **Polaris
+> trae en el catálogo la pieza que el atlas tiene como inexistente**: adjuntar una
+> política a un objeto, heredarla y resolverla, con un endpoint que cualquier motor
+> puede llamar. `TAGS` y `ROW-POLICY` dejarían de ser dos documentos por escribir
+> para pasar a ser **una integración**.
+>
+> Y el precio está igual de medido: **se pierde el `/plan`** —que Gravitino sí
+> declara y que era la costura donde íbamos a poner la política de celda— y **se
+> pierde que el catálogo venda llaves**, que hoy no usa nadie.
+>
+> ⇒ La decisión ya no es *«qué catálogo aguanta R2»*. Es **«¿la política vive en el
+> catálogo (Polaris) o en el plan (Gravitino)?»** — y ésa sí es una decisión de
+> paradigma, con las dos opciones medidas y ninguna descartada por un folleto.
 
 ---
 
