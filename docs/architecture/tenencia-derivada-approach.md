@@ -107,8 +107,8 @@ filas que se contradicen es taparlas.
 |---|---|---|
 | 🏁 **D·1** | **La derivación, PURA** — `lib/storage/tenant-coordinates.ts` | **HECHO 2026-08-13** · 14 tests · §8 |
 | 🏁 **D·2** | **El censo, GENERADO por ella** | **HECHO 2026-08-13** · `scripts/storage/d2-censo-de-tenencia.ts` · §7·ter |
-| **D·3** | ⚠️ **Decidir el `env` de cada inquilino** — ⭐ y ya se sabe que **no es una cadena rancia: son DOS warehouses reales** (§7·ter) | Listar R2 bajo `test/w_…` y `prod/w_…` y decir **cuál tiene los bytes** |
-| **D·4** | **La reparación**, con el derivador como autoridad | **0 divergencias** en D·2, y el control negativo: una fila torcida a mano vuelve a salir en el censo |
+| 🏁 **D·3** | ⚠️ **Dónde están los bytes** | **HECHO 2026-08-13** — y la respuesta no era ninguno de los dos (§7·quater) |
+| **D·4** | **La reparación** — ⭐ reencuadrada por D·3: `key_prefix` **sólo significa algo si `dedicated_storage`**; hoy 8 de 8 filas lo afirman sin respaldo | **0 divergencias** en D·2, y el control negativo: una fila torcida a mano vuelve a salir en el censo |
 | **D·5** | **Retirar lo almacenado** — `warehouse_name` y `key_prefix` dejan de ser fuente. Index guarda **sólo lo que no deriva**: `warehouse_id` (lo asigna Lakekeeper), `dedicated_storage`, `bucket`, `jurisdiction`, `state` | `grep` de quien componga esas cadenas fuera del derivador → **0** |
 | **D·6** | **El trinquete** — `check:tenencia-derivada`, hermano de `check:storage-perimeter` | Falla si alguien vuelve a componer una codificación a mano |
 | **D·7** | ⛔⛔ **Mudar al inquilino que tiene el dato** (`7b500f4d`, 123 datasets, hoy en el compartido) | `dedicated_storage: true` **y** los bytes bajo su prefijo |
@@ -295,6 +295,70 @@ respuesta física:
 
 Y trae una decisión que no estaba en el plan: **qué hacer con el warehouse que
 sobre**. Dejarlo es deriva; soltarlo sin mirar dentro es pérdida.
+
+---
+
+## 7·quater · 🏁 D·3 — LOS BYTES NO ESTÁN EN NINGUNO DE LOS DOS (2026-08-13)
+
+`scripts/storage/d3-donde-estan-los-bytes.ts` — sólo lee.
+
+### ⭐⭐⭐ La respuesta autoritativa: se la da el catálogo, no el listado
+
+```
+7b500f4d (123 datasets) → s3://lakehouse/warehouse/019f1a5f-…/metadata/…
+```
+
+**`warehouse/` — una TERCERA raíz**, el espacio del warehouse compartido, indexado
+por el uuid que Lakekeeper asigna. Ni `test/w_…`, ni `prod/w_…`.
+
+> ⛔ **`key_prefix = test/w_7b50…` no está equivocado sólo en el entorno: está
+> equivocado entero.** Los 17 objetos que sí hay bajo ese prefijo (26 KB, 3 parquet,
+> del 2026-08-09) **no son los datos del inquilino**: son el residuo del ensayo de
+> aislamiento. Los 123 datasets nunca se movieron de ahí.
+
+⭐ **Y por eso el plan miraba el mapa del bucket antes de comparar dos prefijos.**
+Comparar sólo `test/` y `prod/` habría concluido *«hay bytes en test»* sobre 17
+ficheros de prueba, y habría apuntado el control-plane a ellos.
+
+### El mapa del bucket, que cierra el caso
+
+```
+raíces: _probe-gravitino/ · _probe-polaris/ · edc-test/ · test/ · warehouse/
+```
+
+⛔ **`prod/` NO EXISTE.** Las cuatro filas que dicen `prod/w_…` apuntan a una raíz que
+nunca se creó — y `dedicated_storage: true` en siete inquilinos es, literalmente,
+**una afirmación sin nada detrás**: ninguno tiene un solo byte.
+
+### Y un huérfano en la otra dirección
+
+```
+cccc70a5 · 0 datasets en Index · 51 objetos y 10 parquet bajo test/w_cccc70a5… (2026-08-07)
+```
+
+**Bytes sin fila.** Es el reverso exacto de la fila sin bytes que dejó T·1: las dos
+mitades de la misma ausencia de reconciliación.
+
+### ⭐⭐ La consecuencia de diseño, que no estaba en el plan
+
+> **`key_prefix` sólo significa algo cuando `dedicated_storage` es cierto.** Para un
+> inquilino en el compartido **no tiene valor válido** — y guardar un valor sin
+> significado es exactamente cómo derivó.
+
+⇒ D·4 deja de ser «corregir cuatro cadenas» y pasa a ser: **el prefijo se deriva sólo
+para quien tiene espacio propio, y para el resto no se guarda**. La validez de un
+campo condicionada a otro campo, y nada lo sostenía.
+
+### Lo que esto hace FÁCIL
+
+La mudanza que temíamos **no existe**: como los 123 datasets no están bajo ninguno de
+los dos prefijos, arreglar la fila **no mueve un solo byte**. Lo que queda es:
+
+| | |
+|---|---|
+| ✅ | **8 de 8 filas** se pueden reparar sin tocar datos |
+| 🟡 | Decidir qué se hace con los **dos residuos** de `test/` (17 y 51 objetos) |
+| ⛔ | **D·7 sigue en pie y crece**: mudar al inquilino con dato es de verdad una migración desde `warehouse/<uuid>/`, no un cambio de prefijo |
 
 ---
 
