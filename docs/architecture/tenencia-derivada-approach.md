@@ -108,7 +108,7 @@ filas que se contradicen es taparlas.
 | 🏁 **D·1** | **La derivación, PURA** — `lib/storage/tenant-coordinates.ts` | **HECHO 2026-08-13** · 14 tests · §8 |
 | 🏁 **D·2** | **El censo, GENERADO por ella** | **HECHO 2026-08-13** · `scripts/storage/d2-censo-de-tenencia.ts` · §7·ter |
 | 🏁 **D·3** | ⚠️ **Dónde están los bytes** | **HECHO 2026-08-13** — y la respuesta no era ninguno de los dos (§7·quater) |
-| **D·4** | **La reparación** — ⭐ reencuadrada por D·3: `key_prefix` **sólo significa algo si `dedicated_storage`**; hoy 8 de 8 filas lo afirman sin respaldo | **0 divergencias** en D·2, y el control negativo: una fila torcida a mano vuelve a salir en el censo |
+| 🏁 **D·4** | **La reparación** | **HECHO 2026-08-13** — 4 campos · D·2 verifica **8/8 coherentes** (§7·quinquies) |
 | **D·5** | **Retirar lo almacenado** — `warehouse_name` y `key_prefix` dejan de ser fuente. Index guarda **sólo lo que no deriva**: `warehouse_id` (lo asigna Lakekeeper), `dedicated_storage`, `bucket`, `jurisdiction`, `state` | `grep` de quien componga esas cadenas fuera del derivador → **0** |
 | **D·6** | **El trinquete** — `check:tenencia-derivada`, hermano de `check:storage-perimeter` | Falla si alguien vuelve a componer una codificación a mano |
 | **D·7** | ⛔⛔ **Mudar al inquilino que tiene el dato** (`7b500f4d`, 123 datasets, hoy en el compartido) | `dedicated_storage: true` **y** los bytes bajo su prefijo |
@@ -359,6 +359,49 @@ los dos prefijos, arreglar la fila **no mueve un solo byte**. Lo que queda es:
 | ✅ | **8 de 8 filas** se pueden reparar sin tocar datos |
 | 🟡 | Decidir qué se hace con los **dos residuos** de `test/` (17 y 51 objetos) |
 | ⛔ | **D·7 sigue en pie y crece**: mudar al inquilino con dato es de verdad una migración desde `warehouse/<uuid>/`, no un cambio de prefijo |
+
+---
+
+## 7·quinquies · 🏁 D·4 — REPARADO (2026-08-13)
+
+`scripts/storage/d4-reparar-tenencia.ts` · ensayo por defecto, `D4_APPLY=1` para
+escribir.
+
+```
+8 filas · 4 ya coherentes · 4 reparadas — TODAS el mismo campo:
+   key_prefix:  test/w_<hex>  →  prod/w_<hex>
+```
+
+**Ni un byte tocado**, y no por prudencia: D·3 probó que **nada usa esos prefijos**
+—los 123 datasets viven en `warehouse/<uuid>/`— así que cambiarlos no mueve nada.
+
+### Lo que NO se tocó, y por qué
+
+| | |
+|---|---|
+| ⛔ `dedicated_storage` | Si un inquilino **debe** tener espacio propio es una decisión de producto (D·7), no una divergencia. Repararlo aquí habría sido colar una decisión dentro de un arreglo |
+| ⛔ los bytes | Borrar es otra operación, con otra confirmación |
+
+### El gate, y por qué no vale el auto-chequeo
+
+D·4 relee y vuelve a derivar tras escribir —*un script que informa de lo que INTENTÓ
+escribir no prueba nada*—, pero **el gate es D·2**, que es otro camino y otro proceso:
+
+```
+✅ 8/8 coherentes en 'prod'
+```
+
+⚠️ **D·2 sigue saliendo en rojo, y es correcto**: ④ mantiene sus 116 datasets con el
+namespace de otro. Eso es D·8, y que el censo no se ponga verde antes de tiempo es
+exactamente lo que se le pide.
+
+### ⚠️ Lo que queda vivo, listado para que no sea deriva
+
+```
+· residuo bajo test/w_…      17 objetos (7b500f4d) · 51 objetos (cccc70a5)
+· 4 warehouses `carbon-test-w-…` que ninguna fila reclama
+· 116 datasets con el namespace de otro inquilino
+```
 
 ---
 
