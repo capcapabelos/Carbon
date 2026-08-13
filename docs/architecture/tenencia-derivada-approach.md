@@ -106,8 +106,8 @@ filas que se contradicen es taparlas.
 | | Qué | Gate |
 |---|---|---|
 | 🏁 **D·1** | **La derivación, PURA** — `lib/storage/tenant-coordinates.ts` | **HECHO 2026-08-13** · 14 tests · §8 |
-| **D·2** | **El censo, GENERADO por ella** — modo sombra, cero escrituras: por inquilino × codificación, *coincide* / *diverge* | El inventario de limpieza **sale del derivador**, no de una hoja escrita a mano |
-| **D·3** | ⚠️ **Decidir el `env` de cada inquilino** — para las 4 filas contradictorias, la verdad **no es deducible**: está en el bucket | Listar R2 bajo `test/w_…` y `prod/w_…` y decir **dónde están los bytes de verdad** |
+| 🏁 **D·2** | **El censo, GENERADO por ella** | **HECHO 2026-08-13** · `scripts/storage/d2-censo-de-tenencia.ts` · §7·ter |
+| **D·3** | ⚠️ **Decidir el `env` de cada inquilino** — ⭐ y ya se sabe que **no es una cadena rancia: son DOS warehouses reales** (§7·ter) | Listar R2 bajo `test/w_…` y `prod/w_…` y decir **cuál tiene los bytes** |
 | **D·4** | **La reparación**, con el derivador como autoridad | **0 divergencias** en D·2, y el control negativo: una fila torcida a mano vuelve a salir en el censo |
 | **D·5** | **Retirar lo almacenado** — `warehouse_name` y `key_prefix` dejan de ser fuente. Index guarda **sólo lo que no deriva**: `warehouse_id` (lo asigna Lakekeeper), `dedicated_storage`, `bucket`, `jurisdiction`, `state` | `grep` de quien componga esas cadenas fuera del derivador → **0** |
 | **D·6** | **El trinquete** — `check:tenencia-derivada`, hermano de `check:storage-perimeter` | Falla si alguien vuelve a componer una codificación a mano |
@@ -238,6 +238,63 @@ mano** — que es lo que lo convierte en oráculo y no en otra opinión.
 
 ⭐⭐ **Y afina D·3:** son **exactamente 4 filas**, y **una de ellas es la del inquilino
 con los 123 datasets** ⇒ su reparación no es de metadatos, es la mudanza de D·7.
+
+---
+
+## 7·ter · 🏁 D·2 — EL CENSO, GENERADO (2026-08-13)
+
+`scripts/storage/d2-censo-de-tenencia.ts` — sólo lee. El inventario de la limpieza
+**lo emite el derivador**: si lo redactara una persona sería una sexta copia del mismo
+hecho, que es justo el problema que este trabajo cierra.
+
+```
+insumo: 8 filas de tenencia · 123 datasets · 13 warehouses en Lakekeeper
+hipótesis de entorno probadas: prod · test · dev
+```
+
+### ⭐⭐⭐ El hallazgo: la fila no se contradice — apunta a DOS warehouses REALES
+
+El censo mira también **al revés**, y ahí aparece lo que explica todo:
+
+```
+warehouses del sustrato que NINGUNA fila de Index reclama:
+   carbon-test-w-cccc70a5…      (sería de cccc70a5, env 'test')
+   carbon-test-w-7b500f4d…      (sería de 7b500f4d, env 'test')
+   carbon-test-w-ec14e3cc…      (sería de ec14e3cc, env 'test')
+   carbon-test-w-0936227f…      (sería de 0936227f, env 'test')
+```
+
+**Cuatro, y son exactamente los cuatro inquilinos cuya fila no cuadraba.**
+
+> ⛔ Cada uno de esos inquilinos tiene **DOS warehouses en Lakekeeper** —`…-prod-…` y
+> `…-test-…`— y su fila de Index se quedó con **un campo de cada uno**:
+> `warehouse_name` nombra al de prod, `key_prefix` ubica al de test.
+>
+> ⇒ **No es una cadena rancia: es un aprovisionamiento duplicado.** «Reparar la
+> cadena» habría apuntado la fila a un warehouse **sin comprobar en cuál están los
+> bytes** — y eso no es una corrección, es perder datos de vista.
+
+⚠️ Y por eso el censo **no toca** esos cuatro: pueden tener bytes, y este censo no
+mira dentro del bucket.
+
+### Lo demás que salió
+
+| | |
+|---|---|
+| ✅ | **① está corroborado por el sustrato**: Lakekeeper conoce los 4 `carbon-prod-w-…` que Index nombra. La divergencia está **aislada en ②** |
+| ⛔ | **④: 7 de 123 datasets** llevan el namespace de su inquilino. Los otros 116 (`main.default` 84 · sin estampar 20 · `main.test` 9 · `karma.test` 2 · `main.my_first_project` 1) son **todos mudanza** — el namespace es parte de la ubicación física |
+| ⛔ | **1 de las 4 divergencias es MUDANZA** (la de `7b500f4d`, con 123 datasets); **3 son reparables** sin tocar bytes |
+| ⛔ | **③ no se censa aquí y se dice**: no tiene copia almacenada, se computa ⇒ su superficie es código, y la cubre el trinquete de D·6 |
+
+### Lo que esto le hace a D·3
+
+Deja de ser *«¿cuál era el entorno de esta fila?»* y pasa a ser una pregunta con
+respuesta física:
+
+> **¿En cuál de los dos warehouses —`test/w_…` o `prod/w_…`— están los bytes?**
+
+Y trae una decisión que no estaba en el plan: **qué hacer con el warehouse que
+sobre**. Dejarlo es deriva; soltarlo sin mirar dentro es pérdida.
 
 ---
 
