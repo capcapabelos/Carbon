@@ -105,7 +105,7 @@ filas que se contradicen es taparlas.
 
 | | Qué | Gate |
 |---|---|---|
-| **D·1** | **La derivación, PURA** — `lib/storage/tenant-coordinates.ts`: `(workspaceId, env) → las 5 codificaciones`. Cero I/O | Tests puros, incluida la propiedad que lo justifica: **las 5 salen de 2 entradas** |
+| 🏁 **D·1** | **La derivación, PURA** — `lib/storage/tenant-coordinates.ts` | **HECHO 2026-08-13** · 14 tests · §8 |
 | **D·2** | **El censo, GENERADO por ella** — modo sombra, cero escrituras: por inquilino × codificación, *coincide* / *diverge* | El inventario de limpieza **sale del derivador**, no de una hoja escrita a mano |
 | **D·3** | ⚠️ **Decidir el `env` de cada inquilino** — para las 4 filas contradictorias, la verdad **no es deducible**: está en el bucket | Listar R2 bajo `test/w_…` y `prod/w_…` y decir **dónde están los bytes de verdad** |
 | **D·4** | **La reparación**, con el derivador como autoridad | **0 divergencias** en D·2, y el control negativo: una fila torcida a mano vuelve a salir en el censo |
@@ -179,7 +179,69 @@ SE VA (derivado)  warehouse_name · key_prefix
 
 ---
 
-## 7 · La frase que resume
+## 7·bis · 🏁 D·1 — HECHO (2026-08-13)
+
+`lib/storage/tenant-coordinates.ts` · 14 tests puros.
+
+### La decisión del §5·1, contestada por el estándar: **B**
+
+La convención de la industria dice **las dos cosas a la vez**, y juntas deciden:
+
+- el entorno **sí** va en el nombre del recurso (tipo · workload · **entorno** · región);
+- pero **«un nombre debe estar formado sólo por propiedades INMUTABLES»** — lo que
+  puede cambiar (ubicación, tier) no va en el nombre, porque los nombres no se
+  renombran.
+
+⇒ Para un prefijo **con bytes dentro**, el entorno **es inmutable**: no se cambia, se
+**muda**. Luego pertenece al nombre, y por tanto tiene que ser un **dato del
+inquilino**, no algo que cada proceso recalcule.
+
+⛔ **Y eso descarta la opción A**, que era la propuesta inicial: derivar el `env` de
+`process.env` permite que **dos procesos compongan nombres distintos para el mismo
+recurso físico** — que es literalmente el fallo medido. `LAKEHOUSE_ENV` queda sólo
+como **defecto al CREAR** un inquilino nuevo; **nunca** como entrada de la derivación.
+
+### Lo que el módulo fija
+
+```ts
+coordenadasDeInquilino(workspaceId, env) → {
+  warehouseName    carbon-{env}-w-{hex}
+  keyPrefix        {env}/w_{hex}
+  facePrefix       w_{hex}            ← sin entorno: la cara ya sabe en cuál está
+  opaqueNamespace  {env}.w_{hex}
+}
+```
+
+**Puro**: sin I/O, sin `process.env`, sin fechas. Y el control negativo que lo
+sostiene: **con `LAKEHOUSE_ENV` puesto y `env` vacío, LANZA en vez de usarlo** — ese
+respaldo *es* el bug.
+
+Además lleva **lectores inversos** y `divergencias()`, que no es simetría por gusto:
+permite decir **en qué** difiere, y `otro-entorno` vs `otro-inquilino` piden
+reparaciones **opuestas** (una puede ser una mudanza; la otra es integridad).
+
+### ⭐ Verificado contra el dato real (sólo lectura)
+
+Se probaron las dos hipótesis de entorno por fila, en vez de suponer una:
+
+```
+ws          datasets   hip. `prod`   hip. `test`   veredicto
+7b500f4d        123      1 div.        1 div.      ⛔ NINGUNA la explica
+17c5cc10 · 1548b5ae · 5b3dba28 · cbe70f74   0 div.  2 div.   ✅ coherente en prod
+cccc70a5 · ec14e3cc · 0936227f              1 div.  1 div.   ⛔ NINGUNA la explica
+
+4 filas coherentes · 4 que NINGUNA hipótesis explica
+```
+
+⇒ **El derivador reproduce, generada, la contradicción que se había encontrado a
+mano** — que es lo que lo convierte en oráculo y no en otra opinión.
+
+⭐⭐ **Y afina D·3:** son **exactamente 4 filas**, y **una de ellas es la del inquilino
+con los 123 datasets** ⇒ su reparación no es de metadatos, es la mudanza de D·7.
+
+---
+
+## 8 · La frase que resume
 
 > **Tenemos la forma correcta de la industria y la usamos como etiqueta.** El arreglo
 > no es cambiar de catálogo ni de modelo: es que las cinco codificaciones dejen de
