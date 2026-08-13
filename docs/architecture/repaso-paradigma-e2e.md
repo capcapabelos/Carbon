@@ -320,6 +320,59 @@ Si el motivo es **`/plan`**, la comparación es otra: Gravitino ya lo tiene medi
 desplegado en el cluster, y con el endpoint **autorizado por principal leído en la
 fuente**. Polaris tendría que empatar eso desde cero.
 
+### 4·5·bis · ⛔ ¿Polaris **y** Gravitino? — no hay sinergia, hay que elegir
+
+**① «Gravitino» son dos productos, y el folleto vende el grande.** El diagrama del
+*Unified Metadata Lake* —SSOT, geo-distribuido, lineage, auditing, optimizing— es el
+**servidor completo (metalake)**. Lo que medimos y lo que corre en el cluster es el
+**Iceberg REST server**: otro artefacto, otro chart, **250m de CPU y 1 Gi**. Y su
+propio `conf`, leído dentro de la imagen, sólo documenta tres backends:
+
+```
+gravitino.iceberg-rest.catalog-backend = memory     # «it's recommended to change to hive or jdbc»
+#                                        jdbc
+#                                        hive
+```
+
+⇒ **El artefacto que tenemos desplegado no puede montarse encima de otro catálogo
+REST**: no documenta ese backend. La federación, si se quiere, exige la bestia
+entera — que es justo lo que el mapa §8·1·g concluyó que **no hace falta**.
+
+**② Como catálogo de REGISTRO son mutuamente excluyentes**, y no por el protocolo
+—los dos hablan Iceberg REST— sino por dónde vive la atomicidad. CATALOG-STORE capa
+2 lo midió: **el commit es un CAS sobre `table_refs` dentro del Postgres del
+catálogo**, y el `metadata.json` de R2 es una **salida**.
+
+> Dos catálogos sobre las mismas tablas son dos CAS sobre dos punteros distintos.
+> **No es que no se hablen: es que uno de los dos estaría leyendo la última copia de
+> la verdad del otro** — y se pierde exactamente la propiedad por la que un catálogo
+> existe.
+
+**③ La sinergia que ofrece el diagrama es federación, y está fuera del norte.**
+Decidido el 2026-08-11 (concepto ⑱ del mapa), y §8·1·b lo dice en físico: *«no
+federamos: se copia al bucket»*. Un bucket, un formato, un inquilino con datos: **no
+hay nada que federar.**
+
+**④ La única topología coherente sería Gravitino-metalake ENCIMA y Polaris DEBAJO** —
+nunca al revés. Y su precio es el patrón **P4 elevado a sistema**: dos servidores,
+dos Postgres, dos modelos de autorización y dos integraciones de identidad
+sosteniendo el mismo conocimiento.
+
+**⑤ Y la asimetría que decide, visible en las propias rutas medidas:**
+
+```
+Gravitino:  POST /v1/{prefix}/tables/{table}/plan          ← SPEC Iceberg REST 1.11
+Polaris:    GET  /polaris/v1/{prefix}/applicable-policies  ← EXTENSIÓN de proveedor
+```
+
+> ⭐⭐ **El `/plan` es estándar; la API de políticas no.** Elegir Gravitino por el
+> `/plan` es apostar por algo que **acabará siendo mercancía** —lo implementará
+> cualquiera, incluida nuestra cara, que ya es un IRC—. Elegir Polaris por las
+> políticas es adoptar **una extensión propietaria**… que resulta ser **la pieza que
+> el atlas tiene sin escribir**.
+>
+> Ésa es la elección real: **construir lo estándar o adoptar lo que no tenemos.**
+
 ### 4·6 · ⛔ Y el orden importa más que la elección
 
 > **Antes de cambiar de catálogo, la ingesta tiene que pasar por la cara.**
