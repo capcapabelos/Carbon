@@ -110,7 +110,7 @@ filas que se contradicen es taparlas.
 | 🏁 **D·3** | ⚠️ **Dónde están los bytes** | **HECHO 2026-08-13** — y la respuesta no era ninguno de los dos (§7·quater) |
 | 🏁 **D·4** | **La reparación** | **HECHO 2026-08-13** — 4 campos · D·2 verifica **8/8 coherentes** (§7·quinquies) |
 | 🏁 **D·5·a** | **Un solo composer** — los 5 de `lib` + las 8 sondas, redirigidos | **HECHO 2026-08-13** · `check:tenencia-derivada` → **0** (§7·octies) |
-| **D·5·b** | **Retirar lo almacenado** — `warehouse_name` y `key_prefix` dejan de ser columnas. Index guarda **sólo lo que no deriva**: `warehouse_id` (lo asigna Lakekeeper), `dedicated_storage`, `bucket`, `jurisdiction`, `state` | migración + ningún lector de esas columnas |
+| 🟡 **D·5·b** | **Retirar lo almacenado** — `env` entra, `warehouse_name` y `key_prefix` salen | **ESCRITO Y SIN APLICAR** (§7·nonies) — la migración viaja con su despliegue |
 | 🏁 **D·6** | **El trinquete** — `check:tenencia-derivada` | **HECHO 2026-08-13** · verde, congelado en 13 sitios (§7·septies) |
 | **D·7** | ⛔⛔ **Mudar al inquilino que tiene el dato** (`7b500f4d`, 123 datasets, hoy en el compartido) | `dedicated_storage: true` **y** los bytes bajo su prefijo |
 | **D·8** | **El namespace, la 6ª codificación** — deja de ser portador de tenencia; la cara ya prefiere el prefijo | Nadie lee el inquilino del namespace salvo como respaldo declarado |
@@ -565,6 +565,77 @@ tsc: 26 errores, TODOS de la clase preexistente «scripts sin import comparten
 es de la misma clase, y aparece porque al cambiar el conjunto de ficheros TS reasigna
 a cuál de los colisionantes se lo achaca. Se dice en vez de dejar el número moverse
 sin explicación.
+
+---
+
+## 7·nonies · 🟡 D·5·b — ESCRITA Y SIN APLICAR (2026-08-13)
+
+`supabase/migrations/20261278_tenencia_env_derivada.sql` + el cambio en
+`lib/storage/tenant-warehouse.ts`.
+
+### ⭐ El hallazgo que define la migración
+
+**Si se sueltan las columnas hoy, se pierde el entorno del inquilino** — porque hoy
+sólo existe **incrustado dentro de ellas**. No hay columna `env`.
+
+⇒ La migración **añade `env` primero**. No es un desvío: es la decisión B del §5·1
+—el entorno es una propiedad inmutable del inquilino— **finalmente persistida**. D·1
+la fijó en el contrato del derivador; nada la había escrito en el dato.
+
+### Las dependencias, medidas antes de escribir el DROP
+
+`scripts/storage/d5-dependencias-de-columna.ts`:
+
+```
+VISTAS que las mencionan .......... 0
+FUNCIONES/RPC .................... 0
+CONSTRAINT que cuelga ............ tenant_warehouses_key_prefix_key UNIQUE (key_prefix)
+las 8 filas: name→env y prefix→env COINCIDEN en 'prod'   ⇒ backfill inequívoco
+```
+
+⭐ **Y esa coincidencia es obra de D·4.** Antes de repararlo, cuatro filas declaraban
+entornos distintos por los dos caminos, y el backfill habría sido **una elección
+disfrazada de migración**. Por eso la migración aborta si detecta discrepancia en vez
+de elegir: cuál tiene razón no lo decide un `UPDATE`, lo decide mirar dónde están los
+bytes (D·3).
+
+### ⛔ Por qué NO se aplica todavía
+
+`loadTenantWarehouse` **selecciona las dos columnas por nombre**. Soltarlas con la
+versión anterior desplegada rompe **la ingesta y el SQL Editor en el acto** — y el
+despliegue va por detrás (`Carbon Jobs` desde `main`, 142 commits atrás).
+
+> **Esta migración viaja CON su despliegue, no antes.** Es el mismo bloqueo de
+> release que I·1·b, y por el mismo motivo.
+
+### Dos decisiones, dichas
+
+- **`env` sin `DEFAULT`, a propósito.** Un `DEFAULT 'prod'` dejaría pasar altas que
+  no declaran su entorno — el fallo silencioso que este trabajo cierra. Se falla
+  ruidoso; el código lo pasa explícitamente, y `LAKEHOUSE_ENV` interviene **sólo al
+  crear**.
+- **El `UNIQUE (key_prefix)` cae con la columna**, y no se pierde nada: su unicidad
+  la garantiza ahora la PK de `workspace_id`, porque el prefijo es **función** de
+  ella — dos inquilinos no pueden derivar el mismo.
+
+### ⭐⭐ Y una consecuencia que cierra el círculo
+
+**D·5·b retira a D·2·①② y a D·4.** El censo de divergencia y su reparador existen
+para comparar dos copias de un mismo hecho; sin columnas que guardar, **un valor
+derivado no puede discrepar de sí mismo**. Lo que sobrevive de D·2 es ④ (los
+namespaces) y ⑤ (el sustrato), que sí comparan contra otra cosa.
+
+### Lo que falta para cerrarla
+
+```
+· los lectores en scripts/ deben pasar por la puerta (`loadTenantWarehouse`)
+  en vez de seleccionar columnas: n2 · p5-register-table-probe ·
+  p3-born-in-tenant-gate · d2-censo · d4-reparar
+· retirar `n3a-token-de-entorno.ts` y `n3a-reconciliar-token.ts` — existen para
+  reconciliar el token INCRUSTADO en el nombre, y con `env` como columna se
+  quedan sin motivo
+· `workspaceFromKeyPrefix` — comprobar si le queda algún llamante
+```
 
 ---
 

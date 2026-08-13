@@ -149,9 +149,17 @@ export interface TenantWarehouse {
   workspaceId: string;
   /** `null` = sin espacio propio; usa el compartido. */
   warehouseId: string | null;
+  /** ⭐ D·5·b · DERIVADO de `(workspaceId, env)`, ya no una columna. */
   warehouseName: string | null;
   bucket: string | null;
+  /** ⭐ D·5·b · DERIVADO. Ver `lib/storage/tenant-coordinates.ts`. */
   keyPrefix: string | null;
+  /**
+   * ⭐⭐ El entorno del inquilino — **lo único del eje de la coordenada que se
+   * almacena**, porque es lo único que no deriva. Inmutable: cambiarlo no es un
+   * UPDATE, es mudar los bytes. `null` en filas anteriores a `20261278`.
+   */
+  env: string | null;
   state: 'provisioning' | 'active' | 'failed';
   /** Residencia comprometida. `default` = sin exigencia LEGAL de aislamiento. */
   jurisdiction: 'default' | 'eu' | 'fedramp';
@@ -205,6 +213,7 @@ async function findWarehouse(name: string, jwt: string, env: NodeJS.ProcessEnv):
 export async function ensureTenantRecord(
   workspaceId: string,
   createdBy?: string,
+  env: NodeJS.ProcessEnv = process.env,
 ): Promise<TenantWarehouse> {
   const existente = await loadTenantWarehouse(workspaceId);
   if (existente) return existente;
@@ -213,9 +222,12 @@ export async function ensureTenantRecord(
     {
       workspace_id: workspaceId,
       warehouse_id: null,
-      warehouse_name: null,
       bucket: null,
-      key_prefix: null,
+      // ⭐ D·5·b · El ÚNICO momento en que `LAKEHOUSE_ENV` interviene: al CREAR.
+      // A partir de aquí el entorno es un dato del inquilino, y ningún proceso
+      // vuelve a recalcularlo. `envToken` lanza si falta, que es lo que queremos:
+      // un inquilino sin entorno declarado es el bug, no un caso a tolerar.
+      env: envToken(env),
       state: 'active', // el alta de la FILA está completa: no hay nada remoto que esperar
       created_by: createdBy ?? null,
     },
@@ -256,9 +268,9 @@ export async function provisionTenantWarehouse(
     {
       workspace_id: workspaceId,
       warehouse_id: null,
-      warehouse_name: name,
       bucket: profile.bucket,
-      key_prefix: keyPrefix,
+      // D·5·b · el nombre y el prefijo ya NO se guardan: se derivan de esto.
+      env: envToken(env),
       state: 'provisioning',
       created_by: opts.createdBy ?? null,
     },
@@ -269,23 +281,11 @@ export async function provisionTenantWarehouse(
   }
 
   // Si ya está activo, no se toca nada. Repetir tiene que ser gratis.
-  const { data: existente } = await supabaseAdmin
-    .from('tenant_warehouses')
-    .select('workspace_id, warehouse_id, warehouse_name, bucket, key_prefix, state, jurisdiction, dedicated_storage')
-    .eq('workspace_id', workspaceId)
-    .maybeSingle();
-  if (existente?.state === 'active') {
-    return {
-      workspaceId,
-      warehouseId: existente.warehouse_id as string,
-      warehouseName: existente.warehouse_name as string,
-      bucket: existente.bucket as string,
-      keyPrefix: existente.key_prefix as string,
-      state: 'active',
-      jurisdiction: (existente.jurisdiction as TenantWarehouse['jurisdiction']) ?? 'default',
-      dedicatedStorage: Boolean(existente.dedicated_storage),
-    };
-  }
+  // D·5·b · Se relee POR LA PUERTA (`loadTenantWarehouse`) en vez de repetir aquí
+  // el `select` y la reconstrucción del objeto: eran dos sitios que tenían que
+  // acordarse de derivar lo mismo, que es la forma pequeña del problema grande.
+  const existente = await loadTenantWarehouse(workspaceId);
+  if (existente?.state === 'active') return existente;
 
   try {
     const jwt = await upstreamToken(env);
@@ -359,9 +359,10 @@ export async function provisionTenantWarehouse(
       warehouseName: name,
       bucket: profile.bucket,
       keyPrefix,
+      env: envToken(env),
       state: 'active',
-      jurisdiction: (existente?.jurisdiction as TenantWarehouse['jurisdiction']) ?? 'default',
-      dedicatedStorage: Boolean(existente?.dedicated_storage),
+      jurisdiction: existente?.jurisdiction ?? 'default',
+      dedicatedStorage: Boolean(existente?.dedicatedStorage),
     };
   } catch (e) {
     // El error se GUARDA. Un alta fallida que no deja rastro es indistinguible
@@ -490,23 +491,37 @@ export async function tenantWarehouseNameForWorkspace(
   return name;
 }
 
-/** El espacio de una organización, si lo tiene. Sólo lectura. */
+/**
+ * El espacio de una organización, si lo tiene. Sólo lectura.
+ *
+ * ⭐⭐ D·5·b · `warehouseName` y `keyPrefix` YA NO SE LEEN: se DERIVAN.
+ *
+ * Las columnas se fueron en `20261278`. Lo único que se guarda del eje de la
+ * coordenada es `env`, porque es lo único que no deriva — el entorno es una
+ * propiedad **inmutable** del inquilino (cambiarlo no es un UPDATE, es mudar los
+ * bytes). Todo lo demás sale de `(workspace_id, env)`.
+ *
+ * ⚠️ Sin `env` no se compone nada, y se devuelve `null` en los dos campos en vez
+ * de inventarlos: una fila que no declara su entorno **no tiene** nombre ni
+ * prefijo, y decir lo contrario sería la misma mentira que teníamos guardada.
+ */
 export async function loadTenantWarehouse(workspaceId: string): Promise<TenantWarehouse | null> {
   const { data, error } = await supabaseAdmin
     .from('tenant_warehouses')
-    .select(
-      'workspace_id, warehouse_id, warehouse_name, bucket, key_prefix, state, jurisdiction, dedicated_storage',
-    )
+    .select('workspace_id, warehouse_id, bucket, env, state, jurisdiction, dedicated_storage')
     .eq('workspace_id', workspaceId)
     .maybeSingle();
   if (error) throw new TenantWarehouseError(`tenant_warehouses: ${error.message}`);
   if (!data) return null;
+  const env = (data.env as string | null) ?? null;
+  const coord = env ? coordenadasDeInquilino(workspaceId, env) : null;
   return {
     workspaceId: data.workspace_id as string,
     warehouseId: (data.warehouse_id as string | null) ?? null,
-    warehouseName: (data.warehouse_name as string | null) ?? null,
+    warehouseName: coord?.warehouseName ?? null,
     bucket: (data.bucket as string | null) ?? null,
-    keyPrefix: (data.key_prefix as string | null) ?? null,
+    keyPrefix: coord?.keyPrefix ?? null,
+    env,
     state: data.state as TenantWarehouse['state'],
     jurisdiction: (data.jurisdiction as TenantWarehouse['jurisdiction']) ?? 'default',
     dedicatedStorage: Boolean(data.dedicated_storage),
