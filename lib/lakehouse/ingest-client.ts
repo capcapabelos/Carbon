@@ -13,7 +13,7 @@
 
 import { buildNdjsonBody, longLivedFetch, warehouseWriterConfig } from './runner-fetch';
 import { resolveDatasetNamespace } from './dataset-namespace';
-import { tenantWarehouseNameForDataset } from '@/lib/storage/tenant-warehouse';
+import { warehouseTokenForDataset } from './warehouse-token';
 
 export interface IcebergIngestField {
   name: string;
@@ -68,7 +68,12 @@ export async function ingestDatasetToIceberg(
   // hacerlo allí exigiría una variable de entorno por organización, es decir un
   // escritor desplegado por cliente. `null` significa «el compartido», que es lo
   // que permite que esto entre sin romper a quien todavía no tiene el suyo.
-  const warehouse = await tenantWarehouseNameForDataset(datasetId);
+  //
+  // ⭐⭐ I·1 · Y QUÉ SE MANDA depende de con quién hable el escritor: Lakekeeper
+  // quiere el ESPACIO de almacenamiento, la cara quiere el INQUILINO. Se derivan
+  // los dos casos de un solo hecho —a dónde apunta el escritor, que él publica—
+  // en vez de declararlo aquí otra vez. Ver `warehouse-token.ts`.
+  const warehouse = await warehouseTokenForDataset(datasetId);
 
   const meta = {
     dataset_id: datasetId,

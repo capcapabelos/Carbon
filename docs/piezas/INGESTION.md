@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Versión** | **v0.1** — primera imagen trazada en código |
-| **Estado** | ⚠️ **Vive en el paradigma ANTERIOR al cluster** |
-| **Última medición** | **2026-08-12** — trazado en código, extremo a extremo |
+| **Versión** | **v1.1** — I·0 contestada: el coste de entrar por la cara, medido |
+| **Estado** | ⚠️ **Vive en el paradigma ANTERIOR al cluster** · 🏁 el camino a la cara, despejado |
+| **Última medición** | **2026-08-13** — `scripts/warehouse/i0-ingesta-por-la-cara.ts` |
 
 ---
 
@@ -264,18 +264,31 @@ nada**.
 > directamente, esto no aplica nada.»* **No era una hipótesis: es el camino por el
 > que entra todo el dato.**
 
-### ⛔ ② El sink `pg` es código muerto que fallaría en caliente
+⭐ **Y desde el 08-13 se sabe lo que cuesta arreglarlo, y es mucho menos de lo que
+parecía.** Ver §«I·0 · el coste, medido».
+
+### ⛔ ② El sink `pg` es código muerto — pero NO es una mina, y la diferencia importa
 
 `dataset-writer.ts` conserva SQL contra **`dataset_rows`** —`DELETE FROM`,
 `INSERT INTO`, `SELECT data FROM`— y esa tabla **ya no existe**: se borró el
 2026-07-31 (migración `20261262`). Su propio log todavía dice *«dataset_rows WILL be
 written»*.
 
-Hoy no se ejecuta porque el sink resuelve a `iceberg`. Pero si un dataset resolviera
-a `pg` —un pin de entrada de pipeline, un flag rancio en un worker sin reiniciar— la
-ingesta moriría con `relation "dataset_rows" does not exist`, que **no se parece en
-nada a la causa**. Es la lección ya registrada: *borrar código no lo caza el
-compilador*.
+⚠️ **Corrección de v1.0 (08-13).** La v1.0 decía que *«si un dataset resolviera a
+`pg` —un pin de entrada de pipeline, un flag rancio en un worker sin reiniciar— la
+ingesta moriría»*. **Eso ya no puede pasar**: `write-router.ts:102` hace
+`mode = spec.maxMode` **sin consultar nada** —la máquina de flags se retiró el
+2026-08-03 con el plano de datos PG— y los tres puertos de ingesta
+(`sync.full` · `sync.incremental` · `sync.append`) declaran `iceberg_native`.
+
+⇒ La rama `pg` de `dataset-writer.ts` es **inalcanzable**, no una mina armada. Sigue
+habiendo que retirarla —código muerto que se lee como opción disponible— pero deja de
+ser un riesgo en caliente. **Un peligro descrito de más también desordena las
+prioridades.**
+
+⛔ **Lo que SÍ queda alcanzable y sí muere** son los puertos con `maxMode: 'pg'`:
+`row.edit` (cerrado a propósito con 409 en P·2) y **`ingest.stream`**, que no lo está
+y ejecuta `INSERT INTO dataset_rows` contra una tabla que no existe.
 
 ### ⚠️ ③ Spark no está en el camino
 
@@ -296,12 +309,90 @@ nuevo.
 
 ---
 
+## 🏁 I·0 · EL COSTE DE ENTRAR POR LA CARA, MEDIDO (2026-08-13)
+
+`npx dotenv -e .env.local -- npx tsx scripts/warehouse/i0-ingesta-por-la-cara.ts`
+
+```
+123 datasets · 1 inquilino CON DATO de 8 workspaces   ⚠️ los otros 7 están vacíos
+warehouse que manda hoy la ingesta ...... null   ← el único con dato NO tiene espacio propio
+namespaces: opacos 7 · legacy 96 · sin estampar 20
+grants de `lakekeeper-warehouse-writer` . ✅ createTable · loadTable · updateTable
+```
+
+### ⭐⭐ El hallazgo: **el ÁMBITO decide, y el bloqueo es UNA operación**
+
+Contra la cara en producción, con y sin prefijo de inquilino:
+
+| Operación | Ámbito | con prefijo | sin prefijo |
+|---|---|---|---|
+| `loadTable` | tabla | 200 | **200** |
+| `listTables` *(= la resolución de `createTable`)* | namespace | 200 | **403** |
+
+Las de **ámbito TABLA** se salvan sin prefijo y **con namespace legacy**, porque la
+cara saca el inquilino del propio `ds_<hex>` resolviéndolo en Index
+(`route.ts:207-243`) — **una tercera vía al inquilino que ningún doc había nombrado**.
+Las de **ámbito NAMESPACE** no tienen tabla que resolver, y `createTable` es de ésas.
+
+> ⛔ **Apuntar hoy la ingesta a la cara no la tiraría: la dejaría MEDIO VIVA.** Todo
+> lo que ya existe seguiría commiteando y sólo reventaría la tabla que **nace** — así
+> que el síntoma aparecería el día que alguien conecta una fuente nueva, lejos del
+> cambio que lo causó.
+
+*(Se midió con `listTables` y no con `createTable` a propósito: es GET, no muta, y
+recorre exactamente la misma resolución de inquilino. Medir el nacimiento de una tabla
+creándola sería medirlo rompiendo la regla de la sonda.)*
+
+### La reparación, y está en un sitio
+
+`ingest-client.ts` mandaba `tenantWarehouseNameForDataset` — el **espacio de
+almacenamiento** de Lakekeeper (`carbon-{env}-w-{hex}`, y `null` para el compartido).
+La cara quiere el **inquilino** (`w_{hex}`), que existe siempre.
+
+> **No es traducir: son dos cosas distintas con el mismo nombre de campo.** Y el
+> `null` lo prueba — por Lakekeeper significa «el compartido»; por la cara habría
+> significado «sin inquilino» ⇒ 403 al crear.
+
+🏁 **Hecho (`lib/lakehouse/warehouse-token.ts`, 7 tests).** Y **sin interruptor**: el
+escritor ya publica a quién apunta (`GET /lakehouse/config` → `rest_uri_host`), así que
+el destino se **deriva** de él. Un `INGESTA_POR_LA_CARA=true` habría puesto el mismo
+hecho en dos sitios, y el día que discreparan ganaría el equivocado.
+
+### ⭐ Lo que **NO** bloquea, y se creía que sí
+
+- **El namespace legacy (116 de 123 datasets).** Con prefijo, la cara no mira el
+  nombre del namespace ⇒ **la migración N·1 no es prerrequisito de esto**. Estaba
+  escrito en `catalog-tenant.ts:25` y ahora está medido.
+- **Los grants del writer**: están. ⚠️ Pero sobre **1 de 8** workspaces — los otros 7
+  no tienen dato, así que no hay caso que medir (regla 54: una sonda que no llega al
+  caso no lo aprueba, lo ignora).
+
+### ⚠️ Dos reservas de instrumento, dichas
+
+1. El token de la sonda es de `lakekeeper-operator`, **no** del writer. Por eso el
+   veredicto de permisos se apoya en la decisión compuesta contra Index, que sí es
+   autoritativa, y no en el HTTP.
+2. Un 502 en la primera pasada (*«el emisor rechazó la credencial de la cara»*)
+   **no se reprodujo** al reintentar. Queda como transitorio, no como hallazgo.
+
+### ⛔ Y un hueco que apareció de paso
+
+`fanout-client.ts` —el camino de las tablas grandes— **no manda `warehouse` en
+absoluto**: la ingesta particionada aterriza en el espacio que diga el entorno del
+escritor, no en el del inquilino. Es anterior a esto y no lo arregla I·1.
+
+---
+
 ## Lo que falta — con su gate
 
 | | Qué | Gate |
 |---|---|---|
-| ⛔⛔ | **Meter la ingesta por la cara** — que `warehouse-writer` apunte a `/api/iceberg` en vez de a Lakekeeper | Una escritura de ingesta que deje **asiento en `access_events`**. Hoy no deja ninguno |
+| 🏁 | ~~**I·0** · ¿qué cuesta meter la ingesta por la cara?~~ | `i0-ingesta-por-la-cara.ts` — **CONTESTADA 08-13** |
+| 🏁 | **I·1·a** · que el token de inquilino se derive del destino | `warehouse-token.ts` · 7 tests, con control negativo |
+| ⛔⛔ | **I·1·b** · apuntar `LAKEHOUSE_REST_URI` de `warehouse-writer` a `/api/iceberg` | ⛔ **BLOQUEADO POR EL RELEASE**, no por la variable — ver §I·1·b |
+| ⛔⛔ | **I·2** · ¿firma la cara los commits de `upsert`? | ⭐ **Contestado en código: SÍ debería** (§I·2). Falta medirlo, y medirlo exige I·1·b |
 | ⛔ | **Retirar el sink `pg`** y su SQL contra `dataset_rows` | `grep dataset_rows lib/workers/` → 0 · y el trinquete que lo mantenga a 0 |
+| ⛔ | **`ingest.stream`**: cerrarlo como se cerró `row.edit`, o darle brazo nativo | Que no quede ningún puerto alcanzable escribiendo una tabla que no existe |
 | ⛔⛔ | **Darle un disparador al barrido de ratificación** — hoy `ratifyOpenTransactions` sólo lo llama su test, y hay **5 txn `open`** esperando | Un cron/worker que lo corra · y la cola de `open` con más de 1 h a **0** |
 | ⛔ | **`created_by` → `user_id`** en el respaldo de `ensureWorkspaceId` | Un test que resuelva el workspace **sin credencial** |
 | 🟡 | **Registrar si el destino se ELIGIÓ o se asumió** | Hoy 17 de 26 fuentes están en `main.default` sin que nadie lo decidiera, y no hay forma de distinguirlo |
@@ -312,9 +403,97 @@ nuevo.
 
 ---
 
+## ⛔⛔ I·1·b — BLOQUEADO, y no por lo que parecía (2026-08-13)
+
+La variable está identificada y medida:
+
+```
+railway variables -s warehouse-writer
+  LAKEHOUSE_REST_URI       = https://heroic-victory-…/catalog     ← Lakekeeper
+  LAKEHOUSE_REST_WAREHOUSE = lakehouse
+```
+
+**Pero el código de I·1·a no puede llegar a donde corre la ingesta.** Medido:
+
+```
+Carbon Jobs (el servicio que corre los workers de polling)
+  despliega desde GitHub · branch main · commit 76cb381 (2026-08-09)
+origin/main == 76cb381                     ⇐ EXACTAMENTE lo que corre
+esta rama .. 142 commits POR DELANTE de main
+```
+
+⇒ El derivador vive en una rama que el worker no ve. **Apuntar la variable hoy
+pondría la cara delante de un worker que sigue mandando el token de Lakekeeper** ⇒
+403 en `createTable`: el fallo medio-vivo, provocado a propósito.
+
+⭐ **Y el reparto de despliegues no es uniforme, que es lo que lo hace fácil de no
+ver:** Vercel se despliega **desde el árbol local** (por eso hay que hacerlo desde un
+worktree limpio), pero **`Carbon Jobs` se despliega desde `main`**. La misma línea de
+código llega a un sitio y no al otro.
+
+### Las tres salidas
+
+| | Qué | Coste |
+|---|---|---|
+| **A** | Llevar los 142 commits a `main` | Es **el release entero** de 4 días de trabajo al worker de ingesta, no un cambio de ingesta |
+| **B** | Un release acotado: sólo `warehouse-token.ts` + `ingest-client.ts` sobre `main` | Barato y reversible, pero deja `main` y la rama divergiendo |
+| **C** | Ensayar primero en **preview**, donde la cara también está encendida | No prueba el camino del worker, que es el que importa |
+
+⇒ **Decisión del owner.** Lo que NO se puede es apuntar la variable y ver qué pasa:
+el modo de fallo no aparece hasta que alguien conecta una fuente nueva.
+
+⚠️ **Y un cabo suelto para cuando se apunte:** `LAKEHOUSE_REST_WAREHOUSE=lakehouse`
+seguiría siendo el respaldo del escritor para cualquier camino que **no** mande
+warehouse. La cara no lee `lakehouse` como inquilino ⇒ sin prefijo ⇒ 403 al crear.
+Hoy es inerte (`ingest-client` siempre manda uno y el fan-out está apagado), pero es
+exactamente la forma de mina que este doc acaba de desarmar en otro sitio.
+
+---
+
+## ⭐ I·2 — contestado EN CÓDIGO: el «nunca» está caducado (2026-08-13)
+
+`ratify.ts:126` dice, sobre las escrituras `upsert`:
+
+> *«Un `upsert` no podrá marcarse nunca — es una limitación de pyiceberg, no un
+> pendiente»*
+
+**Es cierto mientras firme pyiceberg.** `writer.py:556` hace `table.upsert(...)`, que
+no acepta `snapshot_properties`. Pero por la cara **firma la cara**: `updateTable`
+lleva un `add-snapshot` en `updates[]` —cualquier commit de datos lo lleva—, que es
+justo lo que `añadeSnapshot` busca, y el `operation_id` sale de `operacionEnVuelo`,
+que encuentra la txn de ledger porque `withNativeControlPlane` la abre **antes** del
+data-plane.
+
+⇒ Es la **cuarta** vez que un guardián con condición de retirada escrita caduca
+(regla 49).
+
+### ⭐⭐ Y la mitad que nadie había nombrado
+
+Que la cara firme **no basta**. `ratify` no llega a preguntar al catálogo: se para
+antes, en `isAttributable(mode)` (`attribution-client.ts:116`), que devuelve `false`
+para `upsert` **por definición estática**:
+
+```ts
+export function isAttributable(writeMode): boolean {
+  return writeMode !== 'upsert';   // ⛔ una AFIRMACIÓN sobre pyiceberg, no una medición
+}
+```
+
+⇒ **I·2 son dos piezas, no una**: que la cara firme (mecanismo, ya razonado) **y**
+retirar esa afirmación cuando se mida (guardián). Retirar sólo la segunda declararía
+verificable lo que no lo es; dejar sólo la primera seguiría diciendo `unverifiable`
+sobre commits que ya llevan su marca.
+
+**Gate de I·2:** una escritura `upsert` por la cara cuyo snapshot lleve
+`carbon.operation-id` = el id de su txn de ledger, y `ratify` diga `committed`.
+⛔ **Exige I·1·b.**
+
+---
+
 ## Historial
 
 | Versión | Fecha | |
 |---|---|---|
+| **v1.1** | 2026-08-13 | **I·0 contestada.** Meter la ingesta por la cara **no cuesta lo que parecía**: el namespace legacy no bloquea (el prefijo lo hace irrelevante) y los grants están. **Bloquea UNA cosa: las operaciones de ámbito NAMESPACE, que es donde NACE cada tabla.** Y dos correcciones a la v1.0: el sink `pg` es **inalcanzable**, no una mina; y el riesgo real de `dataset_rows` está en `ingest.stream`, no ahí |
 | **v1.0** | 2026-08-12 | **Recorrido cerrado**: fuente → credencial y destino → esquema y tipos → transporte → commit y reconciliación. Siete hallazgos, y un patrón: **casi todo lo roto es «declarado y no aplicado» o «traducido y no registrado»** — no falta mecánica, falta que las decisiones dejen rastro |
 | v0.1 | 2026-08-12 | Primera imagen. Destapa que **la ingesta no pasa por la cara** y que el sink `pg` es código muerto |
