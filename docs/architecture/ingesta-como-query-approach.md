@@ -84,7 +84,7 @@ construir**.
 
 | | Qué | Gate |
 |---|---|---|
-| **T·0** | ⭐ **¿Puede Spark leer una fuente real?** Lo primero es el driver: ⏳ no se pudo confirmar desde el pod (`carbon-connect-server-0` no tiene el layout `/opt/spark`), y `infra/gke/` no añade ninguno | Un `SELECT count(*)` por JDBC contra un Postgres de prueba, desde el puente |
+| 🏁 **T·0** | ⭐ **¿Puede Spark leer una fuente real?** | **HECHO 2026-08-13** — §4·bis |
 | **T·1** | **La sentencia entera, por la puerta** | `CREATE TABLE … AS SELECT * FROM <jdbc>` que deja **asiento en `access_events`** y un snapshot **firmado** con el id de su txn |
 | **T·2** | ⭐⭐ **Los tipos, EN DIFERENCIAL** — la misma tabla por los dos carriles, esquema Iceberg columna a columna | **0 columnas que el carril nuevo degrade** · y ≥1 que mejore. Candidata cantada: hoy todo `Decimal` cae a `decimal(38,9)` fijo ⇒ `numeric(20,10)` **pierde escala en silencio**. Spark preserva la escala del origen |
 | **T·3** | ⛔ **La credencial: cómo llega el secreto al motor** | Un canary donde el motor lee la fuente **y el secreto no aparece** ni en el plan, ni en los logs, ni en el ledger. Es el gate que puede obligar a rediseñar la fase |
@@ -93,6 +93,72 @@ construir**.
 
 ⚠️ **T·2 es el gate que justifica la fase ante alguien que no la quiera hacer**, y por
 eso va antes que retirar nada: convierte «es más elegante» en «pierde menos dato».
+
+---
+
+## 4·bis · 🏁 T·0 — MEDIDO (2026-08-13)
+
+`infra/gke/t0-ingesta-jdbc.yaml` — Postgres desechable levantado en el namespace,
+Spark en `--master local[1]`, todo destruido al acabar. **No tocó producción**: ni
+`carbon-connect`, ni el warehouse, ni un dato de cliente.
+
+*(Se bajó a un Job de un pod porque el nodo está al **88 % de CPU y 87 % de memoria**
+en requests — el perfil de `s2` (driver + 2 executors) no cabía.)*
+
+```
+GATE 1  driver org.postgresql.Driver CARGADO           ← por `--packages` (Ivy)
+GATE 2  count(*) = 1                                   ← Spark LEE Postgres por JDBC
+GATE 5  negativo OK (tabla inexistente → excepción)
+```
+
+⇒ **La Fase A se sostiene.** El driver entra por el mismo mecanismo que Iceberg —una
+coordenada Maven en `--packages`—, y el CR `carbon-connect` ya lo usa para dos.
+
+### ⭐⭐ El diferencial de tipos — lo que decide si la fase merece la pena
+
+| Columna origen | HOY | SPARK | |
+|---|---|---|---|
+| `numeric(20,10)` | `decimal(38,9)` | **`decimal(20,10)`** | ⭐ **MEJORA** |
+| `text[]` | `string` (JSON) | **`array<string>`** | ⭐ **MEJORA** |
+| `time` | `time` | `timestamp` | ⛔ **REGRESIÓN** |
+| `smallint` | `int` | `smallint` | ⚠️ falsa alarma (§ abajo) |
+| las otras 11 | — | — | = |
+
+⭐ **Y la mejora está probada EN EL VALOR, no sólo en el tipo:** la fila llevaba
+`1.0123456789` —diez decimales— y llegó **entera**. Por el carril de hoy el décimo se
+cae en silencio, porque `Decimal` mapea a `decimal(38,9)` **fijo**.
+
+> Eso es lo que convierte *«es más elegante»* en *«pierde menos dato»*, que era el
+> propósito del gate.
+
+### ⚠️ Tres reservas del instrumento, y una es un fallo mío
+
+1. ⛔ **`time → timestamp` es la única regresión real.** El dialecto JDBC de Spark no
+   tiene tipo TIME y lo eleva a `timestamp`, inventando fecha. Iceberg **sí** tiene
+   `time`, y el carril de hoy lo mapea bien. Hay que resolverlo (cast explícito en el
+   `SELECT`, o dialecto propio) antes de retirar nada.
+2. ⚠️ **`smallint` NO es una regresión: es mi comparación la que está mal planteada.**
+   Comparé **tipos de Spark** contra **tipos de Iceberg**. Iceberg no tiene entero de
+   16 bits, así que al escribir volvería a `int` y el punto desaparece. **La
+   comparación buena es Iceberg-contra-Iceberg, y ésa exige la escritura (T·1).**
+3. ⛔ **Y el diferencial TAPÓ un empate que no lo es.** Normalicé `timestamptz` y
+   `timestamp` a la misma familia para no contar ruido, y con eso escondí que **Spark
+   colapsa las DOS variantes de Postgres en un solo `timestamp`**. Hoy el carril
+   inventa zona para el local; Spark pierde la zona del que sí la tiene. **Ninguno de
+   los dos es fiel, y el carril nuevo no lo arregla.** Una normalización que evita
+   ruido puede esconder señal — hay que declararla.
+
+### ⚠️ Y un fallo del gate 1, que es la lección más cara
+
+La v1 comprobaba el driver con `_jvm.java.lang.Class.forName(...)` y dio **FALLO con el
+driver perfectamente resuelto** — el log de Ivy lo mostraba descargado y añadido al
+contexto. `Class.forName` usa el classloader del llamante, que vía py4j es el del
+sistema, y los jars de `--packages` viven en el de usuario.
+
+⇒ Dos correcciones, y la segunda importa más: se pregunta con el **context
+classloader**, y **el gate pasó a ser informativo**. Hacía `sys.exit(1)`, así que un
+fallo del instrumento **abortó la medición entera** — una sonda escrita para separar
+dos causas introdujo una tercera y se paró en ella (regla 52).
 
 ---
 
@@ -163,7 +229,9 @@ gobernado.
 
 | | Qué | Por qué decide |
 |---|---|---|
-| ⏳ | **Driver JDBC en la imagen de Spark** | Es T·0. Sin él no hay Fase A |
+| 🏁 | ~~Driver JDBC en la imagen~~ | **MEDIDO**: entra por `--packages` (§4·bis) |
+| ⛔ | **`time → timestamp`** — la única regresión medida | Bloquea retirar el traductor: hoy ese tipo se mapea bien y el carril nuevo lo degrada |
+| ⛔ | **La fidelidad de zona horaria** — ninguno de los dos carriles la conserva | Lo tapó mi propia normalización (§4·bis). Es un problema **preexistente**, no de la fase, pero deja de poder ignorarse |
 | ⏳ | **Lectura particionada** (`partitionColumn`/`numPartitions`) contra una fuente real | Es lo que sustituye al fan-out. Sin ella, la fase no escala y el fan-out no se puede retirar |
 | ⏳ | **Egress GKE → Postgres del cliente** | Puede exigir VPC/peering por cliente, y eso es infraestructura, no código |
 | ⏳ | **El secreto en el motor** (T·3) | Puede obligar a un broker de credenciales y cambiar la forma de la fase |

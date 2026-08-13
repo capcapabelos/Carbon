@@ -1,0 +1,298 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# infra/gke/t0-ingesta-jdbc.yaml
+#
+# ⭐⭐ T·0 · ¿PUEDE SPARK SER EL TUBO? — el primer gate de
+# `docs/architecture/ingesta-como-query-approach.md`
+#
+# ── QUÉ CONTESTA ─────────────────────────────────────────────────────────────
+#   ① ¿Resuelve la imagen el driver JDBC de PostgreSQL? Medido: `/stackable/spark/jars`
+#      trae 292 jars y NINGUNO es un driver. Los extras entran por `--packages`
+#      (Ivy) — es como llega el propio Iceberg al CR `carbon-connect`.
+#   ② ¿Lee una tabla real por JDBC?
+#   ③ ⭐⭐ **EL DIFERENCIAL DE TIPOS** — la comparación que justifica la fase
+#      entera: la misma columna, por el carril de HOY y por el de Spark.
+#
+# ── POR QUÉ UN JOB Y NO UN `SparkApplication` ────────────────────────────────
+# El nodo está al **88 % de CPU y 87 % de memoria en requests** (medido 2026-08-13):
+# quedan ~470m y ~1,8 Gi. El perfil de `s2` —driver + 2 executors— **no cabe**.
+# Un `--master local[1]` prueba exactamente lo mismo para ① ② ③ con un solo pod.
+#
+# ⚠️ **Y lo que este job NO prueba, dicho para que nadie lo lea de más:**
+#   · la **lectura particionada** (`partitionColumn`/`numPartitions`), que es lo que
+#     sustituiría al fan-out — necesita executors, y hoy no caben;
+#   · la **escritura** por la cara: eso es T·1, y muta el warehouse.
+#
+# ── NO TOCA PRODUCCIÓN ───────────────────────────────────────────────────────
+# La fuente es un Postgres DESECHABLE que este mismo fichero levanta, sólo
+# alcanzable dentro del namespace. No se lee ningún dato de cliente, no se escribe
+# en el warehouse, y no se toca `carbon-connect` (el que sirve el SQL Editor).
+#
+#   kubectl create secret generic t0-pg -n spark --from-literal=password=<aleatoria>
+#   kubectl apply -f infra/gke/t0-ingesta-jdbc.yaml
+#   kubectl logs -n spark job/t0-ingesta-jdbc -f | grep GATE
+#   kubectl delete -f infra/gke/t0-ingesta-jdbc.yaml     # y el secret
+# ═══════════════════════════════════════════════════════════════════════════════
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: t0-seed
+  namespace: spark
+data:
+  init.sql: |
+    -- El ZOO DE TIPOS: no es una tabla de ejemplo, es exactamente el conjunto
+    -- de columnas donde el traductor de hoy pierde información. Cada una está
+    -- elegida contra una línea de BASE_TYPE_TO_ICEBERG.
+    CREATE TABLE t0_tipos (
+      id            integer PRIMARY KEY,
+      chico         smallint,                    -- hoy: int   (correcto, Iceberg no tiene int16)
+      grande        bigint,
+      precio        numeric(20,10),              -- ⭐ hoy: decimal(38,9) FIJO -> pierde 1 dígito de escala
+      ratio         double precision,
+      bandera       boolean,
+      nombre        text,
+      cuando_local  timestamp,                   -- ⭐ hoy: timestamptz SIEMPRE -> se inventa una zona
+      cuando_tz     timestamptz,
+      dia           date,
+      hora          time,
+      datos         jsonb,                       -- ⭐ hoy: string JSON -> el SQL no puede operar dentro
+      etiquetas     text[],                      -- ⭐ hoy: string JSON
+      clave         uuid,
+      binario       bytea
+    );
+    INSERT INTO t0_tipos VALUES (
+      1, 32000, 9223372036854775807,
+      1.0123456789,                              -- 10 decimales: el dígito 10 es el que hoy se cae
+      3.5, true, 'carbon',
+      '2026-08-13 10:00:00', '2026-08-13 10:00:00+02', '2026-08-13', '10:00:00',
+      '{"a": 1, "b": {"c": 2}}'::jsonb,
+      ARRAY['x','y'],
+      '7b500f4d-cd7b-44be-8850-f44eaae192d7'::uuid,
+      '\xdeadbeef'::bytea
+    );
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: t0-postgres
+  namespace: spark
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: t0-postgres } }
+  template:
+    metadata:
+      labels: { app: t0-postgres }
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          env:
+            - name: POSTGRES_DB
+              value: t0
+            - name: POSTGRES_USER
+              value: t0
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: t0-pg, key: password } }
+            # El initdb de la imagen sólo corre si el datadir está vacío — lo está,
+            # es emptyDir: este Postgres nace y muere con el job.
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          ports: [{ containerPort: 5432 }]
+          volumeMounts:
+            - { name: seed, mountPath: /docker-entrypoint-initdb.d }
+            - { name: data, mountPath: /var/lib/postgresql/data }
+          resources:
+            requests: { cpu: "50m", memory: "192Mi" }
+            limits:   { cpu: "300m", memory: "384Mi" }
+      volumes:
+        - { name: seed, configMap: { name: t0-seed } }
+        - { name: data, emptyDir: {} }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: t0-postgres
+  namespace: spark
+spec:
+  selector: { app: t0-postgres }
+  ports: [{ port: 5432, targetPort: 5432 }]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: t0-script
+  namespace: spark
+data:
+  t0.py: |
+    # T·0 · ¿puede Spark ser el tubo? — con el diferencial de tipos.
+    import os, sys, traceback
+    from pyspark.sql import SparkSession
+
+    def gate(n, txt):
+        print(f"GATE {n}: {txt}", flush=True)
+
+    URL  = f"jdbc:postgresql://t0-postgres:5432/{os.environ['PGDATABASE']}"
+    PROPS = {
+        "user": os.environ["PGUSER"],
+        "password": os.environ["PGPASSWORD"],
+        "driver": "org.postgresql.Driver",
+    }
+
+    spark = SparkSession.builder.appName("t0-ingesta-jdbc").getOrCreate()
+    spark.sparkContext.setLogLevel("WARN")
+
+    # ── ① ¿está el driver? ───────────────────────────────────────────────────
+    #
+    # ⚠️ ESTE GATE YA SE EQUIVOCÓ UNA VEZ, y la corrección es la parte que vale.
+    # La v1 hacía `_jvm.java.lang.Class.forName("org.postgresql.Driver")` y dio
+    # FALLO **con el driver perfectamente resuelto** — el log de Ivy lo mostraba
+    # descargado y añadido al contexto. Causa: `Class.forName` de un argumento usa
+    # el classloader del LLAMANTE, que vía py4j es el del sistema, y los jars de
+    # `--packages` viven en el classloader de usuario de Spark.
+    #
+    # ⇒ Dos lecciones, y la segunda es peor que la primera:
+    #   · se pregunta con el CONTEXT classloader, que es el que Spark puebla;
+    #   · y este gate pasa a ser INFORMATIVO: hacía `sys.exit(1)`, así que un fallo
+    #     del instrumento abortaba la medición entera. **Quien decide es ②**, que
+    #     es la pregunta de verdad; un driver ausente allí da `No suitable driver`,
+    #     que se distingue solo de un fallo de red.
+    try:
+        jvm = spark.sparkContext._jvm
+        cl = jvm.java.lang.Thread.currentThread().getContextClassLoader()
+        jvm.java.lang.Class.forName("org.postgresql.Driver", True, cl)
+        gate(1, "driver org.postgresql.Driver CARGADO (via --packages/Ivy)")
+    except Exception as e:
+        gate(1, f"informativo: no se pudo cargar por reflexion ({type(e).__name__}). "
+                f"NO se aborta: decide el gate 2.")
+
+    # ── ② ¿lee? ──────────────────────────────────────────────────────────────
+    # Se lee la tabla ENTERA a propósito: si el dialecto JDBC de Spark no sabe
+    # traducir alguna columna, quiero saber CUAL, no esquivarla.
+    try:
+        df = spark.read.jdbc(URL, "t0_tipos", properties=PROPS)
+        n = df.count()
+        gate(2, f"count(*) = {n}  <- Spark LEE Postgres por JDBC")
+    except Exception as e:
+        msg = str(e)
+        # Las dos causas se separan AQUI, que es donde hay evidencia para hacerlo.
+        causa = ("DRIVER AUSENTE" if "No suitable driver" in msg
+                 else "RED/AUTH contra el Postgres" if "Connection" in msg or "refused" in msg
+                 else "el dialecto JDBC no supo traducir alguna columna")
+        gate(2, f"FALLO leyendo la tabla entera [{causa}]: {msg[:300]}")
+        gate(2, "se reintenta columna a columna para saber cual la rompe")
+        malas = []
+        for col in ["id","chico","grande","precio","ratio","bandera","nombre",
+                    "cuando_local","cuando_tz","dia","hora","datos","etiquetas",
+                    "clave","binario"]:
+            try:
+                spark.read.jdbc(URL, f"(SELECT {col} FROM t0_tipos) q", properties=PROPS).count()
+            except Exception as ce:
+                malas.append(f"{col}({type(ce).__name__})")
+        gate(2, f"columnas que Spark NO sabe leer: {malas or '(ninguna)'}")
+        sys.exit(1)
+
+    # ── ③ ⭐⭐ EL DIFERENCIAL ────────────────────────────────────────────────
+    # A la izquierda, lo que el carril de HOY produce (BASE_TYPE_TO_ICEBERG en
+    # lib/types/iceberg-types.ts, leído el 2026-08-13). A la derecha, lo que
+    # infiere Spark. La comparación es el gate: la fase se justifica si Spark no
+    # degrada ninguna columna y mejora al menos una.
+    HOY = {
+        "id": "int", "chico": "int", "grande": "long",
+        "precio": "decimal(38,9)",          # <- escala FIJA
+        "ratio": "double", "bandera": "boolean", "nombre": "string",
+        "cuando_local": "timestamptz",      # <- siempre con zona
+        "cuando_tz": "timestamptz", "dia": "date", "hora": "time",
+        "datos": "string",                  # <- JSON aplanado a texto
+        "etiquetas": "string",              # <- idem
+        "clave": "string", "binario": "binary",
+    }
+    gate(3, "DIFERENCIAL columna a columna (HOY  ->  SPARK)")
+    mejoras, iguales, peores = [], [], []
+    for campo in df.schema.fields:
+        hoy = HOY.get(campo.name, "(sin mapeo)")
+        ahora = campo.dataType.simpleString()
+        # Se comparan por FAMILIA, no por literal: `long` vs `bigint` son el mismo
+        # tipo con dos nombres, y contarlo como diferencia seria ruido que tapa
+        # las diferencias de verdad.
+        fam = {"long":"bigint","timestamptz":"timestamp","string":"string"}
+        norm = lambda s: fam.get(s, s)
+        veredicto = "="
+        if norm(hoy) != norm(ahora):
+            # Mas precision, o estructura donde habia texto = MEJORA.
+            if (hoy == "decimal(38,9)" and ahora.startswith("decimal")) \
+               or (hoy == "string" and not ahora.startswith("string")) \
+               or (hoy == "timestamptz" and ahora.startswith("timestamp")):
+                veredicto = "MEJORA"; mejoras.append(campo.name)
+            else:
+                veredicto = "PEOR?"; peores.append(campo.name)
+        else:
+            iguales.append(campo.name)
+        print(f"   {campo.name:<14} {hoy:<16} -> {ahora:<28} {veredicto}", flush=True)
+
+    gate(3, f"mejoras={len(mejoras)} {mejoras} · iguales={len(iguales)} · a revisar={len(peores)} {peores}")
+
+    # ── ④ El dato, no solo el tipo ───────────────────────────────────────────
+    # Un tipo mas ancho no prueba nada si el VALOR llega recortado. La fila lleva
+    # 1.0123456789 — diez decimales, y el decimo es el que hoy se cae.
+    fila = df.select("precio", "datos", "cuando_local").collect()[0]
+    gate(4, f"precio = {fila['precio']}   (origen: 1.0123456789)")
+    gate(4, f"datos  = {fila['datos']}")
+    gate(4, f"cuando_local = {fila['cuando_local']}")
+
+    # ── ⑤ Control negativo ───────────────────────────────────────────────────
+    # Sin esto, un lector que dijera que si a todo pasaria los cuatro gates.
+    try:
+        spark.read.jdbc(URL, "no_existe_jamas", properties=PROPS).count()
+        gate(5, "FALLO: leyo de una tabla inexistente")
+        sys.exit(1)
+    except Exception as e:
+        gate(5, f"negativo OK - {type(e).__name__}")
+
+    veredicto = "VERDE" if not peores else "CON RESERVAS"
+    gate("FINAL", f"{veredicto}: Spark lee Postgres por JDBC. "
+                  f"{len(mejoras)} columnas mejoran, {len(peores)} a revisar. "
+                  f"NO se probo lectura particionada ni escritura (T·1).")
+    spark.stop()
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: t0-ingesta-jdbc
+  namespace: spark
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: spark
+          image: oci.stackable.tech/sdp/spark-k8s:4.1.2-stackable26.7.0
+          command: ["/stackable/spark/bin/spark-submit"]
+          args:
+            - "--master"
+            - "local[1]"
+            # ⭐ Aquí está la respuesta a ①: el driver entra igual que Iceberg en
+            #    el CR `carbon-connect`, por una coordenada Maven.
+            - "--packages"
+            - "org.postgresql:postgresql:42.7.4"
+            # La caché Ivy de la imagen es de sólo lectura para este pod.
+            - "--conf"
+            - "spark.jars.ivy=/tmp/ivy"
+            - "--conf"
+            - "spark.driver.memory=900m"
+            - "/stackable/scripts/t0.py"
+          env:
+            - { name: PGDATABASE, value: "t0" }
+            - { name: PGUSER, value: "t0" }
+            - name: PGPASSWORD
+              valueFrom: { secretKeyRef: { name: t0-pg, key: password } }
+            - { name: HOME, value: "/tmp" }
+          volumeMounts:
+            - { name: script, mountPath: /stackable/scripts }
+            - { name: tmp, mountPath: /tmp }
+          resources:
+            requests: { cpu: "200m", memory: "1200Mi" }
+            limits:   { cpu: "1", memory: "1600Mi" }
+      volumes:
+        - { name: script, configMap: { name: t0-script } }
+        - { name: tmp, emptyDir: {} }
