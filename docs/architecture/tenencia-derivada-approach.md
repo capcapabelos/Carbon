@@ -110,7 +110,7 @@ filas que se contradicen es taparlas.
 | 🏁 **D·3** | ⚠️ **Dónde están los bytes** | **HECHO 2026-08-13** — y la respuesta no era ninguno de los dos (§7·quater) |
 | 🏁 **D·4** | **La reparación** | **HECHO 2026-08-13** — 4 campos · D·2 verifica **8/8 coherentes** (§7·quinquies) |
 | 🏁 **D·5·a** | **Un solo composer** — los 5 de `lib` + las 8 sondas, redirigidos | **HECHO 2026-08-13** · `check:tenencia-derivada` → **0** (§7·octies) |
-| 🟡 **D·5·b** | **Retirar lo almacenado** — `env` entra, `warehouse_name` y `key_prefix` salen | **ESCRITO Y SIN APLICAR** (§7·nonies) — la migración viaja con su despliegue |
+| 🏁 **D·5·b** | **`env` entra** · las derivadas vuelven **GENERADAS** | **APLICADO 2026-08-13** (§7·nonies · §7·decies) |
 | 🏁 **D·6** | **El trinquete** — `check:tenencia-derivada` | **HECHO 2026-08-13** · verde, congelado en 13 sitios (§7·septies) |
 | **D·7** | ⛔⛔ **Mudar al inquilino que tiene el dato** (`7b500f4d`, 123 datasets, hoy en el compartido) | `dedicated_storage: true` **y** los bytes bajo su prefijo |
 | **D·8** | **El namespace, la 6ª codificación** — deja de ser portador de tenencia; la cara ya prefiere el prefijo | Nadie lee el inquilino del namespace salvo como respaldo declarado |
@@ -636,6 +636,60 @@ namespaces) y ⑤ (el sustrato), que sí comparan contra otra cosa.
   quedan sin motivo
 · `workspaceFromKeyPrefix` — comprobar si le queda algún llamante
 ```
+
+---
+
+## 7·decies · ⛔→🏁 EL INCIDENTE, Y LA SALIDA QUE MEJORÓ EL DESTINO (2026-08-13)
+
+`20261278` se aplicó **antes** de desplegar su código. La versión desplegada
+selecciona las columnas por nombre, así que **la cara empezó a devolver 502 en toda
+operación gobernada**:
+
+```
+502 · "la cara no puede hablar con el catálogo:
+       tenant_warehouses: column tenant_warehouses.warehouse_name does not exist"
+```
+
+> ⭐⭐ **Se contrajo el esquema antes de migrar el código.** El orden es
+> **expand → migrar el código → contract**, y aquí se saltó el paso de en medio.
+> La migración lo llevaba escrito en su cabecera —*«no se aplica antes que el
+> código»*— y eso **no impidió nada**: una advertencia en un comentario no es un
+> gate (§12·10 del write-path).
+
+### Por qué no se arregló desplegando
+
+`HEAD` va **142 commits por delante de lo desplegado**. Desplegarlo no habría sido
+un hotfix: habría sido el release entero, y con producción caída no es el momento de
+estrenar 142 commits.
+
+### ⭐⭐⭐ La salida: las columnas vuelven, pero GENERADAS
+
+`20261279` las devuelve como `GENERATED ALWAYS ... STORED` sobre `(workspace_id, env)`:
+
+```sql
+warehouse_name  GENERATED ALWAYS AS ('carbon-' || env || '-w-' || replace(workspace_id::text,'-','')) STORED
+key_prefix      GENERATED ALWAYS AS (env || '/w_' || replace(workspace_id::text,'-','')) STORED
+```
+
+| | |
+|---|---|
+| ✅ | **El código viejo las lee y funciona**, sin cambiar una línea |
+| ⭐⭐ | **Nadie puede escribirlas.** Control negativo: `column "warehouse_name" can only be updated to DEFAULT` |
+| ✅ | `env` sigue siendo la única fuente |
+
+> **No es un rollback: es el mismo destino, alcanzado sin romper a quien todavía no
+> se ha enterado.** Y llega más lejos que el plan original — donde éste se apoyaba en
+> un trinquete de CI para que nadie compusiera a mano, ahora **Postgres lo impide por
+> construcción**. La deriva deja de ser improbable y pasa a ser imposible.
+
+**Restaurado y verificado**: `loadTable` y `listTables` por la cara vuelven a 200,
+idénticos a antes de la migración.
+
+### Lo que queda de la contracción
+
+Las dos columnas se sueltan **de verdad** con el release que lleve el código que ya no
+las mira. Mientras tanto son inertes y no pueden mentir, así que la urgencia
+desapareció.
 
 ---
 
