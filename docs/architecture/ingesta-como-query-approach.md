@@ -1,0 +1,179 @@
+# La ingesta como QUERY — retirar el tubo hecho a mano
+
+> **Approach abierto: 2026-08-13.** Propone, no describe. **Regla de la casa: cada
+> hecho lleva el comando que lo demuestra**; lo que no lo lleva va marcado como
+> pendiente (⏳) u opinión.
+>
+> Sucede en ambición —no en contenido— a [`INGESTION.md`](../piezas/INGESTION.md),
+> que describe el tubo actual, e [`I·0`](../piezas/INGESTION.md) que midió su puerta.
+> Se apoya en el hallazgo G2 de [`repaso-paradigma-e2e.md`](repaso-paradigma-e2e.md)
+> §4·5·ter.
+
+---
+
+## 1 · El norte, en una frase
+
+> **La ingesta deja de ser un programa y pasa a ser una sentencia.**
+>
+> ```sql
+> CREATE TABLE <destino> AS SELECT * FROM <fuente>
+> ```
+
+Hoy la ingesta es un carril propio: un worker Node que sondea, un traductor de tipos
+escrito a mano, un transporte NDJSON, un fan-out, un escritor PyIceberg y un
+plano de control aparte. **Nada de eso existe porque haga falta: existe porque cuando
+se escribió no había motor.** Ahora lo hay.
+
+---
+
+## 2 · ⛔ Esto NO es «cambiar de catálogo», y por eso §4·6 no se hereda
+
+El repaso ordenó *«antes de cambiar de catálogo, la ingesta tiene que pasar por la
+cara»* con tres razones. **Se escribieron contra una SUSTITUCIÓN** (Polaris). Frente a
+lo que propone este documento hay que releerlas, no heredarlas:
+
+| Razón de §4·6 | ¿Sobrevive? |
+|---|---|
+| «Hoy entra por fuera el 100 % del dato; cambiar lo de debajo no protege una puerta que no se cruza» | ⭐ **Se INVIERTE.** Si la ingesta es una query, entra por Junction — que **es** la puerta. Retirar el tubo no es una alternativa a gobernarlo: es la forma fuerte de gobernarlo |
+| «La cara es la capa que absorbe el cambio» | ✅ **Refuerza**: sigue delante, y ahora también de la ingesta |
+| «Si cambias el catálogo primero, meter la ingesta por la cara hay que hacerlo igual después» | ✅ **Sigue en pie**, y es el motivo de mantener I·1·b como red mientras el tubo viva (§7) |
+
+---
+
+## 3 · ⭐⭐⭐ El corte que ordena todo: son DOS mitades, y sólo una necesita Gravitino
+
+Es la distinción que decide el coste, y conviene hacerla antes que nada:
+
+```
+① LA EJECUCIÓN — «el tubo muere»
+   Spark lee la fuente por JDBC y escribe Iceberg por la puerta.
+   ⇒ NO necesita ningún catálogo nuevo. El sustrato ya está en pie.
+
+② EL REGISTRO — «la fuente deja de ser un tubo y pasa a ser un OBJETO»
+   La conexión se da de alta como catálogo; sus tablas existen en el plano de
+   metadatos sin copiarse, y el CONTRATO deriva de ahí.
+   ⇒ esto SÍ es Gravitino (G2: «una conexión, en su vocabulario, es un catálogo»).
+```
+
+> ⭐ **La mitad que retira el tubo no depende de la decisión de catálogo.** Se puede
+> hacer hoy, es reversible, y deja la decisión Polaris/Gravitino exactamente igual de
+> abierta que ahora. Meterlas en el mismo paquete sería atar una obra barata y medible
+> a una decisión de plataforma que todavía no está tomada.
+
+---
+
+## 4 · FASE A — el tubo muere · sin catálogo nuevo
+
+### Lo que se retira, y no es poco
+
+| Pieza | Qué la sustituye |
+|---|---|
+| `postgresql-adapter.ts` — introspección + lotes | el dialecto JDBC de Spark |
+| `normalizeDbType` → `BASE_TYPE_TO_ICEBERG` | el mapeo de tipos del motor |
+| `ingest-client.ts` — transporte NDJSON | ninguno: no hay dato cruzando Node |
+| `fanout-client.ts` + orquestador de particiones | el paralelismo de Spark |
+| `writer.py` — las 4 ramas de escritura | `CREATE TABLE … AS SELECT` / `MERGE INTO` |
+| `iceberg-native-write.ts` — plano de control propio | el ledger de Junction, que ya existe |
+
+⭐ **Y lo que se gana sin escribirlo**: la escritura pasa por `plan-reader`, la firma
+el commit la cara, el asiento cae en `access_events`, y la autorización la decide
+`decidePrivilege` — **cuatro piezas que hoy la ingesta no toca y que no habría que
+construir**.
+
+### Los gates, en orden de lo que puede tumbar la fase
+
+| | Qué | Gate |
+|---|---|---|
+| **T·0** | ⭐ **¿Puede Spark leer una fuente real?** Lo primero es el driver: ⏳ no se pudo confirmar desde el pod (`carbon-connect-server-0` no tiene el layout `/opt/spark`), y `infra/gke/` no añade ninguno | Un `SELECT count(*)` por JDBC contra un Postgres de prueba, desde el puente |
+| **T·1** | **La sentencia entera, por la puerta** | `CREATE TABLE … AS SELECT * FROM <jdbc>` que deja **asiento en `access_events`** y un snapshot **firmado** con el id de su txn |
+| **T·2** | ⭐⭐ **Los tipos, EN DIFERENCIAL** — la misma tabla por los dos carriles, esquema Iceberg columna a columna | **0 columnas que el carril nuevo degrade** · y ≥1 que mejore. Candidata cantada: hoy todo `Decimal` cae a `decimal(38,9)` fijo ⇒ `numeric(20,10)` **pierde escala en silencio**. Spark preserva la escala del origen |
+| **T·3** | ⛔ **La credencial: cómo llega el secreto al motor** | Un canary donde el motor lee la fuente **y el secreto no aparece** ni en el plan, ni en los logs, ni en el ledger. Es el gate que puede obligar a rediseñar la fase |
+| **T·4** | **El delta**: `MERGE INTO … USING (SELECT … WHERE cursor > x)` en vez de `table.upsert` | `ratify` dice `committed` sobre una incremental (§7) |
+| **T·5** | **Retirar**, pieza a pieza, con trinquete por cada una | `grep` a 0 + un `check:` que lo mantenga |
+
+⚠️ **T·2 es el gate que justifica la fase ante alguien que no la quiera hacer**, y por
+eso va antes que retirar nada: convierte «es más elegante» en «pierde menos dato».
+
+---
+
+## 5 · FASE B — la fuente pasa a ser un OBJETO
+
+Medido en G2: montar un catálogo ajeno **funciona con el bucle cerrado** —se creó un
+schema a través de Gravitino y el catálogo de abajo lo vio—, y se adopta como
+**superposición**, sin migrar y reversible:
+
+```
+la cara ──▶ Gravitino (tipos + federación) ──▶ Lakekeeper (sigue siendo el registro)
+```
+
+Lo que compra, y sólo se puede comprar aquí:
+
+1. **El contrato ODCS deja de faltar.** `INGESTION.md` ya dice que *«no falta
+   información para el contrato, falta el objeto donde ponerla»* — el objeto es éste.
+2. **El dataset es gobernable antes de copiarse un byte.** Grants y etiquetas dejan de
+   llegar tarde, que es lo que F·3 del plano gobernado persigue.
+3. **Un solo modelo de tipos** — el concepto ⑮ del mapa, hoy dos planos que no se
+   hablan.
+
+### ⚠️ Corrección al repaso §4·5·ter
+
+Dice *«adoptarlo no nos da gobernanza»* apoyándose en el 405 de `/roles`. **Ese 405 es
+`gravitino.authorization.enable` SIN PONER, no un techo del producto** — y el servidor
+completo no está en pie. La afirmación honesta es **«no la hemos medido encendida»**.
+Es exactamente el error que el propio repaso nombra en §4·2: *«un argumento construido
+sobre capacidades que no hemos encendido no compara dos sistemas: compara dos
+folletos»*.
+
+⇒ **Gate B·0, antes de cualquier juicio sobre su gobernanza:** levantar el metalake
+completo con `authorization.enable=true` y medir `/roles`, `/users`, `/groups` — y si
+su modelo se deriva de algo nuestro o se declara, que es la pregunta del §2 del plano
+gobernado.
+
+---
+
+## 6 · Lo que **NO** desaparece — para que esto no se lea como un folleto
+
+- ⛔ **El calendario y el cursor.** CTAS es un snapshot completo. Quién decide *cuándo*
+  y *desde dónde* sigue siendo del control-plane. El worker no muere: **adelgaza a
+  planificador**.
+- ⛔ **El CDC.** Federar no da captura de cambios. `lib/workers/cdc` sigue igual.
+- ⛔ **La política.** Ni Gravitino ni Spark la traen: se sigue escribiendo aquí.
+- ⚠️ **La red.** Hoy el worker de Railway alcanza el Postgres del cliente; mañana tiene
+  que alcanzarlo el executor de GKE. Es un problema de egress, y es real.
+- ⚠️ **La CPU.** El repaso midió el cluster **al 88 %**, con `CPUS_ALL_REGIONS = 12`.
+  La ingesta pasaría a competir con el SQL Editor por el mismo cómputo.
+
+---
+
+## 7 · Qué le hace esto a I·1·b y a I·2
+
+- **I·1·b (apuntar el escritor a la cara) sigue valiendo, y baja de rango.** Es la red
+  mientras el tubo viva, y su coste ya está pagado salvo el release. Pero si T·0 y T·1
+  salen verdes, la vida restante del tubo es corta — y eso cambia cuánto merece
+  invertir en gobernarlo.
+- ⭐⭐ **I·2 se DISUELVE, no se resuelve.** Su problema entero es que `table.upsert()`
+  de pyiceberg no acepta `snapshot_properties`, y de ahí que `isAttributable()` declare
+  `upsert` no-verificable. **Un `MERGE INTO` por la puerta no tiene ese problema**: lo
+  firma la cara como cualquier otro commit. La pieza no hay que construirla — hay que
+  quitar la que la hacía necesaria.
+
+---
+
+## 8 · Lo que está SIN MEDIR (⏳) — y decide
+
+| | Qué | Por qué decide |
+|---|---|---|
+| ⏳ | **Driver JDBC en la imagen de Spark** | Es T·0. Sin él no hay Fase A |
+| ⏳ | **Lectura particionada** (`partitionColumn`/`numPartitions`) contra una fuente real | Es lo que sustituye al fan-out. Sin ella, la fase no escala y el fan-out no se puede retirar |
+| ⏳ | **Egress GKE → Postgres del cliente** | Puede exigir VPC/peering por cliente, y eso es infraestructura, no código |
+| ⏳ | **El secreto en el motor** (T·3) | Puede obligar a un broker de credenciales y cambiar la forma de la fase |
+| ⏳ | **Gravitino con autorización encendida** (B·0) | Corrige el juicio de §4·5·ter |
+
+---
+
+## 9 · La frase que resume el approach
+
+> **El sustrato ya está puesto; lo que falta es dejar de rodearlo.** Spark, la cara,
+> Junction, el plan-reader, el ledger y la firma del commit existen y funcionan — y la
+> ingesta, que es por donde entra el 100 % del dato nuevo, es la única superficie que
+> los esquiva enteros, con un tubo escrito a mano cuando no había ninguno de ellos.
