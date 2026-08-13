@@ -127,6 +127,40 @@ Para que nadie los lea como regresiones del despliegue:
 
 ---
 
+## 5·bis · ⭐ EL RESCOLDO DE `dataset_rows` — y por qué NO se barre entero
+
+```bash
+npm run check:dataset-rows-seam
+# → allowlist VACÍA · 18 ficheros con accesos crudos, con su cuenta pineada
+```
+
+**La tabla no existe desde el 2026-07-31.** Así que ninguno de esos 43 accesos es
+«legacy por migrar»: es **código que no puede ejecutarse**. Pero antes de tocarlos
+hay que preguntarse **de quién son**, y ahí la mitad del trabajo desaparece:
+
+| Clase | Ficheros | Qué hacer |
+|---|---|---|
+| ⛔ **ES EL TUBO** — muere con la Fase A de `ingesta-como-query` | `lib/workers/polling/dataset-writer.ts` **(9 accesos, el mayor)** | **NADA.** Se borra entero cuando la ingesta pase a ser un `SELECT` |
+| ⚠️ **Alcanzable y roto** — puerto con `maxMode: 'pg'` | `app/api/datasets/ingest` (`ingest.stream`) · `app/api/datasets/rows` (`row.edit`, ya cerrado con 409) | **Cerrar como se cerró `row.edit`**: un 410 honesto, no un INSERT a una tabla ausente |
+| ✅ **Inalcanzable** — la rama existe pero el puerto resuelve a iceberg | `parse` · `manual-table` · `model-node-materialiser` · `cdc/sink` | Borrar la rama muerta |
+| 📖 **Sólo lectores** — leen una tabla vacía y devuelven nada | `studio/digest-worker` · `studio/training-pair-worker` · `table-export/run-export` · `datasets/route` | **Miden en falso**: un muestreo sobre 0 filas dice «no hay datos», no «miré donde no era» |
+| 🗂️ **Ni siquiera son filas** | `fileBackedDatasetUpload` (6) · `sdk/v1/.../files` · `media-set/item` · `notebooks/.../upload` | Son manifiestos de fichero — ya mudados a `dataset_file_manifest`. Menciones residuales |
+| 💬 **Sólo un comentario** | `lib/lakehouse/read-router.ts` | Una línea |
+
+> ⭐⭐ **La lección, y me costó una edición revertida:** iba a limpiar con cuidado la
+> rama PG de `dataset-writer.ts` —comentario explicando por qué es inalcanzable,
+> `throw` para el futuro— **en un fichero que el approach de la ingesta retira
+> entero**. Pulir lo que estás a punto de borrar no es rigor: es trabajo que se tira,
+> y encima entrena a leerlo como si fuera a quedarse.
+>
+> **Antes de limpiar un rescoldo hay que preguntar de quién es.** Los que pertenecen
+> a una pieza que va a desaparecer no se limpian: se esperan.
+
+⇒ **El barrido real son las clases ⚠️, ✅, 📖, 🗂️ y 💬 — 9 accesos** de los 43. El
+resto se va solo.
+
+---
+
 ## 6 · Lo que hay que arreglar para que no vuelva a pasar
 
 | | Qué | Por qué |
