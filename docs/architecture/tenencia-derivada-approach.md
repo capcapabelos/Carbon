@@ -1,0 +1,187 @@
+# La tenencia, DERIVADA — un solo sitio donde dice de quién es
+
+> **Approach abierto: 2026-08-13.** Propone, no describe. **Regla de la casa: cada
+> hecho lleva el comando que lo demuestra**; lo que no lo lleva va marcado como
+> pendiente (⏳) u opinión.
+
+---
+
+## 1 · El problema, en una frase
+
+> **«De quién es esto» está escrito CINCO veces, en cinco vocabularios, y ninguno
+> manda sobre los demás.**
+
+```
+① tenant_warehouses.warehouse_name    carbon-{env}-w-{hex}
+② tenant_warehouses.key_prefix        {env}/w_{hex}
+③ el prefijo de la cara               w_{hex}
+④ el namespace opaco                  {env}.w_{hex}
+⑤ el nombre del warehouse en Lakekeeper
+```
+
+⚠️ **Y no es teórico:** el 2026-08-13, la primera pasada de I·1 se rompió mandando ②
+donde la cara esperaba ③.
+
+### 1·1 · La causa raíz, medida
+
+```ts
+// lib/storage/tenant-warehouse.ts:47
+function envToken(env: NodeJS.ProcessEnv): string { return env.LAKEHOUSE_ENV }
+```
+
+⇒ **Se almacenan valores DERIVADOS cuya entrada es una propiedad del PROCESO, no del
+inquilino.** Una fila compuesta por un despliegue con `LAKEHOUSE_ENV=test` queda mal
+para siempre en cuanto a ese inquilino lo sirve `prod`. Y como ① y ② se componen en
+momentos distintos, **divergen dentro de la misma fila**.
+
+### 1·2 · El censo (2026-08-13)
+
+```
+8 workspaces · 8 filas en tenant_warehouses · todas `active`
+
+ws          datasets   warehouse_name        key_prefix       dedicated
+7b500f4d        123    carbon-PROD-w-…       TEST/w_…         ⛔ false
+cccc70a5 · ec14e3cc · 0936227f     0         carbon-PROD-w-…  TEST/w_…   ✅ true
+5b3dba28 · cbe70f74 · 17c5cc10 · 1548b5ae  0  carbon-PROD-w-…  PROD/w_…  ✅ true
+```
+
+| | Hallazgo |
+|---|---|
+| ⛔⛔ | **El aislamiento está encendido donde no hay nada.** Los 7 inquilinos con CERO datasets tienen `dedicated_storage: true`; el único con 123 lo tiene en `false` |
+| ⛔ | **Cuatro filas se contradicen a sí mismas**: el nombre dice `prod`, el prefijo dice `test` |
+| ⛔ | **El namespace, 6ª codificación, tiene SEIS formas en ese único workspace**: `main.default` · `main.test` · `main.my_first_project` · `karma.test` · `prod.w_7b50…` · sin estampar |
+
+### 1·3 · Dónde NO está el problema, para no arreglar lo que funciona
+
+- **No en el modelo.** `project → warehouse → namespace → table` es el de Lakekeeper y
+  es isomorfo al `realm → catalog → namespace → table` de Polaris. Tenemos la forma
+  correcta.
+- **No en la aplicación.** La credencial la acuña **la cara**, acotada por tabla y
+  comprobando pertenencia. Ahí vamos por delante del catálogo, que contra R2 no puede.
+- ⇒ **Está en la DERIVACIÓN**, que es exactamente el §2 del plano gobernado: *lo que
+  no deriva es una declaración*.
+
+### 1·4 · Y por eso cambiar de catálogo no lo arregla
+
+Las cinco codificaciones son **nuestras**. Migrar a Polaris dejaría las mismas cinco
+apuntando a otro sustrato, más el trabajo de mover la frontera.
+
+---
+
+## 2 · El estándar: la unidad de tenencia es lo que SOSTIENE LA CREDENCIAL
+
+| | Unidad | Qué la hace frontera |
+|---|---|---|
+| **Unity Catalog** | el catálogo | *external location* + *storage credential* como **securables de primera clase** |
+| **Apache Polaris** | el catálogo | `allowedLocations` + vending acotado a ellas |
+| **Lakekeeper** | el warehouse | el `storage-profile` |
+| **Snowflake** | la account | *external volume* |
+
+> ⭐ **El patrón que comparten los cuatro: UN objeto, y todo lo demás es una
+> REFERENCIA a él.** Un solo sitio donde cambiarlo, y ninguna forma de que dos fuentes
+> discrepen. Nosotros tenemos ese objeto y lo usamos **como etiqueta**.
+
+⭐⭐ **Y de ahí sale el principio de diseño de este trabajo:**
+
+> **Ninguna de las cinco codificaciones lleva información propia.** Las cinco son
+> función pura de `(workspaceId, env)`. ⇒ **no hay nada que guardar**: guardarlas es
+> lo que permite que se contradigan.
+
+---
+
+## 3 · ⛔ El orden: ni limpiar primero, ni construir primero
+
+**Limpiar primero** es hacer la sincronización manual una vez más, sin trinquete que
+la sostenga — y se tuerce otra vez mientras se construye. **Construir primero** sobre
+filas que se contradicen es taparlas.
+
+> ⭐ **Se DERIVA, y la derivación es la limpieza.** Es el patrón de F·2·0: `planDerivacion`
+> calcula `alta` **y `baja`**, y por eso es una proyección y no un volcado (regla 56).
+> El censo de morralla **no se escribe a mano: lo emite el derivador en sombra**.
+
+---
+
+## 4 · El plan — con su gate
+
+| | Qué | Gate |
+|---|---|---|
+| **D·1** | **La derivación, PURA** — `lib/storage/tenant-coordinates.ts`: `(workspaceId, env) → las 5 codificaciones`. Cero I/O | Tests puros, incluida la propiedad que lo justifica: **las 5 salen de 2 entradas** |
+| **D·2** | **El censo, GENERADO por ella** — modo sombra, cero escrituras: por inquilino × codificación, *coincide* / *diverge* | El inventario de limpieza **sale del derivador**, no de una hoja escrita a mano |
+| **D·3** | ⚠️ **Decidir el `env` de cada inquilino** — para las 4 filas contradictorias, la verdad **no es deducible**: está en el bucket | Listar R2 bajo `test/w_…` y `prod/w_…` y decir **dónde están los bytes de verdad** |
+| **D·4** | **La reparación**, con el derivador como autoridad | **0 divergencias** en D·2, y el control negativo: una fila torcida a mano vuelve a salir en el censo |
+| **D·5** | **Retirar lo almacenado** — `warehouse_name` y `key_prefix` dejan de ser fuente. Index guarda **sólo lo que no deriva**: `warehouse_id` (lo asigna Lakekeeper), `dedicated_storage`, `bucket`, `jurisdiction`, `state` | `grep` de quien componga esas cadenas fuera del derivador → **0** |
+| **D·6** | **El trinquete** — `check:tenencia-derivada`, hermano de `check:storage-perimeter` | Falla si alguien vuelve a componer una codificación a mano |
+| **D·7** | ⛔⛔ **Mudar al inquilino que tiene el dato** (`7b500f4d`, 123 datasets, hoy en el compartido) | `dedicated_storage: true` **y** los bytes bajo su prefijo |
+| **D·8** | **El namespace, la 6ª codificación** — deja de ser portador de tenencia; la cara ya prefiere el prefijo | Nadie lee el inquilino del namespace salvo como respaldo declarado |
+
+### ⚠️ La distinción que hace SEGURO el plan
+
+> **Cambiar `key_prefix` a una fila que tiene bytes detrás NO es una corrección: es una
+> mudanza de datos.**
+
+```
+7 inquilinos con 0 datasets   →  reparar la cadena es GRATIS (no hay nada debajo)
+1 inquilino con 123 datasets  →  es D·7, y es una migración con su ventana
+```
+
+D·4 **sólo repara filas sin bytes**. Meter las dos cosas en la misma fase es cómo un
+arreglo de metadatos se convierte en una pérdida de datos.
+
+---
+
+## 5 · Las decisiones de diseño, y por qué
+
+### 5·1 · ⭐ El `env` deja de vivir dentro de las cadenas
+
+Hoy `{env}` va **incrustado** en `warehouse_name` y `key_prefix`. Es lo peor de las dos
+opciones: ni es identidad del inquilino (así que un despliegue distinto lo cambia), ni
+es configuración (porque queda congelado en la fila).
+
+**Dos salidas, y hay que elegir una:**
+
+| | Qué | Consecuencia |
+|---|---|---|
+| ⭐ **A** | El `env` es **configuración**: nunca se almacena, se compone al usar | Una fila vale en cualquier despliegue. ⚠️ Exige que `LAKEHOUSE_ENV` sea correcto **en todos** los procesos — hoy no lo es (I·1 midió que `Carbon Jobs` corre código de hace 4 días) |
+| **B** | El `env` es **identidad del inquilino**: una columna propia, autoritativa | Explícito y auditable; a cambio, un inquilino queda atado a su entorno para siempre |
+
+**Propuesta: A**, con el matiz que lo hace seguro — el derivador **falla en voz alta**
+si `LAKEHOUSE_ENV` falta, como ya hace `envToken`. Un prefijo compuesto con el entorno
+equivocado es peor que no componerlo.
+
+### 5·2 · Qué se queda en Index, y por qué
+
+Se aplica el invariante del pilar 3 — *«guarda lo que el catálogo no puede saber»*:
+
+```
+SE QUEDA          warehouse_id     ← lo asigna Lakekeeper: no es derivable
+                  dedicated_storage · bucket · jurisdiction · state
+SE VA (derivado)  warehouse_name · key_prefix
+```
+
+### 5·3 · Lo que NO se toca
+
+- **El paradigma de nombres** (`ds_<hex>`, nombre ≠ ubicación, resolución en la cara).
+  Está cerrado, con trinquete, y es lo que ningún catálogo da nativo.
+- **El vending en la puerta.** Es donde vamos por delante del estándar.
+
+---
+
+## 6 · Riesgos
+
+1. ⛔ **D·7 mueve datos de un cliente.** Necesita ventana, verificación de bytes y
+   vuelta atrás. No es una fase de metadatos.
+2. ⚠️ **`LAKEHOUSE_ENV` tiene que ser correcto en todos los procesos** si se elige A.
+   Medido hoy: el worker de ingesta corre código de hace cuatro días, así que la
+   uniformidad del entorno **no se puede suponer** — hay que comprobarla.
+3. ⚠️ **Retirar columnas rompe a quien las lea.** D·5 va después de D·4, no antes.
+4. 🟡 **Esto no arregla la política ni el aplicador.** Es la frontera del inquilino, y
+   sólo eso.
+
+---
+
+## 7 · La frase que resume
+
+> **Tenemos la forma correcta de la industria y la usamos como etiqueta.** El arreglo
+> no es cambiar de catálogo ni de modelo: es que las cinco codificaciones dejen de
+> escribirse en paralelo y pasen a **derivar de una**. Y el orden no es limpiar-y-luego-
+> construir: **la derivación, en sombra, ES el inventario de la limpieza.**
