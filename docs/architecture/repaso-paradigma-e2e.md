@@ -373,6 +373,118 @@ Polaris:    GET  /polaris/v1/{prefix}/applicable-policies  ← EXTENSIÓN de pro
 >
 > Ésa es la elección real: **construir lo estándar o adoptar lo que no tenemos.**
 
+### 4·5·ter · 🏁 El servidor COMPLETO de Gravitino, medido — y reencuadra la elección
+
+*(Sonda `scripts/warehouse/g2-gravitino-federacion-gate.ts`, `apache/gravitino:1.3.0`,
+2026-08-12. Todo entre contenedores: **no toca producción**.)*
+
+**① Los tipos de objeto que el catálogo modela — y son los del norte**
+
+```
+/opt/gravitino/catalogs/  →  fileset · glue · hive · jdbc-doris · jdbc-mysql
+                             jdbc-postgresql · jdbc-starrocks · kafka
+                             lakehouse-generic · lakehouse-hudi
+                             lakehouse-iceberg · lakehouse-paimon · model
+```
+
+```
+RELATIONAL (tablas, vistas) · FILESET ✅ (ficheros/volúmenes) · MODEL ✅ · MESSAGING (colas)
+```
+
+**Los proveedores son paquetes en disco** (`/opt/gravitino/catalogs/<x>/libs`), no una
+lista cerrada. ⇒ El *«tablas, volúmenes, colas, conexiones, ficheros, modelos,
+vistas»* **existe como modelo**, no como diagrama. Y una «conexión» en su vocabulario
+**es un catálogo**: montar una fuente es darla de alta.
+
+⚠️ `hive` y `kafka` fallaron por falta de sus propiedades obligatorias (metastore,
+bootstrap servers), no por no existir.
+
+**② ⭐⭐⭐ La federación nativa, con el bucle cerrado**
+
+```
+montar un Iceberg REST AJENO  (catalog-backend: rest)   → 200
+listar SUS schemas                                      → 200
+CREAR un schema a través de Gravitino                   → 200
+⭐ ¿lo ve el catálogo de ABAJO?  ✅ SÍ
+   {"namespaces":[["desde_gravitino"], …]}
+```
+
+> ⭐⭐⭐ **Federar no es copiar: es ponerse DELANTE.** Gravitino monta el catálogo
+> ajeno, le reenvía las operaciones, y **el dueño del registro sigue siendo el de
+> abajo** — la escritura apareció en él, no en Gravitino.
+>
+> *(Verificado como manda la casa: no preguntándole a Gravitino, sino al catálogo
+> federado. Con Polaris el intento dio `Not authorized`, que no distingue «no federa»
+> de «no le pasé el token»; por eso el control se hizo contra un IRC sin auth.)*
+
+**Y eso demuele la objeción más cara de §4·4.** *«Migrar de catálogo es reconstruir el
+estado»* sigue siendo cierto **para Polaris** — que es una **sustitución**. Para
+Gravitino **no aplica**, porque puede adoptarse como **superposición**:
+
+```
+la cara ──▶ Gravitino (tipos + federación) ──▶ Lakekeeper (sigue siendo el registro Iceberg)
+```
+
+⇒ **Gravitino es el único de los tres que se adopta sin migrar nada, y por tanto el
+único reversible.**
+
+**③ ⛔ Y el contra que hay que decir igual de fuerte: su gobernanza viene apagada**
+
+```
+GET /api/metalakes/probe/roles   → 405
+  «You should set 'gravitino.authorization.enable' to true in the server side
+   gravitino.conf to enable the authorization of the system»
+```
+
+Roles, usuarios y grupos **no responden de fábrica**. Es el patrón **P1** —declarado
+y no aplicado— pero de serie. Y su ABAC sigue siendo futuro: el mapa §8·1·d ya
+midió que **empuja los permisos hacia Ranger**, que es el producto que decidimos no
+adoptar.
+
+⇒ **Lo que hoy tenemos —`decidePrivilege`, `access_events`, la retícula de la cara—
+es MÁS de lo que Gravitino trae encendido.** Adoptarlo no nos da gobernanza: nos da
+**dónde colgarla**, y para más tipos de objeto.
+
+### 4·5·quater · Pros y contras, con lo medido de cada uno
+
+| | ⭐ **Gravitino completo** | ⭐ **Polaris completo** |
+|---|---|---|
+| **Qué es** | *Metadata lake*: un modelo sobre 13 proveedores | Un catálogo Iceberg REST con políticas |
+| **Tipos de objeto** | ✅ tablas · vistas · **ficheros/volúmenes** · **modelos** · **colas** · conexiones | ⛔ tablas · vistas · `generic-tables`. **Ni ficheros, ni modelos, ni colas** |
+| **Adopción** | ⭐⭐⭐ **superposición** — federa el catálogo actual, **sin migrar** | ⛔ **sustitución** — hay que reconstruir 194 tabulars, 619 snapshots, refs y tags |
+| **Reversible** | ✅ se quita y debajo sigue todo | ⛔ una vez migrado, volver es otra migración |
+| **Política en el catálogo** | ⛔ **no** — y su ABAC es futuro, empuja a Ranger | ⭐⭐⭐ **sí**: adjuntar, heredar y resolver (medido) |
+| **Autorización de serie** | ⛔ **apagada** (405 hasta habilitarla) | ✅ RBAC activo, con grants por catálogo |
+| **Scan planning `/plan`** | ⭐ **sí** (spec 1.11, autorizado por principal) | ⛔ no |
+| **R2** | ✅ medido (IRC) | ✅ medido (`stsUnavailable`) |
+| **Vending** | sí (IRC) | ⛔ sobre R2 se niega — no cambia nada: acuñamos en la puerta |
+| **Unidad de tenencia** | *metalake* → catálogo (encaja **encima** del warehouse actual) | **el catálogo** ⇒ cambia la nuestra, y eso toca Index |
+| **Coste operativo** | ⛔ servidor JVM + su Postgres + 13 superficies de dependencia. **El cluster está al 88 % de CPU** | servidor JVM + Postgres, superficie más pequeña |
+| **Lo que NO resuelve** | la política (la construimos igual) | los tipos que el norte necesita |
+
+### 4·5·quinquies · La lectura, sin diplomacia
+
+**Sí merece la pena como proyecto ambicioso — pero no como «cambiar de catálogo».**
+
+Los dos resuelven **mitades distintas del mismo norte**, y la comparación honesta no
+es *Gravitino vs Polaris*: es **qué mitad falta más**.
+
+- Si el catálogo tiene que albergar **volúmenes, colas, conexiones, modelos y
+  ficheros** —y el norte dice que sí, porque la ontología se proyecta desde ahí—
+  entonces **Polaris no es candidato**: no los modela. La conversación se acaba ahí.
+- Y entonces Gravitino no es *un catálogo mejor*: es **la capa que hoy no existe**,
+  la que el mapa llama concepto ⑮ —*«un solo modelo de tipos y permisos»*, hoy **dos
+  planos que no se hablan**—. Eso **no es sustituir a Lakekeeper**: es ponerle
+  encima lo que le falta, **sin migrar**, y **con la opción de sustituirlo después**
+  o nunca.
+- El precio es explícito y hay que aceptarlo con los ojos abiertos: **la gobernanza
+  no viene incluida**. Seguimos escribiendo la política nosotros — sólo que ahora
+  para seis tipos de objeto en vez de uno.
+
+> ⭐⭐ **La forma correcta de la pregunta no es «¿qué catálogo?». Es «¿cuál de las dos
+> mitades compramos y cuál construimos?»** — y la única que **no se puede construir
+> barata** es el modelo multi-tipo con sus 13 conectores.
+
 ### 4·6 · ⛔ Y el orden importa más que la elección
 
 > **Antes de cambiar de catálogo, la ingesta tiene que pasar por la cara.**
