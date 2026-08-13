@@ -85,7 +85,7 @@ construir**.
 | | Qué | Gate |
 |---|---|---|
 | 🏁 **T·0** | ⭐ **¿Puede Spark leer una fuente real?** | **HECHO 2026-08-13** — §4·bis |
-| **T·1** | **La sentencia entera, por la puerta** | `CREATE TABLE … AS SELECT * FROM <jdbc>` que deja **asiento en `access_events`** y un snapshot **firmado** con el id de su txn |
+| ⛔ **T·1** | **La sentencia entera, por la puerta** | **INTENTADO 2026-08-13 — ROJO**, y encontró tres defectos de la cara (§4·ter) |
 | **T·2** | ⭐⭐ **Los tipos, EN DIFERENCIAL** — la misma tabla por los dos carriles, esquema Iceberg columna a columna | **0 columnas que el carril nuevo degrade** · y ≥1 que mejore. Candidata cantada: hoy todo `Decimal` cae a `decimal(38,9)` fijo ⇒ `numeric(20,10)` **pierde escala en silencio**. Spark preserva la escala del origen |
 | **T·3** | ⛔ **La credencial: cómo llega el secreto al motor** | Un canary donde el motor lee la fuente **y el secreto no aparece** ni en el plan, ni en los logs, ni en el ledger. Es el gate que puede obligar a rediseñar la fase |
 | **T·4** | **El delta**: `MERGE INTO … USING (SELECT … WHERE cursor > x)` en vez de `table.upsert` | `ratify` dice `committed` sobre una incremental (§7) |
@@ -159,6 +159,88 @@ sistema, y los jars de `--packages` viven en el de usuario.
 classloader**, y **el gate pasó a ser informativo**. Hacía `sys.exit(1)`, así que un
 fallo del instrumento **abortó la medición entera** — una sonda escrita para separar
 dos causas introdujo una tercera y se paró en ella (regla 52).
+
+---
+
+## 4·ter · ⛔ T·1 — ROJO, y lo que encuentra vale más que un verde (2026-08-13)
+
+`infra/gke/t1-ingesta-ctas.yaml` · identidad `lakekeeper-spark-etl` (rol `writer`:
+el único de los que viven en el cluster que puede crear **y soltar** lo que crea).
+
+**Lo que SÍ quedó probado:**
+
+```
+GATE 1  namespaces = ['main','prod','karma']   ← el prefijo de inquilino viaja
+GATE 2  bounds reales lo=1 hi=5000 · particiones de lectura = 4
+        (fetchsize=10000, partitionColumn=id, bounds LEÍDOS de la fuente)
+```
+
+**Y donde murió:**
+
+```
+AtomicCreateTableAsSelectExec → writeToTable → commitStagedChanges
+  RESTException 404: la tabla no existe en este catálogo (main.default.t1_canary_ctas)
+```
+
+### ⛔ ① Spark hace CTAS **ATÓMICO**, y la cara no lo sirve
+
+`CREATE TABLE … AS SELECT` **no es una operación REST**: Spark **escenifica** la tabla
+(`stage-create`), escribe los ficheros, y **commitea lo escenificado** en una llamada
+aparte. Son tres operaciones, y la tercera muere con el `unknown-table` de la cara
+sobre el **nombre lógico**.
+
+> ⭐ **La cara nació midiendo el `CREATE TABLE` del SQL Editor, que es `CREATE` +
+> `INSERT` por separado.** El camino atómico es otro, y **nunca se había ejercido**.
+> Es la regla 51 otra vez: el canary ve lo que los tests no.
+
+### ⛔⛔ ② Un fallo DESPUÉS de materializar deja huérfana la fila de Index
+
+La compensación de la cara (`compensateMaterialise`) sólo corre `if (materializado &&
+!res.ok)` — es decir, **si el `createTable` de aguas arriba rechaza**. Aquí ese paso
+fue bien y el fallo llegó en una llamada REST **posterior**, así que no compensó nada.
+
+Medido, y limpiado a mano:
+
+```
+datasets → t1_canary_ctas · row_count 0 · created_by lakekeeper-spark-etl
+           físico: prod.w_7b50….ds_f9d32d1c…
+¿hay tabla en el catálogo? → 404   ⇒ fila huérfana PURA (sin bytes detrás)
+```
+
+### ⛔⛔ ③ Y el motor **no puede repararlo solo**: `DROP` no reconcilia Index
+
+La segunda pasada murió con `TABLE_OR_VIEW_ALREADY_EXISTS` **después de un
+`DROP TABLE IF EXISTS` que no lanzó**. ⇒ el `DROP` se llevó (o no encontró) la tabla
+del catálogo y **dejó la fila de Index en pie**, así que el `CREATE` siguiente la
+sigue viendo.
+
+> ⛔ **Ésta es la peor de las tres**: una deriva que el motor crea y **no puede
+> deshacer**, y que además **bloquea el reintento**. La cara materializa al crear y no
+> reconcilia al soltar — las dos mitades de W4 no están.
+
+### ⚠️ ④ Menor: `…/tables/{t}/metrics` no está gobernada
+
+`RESTMetricsReporter` la llama tras cada scan y recibe el 404 honesto de la cara
+(*«operación no gobernada»*). **No es fatal** —queda en `WARN`— pero ensucia el log de
+cualquier motor real. Está en la lista de rutas que la cara deja fuera a propósito.
+
+### Lo que esto NO dice
+
+⚠️ **No dice que la ingesta como query no funcione.** Dice que **la cara no sirve el
+camino atómico**, que es distinto y es reparable. El de dos pasos no llegó a medirse
+—lo bloqueó el huérfano de ②— así que sigue ⏳.
+
+### El orden que sale de aquí
+
+| | Qué | Gate |
+|---|---|---|
+| **T·1·a** | **Compensar también los fallos posteriores** — el registro en Index tiene que deshacerse si la tabla no llega a existir | Un CTAS atómico fallido deja **0 filas** en `datasets` |
+| **T·1·b** | **`dropTable` reconcilia Index** | Soltar una tabla y que el `CREATE` siguiente **funcione** |
+| **T·1·c** | **Servir el camino atómico** (`stage-create` + commit escenificado) | El CTAS de Spark pasa entero |
+| **T·1·d** | Medir el camino de dos pasos, que es el que la cara ya sirve | `CREATE` + `INSERT … SELECT` verde, con firma y asiento |
+
+⭐ **Y a/b son de la cara, no de la ingesta**: los sufre igual cualquier motor que
+escriba. Salen de aquí porque este canary fue el primero en ejercerlos.
 
 ---
 

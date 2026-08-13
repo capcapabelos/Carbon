@@ -1,0 +1,367 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# infra/gke/t1-ingesta-ctas.yaml
+#
+# ⭐⭐⭐ T·1 · LA SENTENCIA ENTERA — `CREATE TABLE … AS SELECT` DESDE UNA FUENTE,
+# POR LA CARA. Gate de `docs/architecture/ingesta-como-query-approach.md` §4.
+#
+# T·0 probó que Spark lee Postgres. Esto prueba **la ingesta como query**:
+#
+#     Postgres ──JDBC──▶ Spark ──▶ /api/iceberg (la cara) ──▶ Lakekeeper ──▶ R2
+#
+# ── LO QUE MIDE, Y NINGUNO ES DECORATIVO ─────────────────────────────────────
+#   ① el prefijo de inquilino viaja           (SHOW NAMESPACES)
+#   ② ⭐ la sentencia entera, con el ESTÁNDAR DE LA INDUSTRIA aplicado (abajo)
+#   ③ ⭐⭐ el DIFERENCIAL **ICEBERG-CONTRA-ICEBERG** — la comparación que T·0 no
+#      pudo hacer, y por la que su `smallint` salió como falsa alarma
+#   ④ ⭐⭐⭐ **¿FIRMA LA CARA EL COMMIT?** — se lee `carbon.operation-id` del
+#      summary del snapshot. Es la medición que decide el mecanismo de I·2:
+#      si la cara firma un commit de Spark, firma también un `MERGE`, y el
+#      «nunca» de `ratify.ts:126` queda retirado con evidencia
+#   ⑤ el valor, no sólo el tipo (el décimo decimal)
+#   ⑥ control negativo + limpieza
+#
+# ── EL ESTÁNDAR DE LA INDUSTRIA, APLICADO Y CITADO ───────────────────────────
+#
+#   LECTURA JDBC
+#     · `fetchsize` — sin él el driver de Postgres materializa el resultado
+#       ENTERO en memoria del cliente. Recomendación estándar: 10.000.
+#     · `partitionColumn` + `lowerBound`/`upperBound` + `numPartitions` — sin
+#       ellos Spark usa **un solo executor y una sola conexión**: no hay
+#       paralelismo ninguno. Los límites deben acercarse a los valores reales:
+#       lo que caiga fuera se acumula en la primera y la última partición.
+#
+#   ESCRITURA ICEBERG
+#     · `write.distribution-mode=hash` — el defecto (`none`) escribe en el orden
+#       en que llegan los datos y **fabrica ficheros pequeños**. La práctica
+#       recomendada es fijarlo explícitamente a `hash` o `range`.
+#     · `write.target-file-size-bytes=268435456` (256 MB) — el defecto de ~512 MB
+#       sirve para lotes grandes; 256 MB equilibra poda y paralelismo de lectura.
+#
+#   ⛔ Y LO QUE EL ESTÁNDAR **NO** RESUELVE, y hay que decir:
+#     una lectura JDBC particionada abre **N conexiones independientes**, así que
+#     **no hay snapshot consistente** entre particiones: si la fuente cambia
+#     mientras se lee, unas particiones ven un estado y otras otro. El sector lo
+#     resuelve con marca de agua/cursor o con una exportación consistente, no con
+#     una opción de Spark. Es una propiedad que el tubo actual tampoco tiene, pero
+#     retirarlo sin nombrarla sería heredar el problema sin saberlo.
+#
+# ── QUÉ TOCA DE PRODUCCIÓN, DICHO SIN ADORNOS ────────────────────────────────
+# ⚠️ **Esto ESCRIBE en el warehouse del inquilino.** Crea una tabla canary con
+# nombre LÓGICO —para ejercer la materialización en Index (W4·2)— y la suelta al
+# final. La identidad es `lakekeeper-spark-etl` (rol `writer`), elegida porque su
+# plantilla dice *«los motores que PRODUCEN dato»* y porque **puede soltar lo que
+# crea**: `lakekeeper-spark` es reader y `lakekeeper-spark-editor` no tiene
+# `TABLE_DROP`, así que con cualquiera de los dos el canary se quedaría.
+#
+#   kubectl apply -f infra/gke/t1-ingesta-ctas.yaml
+#   kubectl logs -n spark job/t1-ingesta-ctas -f | grep GATE
+#   kubectl delete -f infra/gke/t1-ingesta-ctas.yaml
+# ═══════════════════════════════════════════════════════════════════════════════
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: t1-seed
+  namespace: spark
+data:
+  init.sql: |
+    -- El mismo zoo de tipos de T·0 (cada columna contra una línea de
+    -- BASE_TYPE_TO_ICEBERG), pero con VOLUMEN: la lectura particionada necesita
+    -- un rango real sobre el que repartir.
+    CREATE TABLE t1_origen (
+      id            integer PRIMARY KEY,
+      chico         smallint,
+      grande        bigint,
+      precio        numeric(20,10),   -- hoy: decimal(38,9) FIJO
+      ratio         double precision,
+      bandera       boolean,
+      nombre        text,
+      cuando_local  timestamp,
+      cuando_tz     timestamptz,
+      dia           date,
+      hora          time,             -- T·0: Spark lo eleva a timestamp
+      datos         jsonb,            -- hoy: string JSON
+      etiquetas     text[],           -- hoy: string JSON
+      clave         uuid
+    );
+    INSERT INTO t1_origen
+    SELECT g,
+           (g % 30000)::smallint,
+           g::bigint * 1000000,
+           -- ⭐ El décimo decimal es el que el carril de hoy pierde en silencio.
+           1.0123456789::numeric(20,10),
+           g / 7.0, (g % 2 = 0), 'fila-' || g,
+           timestamp '2026-08-13 10:00:00' + (g || ' seconds')::interval,
+           timestamptz '2026-08-13 10:00:00+02',
+           date '2026-08-13', time '10:00:00',
+           jsonb_build_object('n', g, 'anidado', jsonb_build_object('c', 2)),
+           ARRAY['x', 'y'],
+           gen_random_uuid()
+    FROM generate_series(1, 5000) g;
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: t1-postgres
+  namespace: spark
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: t1-postgres } }
+  template:
+    metadata:
+      labels: { app: t1-postgres }
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          env:
+            - { name: POSTGRES_DB, value: t1 }
+            - { name: POSTGRES_USER, value: t1 }
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: t1-pg, key: password } }
+            - { name: PGDATA, value: /var/lib/postgresql/data/pgdata }
+          ports: [{ containerPort: 5432 }]
+          volumeMounts:
+            - { name: seed, mountPath: /docker-entrypoint-initdb.d }
+            - { name: data, mountPath: /var/lib/postgresql/data }
+          resources:
+            requests: { cpu: "50m", memory: "192Mi" }
+            limits:   { cpu: "400m", memory: "448Mi" }
+      volumes:
+        - { name: seed, configMap: { name: t1-seed } }
+        - { name: data, emptyDir: {} }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: t1-postgres
+  namespace: spark
+spec:
+  selector: { app: t1-postgres }
+  ports: [{ port: 5432, targetPort: 5432 }]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: t1-script
+  namespace: spark
+data:
+  t1.py: |
+    # T·1 · la ingesta como QUERY, por la cara.
+    import os, sys
+    from pyspark.sql import SparkSession
+
+    def gate(n, txt):
+        print(f"GATE {n}: {txt}", flush=True)
+
+    CAT = "carbon"
+    NS  = os.environ.get("TARGET_NS", "main.default")
+    TBL = os.environ.get("TARGET_TABLE", "t1_canary_ctas")
+    FQN = f"{CAT}.{NS}.`{TBL}`"
+
+    URL = f"jdbc:postgresql://t1-postgres:5432/{os.environ['PGDATABASE']}"
+
+    b = SparkSession.builder.appName("t1-ingesta-ctas")
+    for k, v in {
+        "spark.sql.extensions": "org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions",
+        f"spark.sql.catalog.{CAT}": "org.apache.iceberg.spark.SparkCatalog",
+        f"spark.sql.catalog.{CAT}.type": "rest",
+        f"spark.sql.catalog.{CAT}.uri": os.environ["CATALOG_URI"],
+        f"spark.sql.catalog.{CAT}.warehouse": os.environ["CATALOG_WAREHOUSE"],
+        f"spark.sql.catalog.{CAT}.oauth2-server-uri": os.environ["CATALOG_OAUTH_URI"],
+        f"spark.sql.catalog.{CAT}.scope": "openid",
+        f"spark.sql.catalog.{CAT}.credential": os.environ["CATALOG_CREDENTIAL"],
+        f"spark.sql.catalog.{CAT}.header.X-Iceberg-Access-Delegation": "vended-credentials",
+        f"spark.sql.catalog.{CAT}.io-impl": "org.apache.iceberg.aws.s3.S3FileIO",
+    }.items():
+        b = b.config(k, v)
+    spark = b.getOrCreate()
+    spark.sparkContext.setLogLevel("WARN")
+
+    # ── ① ¿viaja el prefijo de inquilino? ────────────────────────────────────
+    ns = [r[0] for r in spark.sql(f"SHOW NAMESPACES IN {CAT}").collect()]
+    gate(1, f"namespaces = {ns}")
+    if not ns:
+        gate(1, "la cara no devolvio namespaces. Se detiene.")
+        sys.exit(1)
+
+    # ── ② LA LECTURA, CON EL ESTÁNDAR APLICADO ───────────────────────────────
+    # partitionColumn + bounds + numPartitions: sin ellos, UNA conexion y cero
+    # paralelismo. fetchsize: sin el, el driver de Postgres se trae el resultado
+    # entero a memoria del cliente.
+    #
+    # ⚠️ Los bounds salen de la fuente, no inventados: si no cubren el rango real,
+    # todo lo que caiga fuera se apila en la primera y la ultima particion.
+    bounds = spark.read.jdbc(
+        URL, "(SELECT min(id) lo, max(id) hi FROM t1_origen) q",
+        properties={"user": os.environ["PGUSER"], "password": os.environ["PGPASSWORD"],
+                    "driver": "org.postgresql.Driver"},
+    ).collect()[0]
+    gate(2, f"bounds reales: lo={bounds['lo']} hi={bounds['hi']}")
+
+    origen = (spark.read.format("jdbc")
+              .option("url", URL)
+              .option("dbtable", "t1_origen")
+              .option("user", os.environ["PGUSER"])
+              .option("password", os.environ["PGPASSWORD"])
+              .option("driver", "org.postgresql.Driver")
+              .option("fetchsize", "10000")
+              .option("partitionColumn", "id")
+              .option("lowerBound", str(bounds["lo"]))
+              .option("upperBound", str(bounds["hi"]))
+              .option("numPartitions", "4")
+              .load())
+    gate(2, f"particiones de lectura = {origen.rdd.getNumPartitions()} "
+            f"(⚠️ con --master local[1] se ejecutan EN SERIE: prueba el mecanismo, no el paralelismo)")
+    origen.createOrReplaceTempView("origen")
+
+    # ── ③ LA SENTENCIA — y las propiedades de escritura del estandar ─────────
+    #
+    # ⚠️ SE PRUEBAN LAS DOS FORMAS, y cual funcione ES el hallazgo.
+    #
+    # Spark resuelve `CREATE TABLE ... AS SELECT` por el camino **ATOMICO**
+    # (`AtomicCreateTableAsSelectExec`): pide al catalogo que ESCENIFIQUE la tabla
+    # (`stage-create`), escribe los ficheros, y al final commitea los cambios
+    # escenificados. Son tres operaciones REST, no una.
+    #
+    # La primera pasada murio ahi — en `commitStagedChanges`— con el 404
+    # `unknown-table` de la cara sobre el nombre LOGICO. La cara nacio midiendo el
+    # `CREATE TABLE` del editor, que es `CREATE` + `INSERT` por separado; el
+    # atomico es otro camino y no estaba medido.
+    #
+    # ⇒ Si el de dos pasos pasa y el atomico no, el diagnostico es exacto y la
+    # reparacion tiene sitio. Si fallan los dos, el problema es otro y tambien se
+    # sabra. Un solo intento no distinguia las dos cosas.
+    PROPS_ICEBERG = """TBLPROPERTIES (
+          'write.distribution-mode' = 'hash',
+          'write.target-file-size-bytes' = '268435456'
+        )"""
+    camino = None
+    try:
+        spark.sql(f"CREATE TABLE {FQN} USING iceberg {PROPS_ICEBERG} AS SELECT * FROM origen")
+        camino = "CTAS atomico"
+        gate(3, "⭐ CTAS ATOMICO: funciona")
+    except Exception as e:
+        gate(3, f"⛔ CTAS atomico FALLA: {type(e).__name__} - {str(e)[:220]}")
+        gate(3, "se prueba el camino de DOS PASOS (CREATE + INSERT), que es el que la cara ya sirve al editor")
+        try:
+            spark.sql(f"DROP TABLE IF EXISTS {FQN}")
+        except Exception as de:
+            gate(3, f"  (el DROP de limpieza tampoco: {type(de).__name__})")
+        cols = ", ".join(f"`{f.name}` {f.dataType.simpleString()}" for f in origen.schema.fields)
+        spark.sql(f"CREATE TABLE {FQN} ({cols}) USING iceberg {PROPS_ICEBERG}")
+        gate(3, "  CREATE TABLE (vacia) OK")
+        spark.sql(f"INSERT INTO {FQN} SELECT * FROM origen")
+        camino = "CREATE + INSERT"
+        gate(3, "  INSERT INTO ... SELECT OK")
+
+    gate(3, f"⇒ camino que FUNCIONA: {camino}  <- la ingesta es una sentencia")
+
+    n = spark.sql(f"SELECT count(*) n FROM {FQN}").collect()[0]["n"]
+    gate(3, f"filas en el warehouse = {n} (origen: 5000)")
+
+    # ── ④ ⭐⭐ EL DIFERENCIAL, ICEBERG CONTRA ICEBERG ────────────────────────
+    # Esto es lo que T·0 NO pudo hacer: alli compare tipos de SPARK contra tipos
+    # de ICEBERG, y por eso `smallint` salio como falsa alarma. Aqui la tabla ya
+    # ES Iceberg, asi que la comparacion es homogenea.
+    HOY = {
+        "id": "int", "chico": "int", "grande": "long", "precio": "decimal(38,9)",
+        "ratio": "double", "bandera": "boolean", "nombre": "string",
+        "cuando_local": "timestamptz", "cuando_tz": "timestamptz",
+        "dia": "date", "hora": "time", "datos": "string",
+        "etiquetas": "string", "clave": "string",
+    }
+    gate(4, "DIFERENCIAL Iceberg-contra-Iceberg (HOY -> POR LA QUERY)")
+    dif = []
+    for c in spark.table(FQN).schema.fields:
+        hoy, ahora = HOY.get(c.name, "(sin mapeo)"), c.dataType.simpleString()
+        marca = "=" if hoy == ahora else "≠"
+        if marca == "≠":
+            dif.append(f"{c.name}: {hoy}->{ahora}")
+        print(f"   {c.name:<14} {hoy:<16} -> {ahora:<26} {marca}", flush=True)
+    gate(4, f"columnas que cambian = {len(dif)} {dif}")
+
+    # ── ⑤ ⭐⭐⭐ ¿FIRMA LA CARA EL COMMIT? ───────────────────────────────────
+    # Es la medicion que decide el mecanismo de I·2. `ratify.ts:126` afirma que un
+    # `upsert` «no podra marcarse NUNCA» porque pyiceberg no acepta
+    # snapshot_properties — pero eso solo vale mientras firme pyiceberg. Aqui
+    # firma la CARA, sobre un commit que ella no genero.
+    snaps = spark.sql(f"SELECT snapshot_id, summary FROM {CAT}.{NS}.`{TBL}`.snapshots").collect()
+    gate(5, f"snapshots = {len(snaps)}")
+    firmado = False
+    for s in snaps:
+        sm = dict(s["summary"] or {})
+        op  = sm.get("carbon.operation-id")
+        pr  = sm.get("carbon.principal")
+        gate(5, f"  snapshot {s['snapshot_id']} -> carbon.operation-id={op} · carbon.principal={pr}")
+        if op:
+            firmado = True
+    gate(5, "⭐ FIRMADO POR LA CARA" if firmado
+            else "⛔ SIN FIRMA - el commit paso sin `carbon.operation-id`")
+
+    # ── ⑥ El valor, no solo el tipo ──────────────────────────────────────────
+    f = spark.sql(f"SELECT precio, datos, hora, cuando_local FROM {FQN} LIMIT 1").collect()[0]
+    gate(6, f"precio = {f['precio']}  (origen 1.0123456789 — el 10º decimal es el que hoy se cae)")
+    gate(6, f"datos = {f['datos']}")
+    gate(6, f"hora = {f['hora']} · cuando_local = {f['cuando_local']}")
+
+    # ── ⑦ Limpieza + control negativo ────────────────────────────────────────
+    spark.sql(f"DROP TABLE {FQN}")
+    try:
+        spark.sql(f"SELECT 1 FROM {FQN}").collect()
+        gate(7, "FALLO: la tabla sigue legible despues del DROP")
+        sys.exit(1)
+    except Exception as e:
+        gate(7, f"canary soltado - {type(e).__name__}")
+
+    gate("FINAL", f"{'VERDE' if firmado and n == 5000 else 'CON RESERVAS'}: "
+                  f"la ingesta como sentencia funciona por la cara via '{camino}'. "
+                  f"filas={n} firma={firmado} tipos_cambiados={len(dif)}")
+    spark.stop()
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: t1-ingesta-ctas
+  namespace: spark
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: spark
+          image: oci.stackable.tech/sdp/spark-k8s:4.1.2-stackable26.7.0
+          command: ["/stackable/spark/bin/spark-submit"]
+          args:
+            - "--master"
+            - "local[1]"
+            - "--packages"
+            - "org.apache.iceberg:iceberg-spark-runtime-4.1_2.13:1.11.0,org.postgresql:postgresql:42.7.4"
+            - "--conf"
+            - "spark.jars.ivy=/tmp/ivy"
+            - "--conf"
+            - "spark.driver.memory=1100m"
+            - "/stackable/scripts/t1.py"
+          env:
+            - { name: PGDATABASE, value: "t1" }
+            - { name: PGUSER, value: "t1" }
+            - name: PGPASSWORD
+              valueFrom: { secretKeyRef: { name: t1-pg, key: password } }
+            - { name: CATALOG_URI, value: "https://app.paladio.io/api/iceberg" }
+            - { name: CATALOG_WAREHOUSE, value: "w_7b500f4dcd7b44be8850f44eaae192d7" }
+            - { name: CATALOG_OAUTH_URI, value: "https://charming-consideration-production.up.railway.app/realms/lakehouse/protocol/openid-connect/token" }
+            # ⭐ `-etl`, no el del editor: es el único de los que viven en el
+            #    cluster que puede CREAR y además SOLTAR lo que crea.
+            - name: CATALOG_CREDENTIAL
+              valueFrom: { secretKeyRef: { name: carbon-catalog-oauth-etl, key: credential } }
+            - { name: HOME, value: "/tmp" }
+          volumeMounts:
+            - { name: script, mountPath: /stackable/scripts }
+            - { name: tmp, mountPath: /tmp }
+          resources:
+            requests: { cpu: "200m", memory: "1400Mi" }
+            limits:   { cpu: "1", memory: "1800Mi" }
+      volumes:
+        - { name: script, configMap: { name: t1-script } }
+        - { name: tmp, emptyDir: {} }
