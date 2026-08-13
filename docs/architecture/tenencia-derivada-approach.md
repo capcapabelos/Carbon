@@ -398,10 +398,56 @@ exactamente lo que se le pide.
 ### ⚠️ Lo que queda vivo, listado para que no sea deriva
 
 ```
-· residuo bajo test/w_…      17 objetos (7b500f4d) · 51 objetos (cccc70a5)
-· 4 warehouses `carbon-test-w-…` que ninguna fila reclama
-· 116 datasets con el namespace de otro inquilino
+· 116 datasets con el namespace de otro inquilino   → D·8
 ```
+
+*(El residuo bajo `test/w_…` y los warehouses `carbon-test-w-…` los purgó D·4·b, §7·sexies.)*
+
+---
+
+## 7·sexies · 🏁 D·4·b — LA PURGA DEL RESIDUO, Y UN ERROR MÍO QUE VALE MÁS QUE ELLA
+
+`scripts/storage/d4b-purgar-residuo.ts` · ensayo por defecto, `D4B_APPLY=1`.
+
+### La regla que hace imposible el borrado ancho
+
+> **El purgador DERIVA sus propios objetivos y no se fía de ninguna cadena
+> almacenada.** Los prefijos y los nombres salen de `coordenadasDeInquilino` sobre
+> los workspaces que existen — nunca de `tenant_warehouses.key_prefix`, que es
+> justo el campo que estaba mintiendo.
+
+Y encima comprueba la FORMA antes de cada borrado: lo que no encaja exactamente en
+`test/w_<32 hex>/` o `carbon-test-w-<32 hex>` **se salta y se dice**.
+
+### Resultado
+
+```
+A · bytes       ✅ 68 objetos borrados (51 + 17) · la raíz `test/` ya no existe
+B · warehouses  🟡 2 de 4 retirados · los otros 2 esperan la purga de 7 días
+dato real       ✅ INTACTO — s3://lakehouse/warehouse/019f1a5f-… sin cambios
+```
+
+### ⛔⛔ El error: fabriqué la deriva que este trabajo persigue
+
+La v1 borraba **primero los warehouses y después los bytes, en dos bucles
+independientes**. Dos warehouses rechazaron el borrado (`409 WarehouseNotEmpty`) **y
+el segundo bucle borró sus bytes igualmente**: catorce tablas del catálogo quedaron
+apuntando a ficheros que ya no existían.
+
+> ⭐⭐ **La regla que faltaba: una operación irreversible no se ejecuta si la
+> reversible que debía precederla ha FALLADO.** Intentar primero lo que puede negarse
+> no basta — hay que **pararse cuando se niega**. Ahora los bytes de un inquilino
+> sólo se borran si su warehouse se retiró del catálogo.
+
+Reparado: se soltaron las 14 tablas huérfanas. Y el arreglo destapó dos cosas más:
+
+1. ⚠️ **`GET /namespaces` devuelve sólo el primer nivel.** Lakekeeper decía «no
+   vacío» con los tres namespaces de arriba a cero tablas: estaban en `main.default`
+   y `main.test`. **Un listado que no recorre no dice "vacío": dice "no miré".**
+2. ⭐ **`WarehouseHasUnfinishedTasks` es la ventana de soft-delete de 7 días**, no un
+   fallo. Una tabla soltada deja una tarea de purga pendiente, y hasta que corra el
+   warehouse no se retira. Es el diseño funcionando — y explica por qué B queda a
+   medias por calendario, no por error.
 
 ---
 
