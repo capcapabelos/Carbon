@@ -152,8 +152,25 @@ export const POLICY_TYPE_SPECS = {
     strategy: 'union',
     label: 'Filtro de fila',
     schema: z.object({
-      /** Expresión booleana del dialecto (Carbon SQL = Spark SQL ANSI). */
+      /** Expresión booleana del dialecto (Carbon SQL = Spark SQL ANSI). Es lo que se
+       *  inyecta cuando la política se aplica EN EL MOTOR (reescribiendo la consulta). */
       predicate: z.string().min(1),
+      /**
+       * ⭐⭐ S·3 · La MISMA condición, en **expresión Iceberg** — la que entiende el
+       * `PlanTableScanRequest` y por tanto la que hace que el filtro viaje al plan.
+       *
+       * Son dos formas del mismo predicado porque hay **dos puntos de aplicación**, y no
+       * se traduce de una a otra: traducir SQL a expresión Iceberg es un parser, y un
+       * parser a medias en un camino de seguridad es peor que no tenerlo. Se declaran las
+       * dos y cada punto usa la suya.
+       *
+       * ⚠️ **Sin `expression`, la política NO se puede aplicar en el plan** — y entonces
+       * el plan se DENIEGA en vez de servirse sin filtrar. Ver `scan-policy.ts`.
+       *
+       * Forma: `{"type":"eq","term":"region","value":"ES"}` · `and` / `or` / `not` con
+       * `left`/`right`. Es el JSON del `rest-catalog-open-api.yaml`.
+       */
+      expression: z.record(z.unknown()).optional(),
       /** Roles que NO lo sufren. Vacío o ausente = lo sufre todo el mundo. */
       exceptRoles: z.array(z.string().min(1)).optional(),
     }).strict(),

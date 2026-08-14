@@ -31,6 +31,8 @@ import { resolveDatasetSecurableChain } from '@/lib/governance/policy-queries';
 import { upstreamBase, upstreamPrefix, upstreamToken, upstreamUrl } from '@/lib/governance/catalog-upstream';
 import { parseLossless } from '@/lib/governance/lossless-json';
 import { completarPlan } from '@/lib/governance/scan-plan';
+import { gobernarPlan } from '@/lib/governance/scan-policy';
+import { politicasEfectivasDe, rolesDelPrincipal } from '@/lib/governance/scan-policy-queries';
 import { tenantUpstreamPrefix } from '@/lib/storage/tenant-warehouse';
 import {
   filterNamespacesResponse,
@@ -417,6 +419,62 @@ async function handle(req: NextRequest, path: string[]): Promise<NextResponse> {
   if (deleg) headers['x-iceberg-access-delegation'] = deleg;
 
   let body = req.method === 'GET' || req.method === 'HEAD' ? undefined : await req.text();
+
+  // ⭐⭐⭐ S·3 · LA POLÍTICA SE INYECTA EN EL PLAN — aquí deja de depender del motor.
+  //
+  // Medido (`s3a-premisa-filtro.ts`): el catálogo **honra el `filter`** —podó 1 tarea a 0
+  // con un predicado imposible— y lo devuelve como `residual-filter` cuando el fichero
+  // puede contener filas que casen. Así que el filtro viaja al motor **dentro del plan**, y
+  // cualquier motor con cliente Iceberg 1.11 lo hereda sin implementar nada.
+  //
+  // ⚠️ **Y lo que no se sabe aplicar DENIEGA.** Servir el plan sin el filtro que la política
+  // pedía no daría error: dejaría ver lo prohibido. Son dos casos, los dos «no sé»:
+  // un `row_filter` sin `expression` (sólo trae SQL, que es para el otro punto de
+  // aplicación) y cualquier `column_mask` (medido: el `select` no recorta el esquema).
+  if (routed.operation === 'planTableScan' && routed.table && workspaceId) {
+    const dsId = resolveDatasetTarget(routed.table, routed.namespace)?.datasetId ?? null;
+    if (dsId) {
+      try {
+        const [politicas, roles] = await Promise.all([
+          politicasEfectivasDe(dsId),
+          rolesDelPrincipal(auth.principal.kind === 'user' ? auth.principal.id : null, workspaceId),
+        ]);
+        const plan = gobernarPlan(
+          { userId: auth.principal.id, roles },
+          dsId,
+          routed.table,
+          politicas,
+        );
+
+        if (plan.denegar) {
+          console.warn(`[s3] plan DENEGADO · dataset ${dsId} · ${plan.motivo}`);
+          return NextResponse.json(icebergError(403, 'NotAuthorized', plan.motivo ?? 'política no aplicable'), { status: 403 });
+        }
+
+        if (plan.filter) {
+          // El filtro de la política se combina con el que traiga el motor: los dos
+          // restringen, así que van con `and`. Sustituir el suyo sería devolverle un plan
+          // que no pidió — y ampliar el nuestro, un agujero.
+          const cuerpo = (body ? parseLossless(body) : {}) as Record<string, unknown>;
+          cuerpo.filter = cuerpo.filter
+            ? { type: 'and', left: cuerpo.filter, right: plan.filter }
+            : plan.filter;
+          body = JSON.stringify(cuerpo);
+          console.info(
+            `[s3] plan filtrado · dataset ${dsId} · ${plan.procedencia.filter((p) => !p.descartada).length} política(s)`,
+          );
+        }
+      } catch (e) {
+        // ⚠️ No poder LEER la política no es «no hay política»: es no saber si la hay. Y
+        // en un punto de aplicación, no saber deniega.
+        console.warn(`[s3] no se pudieron resolver las políticas de ${dsId}: ${(e as Error).message}`);
+        return NextResponse.json(
+          icebergError(503, 'ServiceUnavailable', 'no se pudo resolver la política de esta tabla; el plan no se sirve'),
+          { status: 503 },
+        );
+      }
+    }
+  }
 
   // ⭐⭐⭐ W4·2 · LA CARA MATERIALIZA — la tabla nace primero en INDEX.
   //

@@ -180,6 +180,16 @@ export const ENDPOINTS_SERVIDOS: readonly string[] = [
 /** El del scan planning, aparte porque va **por canary** (S·2). Es la ruta de la SPEC. */
 export const ENDPOINT_SCAN_PLANNING = 'POST /v1/{prefix}/namespaces/{namespace}/tables/{table}/plan';
 
+/** Lo único que este módulo lee del entorno.
+ *
+ *  ⚠️ El `[k: string]: unknown` no sobra: sin él, `process.env` **no es asignable** —un tipo
+ *  con todas las propiedades opcionales es un «weak type» y TypeScript exige que compartan
+ *  al menos una. Es el mismo patrón que `NamespaceEnv` en `opaque-namespace.ts`. */
+export interface ScanPlanningEnv {
+  SCAN_PLANNING_WORKSPACES?: string;
+  [k: string]: unknown;
+}
+
 /**
  * ⭐ ¿Se le anuncia a ESTE inquilino que puede delegar la planificación?
  *
@@ -192,7 +202,7 @@ export const ENDPOINT_SCAN_PLANNING = 'POST /v1/{prefix}/namespaces/{namespace}/
  */
 export function scanPlanningEnabled(
   workspaceId: string | null | undefined,
-  env: { SCAN_PLANNING_WORKSPACES?: string } = process.env,
+  env: ScanPlanningEnv = process.env,
 ): boolean {
   if (!workspaceId) return false;
   const raw = (env.SCAN_PLANNING_WORKSPACES ?? '').trim();
@@ -204,7 +214,7 @@ export function scanPlanningEnabled(
 /** Lo que se publica en `/v1/config` para un inquilino concreto. */
 export function endpointsPara(
   workspaceId: string | null | undefined,
-  env: { SCAN_PLANNING_WORKSPACES?: string } = process.env,
+  env: ScanPlanningEnv = process.env,
 ): string[] {
   const base = [...ENDPOINTS_SERVIDOS];
   if (scanPlanningEnabled(workspaceId, env)) base.push(ENDPOINT_SCAN_PLANNING);
