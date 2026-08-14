@@ -186,7 +186,39 @@ workspace**, nunca global de golpe.
 encendido, el catálogo registra el `/scan` y la query devuelve **las mismas filas**.
 ⭐ *Mismas filas* es el control: si cambian sin política, algo se rompió en la traducción.
 
-### ⛔⛔ S·2 · **BLOQUEADO POR EL CATÁLOGO** (medido 2026-08-14, y revertido)
+### 🏁🏁🏁 S·2 · **VERDE EN PRODUCCIÓN** (2026-08-14)
+
+```
+planes registrados en el catálogo:  6 → 9   (una por consulta ⇒ EL MOTOR DELEGA)
+las tres consultas:                 3 / 40 / 112.650   ⇒ MISMAS filas que sin delegar
+/v1/config:                         13 endpoints · ruta de la SPEC · scan-planning-mode=server
+```
+
+⭐ **El desbloqueo fue S·2·b: la cara COMPLETA el plan.** Gravitino da tokens y no tiene
+`/tasks` donde canjearlos — pero sus tokens **no son opacos**: llevan dentro el
+`file-scan-task` entero. La cara los materializa y devuelve el plan completo, la forma que
+la spec contempla con `status=completed`. **Una llamada en vez de dos**, y el cliente nunca
+necesita el endpoint que falta.
+
+⚠️ **TODO O NADA** (`lib/governance/scan-plan.ts`, 12 tests): si un solo token no se puede
+materializar, no se convierte ninguno y la respuesta va intacta. Un plan a medias no daría
+error — daría **menos filas**.
+
+⇒ ⏭️ **S·3 queda desbloqueado, y en el sitio exacto**: quien tiene las tareas del plan en la
+mano —`completarPlan`— es quien podrá recortarlas con la política de celda.
+
+### 🪤 Dos trampas operativas de esta tanda
+
+- ⛔⛔ **`vercel rollback` FIJA el alias**, y un `vercel --prod` posterior **no lo mueve**:
+  el deployment nuevo queda `Ready` y sirviendo… nadie. Se vio porque el `/v1/config`
+  traía los 13 endpoints (código nuevo) pero **no** `scan-planning-mode` (código más nuevo
+  aún) — dos versiones distintas a la vez, que es la firma de un alias congelado. Se
+  arregla con `vercel promote <url>`. **Verificar SIEMPRE por el contenido del runtime, no
+  porque el deploy diga `READY`.**
+- ⚠️ Y el bridge **cachea la sesión de Spark**: sin `rollout restart`, la sesión sigue con
+  el `/v1/config` que leyó al nacer y no se entera de que ahora puede delegar.
+
+### 📌 Histórico · el bloqueo que S·2·b resolvió
 
 **Lo que SÍ quedó hecho y verificado en producción:**
 
