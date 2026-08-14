@@ -30,6 +30,7 @@ import { flushAccessEvents, recordAccessEvent } from '@/lib/governance/access-ev
 import { resolveDatasetSecurableChain } from '@/lib/governance/policy-queries';
 import { upstreamBase, upstreamPrefix, upstreamToken, upstreamUrl } from '@/lib/governance/catalog-upstream';
 import { parseLossless } from '@/lib/governance/lossless-json';
+import { completarPlan } from '@/lib/governance/scan-plan';
 import { tenantUpstreamPrefix } from '@/lib/storage/tenant-warehouse';
 import {
   filterNamespacesResponse,
@@ -807,6 +808,34 @@ async function handle(req: NextRequest, path: string[]): Promise<NextResponse> {
         icebergError(502, 'ServiceUnavailable', 'no se pudieron resolver los nombres del listado'),
         { status: 502 },
       );
+    }
+  }
+
+  // ⭐⭐⭐ S·2·b · EL PLAN SE COMPLETA AQUÍ — y esta es la pieza que desbloquea S·3.
+  //
+  // El scan planning de la spec son dos llamadas: `/plan` planifica y `/tasks` canjea los
+  // *tokens* por ficheros. **Gravitino 1.2.0 sirve la primera y no la segunda**, así que
+  // con la delegación encendida el motor muere pidiendo `/tasks` (medido: las lecturas del
+  // inquilino se caen). Pero sus tokens **no son opacos**: llevan dentro el `file-scan-task`
+  // entero, así que la cara puede devolver el plan COMPLETO —la forma que la spec ya
+  // contempla— y el cliente nunca necesita la segunda llamada.
+  //
+  // ⚠️ Es TODO O NADA: si un token no se puede materializar, `completarPlan` devuelve la
+  // respuesta intacta. Un plan a medias no daría error — daría MENOS FILAS, que es el fallo
+  // de corrección silencioso que este repositorio persigue desde el principio.
+  //
+  // ⏭️ **S·3 entra justo aquí**: quien ya tiene las tareas del plan en la mano es quien
+  // podrá recortarlas con la política de celda.
+  if (routed.operation === 'planTableScan' && res.ok) {
+    try {
+      const plan = completarPlan(parseLossless(text));
+      if (plan.convertido) {
+        return NextResponse.json(plan.cuerpo, { status: res.status });
+      }
+      console.warn(`[s2b] el plan NO se completó (${plan.motivo}) · se reenvía intacto`);
+    } catch (e) {
+      // No se degrada a inventar un plan: se devuelve lo que dijo el catálogo.
+      console.warn(`[s2b] no se pudo leer el plan: ${(e as Error).message}`);
     }
   }
 
