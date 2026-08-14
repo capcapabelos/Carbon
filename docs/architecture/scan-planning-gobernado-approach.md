@@ -280,10 +280,46 @@ la query que evita no es gobernanza, es un impuesto.
 **Gate — y es el que de verdad importa:** **dos principales, la misma tabla, distinto número
 de filas**, por `runQuery`. Y el negativo simétrico: sin política, los dos ven lo mismo.
 
-⏭️ **DECISIÓN PENDIENTE (del owner):** por `select` sólo se puede **ocultar** una columna, no
-enmascararla — no se puede devolver un hash desde un plan de escaneo. Si el caso es *«no ve
-el DNI»*, ocultar basta; si es *«lo ve hasheado para poder unir»*, hace falta el motor o una
-vista. **Afecta al alcance de S·3 y conviene cerrarla antes de empezarla.**
+### 🏁🏁🏁 S·3 · **VERDE EN PRODUCCIÓN** (2026-08-14) — con una limitación honesta
+
+```
+①  sin política                                    3 filas   (referencia)
+②  row_filter PODABLE (cliente_id > 1000)          0 filas   ⭐ la política se cumple
+②b row_filter con RESIDUAL (cliente_id = 1)        DENEGADO  ⭐⭐ 403 de la cara
+③  retirada la política                            3 filas   ⭐ control simétrico
+④  row_filter SIN `expression`                     DENEGADO  ⭐ no se sirve sin filtrar
+```
+
+⭐ **La decisión pendiente quedó CONTESTADA por medición, no por criterio:** el `select`
+**no recorta el esquema** (se pidió una columna y devolvió las siete) ⇒ la máscara de
+columna **no es aplicable en el plan**, y por eso `column_mask` **deniega** en vez de fingir.
+
+### ⛔⛔ Y el hallazgo que casi convierte S·3 en decoración
+
+```
+cliente_id > 1000 (podable)  → 0 filas ✅
+cliente_id = 1    (residual) → 3 filas ⛔ ¡incluidas las prohibidas!
+```
+
+Un filtro se resuelve de dos formas: **poda** (el catálogo descarta el fichero entero por
+sus estadísticas — el dato no llega al motor) o **residual** (el fichero contiene filas que
+casan y otras que no, y el catálogo delega el resto en el motor).
+
+**Spark aplica el residual de los filtros que ÉL pidió, y ignora el que le llega en el plan
+sin haberlo pedido.** Así que un filtro no podable **no protege**, y servirlo habría sido el
+control decorativo perfecto: existe en la base de datos, no en el camino, y no da un error.
+
+⇒ **Con política inyectada, la cara comprueba el plan que vuelve y DENIEGA si queda
+residuo** (`tieneResidualPendiente`). Es lo que separa una política de una decoración.
+
+⚠️ **La limitación, dicha sin maquillar:** la política de fila por esta vía **sólo protege si
+el filtro se resuelve por poda** — es decir, si la tabla está particionada u ordenada por esa
+columna. En el resto de casos la tabla **no se sirve** por el plan, y su lectura tendría que
+aplicar la política en el motor. No es un defecto nuestro: es lo que da de sí el mecanismo.
+
+⏭️ De ahí sale el trabajo siguiente, y ya no es S·3: **particionar por la columna de
+política** al crear la tabla, o completar la salida A (aplicar en el motor) para las que no
+se puedan podar.
 
 ---
 
