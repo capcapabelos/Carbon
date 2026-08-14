@@ -87,14 +87,29 @@ export interface PlanCompletado {
 // puede resolver por poda** — es decir, si la tabla está particionada/ordenada por esa
 // columna. No es una limitación nuestra: es lo que da de sí el mecanismo.
 
-/** `true` sólo si el filtro está COMPLETAMENTE resuelto: sin residuo que aplicar. */
+/**
+ * `true` sólo si el filtro está COMPLETAMENTE resuelto: sin residuo que aplicar.
+ *
+ * ⚠️ **La constante cierta llega en más de una forma, y todas hay que reconocerlas.**
+ * Medido: con `identity(cliente_id)` el catálogo devuelve `true` pelado (P·0), y el
+ * `file-scan-task` de `f0c` la trae como `{"type":"boolean","value":true}`. Reconocer una
+ * y no la otra no abre un agujero —el error cae del lado seguro—, pero **deniega una tabla
+ * que sí está gobernada**: la lectura se cae con un 403 que dice «particiona por esa
+ * columna» a quien ya la particionó. Un falso negativo así es de los que hacen desconfiar
+ * del control entero.
+ */
 function residualResuelto(residual: unknown): boolean {
-  // Ausente = nada que aplicar. `{"type":"true"}` o `true` = trivialmente cierto.
+  // Ausente = nada que aplicar. `true` = trivialmente cierto.
   if (residual === undefined || residual === null) return true;
   if (residual === true) return true;
   if (typeof residual === 'object') {
-    const t = (residual as Record<string, unknown>).type;
-    return t === 'true' || t === 'always-true';
+    const r = residual as Record<string, unknown>;
+    if (r.type === 'true' || r.type === 'always-true') return true;
+    // ⚠️ `{type:'boolean', value:false}` NO entra aquí a propósito: es la constante FALSA
+    // —cero filas—, y aunque «resuelto» sería técnicamente cierto, dejarla pasar por la
+    // misma puerta que la verdadera invita a confundirlas. Si aparece, que se vea.
+    if (r.type === 'boolean' && r.value === true) return true;
+    return false;
   }
   return false;
 }

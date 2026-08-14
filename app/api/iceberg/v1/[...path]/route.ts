@@ -31,6 +31,7 @@ import { resolveDatasetSecurableChain } from '@/lib/governance/policy-queries';
 import { upstreamBase, upstreamPrefix, upstreamToken, upstreamUrl } from '@/lib/governance/catalog-upstream';
 import { parseLossless } from '@/lib/governance/lossless-json';
 import { completarPlan, tieneResidualPendiente } from '@/lib/governance/scan-plan';
+import { columnasDeExpresion, consejoDeParticion } from '@/lib/governance/partition-fit';
 import { decidirVending, gobernarPlan } from '@/lib/governance/scan-policy';
 import { politicasEfectivasDe, rolesDelPrincipal } from '@/lib/governance/scan-policy-queries';
 import { tenantUpstreamPrefix } from '@/lib/storage/tenant-warehouse';
@@ -434,6 +435,10 @@ async function handle(req: NextRequest, path: string[]): Promise<NextResponse> {
   /** ⭐ S·3 · ¿se inyectó filtro de política en ESTA petición? Decide si el residual del
    *  plan que vuelva es un problema de gobierno o asunto del motor. */
   let planFiltrado = false;
+  /** ⭐ P·2 · El filtro inyectado, guardado para poder NOMBRAR la columna si hay que
+   *  denegar. Sin él, el aviso dice «particiona por esa columna» y deja al usuario
+   *  adivinando cuál — que es el consejo justo antes de ser útil. */
+  let filtroDePolitica: unknown = null;
   if (routed.operation === 'planTableScan' && routed.table && workspaceId) {
     const dsId = resolveDatasetTarget(routed.table, routed.namespace)?.datasetId ?? null;
     if (dsId) {
@@ -464,6 +469,7 @@ async function handle(req: NextRequest, path: string[]): Promise<NextResponse> {
             : plan.filter;
           body = JSON.stringify(cuerpo);
           planFiltrado = true;
+          filtroDePolitica = plan.filter;
           console.info(
             `[s3] plan filtrado · dataset ${dsId} · ${plan.procedencia.filter((p) => !p.descartada).length} política(s)`,
           );
@@ -901,14 +907,24 @@ async function handle(req: NextRequest, path: string[]): Promise<NextResponse> {
       //
       // ⇒ Si se inyectó política y el plan vuelve con residuo, **no se sirve**. Es la
       // diferencia entre una política y una decoración.
+      //
+      // ⭐ P·2 · **Y AL DENEGAR SE DICE QUÉ COLUMNA**, que es lo que convierte el rechazo
+      // en algo accionable. Medido (P·0 / P·0·b): con `identity(cliente_id)` el residual
+      // vuelve resuelto y el plan se sirve filtrado; con `bucket(4, cliente_id)` —o sin
+      // partición— vuelve pendiente y se deniega. Las dos podan: podar no es lo que
+      // protege. Por eso el consejo dice `identity` y desaconseja `bucket` por su nombre.
       if (planFiltrado && plan.convertido
         && tieneResidualPendiente(plan.cuerpo['file-scan-tasks'] as unknown[])) {
-        console.warn(`[s3] plan DENEGADO · queda residual sin aplicar y el motor no lo aplicaría`);
+        const columnas = columnasDeExpresion(filtroDePolitica);
+        console.warn(`[s3] plan DENEGADO · queda residual sin aplicar · columnas=${columnas.join(',') || '?'}`);
         return NextResponse.json(
           icebergError(403, 'NotAuthorized',
-            'la política de fila de esta tabla no se puede garantizar en el plan: el filtro ' +
-            'no se resuelve por poda y el motor no aplica el residuo. Particiona la tabla por ' +
-            'esa columna, o lee por un camino que aplique la política en el motor.'),
+            'la política de fila de esta tabla no se puede garantizar en el plan: el filtro no ' +
+            'se resuelve y el motor no aplica el residuo. '
+            + (columnas.length > 0
+              ? consejoDeParticion(columnas)
+              : 'Particiona la tabla por la columna de la política (partición de identidad), o '
+                + 'lee por un camino que aplique la política en el motor.')),
           { status: 403 },
         );
       }

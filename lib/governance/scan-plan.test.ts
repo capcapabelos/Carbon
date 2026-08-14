@@ -125,9 +125,21 @@ describe('S·3 · ¿queda filtro por aplicar?', () => {
     expect(tieneResidualPendiente(conResidual({ type: 'eq', term: 'cliente_id', value: 1 }))).toBe(true);
   });
 
-  it('`true` no es residuo: el filtro se resolvió por poda', () => {
+  it('`true` no es residuo: el filtro quedó resuelto', () => {
     expect(tieneResidualPendiente(conResidual(true))).toBe(false);
     expect(tieneResidualPendiente(conResidual({ type: 'true' }))).toBe(false);
+  });
+
+  // ⭐ P·2 · La constante cierta llega en DOS formas, y las dos son reales: `true` pelado
+  // (medido en P·0 con `identity(cliente_id)`) y la forma tipada del `file-scan-task` que
+  // usa el andamio de arriba, medida en `f0c`. Reconocer sólo una denegaba a una tabla que
+  // SÍ está gobernada — con un 403 que le dice que particione a quien ya particionó.
+  it('⭐ `{type:"boolean", value:true}` tampoco es residuo — es la misma constante', () => {
+    expect(tieneResidualPendiente(conResidual({ type: 'boolean', value: true }))).toBe(false);
+  });
+
+  it('⚠️ pero la constante FALSA no pasa por esa puerta: si aparece, que se vea', () => {
+    expect(tieneResidualPendiente(conResidual({ type: 'boolean', value: false }))).toBe(true);
   });
 
   it('ausente tampoco: no hay nada que aplicar', () => {
