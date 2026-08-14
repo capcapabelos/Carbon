@@ -30,7 +30,7 @@ import { flushAccessEvents, recordAccessEvent } from '@/lib/governance/access-ev
 import { resolveDatasetSecurableChain } from '@/lib/governance/policy-queries';
 import { upstreamBase, upstreamPrefix, upstreamToken, upstreamUrl } from '@/lib/governance/catalog-upstream';
 import { parseLossless } from '@/lib/governance/lossless-json';
-import { completarPlan } from '@/lib/governance/scan-plan';
+import { completarPlan, tieneResidualPendiente } from '@/lib/governance/scan-plan';
 import { gobernarPlan } from '@/lib/governance/scan-policy';
 import { politicasEfectivasDe, rolesDelPrincipal } from '@/lib/governance/scan-policy-queries';
 import { tenantUpstreamPrefix } from '@/lib/storage/tenant-warehouse';
@@ -431,6 +431,9 @@ async function handle(req: NextRequest, path: string[]): Promise<NextResponse> {
   // pedía no daría error: dejaría ver lo prohibido. Son dos casos, los dos «no sé»:
   // un `row_filter` sin `expression` (sólo trae SQL, que es para el otro punto de
   // aplicación) y cualquier `column_mask` (medido: el `select` no recorta el esquema).
+  /** ⭐ S·3 · ¿se inyectó filtro de política en ESTA petición? Decide si el residual del
+   *  plan que vuelva es un problema de gobierno o asunto del motor. */
+  let planFiltrado = false;
   if (routed.operation === 'planTableScan' && routed.table && workspaceId) {
     const dsId = resolveDatasetTarget(routed.table, routed.namespace)?.datasetId ?? null;
     if (dsId) {
@@ -460,6 +463,7 @@ async function handle(req: NextRequest, path: string[]): Promise<NextResponse> {
             ? { type: 'and', left: cuerpo.filter, right: plan.filter }
             : plan.filter;
           body = JSON.stringify(cuerpo);
+          planFiltrado = true;
           console.info(
             `[s3] plan filtrado · dataset ${dsId} · ${plan.procedencia.filter((p) => !p.descartada).length} política(s)`,
           );
@@ -887,6 +891,28 @@ async function handle(req: NextRequest, path: string[]): Promise<NextResponse> {
   if (routed.operation === 'planTableScan' && res.ok) {
     try {
       const plan = completarPlan(parseLossless(text));
+
+      // ⭐⭐⭐ S·3 · **UN PLAN CON RESIDUAL PENDIENTE NO ESTÁ GOBERNADO.**
+      //
+      // Medido: Spark aplica el residual de los filtros que ÉL pidió; el que le llega en
+      // el plan sin haberlo pedido lo ignora. Con `cliente_id > 1000` (podable) salieron
+      // 0 filas; con `cliente_id = 1` (residual) salieron las 3 — incluidas las que la
+      // política prohibía, y sin un solo error.
+      //
+      // ⇒ Si se inyectó política y el plan vuelve con residuo, **no se sirve**. Es la
+      // diferencia entre una política y una decoración.
+      if (planFiltrado && plan.convertido
+        && tieneResidualPendiente(plan.cuerpo['file-scan-tasks'] as unknown[])) {
+        console.warn(`[s3] plan DENEGADO · queda residual sin aplicar y el motor no lo aplicaría`);
+        return NextResponse.json(
+          icebergError(403, 'NotAuthorized',
+            'la política de fila de esta tabla no se puede garantizar en el plan: el filtro ' +
+            'no se resuelve por poda y el motor no aplica el residuo. Particiona la tabla por ' +
+            'esa columna, o lee por un camino que aplique la política en el motor.'),
+          { status: 403 },
+        );
+      }
+
       if (plan.convertido) {
         return NextResponse.json(plan.cuerpo, { status: res.status });
       }

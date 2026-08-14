@@ -59,6 +59,60 @@ export interface PlanCompletado {
   motivo?: string;
 }
 
+// ── ⭐⭐⭐ S·3 · EL RESIDUAL, Y POR QUÉ DECIDE SI LA POLÍTICA VALE ──
+//
+// Un filtro puede resolverse de dos maneras, y **sólo una de ellas protege**:
+//
+//   ①  **poda** — el catálogo descarta el fichero entero porque sus estadísticas dicen
+//      que ninguna fila puede casar. El dato no llega al motor: la política se cumple
+//      pase lo que pase.
+//   ②  **residual** — el fichero puede contener filas que casan y otras que no, así que
+//      el catálogo devuelve la tarea con un `residual-filter` **para que lo aplique el
+//      motor al leer**.
+//
+// ⛔⛔ **Y el motor NO lo aplica.** Medido el 2026-08-14 con Spark 4.1 / Iceberg 1.11:
+//
+//     `cliente_id > 1000` (podable)  → 0 filas ✅ el filtro se cumple
+//     `cliente_id = 1`    (residual) → 3 filas ⛔ se ven las tres, incluidas las prohibidas
+//
+// La razón es entendible: Spark aplica el residual de los filtros que **él** pidió; uno
+// que aparece en el plan sin haberlo pedido no está en su consulta, así que lo ignora.
+//
+// ⇒ **Un plan con residual pendiente NO puede servirse como si estuviera gobernado.** Sería
+// el control decorativo perfecto: existe en la base de datos, no en el camino, y no da ni
+// un error. Por eso, cuando hay política, la cara comprueba el plan que vuelve y **deniega
+// si queda residuo**.
+//
+// ⚠️ Consecuencia honesta: la política de fila por esta vía **sólo protege si el filtro se
+// puede resolver por poda** — es decir, si la tabla está particionada/ordenada por esa
+// columna. No es una limitación nuestra: es lo que da de sí el mecanismo.
+
+/** `true` sólo si el filtro está COMPLETAMENTE resuelto: sin residuo que aplicar. */
+function residualResuelto(residual: unknown): boolean {
+  // Ausente = nada que aplicar. `{"type":"true"}` o `true` = trivialmente cierto.
+  if (residual === undefined || residual === null) return true;
+  if (residual === true) return true;
+  if (typeof residual === 'object') {
+    const t = (residual as Record<string, unknown>).type;
+    return t === 'true' || t === 'always-true';
+  }
+  return false;
+}
+
+/**
+ * ⭐⭐ ¿Queda filtro por aplicar en este plan?
+ *
+ * Se llama **sólo cuando se inyectó política**: sin política, un residual es del propio
+ * motor y aplicarlo es asunto suyo. Con política, un residual es **lo que el usuario
+ * vería de más**.
+ */
+export function tieneResidualPendiente(tareas: readonly unknown[]): boolean {
+  return tareas.some((t) => {
+    if (!t || typeof t !== 'object') return false;
+    return !residualResuelto((t as Record<string, unknown>)['residual-filter']);
+  });
+}
+
 /** Un `file-scan-task` mínimamente creíble: sin `data-file` no hay nada que leer. */
 function esTareaDeFichero(v: unknown): v is Record<string, unknown> {
   if (!v || typeof v !== 'object') return false;

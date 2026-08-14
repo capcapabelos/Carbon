@@ -106,3 +106,43 @@ describe('lo que no hay que tocar', () => {
     expect(completarPlan('texto').convertido).toBe(false);
   });
 });
+
+// ═══════════════════════════════════════════════════════════════════
+// ⭐⭐⭐ S·3 · EL RESIDUAL — lo que decide si la política vale o decora.
+//
+// Medido con Spark 4.1 / Iceberg 1.11: el motor aplica el residual de los filtros que ÉL
+// pidió, y **ignora el que le llega en el plan sin haberlo pedido**. `cliente_id > 1000`
+// (podable) dio 0 filas; `cliente_id = 1` (residual) dio las 3, incluidas las prohibidas.
+// ⇒ con política, un plan con residuo NO se puede servir.
+// ═══════════════════════════════════════════════════════════════════
+
+import { tieneResidualPendiente } from './scan-plan';
+
+describe('S·3 · ¿queda filtro por aplicar?', () => {
+  const conResidual = (r: unknown) => [{ 'task-type': 'file-scan-task', 'data-file': {}, 'residual-filter': r }];
+
+  it('un residual REAL es residuo pendiente — y ahí es donde se cuela lo prohibido', () => {
+    expect(tieneResidualPendiente(conResidual({ type: 'eq', term: 'cliente_id', value: 1 }))).toBe(true);
+  });
+
+  it('`true` no es residuo: el filtro se resolvió por poda', () => {
+    expect(tieneResidualPendiente(conResidual(true))).toBe(false);
+    expect(tieneResidualPendiente(conResidual({ type: 'true' }))).toBe(false);
+  });
+
+  it('ausente tampoco: no hay nada que aplicar', () => {
+    expect(tieneResidualPendiente([{ 'task-type': 'file-scan-task', 'data-file': {} }])).toBe(false);
+    expect(tieneResidualPendiente(conResidual(null))).toBe(false);
+  });
+
+  it('un plan VACÍO no tiene residuo — la poda se llevó todo', () => {
+    expect(tieneResidualPendiente([])).toBe(false);
+  });
+
+  it('⭐ basta UNA tarea con residuo para que el plan no se pueda servir', () => {
+    expect(tieneResidualPendiente([
+      { 'task-type': 'file-scan-task', 'data-file': {}, 'residual-filter': true },
+      { 'task-type': 'file-scan-task', 'data-file': {}, 'residual-filter': { type: 'eq', term: 'x', value: 1 } },
+    ])).toBe(true);
+  });
+});
