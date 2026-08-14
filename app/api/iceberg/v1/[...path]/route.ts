@@ -32,6 +32,7 @@ import { upstreamBase, upstreamPrefix, upstreamToken, upstreamUrl } from '@/lib/
 import { parseLossless } from '@/lib/governance/lossless-json';
 import { completarPlan, tieneResidualPendiente } from '@/lib/governance/scan-plan';
 import { columnasDeExpresion, consejoDeParticion } from '@/lib/governance/partition-fit';
+import { conRobustez } from '@/lib/governance/table-robustness';
 import { decidirVending, gobernarPlan } from '@/lib/governance/scan-policy';
 import { politicasEfectivasDe, rolesDelPrincipal } from '@/lib/governance/scan-policy-queries';
 import { tenantUpstreamPrefix } from '@/lib/storage/tenant-warehouse';
@@ -509,7 +510,7 @@ async function handle(req: NextRequest, path: string[]): Promise<NextResponse> {
   let fisicoCreado: string | null = null;
   if (routed.operation === 'createTable' && body && routed.namespace) {
     try {
-      const cuerpo = parseLossless(body) as { name?: unknown; schema?: unknown };
+      const cuerpo = parseLossless(body) as { name?: unknown; schema?: unknown; properties?: Record<string, unknown> };
       const nombre = typeof cuerpo?.name === 'string' ? cuerpo.name : '';
       // Un nombre YA físico no se materializa: es `warehouse-writer` creando su tabla
       // por el camino de siempre, y romperle eso para estrenar W4 sería cambiar dos
@@ -528,6 +529,20 @@ async function handle(req: NextRequest, path: string[]): Promise<NextResponse> {
         materializado = r.datasetId;
         fisicoCreado = r.physicalName;
         cuerpo.name = r.physicalName;
+
+        // ── ⭐⭐⭐ S·5·② · LA TABLA NACE CON SU ROBUSTEZ DECLARADA ──────────
+        //
+        // Los cuatro parámetros del reintento de commit y los tres del aislamiento venían
+        // del **defecto del motor**, sin que nadie los eligiera (§4·2 y §4·3). Medido:
+        // ninguna tabla declaraba una sola de las siete.
+        //
+        // ⭐ Van en la TABLA y no en la configuración de Spark por la misma razón que la
+        // política viaja en el plan: **lo que vive en el catálogo lo hereda cualquier
+        // motor**; lo que vive en un motor hay que volver a pagarlo en el siguiente.
+        //
+        // ⚠️ Rellena, no pisa: quien declaró la suya en el DDL se la queda.
+        cuerpo.properties = conRobustez(cuerpo.properties);
+
         body = JSON.stringify(cuerpo);
 
         // ── ⭐⭐ N·3·b · Y EL NAMESPACE TAMBIÉN SE TRADUCE ──────────────────

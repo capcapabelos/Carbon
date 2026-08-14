@@ -109,21 +109,49 @@ y **no lo usa nadie** (`grep` en `lib/`, `app/`, `services/`: cero resultados).
 ⇒ Es la limitación que más pesa para el norte: **una Action que escriba dos objetos no
 puede ser atómica.** La capacidad está comprada y sin estrenar.
 
-### 4·2 · ⛔ No hay reintento ante conflicto de commit
+### 4·2 · 🏁 Sí hay reintento — pero era **heredado, y nadie lo sabía** *(medido 2026-08-14)*
 
 Iceberg usa **control de concurrencia optimista**: los commits concurrentes se validan
-contra el estado sobre el que se construyeron, y **el perdedor debe reintentar**. Los
-conflictos de sólo-metadata se resuelven refrescando y reintentando.
+contra el estado sobre el que se construyeron, y **el perdedor debe reintentar**.
 
-**No hay ningún bucle de reintento en nuestro camino de escritura.** ⇒ dos escrituras
-concurrentes sobre la misma tabla: una falla y se la come el usuario. Hoy no se nota
-porque la concurrencia es baja; con agentes escribiendo, se notará el primer día.
+> ⛔⛔ **Esta sección decía: «no hay ningún bucle de reintento en nuestro camino ⇒ dos
+> escrituras concurrentes: una falla y se la come el usuario». La primera mitad es cierta;
+> la segunda es FALSA, y estuvo a punto de costar un bucle propio construido al lado de uno
+> que ya funcionaba.**
 
-### 4·3 · ⛔ No se declara nivel de aislamiento
+Quien commitea es **Spark**, y el cliente Iceberg **ya reintenta** ante un
+`CommitFailedException`. La cara está en medio del commit y **reenvía el 409 íntegro**, así
+que el mecanismo del estándar llega vivo hasta el motor. Medido:
+
+```
+un commit sobre un snapshot obsoleto  → HTTP 409 · CommitFailedException   (s5-0)
+12 escritores concurrentes            → 34 conflictos REALES · 12/12 acaban
+                                      → +12 filas exactas: ni una perdida   (s5-gate)
+```
+
+⭐ **Lo que sí faltaba no era el bucle: era DECIRLE cuánto aguantar.** Los cuatro
+parámetros del reintento venían del defecto del motor (`commit.retry.num-retries` = 4).
+Medido: con 8 escritores se agotan y **el error llega al usuario**. Ahora se declaran en la
+tabla (`lib/governance/table-robustness.ts`) ⇒ cualquier motor los hereda.
+
+⚠️ **Y lo que NO se puede afirmar:** que subir los reintentos arregle el caso de 8. El
+resultado es intermitente —8/8, 7/8, 8/8— y una de esas caídas fue **con** las propiedades
+ya puestas. La insistencia pasó de defecto heredado a decisión escrita; la mejora está
+**sin probar**.
+
+### 4·3 · 🏁 El nivel de aislamiento, ahora DECLARADO *(medido 2026-08-14)*
 
 Iceberg ofrece **serializable** y **snapshot isolation**, con compromisos distintos de
-contención. Nosotros **no elegimos ninguno**: heredamos el defecto del motor sin
-saberlo. Es una decisión tomada por omisión sobre corrección de datos.
+contención. La queja era exacta: **no elegíamos ninguno**. Comprobado tabla por tabla —
+ninguna declaraba una sola de las siete propiedades.
+
+⇒ Se declaran las tres `write.*.isolation-level` **al valor que ya regía** (`serializable`).
+Declarar lo que ya pasa **no cambia el comportamiento**: lo convierte en una decisión
+consciente y visible, que era justo lo que faltaba.
+
+⏭️ **Relajarlo a `snapshot` sigue siendo una decisión abierta**, y es la palanca real contra
+la contención: reduce conflictos y debilita la garantía. Cuando se tome, se cambia el mapa
+y se vuelve a medir con `s5-gate-reintento-occ.ts`.
 
 ### 4·4 · ⚠️ Un agujero de fallo parcial, conocido y con reconciliación MANUAL
 

@@ -49,10 +49,10 @@
 | 🏁 **S·3** | la política se **inyecta** en el plan; lo que no se sabe aplicar **deniega** | `s3-gate-politica-en-el-plan.ts` |
 | 🏁 **S·4** | el vending **conmutado**: no se vende a quien no pasa por el plan | `s4-gate-vending-conmutado.ts` |
 | 🏁 **P** | **particionar por la columna de política**: el techo de S·3 es un **requisito** — y hay censo | `p0-premisa-particion.ts` · `p0b-…` · `p1-gate-particion-gobernada.ts` · `p2-censo-servibilidad.ts` |
-| ⏳ **S·5** | robustez de escritura: **sin reintento OCC ni aislamiento declarado** | — |
+| 🏁 **S·5·①②** | robustez: el reintento OCC **ya existía** (heredado) y ahora está **atado** y **declarado en la tabla** | `s5-0-premisa-conflicto.ts` · `s5-gate-reintento-occ.ts` · `s5c-propiedades-de-robustez.ts` |
 | ⏳ **S·6** | etiquetas (`object_tags` tiene 10 filas como germen) | — |
 
-**323 tests verdes** en `lib/governance` · `tsc` con **3 errores preexistentes** ajenos.
+**331 tests verdes** en `lib/governance` · `tsc` **limpio** (los 3 preexistentes ya no están).
 
 ---
 
@@ -77,10 +77,10 @@
 
 ### 🏁 ① Particionar por la columna de política — **HECHO** (ver §3·bis)
 
-### ⭐⭐ ② S·5 · robustez de escritura
-**No hay un solo bucle de reintento** ante conflicto de commit, e Iceberg *asume* que el
-perdedor reintenta. Y el nivel de aislamiento se hereda del motor sin declararlo. Con
-agentes escribiendo se nota el primer día.
+### 🏁 ② S·5·①② — **HECHO** (ver §3·ter). ⏭️ Queda **S·5·③: el reintento tras un 500**
+La cara ya pregunta al catálogo en vez de inferir del `!res.ok`, pero **no está medido que
+un reintento tras 500 no duplique** (§4·4). Y sigue abierto **relajar el aislamiento a
+`snapshot`**, que es la palanca real contra la contención.
 
 ### ⭐ ③ Cerrar la puerta contra un tercero, de verdad
 S·4 está probado en frío. Hace falta un principal **que no sea de servicio** para medirlo.
@@ -133,6 +133,47 @@ quién —sólo el texto del motivo—, pero hasta que se despliegue el runtime 
 
 ---
 
+---
+
+## 3·ter · 🏁 S·5·①② — el reintento no faltaba: faltaba saberlo
+
+```
+s5-0   commit sobre snapshot obsoleto  → 409 CommitFailedException   ⇒ REINTENTABLE
+       el mismo con el snapshot al día → 200                          ⇒ era el conflicto
+gate   12 escritores concurrentes      → 34 conflictos REALES · 12/12 · +12 filas exactas
+```
+
+⭐⭐⭐ **El reintento OCC ya existía, heredado del cliente Iceberg**, y la cara no lo rompe
+(reenvía el 409 íntegro). La afirmación de `escrituras-sustrato-debilidades.md` §4·2 —*«no
+hay ningún bucle ⇒ una escritura se la come el usuario»*— era cierta del código y **falsa
+del sistema**. Se estuvo a punto de construir un bucle al lado de uno que funciona.
+
+⭐⭐ **El gate cuenta los conflictos del catálogo**: si no suben, no hubo carrera y el
+veredicto es **NO CONCLUYENTE**, nunca verde. Un gate de concurrencia que no provoca
+conflicto aprueba siempre y no prueba nada.
+
+🏁 **Y lo que sí faltaba está hecho:** las siete propiedades de robustez (4 de reintento + 3
+de aislamiento) **no estaban declaradas en ninguna tabla**. Ahora viven en el catálogo
+(`lib/governance/table-robustness.ts`) y **las tablas nacen con ellas**, así que cualquier
+motor las hereda sin configurar nada.
+
+⚠️ **Sin maquillar:** ① no está probado que subir los reintentos arregle el caso de 8
+escritores (8/8, 7/8, 8/8 — la caída fue **con** las propiedades puestas); ② una vez se cayó
+la **sesión compartida del bridge** y se llevó 5 escrituras en el mismo milisegundo
+(`Channel closed`), con una de ellas escribiendo pese a reportar error — no reproducible en
+3 intentos; ③ **S·5·③ sigue pendiente**: que un reintento tras 500 no duplique.
+
+🪤 **Y una lección cara:** el gate llegó a acusar al sistema de **perder datos** (faltaban 5
+filas, sólo 2 fallos) y el defecto era suyo — reutilizaba `cliente_id` entre tandas, así que
+el `WHEN NOT MATCHED` no insertaba. **Un control mal diseñado fabrica fallos graves
+inexistentes** y manda a arreglar lo que funciona.
+
+⚠️ **En el repo y NO desplegado:** el 403 que nombra la columna (fase P) y las propiedades
+de robustez al crear tabla. Y las **107 tablas existentes siguen sin declararlas** —
+`s5c-…ts --aplicar` va de una en una (`S5_TABLA`).
+
+---
+
 ## 4 · 🪤 Trampas operativas (nuevas, y caras)
 
 | | |
@@ -163,6 +204,11 @@ npx dotenv -e .env.local -- npx tsx scripts/warehouse/p0-premisa-particion.ts
 npx dotenv -e .env.local -- npx tsx scripts/warehouse/p0b-que-transformacion-resuelve.ts
 npx dotenv -e .env.local -- npx tsx scripts/warehouse/p1-gate-particion-gobernada.ts
 npx dotenv -e .env.local -- npx tsx scripts/warehouse/p2-censo-servibilidad.ts   # sólo lee
+
+# S·5 — la robustez de escritura (el gate necesita kubectl para contar los conflictos)
+npx dotenv -e .env.local -- npx tsx scripts/warehouse/s5-0-premisa-conflicto.ts   # con CARA_CREDENTIAL
+S5_ESCRITORES=12 npx dotenv -e .env.local -- npx tsx scripts/warehouse/s5-gate-reintento-occ.ts
+npx dotenv -e .env.local -- npx tsx scripts/warehouse/s5c-propiedades-de-robustez.ts [--aplicar]
 
 # ¿delega el motor de verdad? (el contador tiene que SUBIR)
 kubectl exec deploy/gravitino-server -n catalog -c gravitino-server -- \

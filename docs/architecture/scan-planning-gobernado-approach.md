@@ -444,17 +444,70 @@ esa columna» a quien ya la había particionado. Arreglado, con las dos formas f
 
 ---
 
-### **S·5 · Robustez del write path** — lo que la industria da por sentado
+### **S·5 · Robustez del write path** — lo que resultó estar medio hecho ⭐⭐⭐
 
-- **Reintento ante conflicto de commit.** Iceberg usa concurrencia optimista y *asume* que
-  el perdedor reintenta. No hay un solo bucle de reintento en nuestro camino. Hoy no se nota
-  porque la concurrencia es baja; **con agentes escribiendo se nota el primer día**.
-- **Declarar el nivel de aislamiento** en vez de heredar el del motor sin saberlo.
-- ⚠️ Y una obligación heredada: **un 500 de este catálogo no significa que no se haya
-  escrito** — cualquier reintento debe comprobar antes, o duplica.
+### 🏁🏁 S·5·① · **EL REINTENTO YA EXISTÍA** (2026-08-14)
 
-**Gate:** dos escrituras concurrentes sobre la misma tabla → **las dos acaban**, una tras
-reintentar · y un reintento tras 500 **no duplica**.
+La premisa era: *«no hay un solo bucle de reintento en nuestro camino»*. Cierto de nuestro
+código, **falso del sistema**: quien commitea es Spark, y el cliente Iceberg ya reintenta.
+Lo único que hacía falta era comprobar que **la cara no lo rompe** — está en medio del
+commit, y si tradujera el 409 a un 500, el motor lo leería como fallo definitivo y el
+reintento existiría estando roto, sin un solo error que lo dijera.
+
+```
+s5-0 · un commit sobre un snapshot obsoleto  → HTTP 409 · CommitFailedException  ✅
+       el MISMO commit con el snapshot al día → HTTP 200   ⭐ el control que distingue
+```
+
+⇒ **No se construyó ningún bucle. Se ATÓ el heredado** con `s5-gate-reintento-occ.ts`:
+
+```
+12 escritores concurrentes → 34 conflictos REALES · 12/12 acaban · +12 filas exactas
+```
+
+⭐⭐ **La pieza que hace honesto ese gate:** cuenta los `CommitFailedException` del catálogo
+antes y después. Si el contador **no sube**, no hubo carrera y el veredicto es **NO
+CONCLUYENTE** — nunca verde. «Lanzo dos escrituras y las dos acaban» aprueba igual cuando no
+se solapan: da confianza sin dar evidencia, y seguiría verde el día que el reintento se
+rompa.
+
+### 🏁 S·5·② · La robustez, DECLARADA en la tabla
+
+Medido: **ninguna tabla declaraba una sola** de las siete propiedades — los cuatro
+parámetros del reintento y los tres del aislamiento venían del defecto del motor.
+
+⭐ Van en la **tabla**, no en la configuración de Spark, por la misma razón que la política
+viaja en el plan: **lo que vive en el catálogo lo hereda cualquier motor**. Y las tablas
+**nacen** con ellas (`conRobustez` en el `createTable` de la cara), así que no dependen de
+un barrido que alguien recuerde correr. ⚠️ Rellena, no pisa: quien declaró la suya se la queda.
+
+⚠️ El aislamiento se declara **al valor que ya regía** (`serializable`): no cambia el
+comportamiento, lo hace visible. Relajarlo a `snapshot` es otra decisión, con su medición.
+
+### ⚠️ Lo que S·5 NO puede afirmar
+
+1. **Que subir los reintentos arregle el caso de 8 escritores.** Intermitente: 8/8, 7/8,
+   8/8 — y esa caída fue **con** las propiedades puestas. Sin probar.
+2. ⛔ **Una vez, con 8 concurrentes, se cayó la sesión de Spark Connect**: 5 escrituras
+   murieron **en el mismo milisegundo** con `Cannot invoke RPC: Channel closed!`. El bridge
+   **comparte una sola sesión cacheada**, así que al romperse se lleva todo lo que hubiera
+   en vuelo. No reproducible en 3 intentos ⇒ riesgo observado, no techo medido. Y en esa
+   tanda **una escritura que reportó ERROR sí había entrado** (+4 filas, 3 éxitos): la
+   trampa de siempre, ahora también en el bridge.
+3. **El reintento tras un 500 sigue sin gate propio** (§4·4): la cara ya pregunta al
+   catálogo en vez de inferir del `!res.ok`, pero no está medido que no duplique.
+
+### 🪤 Y el gate que fabricó un fallo que no existía
+
+La segunda ejecución acusó al sistema de **perder datos**: con 8 escritores faltaban 5
+filas y sólo 2 escrituras habían fallado. Pintaba a lo peor posible —commits que dicen
+éxito y no dejan la fila— y era **mentira**: el gate reutilizaba los mismos `cliente_id`
+entre tandas, así que su `WHEN NOT MATCHED THEN INSERT` no tenía nada que insertar. Lo
+delató el catálogo: había `append` con `total-records` sin subir.
+
+⭐ **Un control mal diseñado no sólo aprueba de más — también FABRICA un fallo grave que no
+existe**, y manda a arreglar lo que funciona. El gate ahora deriva los ids del reloj y
+compara el TOTAL de la tabla, que es lo que lo habría desmentido en el sitio.
 
 ---
 
