@@ -95,8 +95,8 @@ const SECTIONS: NavSection[] = [
     label: 'Data',
     icon: Db2Database,
     children: [
-      { id: 'catalog.warehouse-explorer', label: 'Warehouse Manager' },
-      { id: 'catalog.data-origins', label: 'Data Origins' },
+      { id: 'catalog.warehouse-explorer', label: 'Ice Catalog' },
+      { id: 'catalog.external-data', label: 'External Data' },
       { id: 'catalog.share', label: 'Share' },
       // Antes su propia sección ("Data"), suprimida — Ingestion y Jobs viven
       // aquí ahora. Los ids se quedan como estaban (`data.ingestion`,

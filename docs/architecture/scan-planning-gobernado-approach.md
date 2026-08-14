@@ -334,9 +334,36 @@ todo S·3 se esquiva pidiendo la llave.
 Es literalmente lo que hace UC: *«tables with row filters or column masks are NOT supported
 when using credential vending»*.
 
-**Gate:** tabla **con** política → `loadTable` con delegación **no** trae credencial y el
-motor cae al plan · tabla **sin** política → la trae, como hoy. Y el control que lo cierra:
-**con la credencial de una tabla con política, no se puede leer el fichero**.
+**Gate:** `s4-gate-vending-conmutado.ts`.
+
+### 🏁 S·4 · **HECHO** (2026-08-14) — con la regla afinada por una medición
+
+⚠️ **«No vender» a secas ROMPE la lectura**, y está medido: **Spark pide `loadTable` con
+credencial ANTES de pedir el plan**, así que sin ella no leería ni los ficheros que la poda
+sí autorizó. Cortar el vending habría apagado las tablas con política para todo el mundo —
+que no es gobernar, es apagar.
+
+⇒ **La regla precisa no es «no vender», es NO VENDER A QUIEN NO PASA POR EL PLAN:**
+
+> Con política de celda, sólo se entrega credencial cuando ① quien pide es un **motor que
+> planifica por la puerta** y ② el **scan planning está ACTIVO** para ese inquilino.
+
+⭐ **② no es burocracia:** con el canary apagado, nuestro propio motor planifica en cliente y
+**no aplica ninguna política**. Confiar en él entonces sería confiar en algo que ese día no
+hace. La confianza sale de una **condición medible**, no de un nombre en una lista blanca.
+
+```
+① sin política          loadTable con delegación → 200 + llave    (el 95 % no cambia)
+② con row_filter        el motor de la puerta    → 200 + llave    (no se rompe nada)
+③ S·3 sigue verde tras S·4 — sin regresión
+```
+
+⚠️⚠️ **LO QUE NO SE PUDO MEDIR, Y NO SE DA POR BUENO:** el caso «cliente externo con su
+propio Spark» necesita un principal que **no** sea de servicio hablando con el catálogo, y
+hoy no existe ninguno. Esa mitad está cubierta por los **16 tests de `scan-policy.test.ts`**,
+**no por una medición en vivo** ⇒ **no se puede afirmar que la puerta esté cerrada contra un
+tercero**, sólo que la lógica lo dice. El gate lo imprime en vez de callarlo, y tiene que
+crecer el día que haya un motor de cliente.
 
 ---
 

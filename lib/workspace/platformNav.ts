@@ -37,9 +37,9 @@ export type PlatformNavTarget =
   | { kind: 'route'; path: string }
   | { kind: 'shell'; view: PlatformShellView };
 
-/** Ids del menú con destino real. El resto (Data Origins, el resto del
- *  grupo Governance de Catalog — Data Quality, Permissions & Policies,
- *  Properties —, AI/ML, Open Graph, Alerts…) están declarados en
+/** Ids del menú con destino real. El resto (External Data, Share, Jobs, el
+ *  resto del grupo Governance de Catalog — Data Quality, Permissions &
+ *  Policies, Properties —, AI/ML, Open Graph, Alerts…) están declarados en
  *  PlatformSidebar pero sin pantalla detrás — `platformNavTarget` devuelve
  *  `null` para ellos. */
 const TARGETS: Record<string, PlatformNavTarget | ((slug: string) => PlatformNavTarget)> = {
