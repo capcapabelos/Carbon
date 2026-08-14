@@ -1,7 +1,10 @@
 // app/(app)/[slug]/warehouse/components/shared.tsx
 // Small pieces reused across Catalog/Schema/Item detail: a Carbon
-// Breadcrumb (FilesTab.tsx convention — every segment clickable, current
-// location shown as a separate <h1> by the caller, no isCurrentPage), an
+// Breadcrumb — every ancestor segment clickable (`onClick`), the current
+// page as a final non-clickable segment (`onClick` omitted, rendered via
+// Carbon's `isCurrentPage`) so the full path is visible even though the
+// current page's name is ALSO shown as the caller's <h1> right below —
+// redundant on purpose, same as GitHub/Notion-style breadcrumbs — an
 // inline-editable description field (Carbon-rebuilt from the legacy
 // EditableDescription in WarehouseTab.tsx: click to edit, blur or
 // Cmd/Ctrl+Enter to save, Escape to discard), and the three formatters
@@ -14,25 +17,33 @@ import styles from '../warehouse.module.css';
 
 export interface BreadcrumbSegment {
   label: string;
-  onClick: () => void;
+  /** Omit for the current page — renders as a plain (non-clickable) final
+   *  crumb via Carbon's `isCurrentPage` instead of a link. */
+  onClick?: () => void;
 }
 
 export function WarehouseBreadcrumb({ items }: { items: BreadcrumbSegment[] }) {
   if (items.length === 0) return null;
   return (
     <CarbonBreadcrumb noTrailingSlash className={styles.detailBreadcrumb}>
-      {items.map((item, i) => (
-        <BreadcrumbItem
-          key={i}
-          href="#"
-          onClick={(e) => {
-            e.preventDefault();
-            item.onClick();
-          }}
-        >
-          {item.label}
-        </BreadcrumbItem>
-      ))}
+      {items.map((item, i) =>
+        item.onClick ? (
+          <BreadcrumbItem
+            key={i}
+            href="#"
+            onClick={(e) => {
+              e.preventDefault();
+              item.onClick!();
+            }}
+          >
+            {item.label}
+          </BreadcrumbItem>
+        ) : (
+          <BreadcrumbItem key={i} isCurrentPage>
+            {item.label}
+          </BreadcrumbItem>
+        ),
+      )}
     </CarbonBreadcrumb>
   );
 }

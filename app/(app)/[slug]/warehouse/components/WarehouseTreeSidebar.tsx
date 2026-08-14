@@ -180,7 +180,7 @@ export default function WarehouseTreeSidebar({
       </div>
 
       <div className={styles.treeScroll}>
-        <TreeView label="Warehouse catalogs" hideLabel active={activeNodeId} selected={activeNodeId ? [activeNodeId] : []} onSelect={handleSelect}>
+        <TreeView label="Warehouse databases" hideLabel active={activeNodeId} selected={activeNodeId ? [activeNodeId] : []} onSelect={handleSelect}>
           {creatingCatalog && (
             <TreeNode
               id="__creating_catalog__"
@@ -198,7 +198,7 @@ export default function WarehouseTreeSidebar({
                     if (e.key === 'Escape') onCreatingCatalogCancel();
                   }}
                   onBlur={onCreatingCatalogCancel}
-                  placeholder="catalog name…"
+                  placeholder="database name…"
                 />
               }
             />

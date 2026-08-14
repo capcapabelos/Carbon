@@ -120,6 +120,9 @@ const isPublicRoute = createRouteMatcher([
   // desde cero. Se retira junto con `app/dev-files-carbon-preview/` en
   // cuanto estén hechas las capturas.
   '/dev-files-carbon-preview',
+  // ⚠️ TEMPORAL — QA visual del Home de Workspaces (Carbon). Se retira junto
+  // con `app/dev-workspace-home-preview/` en cuanto estén hechas las capturas.
+  '/dev-workspace-home-preview',
 ]);
 
 // ── Host classification ──────────────────────────────────────────────

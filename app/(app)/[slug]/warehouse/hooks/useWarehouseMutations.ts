@@ -26,7 +26,7 @@ async function postCreateCatalog(args: CreateCatalogArgs) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(args),
   });
-  return parseJsonOrThrow(res, 'create catalog failed') as Promise<{ id: string; name: string; comment: string | null }>;
+  return parseJsonOrThrow(res, 'create database failed') as Promise<{ id: string; name: string; comment: string | null }>;
 }
 
 export function useCreateCatalog() {
@@ -66,6 +66,11 @@ interface PatchNameCommentArgs {
   name?: string;
   comment?: string | null;
 }
+// Display-only — `kind` itself stays the real API path segment
+// (/api/dataspace/catalogs/...), unrelated to the Space→Database /
+// Database→Schema cosmetic rename.
+const KIND_LABEL: Record<'catalogs' | 'schemas', string> = { catalogs: 'database', schemas: 'schema' };
+
 async function patchNameComment(kind: 'catalogs' | 'schemas', args: PatchNameCommentArgs) {
   const { id, ...patch } = args;
   const res = await fetch(`/api/dataspace/${kind}/${encodeURIComponent(id)}`, {
@@ -73,7 +78,7 @@ async function patchNameComment(kind: 'catalogs' | 'schemas', args: PatchNameCom
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(patch),
   });
-  return parseJsonOrThrow(res, `update ${kind} failed`) as Promise<{ id: string; name: string; comment: string | null }>;
+  return parseJsonOrThrow(res, `update ${KIND_LABEL[kind]} failed`) as Promise<{ id: string; name: string; comment: string | null }>;
 }
 
 export function usePatchCatalog() {

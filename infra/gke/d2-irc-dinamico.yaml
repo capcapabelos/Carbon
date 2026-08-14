@@ -1,0 +1,164 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# infra/gke/d2-irc-dinamico.yaml
+#
+# ⭐⭐⭐ D·2 · EL IRC DEJA DE LEER CONFIGURACIÓN Y EMPIEZA A PREGUNTAR.
+# Encuadre: `docs/architecture/irc-cutover-approach.md` §6·quaterdecies.
+#
+# ── QUÉ CAMBIA ───────────────────────────────────────────────────────────────
+# **SUPERSEDE el Deployment de `b2-r2-credential-provider.yaml`.** El IRC pasa del
+# `static-config-provider` —los 9 catálogos escritos a mano en un Secret— al
+# `dynamic-config-provider` de serie, que los pide al servidor Gravitino (D·0/D·1):
+#
+#   gravitino.iceberg-rest.catalog-config-provider = dynamic-config-provider
+#   gravitino.iceberg-rest.gravitino-uri           = http://gravitino-server…:8090
+#   gravitino.iceberg-rest.gravitino-metalake      = carbon
+#   gravitino.iceberg-rest.default-catalog-name    = lakehouse
+#
+# ⇒ **Una organización nueva = una llamada a la API del servidor**, y su catálogo queda
+# servido **sin reiniciar nada**. Es el estándar del sector: el catálogo es dueño de su
+# registro y se muta por su Management API — el control plane LLAMA, no es leído.
+#
+# ── ⚠️ SE SUPRIME EL CAMINO ESTÁTICO, NO SE SUPERPONE ────────────────────────
+# Ya no se monta el Secret `irc-catalogs` ni se le hace `cat` al conf: con el provider
+# dinámico esos bloques quedarían **inertes pero visibles**, que es la forma más cara de
+# equivocarse (alguien edita el Secret, reinicia, y no pasa nada).
+#
+# ⭐ Y con ellos se va **una copia de las credenciales**: las propiedades del catálogo
+# —R2 y la BD— viven ahora en el almacén de entidades del servidor, en un solo sitio.
+#
+# ⚠️ **El jar de `r2-token` SIGUE haciendo falta.** Lo que se mueve es de dónde sale la
+# CONFIGURACIÓN; quien vende sigue siendo el IRC, así que la clase tiene que seguir en su
+# classpath. El `credential-providers = r2-token` viaja ahora como propiedad del catálogo.
+#
+# ⚠️ El driver de Postgres también sigue: el backend Iceberg de cada catálogo es JDBC.
+#
+#   kubectl apply -f infra/gke/d2-irc-dinamico.yaml
+#   kubectl rollout status deploy/gravitino-irc -n catalog
+#   # y el gate: crear un catálogo por API y verlo servido SIN reiniciar
+#   npx tsx scripts/warehouse/d2-alta-sin-reinicio.ts
+# ═══════════════════════════════════════════════════════════════════════════════
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gravitino-irc
+  namespace: catalog
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: gravitino-irc } }
+  template:
+    metadata:
+      labels: { app: gravitino-irc }
+    spec:
+      initContainers:
+        # ① La MISMA imagen copia sus propios jars al volumen.
+        - name: copy-libs
+          image: apache/gravitino-iceberg-rest:1.2.0
+          command: ["sh", "-c", "cp -a /root/gravitino-iceberg-rest-server/libs/. /libs/ && ls /libs | wc -l"]
+          volumeMounts:
+            - { name: libs, mountPath: /libs }
+          resources:
+            requests: { cpu: "50m", memory: "128Mi" }
+
+        # ② Nuestro provider de credenciales de R2 (B·2). Sigue haciendo falta: quien
+        #    VENDE es el IRC; lo que se ha movido es de dónde sale la configuración.
+        - name: copy-r2-jar
+          image: apache/gravitino-iceberg-rest:1.2.0
+          command:
+            - sh
+            - -c
+            - >-
+              cp /r2/carbon-r2-credential.jar /libs/ &&
+              ls -l /libs/carbon-r2-credential.jar
+          volumeMounts:
+            - { name: libs, mountPath: /libs }
+            - { name: r2-credential, mountPath: /r2, readOnly: true }
+          resources:
+            requests: { cpu: "50m", memory: "64Mi" }
+
+        # ③ El conf: ya NO lleva catálogos. Sólo dice A QUIÉN preguntar.
+        #
+        # ⚠️ El conf tiene que quedar escribible: el entrypoint corre `rewrite_config.py`,
+        # que lo borra y lo reescribe — pero conserva las claves que no conoce, que es lo
+        # que hace que estas cuatro sobrevivan.
+        - name: compose-conf
+          image: apache/gravitino-iceberg-rest:1.2.0
+          command:
+            - sh
+            - -c
+            - >-
+              cp -a /root/gravitino-iceberg-rest-server/conf/. /conf/ &&
+              {
+              echo 'gravitino.iceberg-rest.catalog-config-provider = dynamic-config-provider';
+              echo 'gravitino.iceberg-rest.gravitino-uri = http://gravitino-server.catalog.svc.cluster.local:8090';
+              echo 'gravitino.iceberg-rest.gravitino-metalake = carbon';
+              echo 'gravitino.iceberg-rest.default-catalog-name = lakehouse';
+              echo 'gravitino.authenticators = oauth';
+              echo 'gravitino.authenticator.oauth.tokenValidatorClass = org.apache.gravitino.server.authentication.JwksTokenValidator';
+              echo "gravitino.authenticator.oauth.jwksUri = $KEYCLOAK_REALM/protocol/openid-connect/certs";
+              echo "gravitino.authenticator.oauth.serverUri = $KEYCLOAK_REALM";
+              echo 'gravitino.authenticator.oauth.serviceAudience = account';
+              echo 'gravitino.authenticator.oauth.principalFields = azp';
+              } >> /conf/gravitino-iceberg-rest-server.conf &&
+              catalogos=$(grep -c 'iceberg-rest.catalog\.' /conf/gravitino-iceberg-rest-server.conf || true) &&
+              echo "catalogos ESTATICOS en el conf: $catalogos (debe ser 0)" &&
+              [ "$catalogos" = "0" ]
+          env:
+            # ⚠️ El realm que YA valida la cara. No se inventa un emisor nuevo: el token
+            # que el catálogo acepta tiene que ser el mismo que la puerta ya sabe pedir.
+            - { name: KEYCLOAK_REALM, value: "https://charming-consideration-production.up.railway.app/realms/lakehouse" }
+            # ⛔⛔ AUTENTICAR NO ES AUTORIZAR — y en modo SUELTO sólo se puede lo primero.
+            #
+            # Medido: con el autenticador puesto, **cualquier** token válido del realm
+            # entraba (un token de `lakekeeper-operator` daba 200). Al intentar restringirlo
+            # con `gravitino.authorization.enable`, el servidor **se niega a arrancar**:
+            #
+            #   IllegalArgumentException: Iceberg REST server standalone mode
+            #                             doesn't support authorization.
+            #
+            # ⇒ La autorización EXIGE el modo auxiliar (el IRC embebido en el servidor
+            # Gravitino). Hasta entonces esto autentica pero no acota, así que
+            # **NO se expone**: sería la «pared al lado de la puerta» — cualquier motor con
+            # token propio hablaría al catálogo saltándose la cara.
+          volumeMounts:
+            - { name: conf, mountPath: /conf }
+          resources:
+            requests: { cpu: "50m", memory: "128Mi" }
+
+        # ④ El driver de Postgres: el backend Iceberg de cada catálogo sigue siendo JDBC.
+        - name: fetch-pg-driver
+          image: curlimages/curl:8.10.1
+          # ⚠️ Como ROOT: `copy-libs` corre como root y deja el volumen suyo; con uid 100
+          # el `curl` moría con `(23) ERROR on write`, que se lee como fallo de RED y es
+          # de PERMISOS.
+          securityContext:
+            runAsUser: 0
+          command:
+            - sh
+            - -c
+            - >-
+              curl -fsSL -o /libs/postgresql-42.7.4.jar
+              https://repo1.maven.org/maven2/org/postgresql/postgresql/42.7.4/postgresql-42.7.4.jar
+              && ls -l /libs/postgresql-42.7.4.jar
+          volumeMounts:
+            - { name: libs, mountPath: /libs }
+          resources:
+            requests: { cpu: "50m", memory: "64Mi" }
+      containers:
+        - name: gravitino-irc
+          image: apache/gravitino-iceberg-rest:1.2.0
+          # ⚠️ EL NOMBRE DEL PUERTO NO ES DECORATIVO: el Service apunta a `targetPort: http`.
+          ports: [{ name: http, containerPort: 9001 }]
+          volumeMounts:
+            - { name: libs, mountPath: /root/gravitino-iceberg-rest-server/libs }
+            - { name: conf, mountPath: /root/gravitino-iceberg-rest-server/conf }
+            - { name: data, mountPath: /data }
+          resources:
+            requests: { cpu: "250m", memory: "1Gi" }
+            limits:   { cpu: "1", memory: "1536Mi" }
+      volumes:
+        - { name: libs, emptyDir: {} }
+        # Escribible a propósito: `rewrite_config.py` borra y reescribe el .conf.
+        - { name: conf, emptyDir: {} }
+        - { name: r2-credential, configMap: { name: irc-r2-credential } }
+        - { name: data, emptyDir: {} }

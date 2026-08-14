@@ -18,10 +18,11 @@ import {
 } from './catalog-upstream';
 
 const ENV = {
-  LAKEHOUSE_REST_URI: 'https://cat.example/catalog',
+  // 🏁 E·4 · el catálogo es Gravitino; las variables de Lakekeeper ya no las lee nadie aquí.
+  GRAVITINO_CATALOG_URI: 'https://cat.example/iceberg',
+  GRAVITINO_CATALOG_CREDENTIAL: 'carbon-catalog-face:s3cr3t',
   LAKEHOUSE_REST_WAREHOUSE: 'lakehouse',
   LAKEHOUSE_CATALOG_OAUTH2_SERVER_URI: 'https://kc.example/token',
-  LAKEHOUSE_CATALOG_CREDENTIAL: 'index-catalog:s3cr3t',
 } as unknown as NodeJS.ProcessEnv;
 
 beforeEach(() => __resetUpstreamCache());
@@ -83,7 +84,7 @@ describe('upstreamToken', () => {
 
     const body = (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body as URLSearchParams;
     expect(body.get('grant_type')).toBe('client_credentials');
-    expect(body.get('client_id')).toBe('index-catalog');
+    expect(body.get('client_id')).toBe('carbon-catalog-face');
     // El secreto puede llevar `:` — sólo parte por el primero.
     expect(body.get('client_secret')).toBe('s3cr3t');
   });
@@ -92,7 +93,7 @@ describe('upstreamToken', () => {
     const fetchMock = vi.fn(async () =>
       new Response(JSON.stringify({ access_token: 't', expires_in: 300 }), { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);
-    await upstreamToken({ ...ENV, LAKEHOUSE_CATALOG_CREDENTIAL: 'cli:a:b:c' } as NodeJS.ProcessEnv);
+    await upstreamToken({ ...ENV, GRAVITINO_CATALOG_CREDENTIAL: 'cli:a:b:c' } as NodeJS.ProcessEnv);
     const body = (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body as URLSearchParams;
     expect(body.get('client_secret')).toBe('a:b:c');
   });
@@ -125,7 +126,8 @@ describe('upstreamPrefix', () => {
 
 describe('upstreamBase', () => {
   it('quita la barra final para que no salga `//v1`', () => {
-    expect(upstreamBase({ LAKEHOUSE_REST_URI: 'https://c/catalog/' } as unknown as NodeJS.ProcessEnv)).toBe('https://c/catalog');
+    expect(upstreamBase({ GRAVITINO_CATALOG_URI: 'https://c/iceberg/' } as unknown as NodeJS.ProcessEnv)).toBe('https://c/iceberg');
     expect(upstreamBase({} as NodeJS.ProcessEnv)).toBe('');
   });
 });
+

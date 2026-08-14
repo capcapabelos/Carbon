@@ -23,7 +23,7 @@
 //
 // DETERMINISTA A PROPÓSITO: nada de Math.random(), ver lib/design/motif.ts.
 // La retícula se calcula UNA vez al cargar el módulo, no por render.
-import type { ReactElement } from 'react';
+import type { CSSProperties, ReactElement } from 'react';
 import { clamp01, hash, rampStops, smoothstep } from '@/lib/design/motif';
 import styles from './home.module.css';
 
@@ -33,14 +33,22 @@ const CELL = 60;
 const W = COLS * CELL;
 const H = ROWS * CELL;
 
-// Potencia 2.6: plana casi hasta la mitad y luego sube de golpe. El patrón
-// llega MUERTO a la columna de texto y aun así ocupa una franja ancha a la
-// derecha, que es lo que no consigue una rampa lineal.
-const RAMP_H = rampStops(20, (t) => t ** 2.6);
+// Confinado al primer 30% (el canto IZQUIERDO, el más cercano al texto —
+// "el final" del motivo, porque queda anclado por el derecho). El otro 70%
+// se queda a densidad plena en vez de seguir subiendo en rampa — antes la
+// curva `t ** 2.6` corría floja a lo largo de TODO el ancho y el motivo se
+// leía débil incluso donde debía tener más cuerpo. Mismo ajuste que recibió
+// el hermano dorado del Ingestion Pipeline (ver sources-carbon/SourcesMotif).
+const RAMP_H = rampStops(20, (t) => smoothstep(t / 0.3));
 // Vertical: sólo apaga el tercio superior, por donde pasan el h1 y el botón
 // fantasma «Open catalog» en ventanas estrechas. Con smoothstep, no con una
 // recta, para que no se vea dónde empieza.
 const RAMP_V = rampStops(12, (t) => 0.14 + 0.86 * smoothstep(t / 0.45));
+
+// Los cinco peldaños de --motif-blue-N en home.module.css: mismo criterio que
+// GOLD_SHADES en el motivo hermano — abstracto, sin dirección, cada pieza cae
+// donde le toca por hash.
+const BLUE_SHADES = 5;
 
 type Piece = {
   key: string;
@@ -50,6 +58,7 @@ type Piece = {
   opacity: number;
   kind: 'arc' | 'quarter' | 'dot';
   blue: boolean;
+  shade: number;
 };
 
 const PIECES: Piece[] = (() => {
@@ -68,9 +77,12 @@ const PIECES: Piece[] = (() => {
         x: col * CELL,
         y: row * CELL,
         rot: Math.floor(hash(col, row, 3) * 4) * 90,
-        // Rampa por columna + un temblor MÍNIMO. El temblor da vida; si se le
-        // da rango libre (0.4–1) deja de ser vida y es ruido.
-        opacity: Number(clamp01(0.62 + 0.38 * smoothstep(t) + (hash(col, row, 4) - 0.5) * 0.16).toFixed(3)),
+        // Cuerpo alto y casi plano: el difuminado ya lo hace la máscara
+        // horizontal (ver RAMP_H) más la densidad que ya rarifica el propio
+        // grano hacia la izquierda, así que aquí sólo queda el temblor
+        // mínimo de vida — no un tercer desvanecido apilado sobre los otros
+        // dos. Mismo ajuste que el hermano dorado.
+        opacity: Number(clamp01(0.86 + 0.14 * smoothstep(t) + (hash(col, row, 4) - 0.5) * 0.1).toFixed(3)),
         // Mayoría de arcos a un pelo de grosor: el relleno macizo, repetido 40
         // veces detrás de un h1, deja de ser textura y pasa a ser ruido.
         kind: k < 0.58 ? 'arc' : k < 0.87 ? 'quarter' : 'dot',
@@ -86,6 +98,10 @@ const PIECES: Piece[] = (() => {
         // alguien toca la densidad, el número de filas o los umbrales de forma,
         // esta semilla deja de valer y hay que volver a elegirla.
         blue: k >= 0.87 || hash(col, row, 20) < 0.12 + 0.43 * t,
+        // Salt propio (33), igual que en el motivo dorado: si compartiera
+        // salt con `blue` o `k`, el tono quedaría correlado con la forma o
+        // con quién se pinta de azul, y perdería lo abstracto.
+        shade: 1 + Math.floor(hash(col, row, 33) * BLUE_SHADES),
       });
     }
   }
@@ -146,6 +162,7 @@ export default function HomeMotif(): ReactElement {
               {p.kind === 'quarter' && (
                 <path
                   className={p.blue ? styles.motifQuarterBlue : styles.motifQuarter}
+                  style={p.blue ? ({ '--motif-blue-shade': `var(--motif-blue-${p.shade})` } as CSSProperties) : undefined}
                   d={`M0 0 H${CELL} A${CELL} ${CELL} 0 0 1 0 ${CELL} Z`}
                 />
               )}

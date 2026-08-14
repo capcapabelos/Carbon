@@ -214,6 +214,117 @@ Leyenda: 🏁 hecho y medido · 🟡 parcial · ⛔ no existe · ⚠️ existe y
 
 ---
 
+## 4·bis · ⭐⭐⭐ LA MALLA, CENSADA OBJETO A OBJETO (2026-08-13)
+
+`scripts/governance/m0-censo-de-la-malla.ts` — contra la base viva. La sonda separa
+**tres** estados, y la distinción es la que decide el plan:
+
+```
+⛔ NO EXISTE   no hay tabla            ⇒ hay que CONSTRUIR la primitiva
+🟡 VACÍA       la primitiva EXISTE     ⇒ hay que POBLARLA / CABLEARLA
+🏁 POBLADA     hay filas               ⇒ queda saber si algo las APLICA (otra pregunta)
+```
+
+| Plano | Objeto | Estado |
+|---|---|---|
+| ① identidad | `workspace_members` 12 · `principal_roles` 96 · `principal_role_members` 76 | 🏁 |
+| ② retícula | `catalog_roles` 56 · `catalog_role_bindings` 120 · **`privilege_grants` 248** (`principal_grants` aplana a 413) | 🏁 |
+| · taxonomía | `catalogs` 10 · `schemas` 16 · `datasets` 123 · `tenant_warehouses` 8 | 🏁 |
+| ③ política | ⭐ **`policies` 0 · `policy_attachments` 0** | 🟡 **existe y está vacía** |
+| ③ política | legacy: `retention_policies` 0 · `egress_policies` 0 · `credential_egress_policies` 0 · `file_access_grants` **2** | 🟡/🏁 |
+| ⭐ etiquetas | `tags` · `tag_assignments` | ⛔ |
+| ④ contrato | `data_contracts` | ⛔ (lo más cercano: `dataset_schema_versions` 71) |
+| ⭐ conexión | `connections` · `secrets` **como securables** | ⛔ (hay `user_credentials` 26 · `api_connections` 1) |
+| ⭐ sharing | `shares` · `share_recipients` · `dataspaces` | ⛔ (sólo `dataspace_assets`, vacía) |
+| ⑤ uso | `access_events` **4.614** · `dataset_transactions` 988 | 🏁 |
+| ⚠️ ontología | `object_types` 17 · `action_types` 4 · `objects` 27.042 | 🏁 y **se rehace** |
+
+```
+⛔ primitivas que NO EXISTEN (construir) ..... 11
+🟡 primitivas VACÍAS (poblar / cablear) ......  6
+```
+
+### ⭐⭐⭐ ① La política NO hay que construirla: **está construida y vacía**
+
+`policies` + `policy_attachments` existen desde la migración `20261266`, con el
+invariante *«un securable tiene como mucho UNA política de cada tipo»* sellado en un
+trigger, y su resolución con herencia ya escrita y probada (`lib/governance/policy.ts`,
+26 tests). **Cero filas y cero consumidores.**
+
+⇒ El §7 de este mapa decía «4 · POLÍTICA como objeto». **Ese paso no es construir: es
+extender un vocabulario.** Los tipos declarados hoy son de ciclo de vida y egress
+—`retention · snapshot_expiry · compaction · orphan_cleanup · egress ·
+tier_expectation · custom`—; **falta `row_filter` y `column_mask`**, que es un `CHECK`
+y un `zod`, no una entidad.
+
+### ⭐⭐⭐ ② Hay CINCO vocabularios de «etiqueta» y ninguno es la etiqueta gobernada
+
+Lo que el censo encontró sin buscarlo:
+
+| Tabla | Filas | Qué es |
+|---|---|---|
+| `object_tags` | **10** | `object_id · tag · category · confidence · source` — etiqueta sobre `objects`, la copia materializada **del plano que se rehace**. Tiene la forma de una clasificación automática… y se aplica al objeto equivocado |
+| `ml_run_tags` · `ml_model_version_tags` · `ml_registered_model_tags` | 0 | Tags de MLflow. Otro dominio |
+| `graph_node_labels` · `graph_edge_labels` | 0 | Del canvas |
+| `gmail_labels` | 0 | De la integración |
+
+> ⭐⭐ **Es exactamente el diagnóstico que la migración `20261266` hizo con las
+> políticas —*«cinco superficies, cuatro vacías, ninguna aplicable ni heredable»*—
+> repetido con etiquetas, y nadie lo había contado.** La etiqueta gobernada no compite
+> con ninguna de las cinco: se aplica sobre **securables** (catálogo · esquema ·
+> dataset · **columna**), que es justo lo que ninguna hace.
+
+⚠️ Y `object_tags` merece una nota aparte: su forma (`confidence`, `source`) **ya
+anticipa la clasificación automática** del concepto 14. El vocabulario se pensó una
+vez; lo que falla es **de qué cuelga**.
+
+### ⭐⭐ ③ La conexión y el secreto: **dos superficies, ninguna en la retícula**
+
+```
+user_credentials  26   ← el alta de fuentes: encrypted_data + metadata.warehouse_destination
+api_connections    1   ← OAuth de integraciones: access_token · refresh_token · bot_id · shop_domain
+```
+
+Ninguna de las dos es un securable: **no se pueden conceder**. ⇒ *«¿quién puede ingerir
+de dónde?»* y *«¿quién puede usar esta credencial?»* **no son preguntas que este plano
+sepa contestar hoy** — y el estándar las contesta con `USE CONNECTION` (UC) y `READ`
+sobre el secret (Snowflake). Ver `ingesta-como-query-approach.md` §4·sexies.
+
+### ⛔ ④ SHARING no está en este mapa, y es una laguna del encuadre
+
+Los 18 conceptos del §4 cubren **cómo entra y cómo se lee** el dato. **No hay ni un
+concepto sobre cómo SALE gobernado hacia fuera** — ni Delta Sharing, ni el `SHARE` de
+Snowflake, ni Gaia-X/EDC, del que sólo queda `dataspace_assets` vacía.
+
+⇒ Se añaden abajo como conceptos **19-21**. No para hacerlos ya: para que dejen de
+parecer resueltos por omisión.
+
+| # | Concepto | ① El modelo | ② De qué deriva | ③ Dónde estamos | ④ Quién dice NO |
+|---|---|---|---|---|---|
+| **19** | **La FUENTE como securable** (`connection`) | **UC** `CONNECTION` + `FOREIGN CATALOG` · **Snowflake** `CATALOG INTEGRATION` | `user_credentials` + `api_connections`, hoy fuera de la retícula | ⛔ | — |
+| **20** | **El SECRETO como objeto** con privilegio propio | **Snowflake** `SECRET` (+`READ`) · **UC** credenciales en la connection | `encrypted_data`, hoy sin sujeto que lo pueda pedir | ⛔ | — |
+| **21** | **SHARING gobernado** hacia fuera | **Delta Sharing** (protocolo abierto) · **Snowflake** `SHARE`/*listing* · **Gaia-X/EDC** | ⛔ nada — `dataspace_assets` vacía | ⛔ **ni concepto ni tabla** | — |
+
+### ⇒ Lo que el censo le hace al orden del §7
+
+```
+ANTES                                   DESPUÉS (con lo medido)
+1 · encender la aplicación              1 · encender la aplicación        (igual)
+2 · etiquetas en Index                  2 · etiquetas en Index            ⭐ sigue siendo el multiplicador
+3 · contrato en la ingesta              3 · ⭐ CONNECTION + SECRET como securables
+4 · POLÍTICA como objeto                     ← el estándar lo exige y la ingesta lo necesita
+5 · conmutar el vendado                 4 · 🟡 política: EXTENDER el tipo, no construir la entidad
+6 · el aplicador en el motor            5 · contrato en la ingesta        (cuelga de 3)
+                                        6 · conmutar el vendado           (igual, y sigue siendo el que decide)
+                                        7 · el aplicador                  (igual)
+```
+
+⭐ **Dos movimientos, y los dos salen de medir en vez de suponer:** la política **baja**
+de rango porque ya está construida, y la **conexión sube** porque el estándar la puso
+en el centro y nosotros no la teníamos ni como concepto.
+
+---
+
 ## 5 · Los jugadores, y **dónde aplica cada uno**
 
 La pregunta que los ordena no es «qué features tiene» sino **«dónde está su punto
@@ -228,7 +339,8 @@ de aplicación»** — porque eso decide si su gobernanza sobrevive a cambiar de
 | **AWS Lake Formation** | Catálogo + motores AWS | ⭐ **LF-Tags: el ABAC más maduro** y la herencia de etiqueta que hace que un dataset nuevo herede políticas | El acoplamiento a IAM |
 | **Dremio** | Catálogo grueso + motor fino | ⭐ **El encuadre de tres capas** (metadata → catálogo → motor) | — |
 | **Starburst / Trino** | El motor (OPA/Ranger) | El patrón «autorizar desde el plan analizado» — **ya adoptado** (`plan-reader`) | El impuesto por motor |
-| **OpenMetadata / DataHub / Atlas** | **En ningún sitio**: describen | El sistema de tipos como referencia histórica · producir etiquetas | ⚠️ **Ser fuente de verdad** — describir no es gobernar |
+| **OpenMetadata / DataHub** | **En ningún sitio**: describen | El sistema de tipos como referencia histórica · producir etiquetas | ⚠️ **Ser fuente de verdad** — describir no es gobernar |
+| ⭐⭐ **Apache Atlas** | **En ningún sitio**: describe. Aplica **Ranger**, y sobre Hive/Impala | ⭐⭐⭐ **El PROCESO como entidad** y ⭐⭐⭐ **la propagación de clasificación por la arista del linaje** (§5·bis) | El despliegue (JanusGraph+HBase+Solr+Kafka+ZK) y **su segundo modelo de tipos y de permisos** |
 | **Immuta / Privacera** | Superposición sobre el motor | — | Una segunda fuente de política |
 
 ⭐⭐ **Y el patrón que comparten los cinco primeros, que es la conclusión del mapa:**
@@ -237,6 +349,746 @@ de aplicación»** — porque eso decide si su gobernanza sobrevive a cambiar de
 > catálogo llegue — y todos están MOVIÉNDOLO hacia el catálogo** (Snowflake con su
 > Scan Plan API, UC con ABAC cross-engine, Gravitino con el scan planning offload).
 > **Nadie se está moviendo en la otra dirección.**
+
+---
+
+## 5·bis · ⭐⭐⭐ ¿ABSORBER APACHE ATLAS? — el modelo SÍ, el sistema NO (2026-08-13)
+
+La propuesta del owner es buena y señala **una laguna real de este mapa**: los 18+3
+conceptos no tienen **ni uno de linaje**. Y el linaje es justo donde nuestros activos
+viven, porque —dicho por él— *«cambian de estado y naturaleza mediante ETL, ELT, ML,
+analíticas y operaciones ad hoc»*.
+
+### ⭐⭐⭐ Lo que Atlas tiene y nosotros no habíamos nombrado
+
+| | Qué | Por qué importa AQUÍ |
+|---|---|---|
+| ⭐⭐⭐ | **El PROCESO es una entidad de primera clase** (`Process`, con `inputs` y `outputs`) | Un ETL/ELT/ML no es una arista: es un **objeto gobernable**, con dueño, permiso y traza. Es exactamente lo que el owner describe, y hoy nosotros no lo tenemos como objeto |
+| ⭐⭐⭐ | **La clasificación se PROPAGA por la arista del linaje** — y se puede **bloquear** por arista | El multiplicador del multiplicador: etiquetas el origen y **la tabla derivada nace clasificada**. Sin esto, cada tabla que produce un pipeline hay que etiquetarla a mano |
+| ⭐⭐ | **Sistema de tipos EXTENSIBLE** (`typeDef`/`entityDef`, con herencia) | Tópicos · contenedores · volúmenes · imágenes · modelos · tablas. Es el problema del owner, literal |
+
+⇒ **Los tres se adoptan. Como MODELO.**
+
+### ⛔ Y lo que hace que absorber el SISTEMA sea el camino equivocado
+
+| | Medido |
+|---|---|
+| ⛔⛔ **No cabe** | Atlas necesita **JanusGraph + HBase + Solr + Kafka + ZooKeeper**; la propia guía de Solr pide ~32 GB de RAM. Nuestro techo es `CPUS_ALL_REGIONS = 12` sobre **un nodo al 82 %**, y v2.5 aún *«promete»* un footprint más ligero. **La absorción de Gravitino se pagó sacando Trino; para Atlas no hay presupuesto que sacar** |
+| ⛔⛔ **No aplica nada** | Atlas **describe**; quien aplica es **Ranger**, y Ranger aplica en **Hive/Impala** (y Trino, que sale). Nuestro motor es Spark sobre Iceberg |
+| ⛔ **La integración tag→policy es de CLOUDERA** | Toda la documentación de «controlar el acceso con etiquetas» vive en `docs.cloudera.com`. **Es el mismo patrón que el ABAC de UC** (§1·1): modelo público, producto de un vendor |
+| ⛔⛔ **Sería un SEGUNDO modelo de tipos y de permisos** | Es literalmente el defecto por el que el plano ontológico legacy **se rehace** (`sustrato-07` §3·7) y lo que dice la regla 47. Adoptarlo entero sería repetirlo con mejor vocabulario |
+| ⚠️ **Su tipo no DERIVA de nuestro catálogo** | Regla 46: un tipo que no deriva es una **declaración**, no un contrato |
+
+### ⭐⭐ El dato que reordena la conversación: **Ranger ya llega al CATÁLOGO**
+
+**Apache Polaris 1.5.0 (mayo 2026) soporta Ranger como autorizador externo** del
+catálogo Iceberg. ⇒ Si algún día quisiéramos Ranger, **el camino es por el catálogo, no
+por Atlas** — que es otra vez el patrón del §5: *todos mueven la aplicación hacia el
+catálogo, nadie en la otra dirección*.
+
+### 🏁 Y lo que YA tenemos de esto, sin saberlo
+
+`lib/compute/junction.ts:350` · **`mergeUpstreamProvenance(sourceRefs)`**, que corre en
+**cada escritura por la puerta**:
+
+```
+resuelve las fuentes → acumula `sourceDatasetIds`
+                     → PROPAGA los campos de frontera (counterparty · edcTransferId · agreementId)
+                     → encadena `upstreamOrigins`
+                     → lo estampa en el metadata del ledger
+```
+
+⇒ **Es el mecanismo de Atlas —propagar por la arista— aplicado a la gobernanza de
+frontera, y ya está vivo.** Lo que le falta son tres cosas concretas, no un sistema:
+
+1. ⛔ **no propaga clasificaciones** — porque no hay etiquetas (§4·bis·②);
+2. ⚠️ **vive en el metadata de una TRANSACCIÓN**, no en el objeto ⇒ es un rastro, no un
+   estado consultable del dataset;
+3. ⚠️ una fuente irresoluble **no bloquea** (`continue`) ⇒ el linaje puede quedar
+   incompleto **en silencio**.
+
+### ⇒ Los dos conceptos que faltaban en el mapa
+
+| # | Concepto | ① El modelo | ② De qué deriva | ③ Dónde estamos | ④ Quién dice NO |
+|---|---|---|---|---|---|
+| **22** | **El PROCESO como entidad de primera clase** (ETL·ELT·ML·ad-hoc con inputs/outputs) | **Atlas** `Process` · **UC** lineage de sistema | `dataset_transactions` (988) + `sourceRefs` ya declara las entradas | 🟡 **el rastro existe, el OBJETO no** | — |
+| **23** | ⭐⭐⭐ **Propagación de clasificación por el linaje**, con bloqueo por arista | **Atlas** (con Ranger aplicando) | `mergeUpstreamProvenance` **ya propaga** — pero campos de frontera, no etiquetas | 🟡 **el mecanismo está; le falta qué propagar** | el motor, vía política |
+
+> ⭐⭐ **La conclusión, y es la regla 46 en su forma más útil:** Atlas no nos sobra por
+> pequeño, nos sobra por **entero**. Lo que necesitábamos de él —el proceso como
+> objeto y la propagación por el linaje— **son dos conceptos, y uno de los dos ya
+> está a medio construir en nuestra puerta**.
+
+---
+
+## 5·ter · ⭐⭐⭐ LA DERIVACIÓN — el paradigma de Atlas, traído a nuestro sustrato
+
+> Decisión del owner: *«tomamos su paradigma como modelo y lo derivamos a nuestro
+> equivalente»*. De acuerdo — y la prueba del algodón es la de siempre (§2·4 del
+> approach): **¿de qué dato NUESTRO deriva cada pieza?** Lo que no derive de una tabla
+> que ya existe, no entra.
+
+| Atlas | Nuestro equivalente | ② De qué dato NUESTRO deriva | Estado |
+|---|---|---|---|
+| `Referenceable.qualifiedName` | **La coordenada** `(workspace, schema_id, name)` + `ds_<uuid>` | Ya sellada: índice único + trigger, y N·5 la hizo direccionable | 🏁 |
+| `Entity` / `Asset` | **El securable** `(kind, id)` | Mismo eje que grants, políticas y `access_events` — los tres cruzan con un `JOIN` | 🏁 |
+| `DataSet` | `datasets` (123) | — | 🏁 |
+| ⭐⭐⭐ `Process` (inputs/outputs) | **El proceso como securable** | ⭐ **Se PROYECTA del ledger, no se declara**: `dataset_transactions` (988) ya guarda writer, motor, destino y metadata; `sourceRefs` ya declara las entradas | 🟡 el rastro está, el objeto no |
+| **Lineage** | **Derivado**, nunca declarado — igual que en Atlas | `mergeUpstreamProvenance` ya acumula `sourceDatasetIds` en cada escritura por la puerta | 🟡 |
+| ⭐⭐⭐ `Classification` (tipada, **propagable**) | `tags` + `tag_assignments` sobre securables **y columnas** | Del **contrato de la ingesta** (concepto 13) y del clasificador (14) | ⛔ |
+| `Label` (suelta, sin tipo) | ⛔ **NO se deriva, y es deliberado** | Ya hay **cinco** vocabularios de etiqueta sin gobernar (§4·bis·②). Añadir un sexto **sin tipo ni propagación** empeora el problema que venimos a resolver | ⛔ a propósito |
+| `Relationship.propagateTags` (bloqueo por arista) | Un flag en el vínculo de linaje | La arista ya existe implícita en `sourceDatasetIds` | ⛔ |
+| `BusinessMetadata` | `datasets.metadata` (jsonb) | Ya existe | 🏁 |
+| `Glossary` / `Term` | **La ontología proyectada** — el norte | Del catálogo, que es lo que la hace contrato y no declaración | ⏳ |
+
+### ⭐⭐⭐ La decisión de diseño que sale de aquí, y no es la que parecía
+
+Lo más vistoso de Atlas es su **sistema de tipos EXTENSIBLE en runtime** (`typeDef`).
+Y es justo lo que **no** hay que derivar:
+
+> **Atlas tiene tipos extensibles porque su oficio es DESCRIBIR** — tiene que poder
+> representar cualquier sistema que exista. **El nuestro es GOBERNAR**, y un securable
+> que ningún punto de aplicación sabe aplicar no gobierna nada: es una fila.
+
+⇒ **Conjunto CERRADO y versionado de securables**, que es lo que hacen UC (TABLE ·
+VOLUME · MODEL · FUNCTION bajo el esquema) y Gravitino (filesets · models · topics).
+Regla 55: **su problema no es el nuestro.**
+
+**Pero el punto del owner sigue en pie, y es el que toca el código:** tópicos,
+contenedores, volúmenes, imágenes y tablas **no son cuatro niveles, son HERMANOS**.
+
+```ts
+// hoy — lib/governance/policy.ts:29
+SECURABLE_HIERARCHY = ['workspace','catalog','schema','dataset']  // lineal
+securableDepth(kind) => SECURABLE_HIERARCHY.indexOf(kind)         // la profundidad ES el índice
+```
+
+```
+lo que hace falta
+workspace › catalog › schema › { dataset | volume | topic | model | image }
+                                └── varios kinds a la MISMA profundidad
+```
+
+⇒ El cambio no es «un sistema de tipos»: es que **la profundidad deje de ser el índice
+de un array lineal y pase a ser el nivel en un árbol**, donde el nivel hoja admite
+hermanos. Acotado, pero toca las tres piezas que comparten eje —`decidePrivilege`, la
+resolución de políticas y `access_events`—, así que se hace **una vez y con test de
+invariante**, no por kind.
+
+⚠️ **Y con una condición que decide si esto gobierna o decora:** un kind nuevo sólo
+entra **con su punto de aplicación**. Un `topic` gobernable cuya lectura no pasa por
+ninguna puerta es exactamente el plano ontológico otra vez (regla 47).
+
+### Las tres salvaguardas — para no repetir el plano ontológico con mejor vocabulario
+
+1. ⭐ **Cada entidad nueva deriva de una tabla que YA existe** (`Process` ← el ledger;
+   el linaje ← `sourceDatasetIds`) — o no entra.
+2. ⭐ **Ni un segundo modelo de permisos.** El `can_execute_action_type` del plano
+   legacy nació así. Todo lo nuevo se autoriza con `privilege_grants` y `grantableOn`.
+3. ⭐ **Ni un segundo almacén.** El grafo de linaje **se proyecta**; no se materializa
+   en paralelo. Los 27.042 `objects` son el recordatorio de lo que cuesta la copia.
+
+---
+
+## 5·quater · ⭐⭐⭐ ABSORBER EN VEZ DE RECONSTRUIR — la viabilidad, explorada (2026-08-13)
+
+> Propuesta del owner: *«en vez de construir linaje nativo, tagging nativo y procesos
+> de primera clase, absorbemos lo que nos interesa y pasamos a tener estándares maduros
+> acoplados a gran escala; luego construimos alrededor»*.
+>
+> **Es viable. Y el candidato no es Atlas: son dos piezas, y una ya la tenemos.**
+
+### ⭐⭐ La distinción que lo desbloquea todo: hay DOS planos, y sólo uno se absorbe
+
+```
+PLANO DESCRIPTIVO   qué existe · de dónde viene · cómo se llama · qué contiene
+                    ⇒ SE ABSORBE. Es estándar, es voluminoso y no decide nada
+PLANO DE AUTORIDAD  quién puede · bajo qué política · con qué privilegio
+                    ⇒ SE DERIVA. Es nuestro, es pequeño y es lo único que dice NO
+```
+
+Este mapa ya lo tenía escrito sin sacarle la consecuencia: *«OpenMetadata / DataHub /
+Atlas — **aplican en ningún sitio**: describen»* (§5). Eso no era una pega: **era la
+señal de que se pueden absorber sin riesgo de retícula doble.**
+
+### La cadena, y es toda de estándares
+
+```
+Spark (nuestro cómputo)  ──spark.extraListeners──▶  OpenLineage
+   el linaje NO se construye: lo EMITE el motor, y a nivel de COLUMNA
+                                     │  eventos (spec abierta, portable)
+                                     ▼
+OpenMetadata  ──▶ catálogo · discovery · tags · glossary · lineage col-level
+   entidades de primera clase: tabla · topic · container · pipeline · ML model · dashboard
+```
+
+| Pieza | Qué aporta | Coste real |
+|---|---|---|
+| ⭐⭐⭐ **OpenLineage** | **El productor.** Un listener de Spark emite linaje **a nivel de columna**, con soporte de Iceberg. Es una **spec**, no un producto | Un jar + config en el CR de Spark. **No consume `CPUS_ALL_REGIONS`** |
+| ⭐⭐ **OpenMetadata** | **El consumidor.** Catálogo, discovery, tags/classifications/glossary, contratos y data products; **consume OpenLineage** por Kafka/Kinesis y tiene agente de Spark | ⚠️ Servidor + base + OpenSearch. **Fuera del cluster** — ya vivía en su propia VM |
+
+### 🏁 Y lo que ya teníamos, medido hoy
+
+```
+VM carbon-openmetadata (34.168.67.167)   puerto 22 ⛔ · puerto 8585 ⛔   ⇒ CAÍDA
+```
+
+⇒ **La absorción no empieza de cero: empieza por reencender lo que ya se pagó.** Y este
+mapa lo tenía degradado a *«productor de etiquetas»* como si fuera un consuelo — **es
+exactamente el papel correcto**, y con OpenLineage delante deja de ser poco.
+
+### ⭐⭐ Por qué esto NO repite el error del plano ontológico
+
+El plano legacy falló por dos cosas (§3·7): escribía sin pasar por la puerta y **tenía
+su propio modelo de permisos**. La absorción sólo es sana con la dirección declarada:
+
+```
+Index  ──DERIVA──▶  OpenMetadata          (proyección descriptiva · NUNCA al revés)
+Index  ──DECIDE──▶  la cara · la puerta · el motor     (la autoridad no se absorbe)
+```
+
+⛔ **Las policies y los roles de OpenMetadata se quedan APAGADOS**, igual que el OpenFGA
+de Lakekeeper. Encenderlos sería la segunda retícula, que es el error de siempre con
+mejor vocabulario.
+
+⚠️ **Y la excepción que hay que decidir a propósito:** las etiquetas que OM *produce*
+(clasificación automática) **vuelven** hacia Index. Ése es el único flujo inverso
+legítimo, y tiene que entrar como **propuesta**, no como hecho — con revisión humana,
+que es lo que el propio estándar recomienda para clasificación automática (concepto 14).
+
+### La viabilidad, por pasos y con gate
+
+| | Paso | Gate |
+|---|---|---|
+| 🏁 **L·0** | Estado del cluster y de las VMs | **MEDIDO** (§5·quinquies) — ⛔ la VM de OM **no existe** |
+| 🏁 **L·1** | ⭐⭐ **¿emite el motor linaje a nivel de columna?** | **VERDE** (§5·quinquies) |
+| **L·2** | Levantar OM y conectarle el emisor | Una tabla derivada por la puerta aparece con su origen **sin que nadie lo declare** |
+| **L·3** | ⭐⭐⭐ **La proyección Index → OM**: securables, dueños y coordenada | 🟡 **medio resuelto por el estándar**: el `symlinks` ya trae la coordenada (§5·quinquies·③) |
+| **L·4** | Las etiquetas producidas **vuelven como propuesta** | Una clasificación de OM llega a Index **sin aplicarse sola** |
+| ⛔ **L·5** | *(no se hace)* encender policies/roles de OM | — |
+
+### Lo que NO resuelve, y hay que decirlo
+
+1. ⛔ **Sigue sin aplicar nada.** OM describe; el `NO` lo siguen diciendo la cara, la
+   puerta y el motor. La absorción **no adelanta** la política de celda.
+2. ⚠️ **El linaje que emite Spark cubre lo que pasa por Spark.** La ingesta actual
+   (Node + PyIceberg) **no emite nada** ⇒ otro motivo para que la ingesta sea una
+   sentencia (`ingesta-como-query-approach.md`).
+3. ⚠️ **Un segundo almacén de metadatos existe y hay que operarlo.** Lo que lo hace
+   aceptable es que **es reemplazable**: los eventos son de una spec abierta, así que
+   el productor sobrevive al consumidor.
+
+> ⭐⭐⭐ **La regla que esto deja:** *se absorbe lo que DESCRIBE y se deriva lo que
+> DECIDE.* Y el criterio para saber en cuál estás: **si apagar esa pieza deja pasar una
+> operación que antes se rechazaba, no era descriptiva.**
+
+---
+
+## 5·quinquies · 🏁 L·0 y L·1 — MEDIDOS (2026-08-13)
+
+### ① El terreno
+
+```
+GKE  1 nodo n2-standard-4 · CPU 88 % · memoria 87 % (requests)
+     namespaces con carga:  spark 4  ·  catalog 1 (el IRC de Gravitino)  ·  stackable-operators 6
+```
+
+⛔ **Y la VM de OpenMetadata NO EXISTE.** No está caída: no está.
+
+```
+ssh 34.168.67.167     puerto 22 ⛔ · puerto 8585 ⛔
+gcloud compute instances list   trino-k8s → sólo el nodo del GKE
+                                primeval-rain-… → ninguna
+                                compact-idiom-… → Compute API nunca habilitada
+```
+
+⚠️ **Pero el stand-up está versionado**: `infra/openmetadata/` (compose, override, Caddy,
+`env.example`) + `docs/runbooks/openmetadata-standup.md`. ⇒ **L·2 no es investigar, es
+reejecutar** — con una corrección importante: el camino que OM tenía al Warehouse era
+**por Trino**, y Trino salió del cluster el 08-12. La ruta nueva es mejor y es la de
+este approach: **el linaje se lo da OpenLineage y la identidad se la da Index**, no un
+motor de perfilado.
+
+### ② 🏁 L·1 · **el motor EMITE linaje a nivel de columna, y con Spark 4.1.2**
+
+`infra/gke/l1-openlineage-gate.yaml` · Job desechable, `--master local[1]`, **sólo
+lectura**, sin tocar el CR `carbon-connect` (cablearlo ahí reinicia Spark Connect y con
+él la sesión caliente del editor: primero se mide, después se cablea).
+
+```
+GATE 1  el listener CARGA con Spark 4.1.2-stackable26.7.0   ← NO estaba documentado
+GATE 3  lectura de carbon.main.default.bronze_clientes OK · 3 filas   ← por LA CARA
+GATE 4  eventos = 16 · con inputs Y outputs = 6
+GATE 5  outputs con columnLineage = 9
+GATE FINAL  VERDE
+```
+
+⭐ **El coste de la absorción es una coordenada Maven y tres `--conf`** — el mismo
+mecanismo que ya trajo Iceberg y el driver JDBC:
+
+```
+--packages io.openlineage:openlineage-spark_2.13:1.52.0
+--conf spark.extraListeners=io.openlineage.spark.agent.OpenLineageSparkListener
+--conf spark.openlineage.transport.type=…
+```
+
+⭐ **Y un campo que no buscábamos:** cada transformación de columna viene con
+`"masking": false`. **El estándar ya modela si una transformación ENMASCARA** ⇒ el día
+que exista la máscara de columna (concepto 7), el linaje sabrá decir por dónde viajó un
+dato enmascarado. No hay que pedirlo: viene puesto.
+
+### ③ ⭐⭐⭐ La identidad viene RESUELTA — y es nuestro propio paradigma de nombres
+
+Lo primero que emitió fue inquietante: nombra nuestra tabla **por su ubicación**.
+
+```
+s3://lakehouse :: warehouse/019f1a5f-3a4f-7972-8bea-77e92a58ddbf
+```
+
+Pero el facet `symlinks` lleva la otra mitad:
+
+```json
+{"namespace": "https://app.paladio.io/api/iceberg",
+ "name": "main.default.bronze_clientes", "type": "TABLE"}
+```
+
+⇒ **El namespace es LA CARA y el nombre es la COORDENADA LÓGICA.** No hay traductor que
+escribir: el motor emite el linaje ya atado a nuestro catálogo.
+
+> ⭐⭐ **Y fíjese en la forma:** OpenLineage nombra por **ubicación** y pone la
+> **coordenada** en el symlink — es exactamente *nombre ≠ ubicación*, el paradigma que
+> N·1–N·5 nos costó cinco iteraciones. **El estándar llegó a la misma separación por su
+> cuenta**, y eso es la mejor señal de que el modelo encaja: cuando dos sistemas que no
+> se conocen resuelven igual, no es una convención, es la estructura del problema.
+>
+> ⚠️ Con su reverso, que hay que decir: es **la misma trampa de T·1·0**. Quien consuma
+> estos eventos leyendo `name` en vez de `symlinks` resolverá por ubicación y perderá
+> el nombre — el bug que ya nos costó una tarde, esperando en un campo nuevo.
+
+### ④ ⭐⭐ ¿OM y OL **los dos en el cluster**? — sí, y el motivo no es la elegancia
+
+Pregunta del owner. La respuesta corta: **OpenLineage ya está en el cluster** (es un
+listener dentro del driver de Spark, no un servicio), así que la pregunta real es sólo
+sobre OpenMetadata. Y sí — pero por una razón que sale de lo medido hoy, no de que
+quede más limpio:
+
+> ⭐⭐⭐ **Lo que se perdió no fue una máquina: fue un despliegue NO DECLARADO.** La VM se
+> levantó con `scp` + `docker compose up` siguiendo un runbook, y desapareció sin que
+> nadie se enterara. Un manifiesto en el repo aplicado al cluster **se puede volver a
+> aplicar**; un procedimiento manual sólo se puede volver a ejecutar — y sólo si alguien
+> se acuerda. **La reproducibilidad no es una virtud del k8s: es lo que hoy nos faltó.**
+
+**El presupuesto, medido (no estimado):**
+
+```
+CPUS_ALL_REGIONS   límite 12 · uso 4   ⇒ quedan 8
+europe-west1       CPUS 32 · N2_CPUS 32 (holgado: el techo es el global)
+nodo actual        n2-standard-4 · CPU 88 % · memoria 87 %   ⇒ ⛔ NO cabe aquí
+```
+
+⇒ **Cabe un segundo nodo** (`n2-standard-4` → 8/12, quedan 4 de margen). Y debe ser un
+**node pool aparte con taint**: Spark está al 88 % y OM no puede provocarle desalojos.
+Es la misma disciplina de G·1 —*«si no cabe, que lo diga el planificador y no lo pague
+Spark»*— aplicada un nivel más arriba.
+
+**Dónde vive cada estado, y el criterio es la CRITICIDAD, no la comodidad:**
+
+| Pieza | Dónde | Por qué |
+|---|---|---|
+| **OpenLineage** | 🏁 **ya en el cluster** | Es un jar en el driver. Ni pod ni cuota |
+| **OM server** | node pool nuevo, con taint | Sin estado propio |
+| **OpenSearch de OM** | el cluster, con PVC | **Índice reconstruible**: perderlo es reindexar ⚠️ pide `vm.max_map_count=262144` en el nodo — en GKE/COS eso es un DaemonSet privilegiado, y es fricción real |
+| ⭐ **La BD de OM** | **la base gestionada de `europe-west1`** (§8·quater·bis, opción A) | Ya hay que crearla para el catálogo; un esquema más sale casi gratis y **quita un PVC** |
+
+⭐⭐ **Y el matiz que hace esto distinto de la opción B del §8·quater·bis** (que se
+descartó): allí el estado era **la base del catálogo, donde vive la atomicidad del
+lakehouse**; aquí es **una proyección descriptiva**. Perder OM es **reingerir**; perder
+el catálogo es perder el gobierno. **El mismo argumento no se aplica a los dos: lo que
+decide dónde vive un estado es si su pérdida es reconstruible.**
+
+---
+
+## 5·sexies · ⭐⭐⭐ ¿LA CAPA ONTOLÓGICA/AGÉNTICA **SOBRE** OM? — NO, y el motivo es estructural
+
+> Pregunta del owner: *«¿construimos nuestra capa ontológica/agéntica sobre OM? Porque
+> entonces usamos SUS guardarraíles, y me sigue pareciendo una arquitectura inconexa
+> —sobre todo si queremos contexto a nivel enterprise»*.
+>
+> **El instinto es correcto y el motivo no es de gusto. Es éste:**
+
+### ⭐⭐⭐ El espacio de ACCIÓN no se puede proyectar
+
+Nuestro norte lo dice ya: *«un agente no consume un espacio de exploración: consume un
+**ESPACIO DE ACCIÓN ACOTADO**»*. Y un espacio de acción es, por definición,
+**(lo que existe) ∩ (lo que ESTE principal puede hacer)**.
+
+```
+lo que EXISTE          lo sabe OM      (proyección descriptiva)
+lo que PUEDES hacer    lo sabe INDEX   (la retícula, con herencia e implicaciones)
+el ESPACIO DE ACCIÓN   sólo lo puede calcular quien tiene LAS DOS
+```
+
+⇒ Si el agente pregunta a OM, OM contesta **lo que OM sabe**, no lo que ese agente
+puede tocar. Para filtrarlo, OM necesitaría **nuestra retícula dentro** — y eso es la
+segunda retícula que llevamos toda la sesión evitando.
+
+> ⛔ **Un contexto sin filtrar no es contexto: es un catálogo de cosas que no puedes
+> usar.** Y para un agente es peor que no tener nada, porque planifica sobre él y
+> fracasa al ejecutar.
+
+### ⛔ Y lo que perderíamos es exactamente la CUÑA del producto
+
+La tesis de plataforma es que **el cliente compra CONTEXTO** y que la ventaja es tener
+el **catálogo NATIVO**. Si el contexto lo sirve OM:
+
+- el contexto sale de una **proyección**, que puede ir rancia, incompleta o desincronizada;
+- la ontología derivaría del modelo de **OM**, no del nuestro ⇒ regla 46: *un tipo que
+  no deriva del catálogo es una declaración*;
+- y el catálogo deja de ser nativo, que **es la cuña**.
+
+⇒ **La incomodidad del owner no es arquitectónica: es de posicionamiento.** Construir
+el producto sobre el modelo de otro es cómo se deja de tener producto.
+
+### ✅ El reparto que sí funciona — UNA superficie agéntica, la nuestra
+
+```
+        ┌──────────── LA CAPA AGÉNTICA (nuestra) ────────────┐
+agente ─▶│  compone: espacio de acción = catálogo ∩ retícula │
+        └───────┬──────────────────────────────┬────────────┘
+                │ pregunta (lectura)           │ ejecuta
+                ▼                              ▼
+        OpenMetadata                      JUNCTION — la puerta
+        glosario · clasificación          decide, firma, deja asiento
+        contrato · linaje · calidad
+```
+
+- **El agente NO habla con OM.** Hablamos nosotros. OM es un **servicio interno**, no
+  una plataforma sobre la que nos apoyamos.
+- ⛔ **Su MCP no se expone a nuestros agentes.** No es un olvido: su MCP autoriza con
+  *«any role or policy defined»* **de OM** ⇒ en el momento en que un agente actúe por
+  ahí, apagar OM cambiaría lo que se puede hacer, y por la regla 66 **eso demuestra que
+  ya no era descriptivo**.
+- ⭐ Y así **no hay dos superficies agénticas**, que era justo lo «inconexo» que el
+  owner señalaba.
+
+### 🧪 La prueba del algodón de esta absorción
+
+> ⭐⭐⭐ **Si apagar OM nos deja sin contexto, lo pusimos en el sitio equivocado.**
+
+Lo que OM produce —etiquetas, contratos, términos— **aterriza en Index como propuestas**
+(L·4) y **la verdad vive en Index**. Si OM desaparece mañana —como desapareció su VM—
+perdemos la superficie de curación y el perfilador, **no el contexto**. Eso es lo que
+hace la absorción reversible, y es la diferencia entre **usar** una herramienta y
+**depender** de ella.
+
+⇒ Y por eso el orden importa: **primero el modelo en Index** (etiquetas, contrato,
+proceso como securable), **después OM** como el sitio donde se curan y se enriquecen.
+Al revés, el modelo lo acabaría dictando su esquema.
+
+---
+
+## 5·septies · ⭐⭐⭐ GOBERNAR ACTIVOS HETEROGÉNEOS — el panorama, y quién ya está en casa
+
+> Pregunta del owner: *«¿qué alternativas más completas existen que podamos absorber,
+> teniendo en cuenta que el catálogo necesita gobernar tópicos, imágenes, datos,
+> modelos y volúmenes bajo un sistema gobernado enterprise e2e?»* — y con el añadido de
+> que **los agentes consumen permisos, tipos, guardarraíles y entornos acotados**.
+
+### Los candidatos, con lo que gobiernan de verdad
+
+| | Qué objetos GOBIERNA | Autoridad | Veredicto |
+|---|---|---|---|
+| ⭐⭐⭐ **Apache Gravitino** | `CATALOG · SCHEMA · TABLE · COLUMN · **FILESET** · **TOPIC** · ROLE · METALAKE` · **catálogo de MODELOS** (0.9+) · 20+ tipos de catálogo: relacional, fileset, messaging, model | **RBAC unificado entre catálogos** (1.2.0, marzo 2026) | 🏁 **YA ESTÁ EN EL CLUSTER** (G·1, el IRC). Su lista es, literalmente, la del owner |
+| ⭐⭐ **Unity Catalog OSS** | tables · views · **volumes** · functions · **models** · services, en 3 niveles. Apache-2.0, LF AI & Data | Todo activo es un **securable** | ⭐ **El MODELO de referencia** —ya es el que copiamos— pero el servidor está en **0.1 / sandbox**, y ⛔ **el ABAC no es del OSS** (§1·1) |
+| **Apache Polaris** | Iceberg (+ *generic tables*) | grants propios · Ranger externo (1.5.0) | ⛔ No cubre modelos, volúmenes ni tópicos |
+| **Apache Atlas** | tipos abiertos (cualquier cosa) | ⛔ ninguna — aplica Ranger | ⛔ Descartado (§5·bis): no cabe y no aplica |
+| **Apache Egeria** | metadatos enterprise, muy amplio | frameworks de gobernanza | ⛔ Mismo criterio que Atlas: peso enorme, y su punto de aplicación no es el nuestro |
+
+⭐ **Y el dato que mira al futuro del owner:** Unity Catalog está llevando sus *ABAC
+Grant Policies* a **modelos**, y anuncia extenderlas a **componentes de IA — servicios
+MCP y AGENTES— además de tablas y volúmenes**. ⇒ **El agente como securable no es una
+idea nuestra: es hacia donde va el estándar.** Nuestro vocabulario ya lo admite
+(`PrincipalKind = 'user' | 'service' | 'agent' | 'job'`), y sigue sin un solo sujeto de
+tipo `agent`.
+
+### ⭐⭐⭐ Y aquí aparece la consecuencia que no estaba vista
+
+La regla de §5·ter era: **un kind nuevo sólo entra con su punto de aplicación.** Ahora
+mírese dónde están los nuestros:
+
+```
+tabla Iceberg   ⇒ la cara /api/iceberg  +  la puerta          🏁 los tenemos
+topic Kafka     ⇒ ¿?                                          ⛔ ninguno
+fileset/volumen ⇒ ¿?                                          ⛔ ninguno
+modelo          ⇒ ¿?                                          ⛔ ninguno
+```
+
+⇒ **Nuestro punto de aplicación cubre exactamente UN tipo de activo.** Gobernar tópicos,
+volúmenes y modelos no es añadir filas a `securable_kind`: es **construir tres puertas
+nuevas**… o usar las que Gravitino ya tiene.
+
+> ⭐⭐ **Por eso el primer activo NO-TABLA que se quiera gobernar FUERZA la decisión que
+> el §8·quinquies·② dejó abierta.** No es una decisión de catálogo: es la única forma de
+> que un `topic` gobernado no sea una fila decorativa.
+
+| | Rama | Qué implica con activos heterogéneos |
+|---|---|---|
+| **A** · la cara delante, Gravitino detrás e inerte | Habría que **construir** el punto de aplicación de cada tipo nuevo. Es reconstruir lo que ya existe |
+| ⭐ **B** · Gravitino aplica, **Index proyecta** | Se usa su RBAC unificado como **destino de proyección** — el mismo patrón que él ya usa con Ranger, y que nosotros ya usamos con `workspace_members` → grants. **Index sigue siendo el origen** |
+
+⇒ **Recomendación: seguir entrando por A para tablas —donde nuestro punto de aplicación
+ya existe y funciona— y diseñar B para todo lo demás.** Es lo que el mapa ya recomendaba
+(*«entrar por A y diseñar para B»*), sólo que ahora se sabe **qué** lo dispara: no un
+plan, sino el primer tópico o el primer modelo que alguien quiera gobernar.
+
+⚠️ **Con la condición de siempre, que aquí es más importante que nunca:** la retícula de
+Gravitino es un **destino**, jamás una segunda fuente. El día que alguien conceda
+directamente allí, hay dos verdades — y ésa es la avería que este mapa lleva entero
+intentando evitar.
+
+---
+
+## 5·octies · ⭐⭐⭐ LA FRONTERA — Gravitino, Index y quién aplica de verdad
+
+### ① Gravitino ↔ OpenLineage: es su **CONSUMIDOR**, y resuelve nuestra identidad
+
+Gravitino trae un **framework de linaje pluggable que recibe eventos OpenLineage**, con
+sink a Marquez. Y —lo que más nos toca— **un plugin de Spark propio que extrae el linaje
+y TRADUCE los identificadores de dataset a identificadores de Gravitino**, con linaje de
+columna y **a través de catálogos heterogéneos**: fileset · Iceberg · Hudi · Paimon ·
+Hive · Model.
+
+⇒ Es exactamente el problema que L·1 midió: el motor nombra por **ubicación**
+(`s3://lakehouse/warehouse/<uuid>`) y deja la coordenada en `symlinks`. Gravitino
+**hace esa traducción de serie**.
+
+> ⚠️ **Y con eso aparece un solape que hay que decidir, no ignorar: dos sinks de
+> linaje.** Gravitino y OpenMetadata pueden consumir los mismos eventos. **No es
+> redundancia gratuita** —OM aporta glosario, clasificación PII, contratos, calidad y
+> superficie de curación; Gravitino aporta el linaje unificado **entre tipos de
+> activo**— pero mandar los eventos a los dos sin decidir cuál es autoritativo es cómo
+> se acaba con dos grafos que discrepan. `[decidir]`
+
+### ② «RBAC unificado entre catálogos» — qué es exactamente
+
+```
+Privilege × SecurableObject × Role  →  User | Group
+   securables: METALAKE · CATALOG · SCHEMA · TABLE · TOPIC · FILESET · ROLE (+ MODEL)
+   privilegios: de gestión (CREATE, DELETE) y de operación (SELECT_TABLE, MODIFY_TABLE…)
+```
+
+**«Unificado» significa un solo vocabulario para TODOS los tipos de catálogo** — el
+mismo `Role` concede sobre una tabla Iceberg, un tópico Kafka y un fileset — en vez de
+un modelo de permisos por sistema (el de Hive, el de Kafka, el de MySQL…). **Es
+literalmente nuestro modelo, con otros nombres**, extendido a activos que nosotros no
+tenemos.
+
+### ③ ⭐⭐⭐ Y AQUÍ ESTÁ LA RESPUESTA A «¿NOS OPACA?» — **Gravitino NO APLICA**
+
+De su propia documentación de control de acceso:
+
+> *«Gravitino doesn't support metadata authentication. It means that Gravitino won't
+> check the privileges when Gravitino receives the requests.»*
+
+⇒ **Gravitino ADMINISTRA quién tiene qué; la aplicación la DELEGA** («authorization
+push-down») a Ranger o al control de acceso del sistema subyacente.
+
+```
+Gravitino     define QUIÉN puede           ⇒ una DECLARACIÓN
+Ranger/otro   comprueba SI pasa            ⇒ la APLICACIÓN
+```
+
+> ⭐⭐ **No es que no queramos que Gravitino aplique: es que NO APLICA.** El puesto de
+> «el que dice NO» **sigue vacante**, y hoy lo ocupamos nosotros (la cara + la puerta).
+> Eso responde la pregunta del owner de forma tajante: **una implementación madura de
+> Gravitino no opaca a Index en lo que Index hace de verdad — sólo en el vocabulario.**
+
+⚠️ **Reserva del instrumento, dicha:** eso es la doc de **0.9.0-incubating**; en 1.2.0
+medimos que `planTableScan` lleva `@AuthorizationExpression`, así que **su postura ha
+cambiado entre versiones**. Lo que no cambia es el alcance: donde aplique, aplicará
+sobre **operaciones de metadatos de su API**, nunca sobre los bytes. `[medir en 1.2+]`
+
+### ④ Qué de Index quedaría opacado, honestamente
+
+| Pilar de Index | ¿Lo cubre Gravitino? |
+|---|---|
+| **Taxonomía** (`catalogs · schemas · datasets · tenant_warehouses`) | ⚠️ **SÍ** — es su oficio. Aquí hay solape real |
+| **Retícula** (`privilege_grants` + cadena) | ⚠️ **Solapa el vocabulario, NO la aplicación** ⇒ destino de proyección |
+| **Ledger** (`dataset_transactions · iceberg_sync_log · schema_versions`) | ⛔ **NO.** Es nuestro control-plane de escritura |
+| **Uso** (`access_events`) | ⛔ **NO.** El suyo audita su API; el nuestro registra **decisiones de nuestra puerta** |
+| **Política** (`policies · policy_attachments`) | ⛔ **NO.** No tiene política de celda (medido en §8·1·f) |
+| **El lazo con el PRODUCTO** (`project_files`, tiers, la coordenada que ve la UI) | ⛔ **NO, y no puede.** Index no es un catálogo: es un **plano de control de producto** |
+
+### ⑤ 🖼️ La vista idílica, con la frontera trazada
+
+```
+┌──────────────────────────────────────────────────────────────────────────────┐
+│ ⑤  SUPERFICIE AGÉNTICA  (nuestra, única)                                     │
+│    espacio de acción = lo que EXISTE ∩ lo que ESTE principal PUEDE           │
+└───────────────┬─────────────────────────────────────────┬────────────────────┘
+                │ ejecuta                                 │ pregunta (sólo lee)
+┌───────────────▼─────────────────────────────┐   ┌───────▼────────────────────┐
+│ ④  APLICACIÓN — el único que dice NO        │   │  DESCRIPTIVO (al lado)     │
+│    la puerta (Junction) · la cara /api/iceberg│  │  OpenMetadata              │
+│    ¿puede esta PERSONA? · ¿puede este MOTOR? │   │  glosario · clasificación  │
+└───────────────┬─────────────────────────────┘   │  contrato · calidad        │
+                │ pregunta a…                      └───────▲────────────────────┘
+┌───────────────▼─────────────────────────────┐            │ eventos
+│ ③  AUTORIDAD — INDEX                        │            │
+│    retícula · políticas · etiquetas ·       │   ┌────────┴────────────────────┐
+│    contratos · ledger · lazo con el producto│   │  OpenLineage (en el motor)  │
+│    ⭐ ORIGEN de toda proyección              │   │  ya emite, a nivel COLUMNA  │
+└───────────────┬─────────────────────────────┘   └─────────────────────────────┘
+                │ proyecta ─────────────┐
+┌───────────────▼─────────────────────┐ │
+│ ②  CATÁLOGO — Gravitino / Lakekeeper│◀┘  su retícula = DESTINO, nunca fuente
+│    qué existe · dónde · CAS del commit│
+│    ⛔ define, NO aplica               │
+└───────────────┬─────────────────────┘
+┌───────────────▼─────────────────────┐
+│ ①  BYTES — R2 · no saben de nadie   │
+└─────────────────────────────────────┘
+```
+
+### ⑥ ⭐⭐⭐ «¿Gravitino es como Lakekeeper pero más completo?» — SON DOS ARTEFACTOS
+
+⚠️ **Y llevamos varias secciones mezclándolos.** Lo desplegado (G·1) es el **IRC
+server**: Iceberg y **nada más**. Todo lo hablado en §5·septies —tópicos, filesets,
+modelos, RBAC unificado, linaje OpenLineage— es del **servidor COMPLETO**, que **no está
+desplegado**. Es la regla 8·ter aplicada a nosotros mismos: *no contar como propia una
+capacidad que no está encendida*.
+
+**El IRC contra Lakekeeper, medido hoy** (`GET /iceberg/v1/config` desde dentro del
+cluster — `endpoints[]`, que es lo autoritativo):
+
+| | Lakekeeper (25) | **Gravitino IRC (24)** |
+|---|---|---|
+| Registro + **CAS del commit** | ✅ el núcleo | ✅ |
+| ⭐ `…/tables/{table}/credentials` (**vending**) | ✅ | ✅ **MEDIDO** — era el riesgo: sin él no podría sustituirlo, porque hoy Spark lee con `vended-credentials` |
+| ⭐⭐ `POST …/tables/{table}/plan` | ⛔ | ✅ **la diferencia real** |
+| `POST …/namespaces/{ns}/register` (migrar) | ✅ | ✅ ⇒ el re-registro es viable |
+| Vistas (CRUD completo) | ✅ | ✅ |
+| `…/tables/{t}/metrics` | ✅ | ✅ *(la ruta que nuestra cara deja fuera y ensucia el log de todo motor)* |
+| ⛔ `POST /v1/{prefix}/transactions/commit` | ✅ **declarado** (sin estrenar) | ⛔ **NO lo declara** |
+| Warehouses por inquilino (9) | concepto propio | son **catálogos** del metalake ⇒ **hay que traducir** |
+| Soft-delete 7 días (P·3) · OIDC Keycloak | ✅ | ⏳ **sin comprobar** |
+
+⭐ Y sus `defaults` ya vienen con R2 resuelto: `s3.path-style-access=true` ·
+`client.region=auto` · el endpoint de R2 · `S3FileIO`.
+
+> ⇒ **Respuesta exacta: el IRC de Gravitino es un Lakekeeper con `/plan` y sin commit
+> multi-tabla.** Un cambio en cada dirección, no una mejora limpia. **Lo «más completo»
+> vive en el metalake — que es otra decisión, otro despliegue y otro coste.**
+>
+> ⚠️ Y el commit multi-tabla no es un detalle: `sustrato-07` §7 lo tiene listado como
+> *«la capacidad ya está comprada»* para la deuda **⛔⛔ «una escritura toca UNA tabla»**.
+> Migrar hoy la **desharía**. `[medir si 1.2+ lo declara]`
+
+**Las tres reglas que sostienen la frontera:**
+
+1. **INDEX DEFINE · LA PUERTA APLICA · EL CATÁLOGO REGISTRA · OM DESCRIBE.** Cuatro
+   verbos, cuatro sitios, cero solapes de autoridad.
+2. **Todo lo que baja del ③ es una PROYECCIÓN** — la retícula de Gravitino, las entidades
+   de OM. Nunca al revés, salvo lo que entra **como propuesta** (clasificación).
+3. ⭐ **El agente sólo tiene UNA puerta**, y es la ⑤. Ni el MCP de OM ni el catálogo son
+   superficie agéntica.
+
+---
+
+## 5·nonies · ⭐⭐⭐ VENDING vs POLÍTICA DE FILA — qué dice el estándar, y una corrección propia
+
+> Pregunta del owner: *«¿quién firma según el estándar —el catálogo, el motor, la cara o
+> nadie? ¿Por qué tanta fricción entre el vending y la política de fila? ¿Cómo lo
+> resuelven los jugadores?»*
+>
+> ⛔ **La respuesta desmiente la salida D que este mismo documento proponía.**
+
+### ① Quién firma, según el estándar: **NADIE. El catálogo VENDE**
+
+El mecanismo de primera clase de la spec Iceberg REST es la **credencial vendida**:
+`…/tables/{t}/credentials` y el bloque `storage-credentials` del `loadTable`. Temporal,
+acotada a la tabla, con refresco. **Es lo que Lakekeeper hace hoy y lo que C·2·b midió
+(855 s).**
+
+⚠️ **El remote signing NO es el camino estándar**: es una extensión del cliente
+(`S3V4RestSignerClient`), no la recomendación de la spec. ⇒ **Proponerlo era apartarse
+del estándar creyendo acercarse a él.**
+
+### ② Por qué hay fricción: **no es de implementación, es estructural**
+
+```
+Iceberg es un FORMATO DE FICHEROS.
+Quien recibe acceso al fichero —por credencial o por firma— lee el fichero ENTERO.
+⇒ filtro de fila y máscara de columna son INCOMPATIBLES con el acceso directo,
+   salvo que confíes en el motor.
+```
+
+Firmar cada petición **no arregla eso**: da granularidad de **fichero**, no de fila.
+
+### ③ Cómo lo resuelven los jugadores: **cortándolo, no resolviéndolo**
+
+Unity Catalog, literal en su documentación:
+
+> *«Tables with row filters or column masks … are not supported with credential
+> vending.»* · *«You cannot use Iceberg REST catalog or Unity REST APIs to access tables
+> with row filters or column masks.»*
+
+Y Delta Sharing igual: no se comparten tablas con RLS/CM de nivel tabla.
+
+| Jugador | Qué hace con una tabla que tiene política |
+|---|---|
+| **Unity Catalog** | **La saca del acceso directo.** Ni vending ni Iceberg REST ⇒ sólo por su motor de confianza |
+| **Snowflake** | Igual: su motor. Las Iceberg tables externas van sin políticas |
+| **Polaris** | Manda el grano fino *«a la capa del motor»* |
+| **Dremio** | Catálogo grueso + motor fino |
+| **Trino / Starburst** | Motor de confianza con OPA/Ranger |
+
+⇒ **Nadie aplica grano fino en el catálogo. El patrón universal es: si hay política, el
+acceso directo se CORTA y sirve un motor de confianza.**
+
+⭐ **La única excepción, y es de 2026:** UC anunció **Preview de control de acceso fino
+para motores externos** — *«the first and only catalog to support cross-engine ABAC»*,
+con filtros y máscaras **basados en etiquetas**. Está en **Preview**, y es exactamente
+la frontera del sector.
+
+### ④ ⇒ Qué deberíamos hacer nosotros — y **la corrección**
+
+> ⛔⛔ **La salida D (remote signing) queda RETIRADA como plan.** Su premisa era *«el
+> vending hay que abolirlo igual»*. **Falso:** el vending temporal **es el estándar** y
+> lo que hay que abolir es **el acceso directo a las tablas CON política** — que es otra
+> cosa y no cuesta latencia por fichero.
+
+**El patrón que sí toca copiar, y del que ya tenemos las dos mitades:**
+
+```
+tabla SIN política  →  vending temporal por el catálogo     ← lo de hoy, y es el estándar
+tabla CON política  →  NO se sirve por Iceberg REST
+                       se sirve por LA PUERTA (Junction + Spark), que es
+                       nuestro motor de confianza y ya aplica gobernanza
+```
+
+⭐⭐ **Y ésta es la mejor noticia del análisis: no hay que construir el motor de
+confianza — lo tenemos.** Junction + `plan-reader` + Spark es exactamente la pieza que
+UC llama *su motor*, y el SQL Editor ya pasa por ahí. Lo que falta no es infraestructura:
+es **la política** (concepto 7) y **las etiquetas** (concepto 6) que la hacen escalable.
+
+### ⑤ Lo que esto le hace al cutover
+
+⚠️ **El bloqueo de C·2·b sigue, pero por el motivo CONTRARIO al que dije.** No es que
+haya que abolir el vending: es que **hay que conservarlo**, porque es el estándar — y
+Gravitino no sabe vender temporales contra R2.
+
+| | Salida | Estado |
+|---|---|---|
+| ⭐ **A** | Parar el cutover. El IRC queda en pie, durable, con sus 9 catálogos | **la posición** |
+| ⭐⭐ **B** | **Que Gravitino sepa vender temporales de R2** — contribuir el provider | **sube a salida buena**: es *conservar el estándar*, no inventar |
+| **C** | Que el vending lo sirva la cara | Posible, pero es reimplementar lo que el catálogo ya hace |
+| ⛔ **D** | Remote signing | **RETIRADA**: no es el estándar, y no compra la política de fila |
+
+> ⭐⭐⭐ **La regla que deja este episodio:** *«esto habría que quitarlo de todas formas»*
+> es la coartada más cómoda para justificar un rodeo. **Antes de apoyarse en ella, hay
+> que comprobar que el estándar también lo quita** — y aquí no lo quita: **lo tiene como
+> mecanismo central, y lo que corta es otra cosa.**
 
 ---
 
@@ -633,7 +1485,27 @@ como refactor.
 
 ### 8·7 · ⛔ Y DOS HALLAZGOS EN NUESTRO CÓDIGO QUE TOCAN A LO ANTERIOR
 
-#### ① La afirmación «hoy vendamos credencial STS» **NO está medida**
+#### ① 🏁 MEDIDA (2026-08-13): **SÍ vendamos temporal, ~855 s**
+
+> `scripts/warehouse/c2b-que-vende-lakekeeper.ts` — contra el warehouse **compartido**,
+> que es el que sirve:
+>
+> ```
+> s3.session-token (692 chars) · expiration-time · s3.session-token-expires-at-ms
+> client.refresh-credentials-endpoint          ⏱️ caduca en 855 s (~14 min)
+> ```
+>
+> ⇒ **La afirmación era CIERTA**, y ahora tiene comando detrás. Con ella queda
+> confirmado el §5·3: *mientras se venda credencial para leer el Parquet directo,
+> cualquier política de fila es decorativa*. Y **bloquea el cutover de catálogo**
+> (`irc-cutover-approach.md` §6·sexies): Gravitino sólo sabe entregar la llave larga
+> contra R2 ⇒ migrar sin resolverlo sería una **regresión de seguridad**.
+>
+> ⚠️ Lo de abajo se conserva porque el razonamiento del código **sigue siendo válido y
+> explica por qué la duda era razonable**: la ruta que pone `sts-enabled:false` sólo
+> corre para warehouses dedicados, y el compartido se configuró fuera de ella.
+
+#### ①·bis El porqué de la duda — la ruta del código que decía lo contrario
 
 `lib/storage/tenant-warehouse.ts:125-126` construye el perfil de almacenamiento con:
 

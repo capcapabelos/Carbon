@@ -1,0 +1,213 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# infra/gke/b3-vending-e2e.yaml
+#
+# ⭐⭐⭐ B·3 · C·2 RE-CORRIDO — pero ahora la credencial es TEMPORAL.
+# Gate de `docs/architecture/irc-cutover-approach.md` §6·septies④.
+#
+# ── QUÉ CAMBIA RESPECTO A C·2 ────────────────────────────────────────────────
+# C·2 pasó **con `s3-secret-key`**: el IRC entregaba la llave LARGA de R2 y el motor
+# escribía y leía con ella. Verde, sí, pero **el verde no valía**: migrar así habría
+# cambiado la temporal de 855 s de Lakekeeper por una llave permanente.
+#
+# B·0/B·1/B·2 pusieron el provider `r2-token`. Este gate vuelve a correr **el mismo
+# camino con el mismo motor** para contestar lo único que faltaba:
+#
+#   ⇒ ¿escribe y lee Spark con la credencial que acuñamos, y CADUCA?
+#
+# ⚠️ Y hay una razón para que la pregunta se haga con el MOTOR y no con `curl`: la
+# credencial no la consume el que la pide, la consume el `S3FileIO` que va a por los
+# bytes. B·2 midió lo que el IRC *entrega*; B·3 mide que el motor *puede usarlo*.
+#
+# ── QUÉ MIDE ─────────────────────────────────────────────────────────────────
+#   ①  el motor CONECTA con el IRC y ve su catálogo-de-inquilino
+#   ②  ⭐ ESCRIBE (CTAS) — catálogo + bytes a R2, con credencial vendida
+#   ③  ⭐⭐ LEE lo escrito — si la temporal no sirviera, aquí muere
+#   ④  ⭐⭐⭐ INSPECCIONA la credencial servida: `s3.session-token`, y el JWT con su
+#      `exp` en el futuro, su `scope` y su `prefixPaths`  ⇐ lo que C·2 no podía afirmar
+#   ⑤  control negativo: el MISMO `loadTable` sin la cabecera no trae credencial
+#   ⑥  limpieza
+#
+# ⚠️ NO toca producción: el catálogo-de-inquilino apunta a `s3://lakehouse/test/…`
+# (prefijo `test/`, no `warehouse/`), el IRC es ClusterIP inerte, y la tabla se borra.
+# ⚠️ NO necesita `carbon-connect` ni `spark-bridge`: Spark corre `local[1]` en el Job.
+#
+#   kubectl apply -f infra/gke/b3-vending-e2e.yaml
+#   kubectl logs -n spark job/b3-vending -f | grep GATE
+#   kubectl delete -f infra/gke/b3-vending-e2e.yaml
+# ═══════════════════════════════════════════════════════════════════════════════
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: b3-script
+  namespace: spark
+data:
+  b3.py: |
+    # B·3 · ¿escribe y lee el motor con la temporal que acuñamos nosotros?
+    import base64, json, os, time, urllib.request
+    from pyspark.sql import SparkSession
+
+    fallos = []
+
+    def gate(n, txt):
+        print(f"GATE {n}: {txt}", flush=True)
+
+    def check(n, que, ok, detalle=""):
+        print(f"GATE {n}: {'OK ' if ok else 'FAIL'} · {que}{' · ' + detalle if detalle else ''}", flush=True)
+        if not ok:
+            fallos.append(que)
+        return ok
+
+    CAT = "carbon"
+    PREFIX = os.environ["IRC_PREFIX"]        # el catálogo-de-inquilino
+    URI = os.environ["IRC_URI"]
+    NS = os.environ.get("B3_NS", "b3_probe")
+    TBL = os.environ.get("B3_TABLE", "b3_vending")
+    FQN = f"{CAT}.{NS}.`{TBL}`"
+
+    b = SparkSession.builder.appName("b3-vending")
+    conf = {
+        "spark.sql.extensions": "org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions",
+        f"spark.sql.catalog.{CAT}": "org.apache.iceberg.spark.SparkCatalog",
+        f"spark.sql.catalog.{CAT}.type": "rest",
+        f"spark.sql.catalog.{CAT}.uri": URI,
+        # ⭐ El prefijo ES el catálogo-de-inquilino. Mismo papel que el `warehouse` de
+        #    Lakekeeper: por eso la cara no tiene que cambiar.
+        f"spark.sql.catalog.{CAT}.warehouse": PREFIX,
+        # ⭐⭐ LA CLAVE DEL GATE: exactamente la cabecera que usa el camino de hoy.
+        f"spark.sql.catalog.{CAT}.header.X-Iceberg-Access-Delegation": "vended-credentials",
+        f"spark.sql.catalog.{CAT}.io-impl": "org.apache.iceberg.aws.s3.S3FileIO",
+    }
+    for k, v in conf.items():
+        b = b.config(k, v)
+    spark = b.getOrCreate()
+    spark.sparkContext.setLogLevel("WARN")
+
+    # ── ① ¿ve el catálogo del inquilino? ─────────────────────────────────────
+    ns = [r[0] for r in spark.sql(f"SHOW NAMESPACES IN {CAT}").collect()]
+    gate(1, f"catalogo={PREFIX} · namespaces={ns}")
+    spark.sql(f"CREATE NAMESPACE IF NOT EXISTS {CAT}.{NS}")
+
+    # ── ② ESCRIBIR — catálogo + bytes, con credencial VENDIDA ────────────────
+    try:
+        spark.sql(f"DROP TABLE IF EXISTS {FQN}")
+    except Exception:
+        pass
+    spark.sql(f"CREATE TABLE {FQN} USING iceberg AS "
+              f"SELECT id, id * 3 AS triple, concat('v-', id) AS etiqueta FROM range(50)")
+    check(2, "CTAS — el IRC acepto la escritura y los bytes fueron a R2", True)
+
+    # ── ③ LEER — aqui muere si la temporal no sirve ──────────────────────────
+    n = spark.sql(f"SELECT count(*) c FROM {FQN}").collect()[0]["c"]
+    fila = spark.sql(f"SELECT * FROM {FQN} ORDER BY id LIMIT 1").collect()[0]
+    check(3, "LECTURA de lo escrito", n == 50, f"{n} filas · primera: {fila}")
+
+    loc = spark.sql(f"SELECT file_path FROM {CAT}.{NS}.`{TBL}`.files LIMIT 1").collect()
+    fichero = loc[0]["file_path"] if loc else ""
+    gate(3, f"fichero: {fichero}")
+
+    # ── ④ ⭐⭐⭐ ¿QUE credencial ha usado el motor? ────────────────────────────
+    # Lo que C·2 no podia afirmar. Se le pregunta al IRC lo MISMO que le pregunto el
+    # motor — misma tabla, misma cabecera — y se mira la forma de lo que entrega.
+    tabla_url = f"{URI}/v1/{PREFIX}/namespaces/{NS}/tables/{TBL}"
+
+    def pedir(delegar):
+        req = urllib.request.Request(tabla_url)
+        if delegar:
+            req.add_header("X-Iceberg-Access-Delegation", "vended-credentials")
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return json.loads(r.read().decode())
+
+    cfg = pedir(True).get("config", {})
+    creds = sorted(k for k in cfg if "key" in k or "token" in k)
+    gate(4, f"claves de credencial servidas: {creds}")
+
+    temporal = check(4, "trae `s3.session-token` ⇒ TEMPORAL, no la llave larga",
+                     "s3.session-token" in cfg)
+
+    if temporal:
+        st = cfg["s3.session-token"]
+        crudo = base64.b64decode(st).decode("ascii", "replace")
+        check(4, "el token decodifica a `jwt/…` ⇒ es la vía JWT local, la nuestra",
+              crudo.startswith("jwt/"))
+        jwt = crudo[4:]
+        payload = jwt.split(".")[1]
+        payload += "=" * (-len(payload) % 4)
+        claims = json.loads(base64.urlsafe_b64decode(payload).decode())
+        ahora = int(time.time())
+        ventana = int(claims["exp"]) - int(claims["iat"])
+        restante = int(claims["exp"]) - ahora
+        gate(4, f"scope={claims.get('scope')} · prefixPaths={claims.get('paths', {}).get('prefixPaths')}")
+        check(4, "la credencial CADUCA (ventana ~900 s, paridad con los ~855 s)",
+              0 < ventana <= 3600, f"ventana={ventana}s · restan {restante}s")
+        check(4, "sigue viva ahora mismo", restante > 0)
+        prefijos = claims.get("paths", {}).get("prefixPaths", [])
+        check(4, "viene ACOTADA a un prefijo, no al bucket entero", len(prefijos) > 0)
+        check(4, "y el prefijo es el de ESTA tabla",
+              any(TBL in p for p in prefijos))
+        check(4, "el secreto servido es el derivado (64 hex), no la llave larga",
+              len(cfg.get("s3.secret-access-key", "")) == 64)
+
+    # ── ⑤ control negativo ───────────────────────────────────────────────────
+    cfg_sin = pedir(False).get("config", {})
+    filtradas = sorted(k for k in cfg_sin if ("key" in k or "token" in k) and k.startswith("s3."))
+    check(5, "no entrega credencial a quien NO la pide", len(filtradas) == 0,
+          f"filtra {filtradas}" if filtradas else "sin claves de credencial")
+
+    # ── ⑥ limpieza ───────────────────────────────────────────────────────────
+    spark.sql(f"DROP TABLE {FQN}")
+    try:
+        spark.sql(f"DROP NAMESPACE {CAT}.{NS}")
+    except Exception as e:
+        gate(6, f"(el namespace no se pudo soltar: {type(e).__name__})")
+    gate(6, "limpieza hecha")
+
+    if fallos:
+        gate("FINAL", f"ROJO · {len(fallos)} fallo(s): {fallos}")
+        spark.stop()
+        raise SystemExit(1)
+
+    gate("FINAL", f"VERDE · el motor escribe y lee sobre {PREFIX} con una credencial "
+                  f"TEMPORAL acotada, acunada por nosotros. El cutover deja de ser regresion.")
+    spark.stop()
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: b3-vending
+  namespace: spark
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: spark
+          image: oci.stackable.tech/sdp/spark-k8s:4.1.2-stackable26.7.0
+          command: ["/stackable/spark/bin/spark-submit"]
+          args:
+            - "--master"
+            - "local[1]"
+            - "--packages"
+            - "org.apache.iceberg:iceberg-spark-runtime-4.1_2.13:1.11.0"
+            - "--conf"
+            - "spark.jars.ivy=/tmp/ivy"
+            - "--conf"
+            - "spark.driver.memory=1100m"
+            - "/stackable/scripts/b3.py"
+          env:
+            # El IRC del cluster: ClusterIP, sin ruta externa. No pasa por la cara.
+            - { name: IRC_URI, value: "http://gravitino-irc.catalog.svc.cluster.local:9001/iceberg" }
+            # ⚠️ Su warehouse es `s3://lakehouse/test/w_7b50…` — prefijo `test/`, NO el
+            #    `warehouse/` de producción. Por eso se puede escribir aquí.
+            - { name: IRC_PREFIX, value: "w_7b500f4dcd7b44be8850f44eaae192d7" }
+            - { name: HOME, value: "/tmp" }
+          volumeMounts:
+            - { name: script, mountPath: /stackable/scripts }
+            - { name: tmp, mountPath: /tmp }
+          resources:
+            requests: { cpu: "200m", memory: "1400Mi" }
+            limits:   { cpu: "1", memory: "1800Mi" }
+      volumes:
+        - { name: script, configMap: { name: b3-script } }
+        - { name: tmp, emptyDir: {} }

@@ -10,17 +10,20 @@
 
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import Image from 'next/image';
-import { IconButton } from '@carbon/react';
+import { IconButton, Button, MenuButton, MenuItem, Modal, Search as CarbonSearch } from '@carbon/react';
 import {
   ZoomIn, ZoomOut, FitToScreen, Close, SendAlt, DataUnstructured, OverflowMenuVertical, ChevronRight,
-  Search, Undo, Redo, Arrange, Star, StarFilled, AddComment, WarningAltFilled,
+  Search, Undo, Redo, Arrange, Star, StarFilled, AddComment, WarningAltFilled, AiGenerate,
+  Db2Database, DocumentImport, DataVis_1, Upload,
 } from '@carbon/icons-react';
 import { OPERATOR_BY_ID } from '../operators';
 import { CATEGORY_SHAPE, type CategoryShape } from '../categoryShape';
 import type { OperatorCategory, PrepNode, PrepEdge, ConnectDraft } from '../types';
 import { TIER_META } from '@/lib/datasets/tier';
+import FromSourceStage from './FromSourceStage';
+import CatalogTree, { type PickableTable } from '@/components/workspace/tabs/editor-carbon/CatalogTree';
 import styles from '../dataprep.module.css';
 
 // This canvas's own (56px) shape classes, keyed by the shared category→shape
@@ -76,6 +79,22 @@ interface PrepCanvasProps {
   onFitToScreen: () => void;
   onQuickAdd: (operatorId: string) => void;
   onSubmitPrompt: (text: string) => void;
+  /** Same handler ArtifactInspector's "From source" stage already reports
+   *  through — "Add data" > "From connection" opens that same connector
+   *  picker in a modal instead of requiring a node to exist first. */
+  onCreateSourceArtifact: (connectorName: string, logoSrc: string, credentialId: string, service: string) => void;
+  /** "Add data" > "Upload files" — visual only for now, same as the rest of
+   *  this canvas (see file header): drops one node per chosen file, no
+   *  actual upload. A real upload needs a catalog/schema destination this
+   *  canvas doesn't have a concept of yet (unlike Warehouse Explorer's own
+   *  UploadFilesModal flow, which is schema-scoped). */
+  onUploadFiles: (files: File[]) => void;
+  /** "Add data" > "Index data" (and the empty-state "+ Add Carbon data"
+   *  shortcut) — opens the Index Catalog table picker directly instead of
+   *  quick-adding a standalone "Index Data" source node first. Picking
+   *  tables here drops one 'dataset' node per table straight onto the
+   *  canvas, same handler SourceStage's own "Pull dataset(s)" uses. */
+  onPullDatasets: (tables: PickableTable[]) => void;
 }
 
 // Multi-output nodes (Create samples' Estimation/Validation/Holdout) spread
@@ -132,12 +151,56 @@ export default function PrepCanvas({
   onFitToScreen,
   onQuickAdd,
   onSubmitPrompt,
+  onCreateSourceArtifact,
+  onUploadFiles,
+  onPullDatasets,
 }: PrepCanvasProps) {
   const [prompt, setPrompt] = useState('');
   // Cosmetic only for now (no favorites list exists yet to persist into) —
   // same "visual-only" scope as the top bar's Run/Share/Publish/Schedule.
   const [favorited, setFavorited] = useState(false);
+  // Top-right cluster: Coflow pops a small draft-with-AI panel (same
+  // prompt/onSubmitPrompt the empty-state canvas already uses, just
+  // reachable once the canvas isn't empty). Add data is a 4-option menu —
+  // Index data opens the Index Catalog table picker directly (see
+  // indexDataOpen below — picking tables drops 'dataset' nodes straight on
+  // the canvas, no intermediate "Index Data" source node), Sample data
+  // still quick-adds a node directly (same as the empty-state canvas's own
+  // shortcut), From connection opens the same connector picker
+  // ArtifactInspector's "From source" stage renders (in a passive modal
+  // instead of requiring a node to exist first), and Upload files drives a
+  // hidden <input type="file"> since that's the only way to open the
+  // native file picker from a click handler.
+  const [coflowOpen, setCoflowOpen] = useState(false);
+  const [addDataOpen, setAddDataOpen] = useState(false);
+  // "Add data" > "Index data" — same catalog → table picker as SourceStage's
+  // own "Add data" row (CatalogTree, multi-select), just reached without an
+  // "Index Data" node existing first.
+  const [indexDataOpen, setIndexDataOpen] = useState(false);
+  const [indexDataSearch, setIndexDataSearch] = useState('');
+  const [pickedTables, setPickedTables] = useState<Map<string, PickableTable>>(new Map());
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
   const nodeById = new Map(nodes.map((n) => [n.id, n]));
+
+  const toggleIndexDataTable = (table: PickableTable) => {
+    setPickedTables((prev) => {
+      const next = new Map(prev);
+      if (next.has(table.id)) next.delete(table.id);
+      else next.set(table.id, table);
+      return next;
+    });
+  };
+  const closeIndexDataPicker = () => {
+    setIndexDataOpen(false);
+    setIndexDataSearch('');
+    setPickedTables(new Map());
+  };
+  const pulledCount = pickedTables.size;
+  const pullIndexData = () => {
+    if (pulledCount === 0) return;
+    onPullDatasets(Array.from(pickedTables.values()));
+    closeIndexDataPicker();
+  };
 
   return (
     <div
@@ -178,6 +241,105 @@ export default function PrepCanvas({
           <AddComment size={16} />
         </IconButton>
       </div>
+
+      <div className={styles.topRightCluster} onPointerDown={(e) => e.stopPropagation()}>
+        <Button kind="ghost" size="sm" renderIcon={AiGenerate} onClick={() => setCoflowOpen((v) => !v)}>
+          Coflow
+        </Button>
+        <MenuButton label="Add data" kind="primary" size="sm">
+          <MenuItem label="Index data" renderIcon={Db2Database} onClick={() => setIndexDataOpen(true)} />
+          <MenuItem label="From connection" renderIcon={DocumentImport} onClick={() => setAddDataOpen(true)} />
+          <MenuItem label="Sample data" renderIcon={DataVis_1} onClick={() => onQuickAdd('src-sample')} />
+          <MenuItem label="Upload files" renderIcon={Upload} onClick={() => fileInputRef.current?.click()} />
+        </MenuButton>
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          className={styles.hiddenFileInput}
+          onChange={(e) => {
+            const files = Array.from(e.target.files ?? []);
+            if (files.length) onUploadFiles(files);
+            e.target.value = '';
+          }}
+        />
+      </div>
+
+      {coflowOpen && (
+        <div className={styles.coflowPanel} onPointerDown={(e) => e.stopPropagation()}>
+          <div className={styles.coflowPanelHeader}>
+            <span className={styles.coflowPanelTitle}>Coflow</span>
+            <IconButton kind="ghost" size="sm" label="Close" onClick={() => setCoflowOpen(false)}>
+              <Close size={16} />
+            </IconButton>
+          </div>
+          <textarea
+            className={styles.promptInput}
+            placeholder="Describe how you want to transform your data…"
+            rows={3}
+            value={prompt}
+            onChange={(e) => setPrompt(e.target.value)}
+          />
+          <div className={styles.promptActions}>
+            <IconButton
+              kind="primary"
+              size="sm"
+              label="Draft with AI"
+              disabled={!prompt.trim()}
+              onClick={() => {
+                onSubmitPrompt(prompt.trim());
+                setPrompt('');
+                setCoflowOpen(false);
+              }}
+            >
+              <SendAlt size={16} />
+            </IconButton>
+          </div>
+        </div>
+      )}
+
+      <Modal
+        open={addDataOpen}
+        modalHeading="From connection"
+        passiveModal
+        size="sm"
+        onRequestClose={() => setAddDataOpen(false)}
+      >
+        <FromSourceStage
+          onCreateSourceArtifact={(connectorName, logoSrc, credentialId, service) => {
+            onCreateSourceArtifact(connectorName, logoSrc, credentialId, service);
+            setAddDataOpen(false);
+          }}
+        />
+      </Modal>
+
+      <Modal
+        open={indexDataOpen}
+        modalHeading="Index Catalog"
+        passiveModal
+        size="sm"
+        onRequestClose={closeIndexDataPicker}
+      >
+        <div className={styles.indexDataPicker}>
+          <CarbonSearch
+            size="sm"
+            labelText="Search catalog"
+            placeholder="Search tables…"
+            value={indexDataSearch}
+            onChange={(e) => setIndexDataSearch(e.target.value)}
+          />
+          <div className={styles.indexDataTree}>
+            <CatalogTree
+              searchTerm={indexDataSearch}
+              selectedTableIds={new Set(pickedTables.keys())}
+              onToggleTable={toggleIndexDataTable}
+            />
+          </div>
+          <Button kind="primary" size="sm" disabled={pulledCount === 0} onClick={pullIndexData}>
+            Pull {pulledCount} dataset{pulledCount === 1 ? '' : 's'}
+          </Button>
+        </div>
+      </Modal>
 
       <div className={styles.canvasContent} style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }}>
         <svg className={styles.edgeLayer}>
@@ -239,9 +401,10 @@ export default function PrepCanvas({
           // same canvas can be different tiers, so the color has to live on
           // the instance (node.tier), same reasoning as node.logoSrc
           // overriding op.icon per-instance. An UNTIERED one gets no color
-          // plate at all — same plain chip treatment as a plainIcon node
-          // (Python/SQL) — rather than a default green, so "Normal" reads
-          // as "nothing's been applied to this yet," not as its own tier.
+          // plate at all — same plain chip treatment `op.plainIcon` gives a
+          // node (a real connected source's brand logo, say) — rather than
+          // a default green, so "Normal" reads as "nothing's been applied
+          // to this yet," not as its own tier.
           const isUntieredDataset = node.operatorId === 'dataset' && !node.tier;
           const nodeColor = node.operatorId === 'dataset' && node.tier ? TIER_META[node.tier].color : op.color;
           const isLogo = Boolean(node.logoSrc) || Boolean(op.plainIcon) || isUntieredDataset;
@@ -381,7 +544,7 @@ export default function PrepCanvas({
           </div>
 
           <div className={styles.emptyActions}>
-            <button type="button" className={styles.emptyActionBtn} onClick={() => onQuickAdd('src-database')}>
+            <button type="button" className={styles.emptyActionBtn} onClick={() => setIndexDataOpen(true)}>
               + Add Carbon data
             </button>
             <button type="button" className={styles.emptyActionBtn} onClick={() => onQuickAdd('src-file')}>

@@ -119,3 +119,9 @@ async function main(): Promise<void> {
 }
 
 main().catch((e) => { console.error(e); process.exit(1); });
+
+// ⚠️ `export {}` convierte este fichero en MÓDULO. Sin él TypeScript lo trata como un
+// script de scope GLOBAL, y sus constantes (`URI`, `CRED`, `SEP`, `WAREHOUSE`…) chocan con
+// las de los hermanos de esta carpeta: 20 errores `TS2451`/`TS2393` que no son de ningún
+// script en particular sino de compartir espacio de nombres. No cambia lo que hace.
+export {};

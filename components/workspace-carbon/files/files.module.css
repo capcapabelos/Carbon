@@ -169,6 +169,30 @@
   flex-shrink: 0;
 }
 
+/* ── Selección de fila + acciones rápidas ───────────────────────────────
+   Mismo criterio que el legacy ProjectDetailView (click en la fila
+   selecciona, un icono-menu aparece con las mismas acciones del click
+   derecho) — aquí el grupo de iconos vive en el filterRow, escorado al
+   borde derecho del contenedor, sin envoltura (ni borde ni fondo propios). */
+
+.selectionActions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-inline-start: auto;
+}
+
+.selectionSep {
+  width: 1px;
+  height: 20px;
+  margin: 0 2px;
+  background: var(--cds-border-subtle-01);
+}
+
+.selectionBtnDanger svg {
+  fill: var(--cds-support-error);
+}
+
 /* ── Table ───────────────────────────────────────────────────────────── */
 
 .tableWrap {
@@ -176,6 +200,19 @@
   min-height: 0;
   overflow-y: auto;
   padding: 0 var(--cds-spacing-06) var(--cds-spacing-06);
+}
+
+.tableWrap tr {
+  cursor: pointer;
+}
+
+.tableWrap tr:hover td {
+  background: var(--cds-layer-hover-01);
+}
+
+.rowSelected td,
+.rowSelected:hover td {
+  background: var(--cds-layer-selected-01) !important;
 }
 
 .nameCell {

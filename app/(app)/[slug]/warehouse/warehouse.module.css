@@ -68,8 +68,16 @@
   width: 288px;
   flex-shrink: 0;
   border-inline-end: 1px solid var(--cds-border-subtle-01);
-  background: var(--cds-background);
+  /* Gray in light, black in dark — see the :global(.cds--tree-node)
+     override below for why this needs to be one flat, explicit tone
+     instead of var(--cds-background) (which is white in this app's light
+     theme, not gray). */
+  background: var(--cds-layer-01);
   overflow-y: auto;
+}
+
+:global(body[data-theme='dark']) .treeSidebar {
+  background: var(--cds-background);
 }
 
 .treeSidebarHeader {
@@ -80,6 +88,16 @@
 .treeScroll {
   flex: 1;
   overflow-y: auto;
+}
+
+/* Carbon's TreeNode ships with its own background by default
+   (.cds--tree-node { background-color: var(--cds-layer-01) } in
+   @carbon/react) — every row painting its own gray patch is exactly the
+   blotchy look reported (a gray box hugging just the visible rows, not a
+   single flat panel). Flattening it to transparent lets .treeSidebar's
+   own background — one solid tone — show through uniformly instead. */
+.treeScroll :global(.cds--tree-node) {
+  background-color: transparent;
 }
 
 .inlineTreeInput {
@@ -177,11 +195,6 @@
   margin: 0;
 }
 
-.homeHeaderActions {
-  display: flex;
-  gap: var(--cds-spacing-02);
-}
-
 .homeSearchBox {
   position: relative;
 }
@@ -242,32 +255,57 @@
   gap: var(--cds-spacing-02);
 }
 
-.homeGrid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--cds-spacing-06);
-}
-
-.homeCol {
+/* ── "Your assets" ────────────────────────────────────────────────────
+   Same shape as ConnectionOverview.tsx's SETUP_CARDS: one horizontal row
+   of icon+title+description ClickableTiles, auto-fitting instead of a
+   fixed column count so it reads as one band whether there are 3 cards or
+   6. */
+.homeAssetsSection {
   display: flex;
   flex-direction: column;
-  gap: var(--cds-spacing-03);
-  min-width: 0;
+  gap: var(--cds-spacing-04);
 }
 
-.homeColTitle {
+.homeAssetCards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--cds-spacing-04);
+}
+
+.homeAssetCard.homeAssetCard {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--cds-spacing-03);
+}
+
+.homeAssetCardTitle {
+  color: var(--cds-text-primary);
+  font-size: var(--cds-heading-compact-01-font-size);
+  font-weight: 600;
+}
+
+.homeAssetCardDesc {
+  margin: 0;
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-body-compact-01-font-size);
+  line-height: var(--cds-body-compact-01-line-height);
+}
+
+/* ── Favorites/Recent band ───────────────────────────────────────────
+   One list at a time behind a tab switcher (Favorites/Recent), same
+   "single band, not parallel columns" shape as ConnectionOverview's own
+   Recientes/Favoritos tabs over its connections table. */
+.homeRecentSection {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cds-spacing-04);
+}
+
+.homeRecentHeader {
   display: flex;
   align-items: center;
-  gap: var(--cds-spacing-02);
-  font-size: var(--cds-label-01-font-size, 0.75rem);
-  font-weight: 600;
-  color: var(--cds-text-secondary);
-  text-transform: uppercase;
-  letter-spacing: 0.32px;
-}
-
-.homeColTitleIconFavorite {
-  color: var(--cds-support-warning);
+  justify-content: space-between;
 }
 
 .homeCardList {
@@ -307,8 +345,19 @@
   gap: var(--cds-spacing-03);
 }
 
-.detailTitle {
+/* Wraps the <h1> and the type label (SPACE/SCHEMA/DATASET…) so they sit
+   tight against each other on the left — .detailTitle alone can't own
+   `flex: 1` anymore, or the label would land pushed all the way over by
+   .detailActions instead of right beside the name. */
+.detailTitleGroup {
+  display: flex;
+  align-items: baseline;
+  gap: var(--cds-spacing-03);
   flex: 1;
+  min-width: 0;
+}
+
+.detailTitle {
   min-width: 0;
   font-size: var(--cds-heading-03-font-size, 1.25rem);
   font-weight: 400;
@@ -317,6 +366,15 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.detailTypeLabel {
+  flex-shrink: 0;
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.32px;
 }
 
 .detailActions {

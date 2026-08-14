@@ -29,7 +29,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Modal, Breadcrumb, BreadcrumbItem, Search, TextInput, IconButton, Tag,
+  Modal, Breadcrumb, BreadcrumbItem, Search, TextInput, TextArea, IconButton, Tag,
   InlineLoading, ActionableNotification,
 } from '@carbon/react';
 import { Folder, FolderAdd, ChevronRight, Checkmark, Close } from '@carbon/icons-react';
@@ -55,6 +55,17 @@ export interface FolderPickerResult {
   breadcrumb: { id: string | null; name: string }[];
 }
 
+/** A controlled text field the modal renders on the caller's behalf — the
+ *  modal only picks a DESTINATION; the item's own name/description live in
+ *  the caller's state, threaded through so `onConfirm` fires after they're
+ *  already committed (no second round-trip to collect them). */
+interface ModalTextField {
+  value: string;
+  onChange: (value: string) => void;
+  label?: string;
+  placeholder?: string;
+}
+
 interface FolderPickerModalProps {
   open: boolean;
   /** How many items are being placed — drives the heading copy. */
@@ -67,6 +78,15 @@ interface FolderPickerModalProps {
   mode?: 'files' | 'projects';
   /** Static/offline folder tree — when provided, disables live fetching. */
   root?: FolderNode;
+  /** When provided, renders an editable Name field above the folder picker
+   *  and gates the primary button on it being non-empty — for callers where
+   *  the item doesn't have a name yet (e.g. saving a new Lineage
+   *  exploration), instead of assuming a generic default like "Untitled". */
+  nameField?: ModalTextField;
+  /** When provided, renders an optional multi-line Description field
+   *  beneath the name. Never required — description is optional context,
+   *  not identity. */
+  descriptionField?: ModalTextField;
   onCancel: () => void;
   onConfirm: (folder: FolderPickerResult) => void;
 }
@@ -132,6 +152,8 @@ export default function FolderPickerModal({
   confirmLabel = 'Save here',
   mode = 'files',
   root,
+  nameField,
+  descriptionField,
   onCancel,
   onConfirm,
 }: FolderPickerModalProps) {
@@ -339,6 +361,7 @@ export default function FolderPickerModal({
   const itemNoun = itemCount === 1 ? itemLabel : `${itemLabel}s`;
   const isEmpty = childFolders.length === 0 && !creating && !(isLive && liveLoading);
   const newFolderLabel = atUnselectableRoot ? 'Nuevo proyecto' : 'Nueva carpeta';
+  const nameMissing = !!nameField && !nameField.value.trim();
 
   return (
     <Modal
@@ -346,7 +369,7 @@ export default function FolderPickerModal({
       modalLabel="Choose a destination folder"
       modalHeading={`Save ${itemCount} ${itemNoun}`}
       primaryButtonText={confirmLabel}
-      primaryButtonDisabled={atUnselectableRoot}
+      primaryButtonDisabled={atUnselectableRoot || nameMissing}
       secondaryButtonText="Cancel"
       size="sm"
       onRequestClose={onCancel}
@@ -354,6 +377,28 @@ export default function FolderPickerModal({
       onRequestSubmit={handleConfirm}
     >
       <div className={styles.body}>
+        {nameField && (
+          <TextInput
+            id="folder-picker-item-name"
+            labelText={nameField.label ?? 'Name'}
+            placeholder={nameField.placeholder}
+            value={nameField.value}
+            onChange={(e) => nameField.onChange(e.target.value)}
+            className={styles.nameField}
+          />
+        )}
+        {descriptionField && (
+          <TextArea
+            id="folder-picker-item-description"
+            labelText={descriptionField.label ?? 'Description (optional)'}
+            placeholder={descriptionField.placeholder}
+            value={descriptionField.value}
+            onChange={(e) => descriptionField.onChange(e.target.value)}
+            rows={2}
+            className={styles.descriptionField}
+          />
+        )}
+
         <Breadcrumb noTrailingSlash className={styles.breadcrumb}>
           {displayPath.map((node, i) => (
             <BreadcrumbItem

@@ -1,0 +1,562 @@
+/*
+ * LineageShellView (Carbon) — migracion del shell de
+ * components/workspace/tabs/lineage/graph/LineageEditor.tsx +
+ * GraphToolbar.tsx + graph.module.css (tokens --ws-* -> --cds-*, iconos
+ * Blueprint -> @carbon/icons-react). Solo el chrome — sin canvas real.
+ */
+
+.container {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--cds-background);
+  color: var(--cds-text-primary);
+}
+
+/* AppTopBar is a shared component (components/workspace-carbon/shared) with
+   no className/background prop — its `.bar` reads `var(--cds-layer-01)`
+   internally. Redefining that custom property on this wrapper is the exact
+   same flat-shell technique Carbon Flows uses (app/(app)/[slug]/dataprep/
+   dataprep.module.css .topBarTint) — deliberately UNCHANGED from Carbon
+   Flows: top bar and rail (.railStrip/.railContent, both `background:
+   var(--cds-background)`) read the theme's real --cds-background (Carbon
+   White #ffffff / g100 in dark, app/carbon.scss), same as every other
+   Carbon-flat shell in this app. Only .canvas below gets its own tint —
+   the chrome stays normal on purpose. */
+.topBarTint {
+  --cds-layer-01: var(--cds-background);
+}
+
+/* ── Breadcrumb (dentro de AppTopBar) ───────────────────────────────── */
+
+.breadcrumb {
+  display: flex;
+  align-items: center;
+}
+
+.nameInput {
+  margin-inline-start: var(--cds-spacing-03);
+  padding: 2px 4px;
+  border: 1px solid var(--cds-border-strong-01);
+  border-radius: 2px;
+  background: var(--cds-field-01);
+  color: var(--cds-text-primary);
+  font-family: inherit;
+  font-size: var(--cds-body-compact-01-font-size);
+  font-weight: 600;
+}
+
+/* ── Estado de guardado (barra superior) ────────────────────────────── */
+
+.savedStatus {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  font-weight: 500;
+  color: var(--cds-support-success);
+}
+
+.saveError {
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  font-weight: 500;
+  color: var(--cds-support-error);
+}
+
+/* ── Body ────────────────────────────────────────────────────────────── */
+
+.body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+/* Canvas tint — canvas only, on purpose (see the note on .topBarTint
+   above: top bar and rail stay Carbon-normal, same as Carbon Flows).
+   Redefining the custom property (not just `background-color:`) so the
+   dot-grid below, which reads --cds-border-subtle-01 against this same
+   --cds-background, keeps working unmodified. Gated on
+   :not([data-theme='dark']) so dark mode keeps Carbon's own g100
+   --cds-background (body[data-theme='dark'], app/carbon.scss) untouched —
+   a bare `.canvas { --cds-background: #edeff2 }` would have clobbered it,
+   since a property set directly on this element beats whatever it would
+   otherwise have inherited from body. #edeff2 — a cool near-white, not the
+   neutral-gray #e0e0e0 tried before (read as ashy/yellowish) — not a
+   Carbon token, sampled directly from a reference swatch. */
+:global(body:not([data-theme='dark'])) .canvas {
+  --cds-background: #edeff2;
+}
+
+/* Dot grid — same technique Figma/Miro/React Flow canvases use: a
+   radial-gradient repeated as the background-image, not actual DOM nodes.
+   --cds-border-subtle-01 (not a custom hex) so it's already legible on
+   both the light canvas and the g100 one in dark without a separate
+   dark-mode rule. */
+.canvas {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  background-color: var(--cds-background);
+  background-image: radial-gradient(circle, var(--cds-border-subtle-01) 1px, transparent 1px);
+  background-size: 20px 20px;
+  overflow: hidden;
+}
+
+/* ── Toolbar flotante centrada ──────────────────────────────────────── */
+
+.toolbar {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: flex-start;
+  gap: var(--cds-spacing-03);
+  z-index: 15;
+}
+
+.toolbarGroup {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--cds-spacing-03);
+}
+
+.toolbarDivider {
+  width: 1px;
+  height: 34px;
+  margin-block-start: 0;
+  background: var(--cds-border-subtle-01);
+}
+
+/* ── Chip (icono en caja + etiqueta debajo) ─────────────────────────── */
+
+.chipAnchor {
+  position: relative;
+}
+
+.chip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 52px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 9.5px;
+  font-weight: 500;
+  color: var(--cds-text-secondary);
+}
+
+.chip:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+
+.chip:not(:disabled):hover {
+  color: var(--cds-text-primary);
+}
+
+.chip:not(:disabled):hover .chipBox {
+  background: var(--cds-layer-hover-01);
+}
+
+.chipBox {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 34px;
+  border-radius: 4px;
+  border: 1px solid var(--cds-border-subtle-01);
+  background: var(--cds-layer-01);
+  transition: background 0.12s, border-color 0.12s;
+}
+
+.chipLabel {
+  white-space: nowrap;
+}
+
+.chipCaret {
+  margin-block-start: -2px;
+  color: var(--cds-icon-secondary);
+}
+
+.chipActive {
+  color: var(--cds-link-primary, var(--cds-interactive));
+}
+
+.chipActive .chipBox {
+  background: var(--cds-layer-selected-01);
+  border-color: var(--cds-interactive);
+}
+
+/* ── Dropdown panels (Search / Select / Layout / Legend) ────────────── */
+
+.dropdownPanel {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  width: 240px;
+  z-index: 20;
+  padding: var(--cds-spacing-03) 0;
+  background: var(--cds-layer-01);
+  border: 1px solid var(--cds-border-subtle-01);
+  border-radius: 4px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+}
+
+.dropdownPlaceholder {
+  margin: 0;
+  padding: var(--cds-spacing-02) var(--cds-spacing-04);
+  font-size: var(--cds-body-compact-01-font-size);
+  color: var(--cds-text-secondary);
+  line-height: 1.4;
+}
+
+.dropdownHeader {
+  padding: var(--cds-spacing-02) var(--cds-spacing-04) var(--cds-spacing-02);
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  font-weight: 600;
+  color: var(--cds-text-primary);
+}
+
+.dropdownDivider {
+  height: 1px;
+  margin: 0 0 var(--cds-spacing-02);
+  background: var(--cds-border-subtle-01);
+}
+
+.dropdownItem {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-03);
+  width: 100%;
+  padding: var(--cds-spacing-03) var(--cds-spacing-04);
+  border: none;
+  background: transparent;
+  color: var(--cds-text-primary);
+  font-family: inherit;
+  font-size: var(--cds-body-compact-01-font-size);
+  text-align: left;
+  cursor: pointer;
+}
+
+.dropdownItem:disabled {
+  color: var(--cds-text-disabled, var(--cds-text-secondary));
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.dropdownItem:not(:disabled):hover {
+  background: var(--cds-layer-hover-01);
+}
+
+.dropdownItemLabel {
+  flex: 1;
+}
+
+.dropdownItemShortcut {
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  color: var(--cds-text-secondary);
+}
+
+.dropdownFootnote {
+  padding: var(--cds-spacing-02) var(--cds-spacing-04) 0;
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  color: var(--cds-text-secondary);
+}
+
+/* ── Legend + toggle de vista (arriba-derecha) ──────────────────────── */
+
+.legendCluster {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 16;
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-03);
+}
+
+.legendPill {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-02);
+  height: 34px;
+  padding: 0 var(--cds-spacing-04);
+  border-radius: 4px;
+  border: 1px solid var(--cds-border-subtle-01);
+  background: var(--cds-layer-01);
+  color: var(--cds-text-primary);
+  font-family: inherit;
+  font-size: var(--cds-body-compact-01-font-size);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.legendPill:hover {
+  background: var(--cds-layer-hover-01);
+}
+
+.scheduleCluster {
+  position: absolute;
+  top: 56px;
+  right: 14px;
+  z-index: 15;
+}
+
+.zoomCluster {
+  position: absolute;
+  top: 98px;
+  right: 14px;
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.viewBtn {
+  width: 40px;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  border: 1px solid var(--cds-border-subtle-01);
+  background: var(--cds-layer-01);
+  color: var(--cds-text-secondary);
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+
+.viewBtn:hover:not(:disabled) {
+  background: var(--cds-layer-hover-01);
+  color: var(--cds-text-primary);
+}
+
+.viewBtn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.viewBtnActive {
+  color: var(--cds-link-primary, var(--cds-interactive));
+  background: var(--cds-layer-selected-01);
+  border-color: var(--cds-interactive);
+}
+
+/* ── Estado vacio ────────────────────────────────────────────────────── */
+
+.canvasEmpty {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  transition: transform 0.15s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .canvasEmpty { transition: none; }
+}
+
+.emptyGlyph {
+  margin-block-end: var(--cds-spacing-05);
+}
+
+.canvasEmptyPhrase {
+  margin: 0;
+  font-size: var(--cds-body-compact-01-font-size);
+  color: var(--cds-text-secondary);
+  line-height: 1.55;
+}
+
+.canvasEmptyLink {
+  display: inline;
+  padding: 0;
+  border: none;
+  background: none;
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: 600;
+  color: var(--cds-link-primary, var(--cds-interactive));
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.canvasEmptyLink:hover {
+  color: var(--cds-link-primary-hover, var(--cds-interactive));
+  opacity: 0.8;
+}
+
+/* ── Left rail — collapsed icon strip, styled after the Jupyter frame's
+   left rail (jupyter.module.css .leftRail/.railItem): 36px buttons,
+   hairline divider, top/bottom grouping — but 56px wide, not Jupyter's
+   48px, to match AppTopBar's own .iconBlock (see .railStrip below).
+
+   A single anchored sidebar, not a fixed rail + separate floating panel:
+   .leftRail is the pinned flex wrapper (width = sum of its children, so
+   it's naturally 56px collapsed and 376px with the content pane open —
+   320px, set inline in LineageShellView.tsx); .railContent is the part
+   that actually expands/collapses; .railStrip is the icon column, always
+   pinned flush against the true edge. ── */
+
+.leftRail {
+  display: flex;
+  flex-shrink: 0;
+  height: 100%;
+}
+
+.railStrip {
+  /* 56px, not 48 — matches AppTopBar's own .iconBlock width exactly
+     (components/workspace-carbon/shared/AppTopBar.module.css), so the
+     collapsed rail's right edge lines up with the icon square's right
+     edge instead of sitting 8px short of it. */
+  width: 56px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 4px 0;
+  border-right: 1px solid var(--cds-border-subtle-01);
+  background: var(--cds-background);
+}
+
+.railGroup {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding-top: 8px;
+}
+
+.railGroupBottom {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding-bottom: 8px;
+}
+
+.railItem {
+  width: 36px;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: 8px;
+  color: var(--cds-text-secondary);
+  cursor: pointer;
+  font-family: inherit;
+  padding: 0;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+
+.railItem:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.railItem:hover:not(:disabled) {
+  color: var(--cds-text-primary);
+  background: var(--cds-layer-hover-01);
+  border-color: var(--cds-border-subtle-01);
+}
+
+.railItemActive {
+  color: var(--cds-link-primary, var(--cds-interactive));
+  background: var(--cds-layer-selected-01);
+  border-color: var(--cds-interactive);
+}
+
+.railItemActive:hover:not(:disabled) {
+  background: var(--cds-layer-selected-01);
+  border-color: var(--cds-interactive);
+}
+
+/* ── Artifact content pane — home screen of the old lineage right sidebar
+   (graph.module.css .lineageSidebar/.lineageMenuRow), re-tokenized to
+   --cds-*. Width/opacity are driven inline (LeftRail's animStyle) so
+   the collapse animates too, same trick as the original. ── */
+
+.railContent {
+  flex-shrink: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--cds-border-subtle-01);
+  background: var(--cds-background);
+  transition: width 0.3s cubic-bezier(0.25, 0.1, 0.25, 1), opacity 0.24s cubic-bezier(0.25, 0.1, 0.25, 1);
+}
+
+.artifactPanelHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 16px 12px;
+  border-bottom: 1px solid var(--cds-border-subtle-01);
+  flex-shrink: 0;
+}
+
+.artifactPanelTitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--cds-body-compact-01-font-size);
+  font-weight: 600;
+  color: var(--cds-text-primary);
+  white-space: nowrap;
+}
+
+.artifactPanelBody {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.artifactMenuRow {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  font-family: inherit;
+  text-align: left;
+  transition: background 0.12s;
+}
+
+.artifactMenuRow:hover {
+  background: var(--cds-layer-hover-01);
+}
+
+.artifactMenuIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--cds-text-secondary);
+}
+
+.artifactMenuLabel {
+  font-size: var(--cds-body-compact-01-font-size);
+  font-weight: 500;
+  color: var(--cds-text-primary);
+  white-space: nowrap;
+}

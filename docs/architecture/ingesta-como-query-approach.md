@@ -1,13 +1,73 @@
 # La ingesta como QUERY — retirar el tubo hecho a mano
 
-> **Approach abierto: 2026-08-13.** Propone, no describe. **Regla de la casa: cada
-> hecho lleva el comando que lo demuestra**; lo que no lo lleva va marcado como
-> pendiente (⏳) u opinión.
+> **Approach abierto: 2026-08-13** · **v1.1 — la retirada EMPEZÓ.** Propone, no
+> describe. **Regla de la casa: cada hecho lleva el comando que lo demuestra**; lo que
+> no lo lleva va marcado como pendiente (⏳) u opinión.
 >
 > Sucede en ambición —no en contenido— a [`INGESTION.md`](../piezas/INGESTION.md),
 > que describe el tubo actual, e [`I·0`](../piezas/INGESTION.md) que midió su puerta.
 > Se apoya en el hallazgo G2 de [`repaso-paradigma-e2e.md`](repaso-paradigma-e2e.md)
 > §4·5·ter.
+
+## Dónde está esto ahora mismo
+
+| | |
+|---|---|
+| 🏁 **T·0** | Spark lee Postgres por JDBC — **medido**, con diferencial de tipos (§4·bis) |
+| ⛔→🏁 **T·1** | La sentencia por la puerta — ROJO, y sus **tres defectos de la cara están reparados** (T·1·0/a/b, §4·ter). Falta **re-correr el canary** |
+| 🏁 **T·5·0** | **La retirada empezó por lo que ya no ejecutaba**: el brazo PG, −808 líneas (§4·quater) |
+| ⏳ | Lo demás — el orden está en §4·quinquies, y **no se puede saltar** |
+| ⭐⭐⭐ | **El estándar, consultado (§4·sexies)**: la fuente es un **securable**, el secreto **un objeto**, y **federar ≠ ingerir** — el CDC no se hace con un CTAS ni allí |
+
+> ⭐⭐⭐ **El hallazgo que más cambia las cosas** (08-13): el 404 que tumbó T·1 **no era
+> del camino atómico**. `physicalFromLogical` buscaba por *dónde viven los bytes*
+> mientras `materializeTable` estampaba *cómo se llama la tabla* ⇒ **8 de 8 tablas
+> divergentes eran invisibles, 7 creadas por la propia cara**. Reparado. Ver §4·ter.
+
+> ⛔ **Lo que NO se puede hacer todavía, y conviene decirlo antes que nada:** retirar
+> el camino VIVO (Node + PyIceberg). Es por donde entra el 100 % del dato nuevo y su
+> sustituto no está probado. Tumbarlo antes no sería adelantar la migración: sería
+> dejar el producto sin ingesta. El inventario de lo que se borra está escrito (§4) y
+> su gate es T·5.
+
+## ⭐⭐⭐ VIRAJE DEL 2026-08-13 (tarde) — T·1 MEDÍA EL CARRIL EQUIVOCADO
+
+**Hay DOS caminos de un motor al catálogo, y este approach eligió el que el producto
+no usa.**
+
+```
+① POR LA PUERTA        runQuery → Junction → Spark → la cara → Lakekeeper
+   La puerta le da al motor  namespace FÍSICO + nombre LÓGICO   (junction.ts:1918)
+   🏁 MEDIDO EN PRODUCCIÓN: W0-W5 · P·3 (el plan manda el destino) ·
+      P·5 (ALTER con reconciliación de Index) · N·5 (la coordenada direcciona)
+
+② MOTOR EXTERNO        Spark configurado a mano contra /api/iceberg
+   Habla en coordenada LÓGICA de punta a punta
+   ⛔ Es lo que midió el canary T·1 — y ahí es donde estaba el 404
+```
+
+El canary levantó un Job de Spark en GKE apuntando `spark.sql.catalog.carbon.uri` a la
+cara. Eso es el carril ②. **El SQL Editor —que ya hace `CREATE`, `INSERT`, `UPDATE`,
+`MERGE`, `DELETE` y `ALTER` en producción— usa el ①**, y por eso nunca tropezó con la
+resolución: la puerta le manda al motor el namespace físico ya resuelto.
+
+⇒ **La prueba de que los dos carriles son distintos está en los datos**: `p4_fx_a` es una
+de las 8 tablas que mi sonda midió como invisibles por coordenada lógica… y es
+exactamente la fixture contra la que P·3 y P·5 pasan **4/4 en producción**.
+
+### Lo que esto le hace al approach
+
+| | Antes | Ahora |
+|---|---|---|
+| **La Fase A** | «Spark escribe Iceberg por la puerta» — canarizado como motor externo | **Es `runQuery("CREATE TABLE dst AS SELECT … FROM fuente")`**, igual que el SQL Editor. La puerta ya resuelve coordenada, materializa, firma, deja ledger y reconcilia |
+| **T·1·c** (¿sirve la cara el CTAS atómico?) | El bloqueante de la fase | **Deja de bloquear**: por la puerta, la forma de la sentencia la decide `runQuery`, no un Spark configurado a mano |
+| **Lo que falta de verdad** | «servir un protocolo nuevo» | **Que la fuente externa sea NOMBRABLE en el `SELECT`** — que es la Fase B (§5), no la A |
+| **T·1·0/a/b** | reparaciones para desbloquear T·1 | Siguen valiendo, y son del carril ②: la cara **tiene** que servir bien a un motor externo. Pero **no bloquean la ingesta** |
+
+> ⭐⭐ **La lección:** el approach dijo *«el sustrato ya está puesto; lo que falta es
+> dejar de rodearlo»* (§9) y luego **lo rodeó**: montó un carril nuevo para probar algo
+> que la puerta ya hacía. Antes de canarizar un camino, mirar **por cuál entra el
+> producto** — el trabajo ya estaba hecho en el paradigma del SQL Editor.
 
 ---
 
@@ -89,7 +149,7 @@ construir**.
 | **T·2** | ⭐⭐ **Los tipos, EN DIFERENCIAL** — la misma tabla por los dos carriles, esquema Iceberg columna a columna | **0 columnas que el carril nuevo degrade** · y ≥1 que mejore. Candidata cantada: hoy todo `Decimal` cae a `decimal(38,9)` fijo ⇒ `numeric(20,10)` **pierde escala en silencio**. Spark preserva la escala del origen |
 | **T·3** | ⛔ **La credencial: cómo llega el secreto al motor** | Un canary donde el motor lee la fuente **y el secreto no aparece** ni en el plan, ni en los logs, ni en el ledger. Es el gate que puede obligar a rediseñar la fase |
 | **T·4** | **El delta**: `MERGE INTO … USING (SELECT … WHERE cursor > x)` en vez de `table.upsert` | `ratify` dice `committed` sobre una incremental (§7) |
-| **T·5** | **Retirar**, pieza a pieza, con trinquete por cada una | `grep` a 0 + un `check:` que lo mantenga |
+| 🏁/⏳ **T·5** | **Retirar**, pieza a pieza, con trinquete por cada una | `grep` a 0 + un `check:` que lo mantenga. **T·5·0 hecho** (§4·quater); el resto espera a T·1–T·4 |
 
 ⚠️ **T·2 es el gate que justifica la fase ante alguien que no la quiera hacer**, y por
 eso va antes que retirar nada: convierte «es más elegante» en «pierde menos dato».
@@ -193,6 +253,51 @@ sobre el **nombre lógico**.
 > `INSERT` por separado.** El camino atómico es otro, y **nunca se había ejercido**.
 > Es la regla 51 otra vez: el canary ve lo que los tests no.
 
+#### ⛔⛔⛔ CORRECCIÓN (2026-08-13) — ① era una ATRIBUCIÓN, y estaba equivocada
+
+*«La cara no sirve el camino atómico»* explicaba el 404 sin haberlo comprobado. La
+causa real la da la sonda `scripts/warehouse/t10-resolucion-coordenada.ts`, y **no
+tiene nada que ver con la atomicidad**:
+
+```
+materializeTable    estampa   iceberg_namespace = el namespace FÍSICO (opaco)
+physicalFromLogical buscaba   .eq('iceberg_namespace', el que pide el MOTOR)
+```
+
+Son **dos claves distintas**: una dice *dónde viven los bytes*, la otra *cómo se llama
+la tabla*. Fueron la misma cosa mientras existió el espejo `{catalog}.{schema}` — y el
+paradigma de nombres lo retiró **a propósito**.
+
+```
+123 datasets · 95 con lógica == física (el espejo) · ⛔ 8 DIVERGEN
+⇒ 8/8 NO RESUELVEN por su nombre lógico
+⇒ 7 de los 8 son `sql_editor.create_table`: tablas que creó LA PROPIA CARA
+```
+
+⇒ **Una tabla nacida por la cara con el régimen opaco encendido era invisible desde el
+instante en que nacía.** No sólo para el CTAS: para cualquier `loadTable`,
+`updateTable` o `INSERT` posterior sobre su nombre. El canary no fue el primero en
+sufrirlo — fue el primero en **notarlo**, porque las siete anteriores nadie las volvió
+a pedir por su nombre.
+
+🏁 **T·1·0 · reparado**: la resolución busca por `(workspace, schema_id, name)` — la
+misma clave con la que `materializeTable` comprueba la colisión. El camino por
+ubicación se conserva como respaldo para el motor que pide la coordenada física.
+
+```
+0/8 invisibles   ·   control negativo 5/5   ·   26 tests en catalog-names
+```
+
+> ⭐⭐ **Y la lección, que es de método:** el canary dio un síntoma (404 en la tercera
+> llamada) y se escribió la causa más vistosa —«el camino atómico»— porque encajaba con
+> lo que se acababa de aprender. **Una hipótesis que explica el síntoma no es la causa
+> hasta que se mide.** Aquí la diferencia era enorme: una es servir un protocolo nuevo;
+> la otra, dos líneas de `WHERE`.
+>
+> ⚠️ **Lo que sigue sin saberse:** si la cara sirve o no el CTAS atómico. Nunca llegó
+> a ejercerse — murió antes, en la resolución. **T·1·c deja de estar diagnosticado y
+> vuelve a ser una pregunta abierta** (§4·quinquies).
+
 ### ⛔⛔ ② Un fallo DESPUÉS de materializar deja huérfana la fila de Index
 
 La compensación de la cara (`compensateMaterialise`) sólo corre `if (materializado &&
@@ -234,13 +339,197 @@ camino atómico**, que es distinto y es reparable. El de dos pasos no llegó a m
 
 | | Qué | Gate |
 |---|---|---|
-| **T·1·a** | **Compensar también los fallos posteriores** — el registro en Index tiene que deshacerse si la tabla no llega a existir | Un CTAS atómico fallido deja **0 filas** en `datasets` |
-| **T·1·b** | **`dropTable` reconcilia Index** | Soltar una tabla y que el `CREATE` siguiente **funcione** |
-| **T·1·c** | **Servir el camino atómico** (`stage-create` + commit escenificado) | El CTAS de Spark pasa entero |
-| **T·1·d** | Medir el camino de dos pasos, que es el que la cara ya sirve | `CREATE` + `INSERT … SELECT` verde, con firma y asiento |
+| 🏁 **T·1·0** | **Resolver por la coordenada, no por la ubicación** | **HECHO 08-13** — 8/8 invisibles → 0/8, control negativo 5/5 |
+| 🏁 **T·1·a** | **Compensar también los fallos posteriores** — el registro en Index tiene que deshacerse si la tabla no llega a existir | **HECHO 08-13** — y el criterio es *preguntar al catálogo*, no inferir del `!res.ok` |
+| 🏁 **T·1·b** | **`dropTable` reconcilia Index** | **HECHO 08-13** — la fila y su puntero de Files se retiran con la tabla |
+| ⏳ **T·1·c** | **¿Sirve la cara el camino atómico?** — vuelve a ser PREGUNTA, no diagnóstico | Re-correr el canary: nunca llegó a ejercerse, murió antes en T·1·0 |
+| ⏳ **T·1·d** | Medir el camino de dos pasos, que es el que la cara ya sirve | `CREATE` + `INSERT … SELECT` verde, con firma y asiento |
 
-⭐ **Y a/b son de la cara, no de la ingesta**: los sufre igual cualquier motor que
+⭐ **Y 0/a/b son de la cara, no de la ingesta**: los sufre igual cualquier motor que
 escriba. Salen de aquí porque este canary fue el primero en ejercerlos.
+
+### 🏁 Lo que quedó cableado (2026-08-13)
+
+| Pieza | Dónde | Criterio que la define |
+|---|---|---|
+| `physicalFromLogical` por coordenada | `lib/governance/catalog-names.ts` | El que CREA y el que RESUELVE usan **la misma clave**. `schemaIdFromNamespace` mudó aquí desde `table-materialise` — vivía con el que crea, y de ahí salió la separación |
+| `compensateIfPhantom` | `lib/governance/table-materialise.ts` | **La duda no borra**: se compensa un «no existe» que dijo el catálogo, nunca un `!res.ok`. Acotado por `service` |
+| `reconcileDropInIndex` | ídem | **NO** acotado por `service`: el usuario soltó la tabla, dé igual quién la creó. Se lleva el puntero de Files |
+| El cableado de las tres | `app/api/iceberg/v1/[...path]/route.ts` | El `loadTable` de comprobación reusa **la misma URL** ya resuelta: reconstruirla es cómo se preguntan dos cosas distintas creyendo que son la misma |
+
+```
+36 tests nuevos/actualizados · lib/governance 231/231 verdes
+```
+
+---
+
+## 4·quater · 🏁 T·5·0 — la retirada empieza por lo que YA NO EJECUTABA (2026-08-13)
+
+La Fase A retira dos cosas distintas y conviene no mezclarlas, porque tienen gates
+opuestos:
+
+```
+① EL CAMINO MUERTO — el brazo PG. No ejecuta desde que se borró `dataset_rows`.
+   Gate: NINGUNO. Borrarlo no puede romper nada que funcione hoy.        ← HECHO
+
+② EL CAMINO VIVO — Node + PyIceberg. Por aquí entra el 100 % del dato.
+   Gate: T·1 verde + T·2 + T·3 + T·4. Sin sustituto, retirarlo es apagar la ingesta.
+```
+
+**Lo retirado en ①**, medido:
+
+| Pieza | Qué era |
+|---|---|
+| `PostgresBackend` (`dataset-writer.ts`) | INSERT multi-fila · UPSERT `ON CONFLICT` · COPY FROM STDIN con tabla temporal y backpressure |
+| `writeDatasetRowsPg` (ídem) | El control-plane PG **compartido con la puerta** — el gemelo legacy de `withNativeControlPlane` |
+| El brazo `postgres` de `write()` (`junction.ts`) | `PG_WRITE_MODE` · `batchRows` · `stampPgWriteStats` — delegaba en el anterior |
+| `StorageBackend` / `S3Backend` / `getBackend` | La abstracción pluggable y su registro. El `S3Backend` nunca se escribió: R2 llegó por otro sitio |
+| Las «REQUIRED MIGRATION» del pie | Índices `ON CONFLICT` para una tabla que ya no existe |
+
+```
+−808 líneas · 6 ficheros
+check:dataset-rows-seam   dataset-writer.ts  9 → 0   (era el mayor conteo del mapa)
+tests                     48/48 verdes (junction-pg-write · runquery-write · w3-dialect)
+```
+
+⭐ **Y el hueco queda tapado, no abierto:** donde estaba el brazo hay un `throw` que
+nombra la causa y el fichero donde se arregla. Un `maxMode: 'pg'` mal puesto estalla en
+la puerta en vez de escribir contra una tabla inexistente. Es la misma forma que
+`ingest.stream` (410) y `row.edit` (409): **cerrar en voz alta**.
+
+### ⚠️ Lo que la retirada destapó, y no es de la fase
+
+`DatasetWriter.deleteAll()` borraba las filas del plano PG y el puntero de Files. Sin
+plano PG **ya no suelta nada del dato**: deja la tabla Iceberg y sus bytes huérfanos en
+el catálogo. Es **el mismo hueco que T·1·b encontró por el otro lado** —soltar no
+reconcilia Index— visto desde el ciclo de vida en vez de desde el motor. Queda anotado
+en el código y en §8; arreglarlo es de la cara, no de la ingesta.
+
+⚠️ Y una mentira persistida que sigue ahí: `datasets.storage_backend` se escribe
+`'postgres'` en cada nacimiento **mientras los bytes van a R2**. Nunca aprendió a decir
+`iceberg` (ver [`pasarela.md`](pasarela.md)); corregirla es un cambio de plano de datos,
+no de este escritor.
+
+---
+
+## 4·quinquies · El orden, y por qué no se puede saltar
+
+```
+🏁 T·0   Spark lee la fuente                          ── hecho
+🏁 T·5·0 retirar lo inalcanzable                      ── hecho, sin gate
+🏁 T·1·0 resolver por coordenada, no por ubicación         ┐ carril ② (motor externo).
+🏁 T·1·a compensar los fallos POSTERIORES al materialise   ├ Son de LA CARA y valen,
+🏁 T·1·b `dropTable` reconcilia Index                      ┘ pero YA NO BLOQUEAN
+🔄 T·1·e ⭐ EL CANARY, REESCRITO POR LA PUERTA         ── `runQuery`, como P·3/P·5
+⏳ T·2   diferencial de tipos Iceberg-contra-Iceberg   ── justifica la fase
+⛔ T·3   el secreto en el motor                        ── puede rediseñarla
+⏳ T·4   el delta por `MERGE INTO`                     ── sin esto no hay incrementales
+⏳ T·5   retirar el camino VIVO, pieza a pieza         ── el último, y sólo entonces
+```
+
+⭐ **T·1·a y T·1·b siguen valiendo aunque el carril cambie**, y T·1·b tiene un motivo
+propio: `DROP TABLE` **no es un verbo admitido por la puerta** (`DML_VERBS_PERMITIDOS`
+= `DELETE · MERGE · UPDATE`, más `ALTER_SCHEMA`), así que hoy una tabla sólo se puede
+soltar por la cara. La reconciliación de Index tenía que estar ahí.
+
+⏭️ **Lo siguiente NO es re-correr el Job de GKE.** Es **T·1·e**: el canary de la
+ingesta como query, escrito por la puerta, con la misma forma que
+`p3-canary-plan-manda.ts` y `p5-canary-alter-add-column.ts` —`npx dotenv -e .env.local
+-- npx tsx`, contra producción, sin cluster, sin preview y sin bypass—. La pregunta que
+tiene que contestar deja de ser *«¿sirve la cara el CTAS atómico?»* y pasa a ser:
+
+> **¿puede `runQuery` nombrar una fuente externa en el `SELECT`?**
+
+Y ésa ya no es una pregunta de la cara: es la **Fase B** (§5).
+
+⚠️ **Coste conocido de T·1·0, dicho:** resolver por coordenada cuesta **dos consultas
+más** (`catalogs`, `schemas`) por petición con nombre lógico. Es cacheable —la
+coordenada de un namespace cambia poquísimo— y no se ha cacheado: medir primero si
+molesta. Un caché puesto por si acaso es un sitio más donde algo puede quedarse rancio.
+
+⚠️ **T·2 antes de retirar nada**, porque es el que convierte *«es más elegante»* en
+*«pierde menos dato»*. Y su comparación buena —Iceberg contra Iceberg— **exige la
+escritura**, así que depende de T·1: por eso el diferencial de §4·bis, hecho contra
+tipos de Spark, es un adelanto y no el gate.
+
+---
+
+## 4·sexies · ⭐⭐⭐ QUÉ DICE EL ESTÁNDAR — Databricks y Snowflake, consultados (2026-08-13)
+
+Regla 53: *preguntarle al estándar es más barato que decidir*. Se preguntó, y **reordena
+la fase entera**.
+
+### El modelo, y es el MISMO en los dos
+
+```
+① LA FUENTE ES UN OBJETO DEL CATÁLOGO, con grants
+   Databricks · CONNECTION  = securable de Unity Catalog
+                privilegios USE CONNECTION · CREATE FOREIGN CATALOG
+                FOREIGN CATALOG = espejo read-only de la BD externa
+   Snowflake  · CATALOG INTEGRATION · EXTERNAL VOLUME · SECRET
+                CATALOG-LINKED DATABASE = descubre y sincroniza namespaces solo
+
+② LA CREDENCIAL VIVE EN EL OBJETO, NO EN EL PLAN
+   Snowflake lo dice sin rodeos: usar un SECRET en vez de literales es lo que
+   permite AUDITAR y gestionar su uso — sólo quien tiene `READ` sobre el secret
+   puede emplearlo a través de la integración.
+
+③ LA INGESTA ES UNA SENTENCIA DECLARATIVA SOBRE ESE OBJETO
+   Databricks · CREATE OR REFRESH STREAMING TABLE t AS
+                  SELECT * FROM STREAM read_files(…)
+              · o desde el foreign catalog:  CREATE TABLE t AS SELECT * FROM fc.esq.tabla
+```
+
+### ⭐⭐ Lo que confirma
+
+**La tesis de §1 es la del sector**: la ingesta es una sentencia, no un programa. Y el
+viraje de hoy también: la sentencia entra **por el catálogo gobernado**, no por un motor
+configurado a mano contra él.
+
+### ⭐⭐⭐ Lo que CORRIGE, y es lo caro
+
+**① Federar ≠ ingerir, y nosotros lo teníamos fundido.** Ninguno de los dos hace CDC con
+un CTAS:
+
+| | Para qué | Con qué |
+|---|---|---|
+| **Foreign catalog / catalog-linked DB** | leer **sin copiar** | espejo read-only del catálogo ajeno |
+| **Lakeflow Connect · Openflow** | **CDC incremental** | conectores gestionados, lineage automático, serverless; Snowflake usa Snowpipe Streaming y slots de replicación de Postgres |
+
+⇒ **El tubo no muere entero: muere su mitad de SNAPSHOT.** La mitad de CDC sigue siendo
+un conector con captura de cambios — que es lo que `lib/workers/cdc` ya es. §6 lo decía
+(«el CDC no desaparece») y el estándar lo sube de «matiz» a **estructura de la fase**.
+
+**② T·3 (el secreto en el motor) está CONTESTADO, y no era un rediseño.** Estaba
+marcado como *«puede obligar a rediseñar la fase»*. No hace falta un broker de
+credenciales: **el secreto es un securable**, y el motor lo consume por referencia con
+un privilegio (`READ` en Snowflake, `USE CONNECTION` en UC). Nosotros ya tenemos la
+retícula (`principal_grants`, con herencia por cadena) — falta **el objeto**.
+
+**③ El linaje desde la FUENTE es una consecuencia, no una función aparte.** Lakeflow
+Connect registra el linaje de la tabla de origen a la de destino porque **la fuente es
+un nodo del catálogo**. Hoy nuestro linaje empieza en el warehouse: la fuente no aparece
+porque no es un objeto.
+
+**④ Y un dato que baja la urgencia de T·1·c:** el propio Snowflake **no admite
+`CREATE ICEBERG TABLE … AS SELECT` sobre tablas gestionadas por un catálogo externo**
+(Glue, UC). El CTAS contra catálogo ajeno es justo lo que el sector tampoco sirve.
+Nosotros SOMOS el catálogo, así que no nos aplica igual — pero deja de ser «la pieza que
+todos tienen y a nosotros nos falta».
+
+### Lo que queda OBSOLETO de lo nuestro
+
+| | Qué teníamos | Qué dice el estándar |
+|---|---|---|
+| ⛔ | La fuente es **una fila cifrada** en `user_credentials`, fuera de la retícula | Es un **securable** con grants. Sin eso, «quién puede ingerir de dónde» no es una pregunta que se pueda contestar |
+| ⛔ | El **destino se elige en el ALTA** (`metadata.warehouse_destination`, paso 2 del asistente) | La conexión **no tiene destino**: el destino lo pone la SENTENCIA. Por eso 17 de 26 fuentes están hoy en un `main.default` que nadie eligió — el modelo pedía esa decisión en el sitio equivocado |
+| 🟡 | El worker de polling como **planificador propio** | Pipelines declarativas gestionadas. El planificador se queda (§6), pero su contrato debería ser **una tabla declarada**, no un worker con `sync_config` |
+| 🟡 | «El contrato ODCS falta porque falta el objeto» (INGESTION.md) | Confirmado, y con nombre: **el objeto es la CONNECTION**, y de ella cuelga el catálogo federado |
+
+> ⭐ **Regla 46 aplicada:** se toma el MODELO —la fuente como securable, el secreto como
+> objeto, la ingesta como sentencia— y se **deriva** en nuestro sustrato. Lo que NO se
+> copia es la implementación: no necesitamos Lakeflow ni NiFi para tener un `connection`
+> gobernado en Index.
 
 ---
 
@@ -312,6 +601,8 @@ gobernado.
 | | Qué | Por qué decide |
 |---|---|---|
 | 🏁 | ~~Driver JDBC en la imagen~~ | **MEDIDO**: entra por `--packages` (§4·bis) |
+| 🏁 | ~~El brazo PG estorbando la retirada~~ | **RETIRADO** (§4·quater): el inventario de la Fase A empieza con una entrada menos |
+| ⛔ | **`deleteAll()` no suelta la tabla Iceberg** — destapado al retirar el brazo PG | Hoy un borrado de datasets deja tabla y bytes huérfanos. Es el gemelo de T·1·b |
 | ⛔ | **`time → timestamp`** — la única regresión medida | Bloquea retirar el traductor: hoy ese tipo se mapea bien y el carril nuevo lo degrada |
 | ⛔ | **La fidelidad de zona horaria** — ninguno de los dos carriles la conserva | Lo tapó mi propia normalización (§4·bis). Es un problema **preexistente**, no de la fase, pero deja de poder ignorarse |
 | ⏳ | **Lectura particionada** (`partitionColumn`/`numPartitions`) contra una fuente real | Es lo que sustituye al fan-out. Sin ella, la fase no escala y el fan-out no se puede retirar |

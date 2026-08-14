@@ -10,6 +10,14 @@
 >
 > Contexto medido: [junction-write-paradigm.md](junction-write-paradigm.md).
 
+> ## 🪦 ESTADO: SUPERADO (2026-08-13) — el brazo PG está RETIRADO
+>
+> Este entregable existió para deshacer un empate: *«flipear un dataset exige un brazo nativo; escribir el brazo exige flipear»*. **El empate ya no existe, porque ya no hay dos substratos entre los que flipear** — `dataset_rows` se borró el 2026-07-31 y el destino lo decide hoy la capacidad del puerto (`maxMode`), no un flag.
+>
+> ⇒ `writeDatasetRowsPg` y el brazo `postgres` de `write()` **se retiraron enteros**. Hoy ese brazo lanza. Lo que este doc describe como el mecanismo vivo es **historia**: se conserva porque el razonamiento —dónde vive la primitiva, por qué las stats NO se comparten (§«Lo que NO se comparte»)— sigue explicando el brazo nativo, que sí quedó.
+>
+> Ver [`ingesta-como-query-approach.md`](ingesta-como-query-approach.md) §4·quater.
+
 ---
 
 ## 1 · El espectro es más pequeño de lo que parece

@@ -255,3 +255,10 @@ function prefixInquilino(): string {
 }
 
 main().catch((e) => { console.error('❌', e.message); process.exit(1); });
+
+// ⚠️ `export {}` convierte este fichero en MÓDULO. Sin él TypeScript lo trata como un
+// script de scope GLOBAL y sus declaraciones (`base`, `prefix`, `main`…) chocan con las de
+// sus hermanos de carpeta — hasta el punto de que una `function base()` propia se resuelve
+// contra el `const base: string` de otro fichero («Type 'String' has no call signatures»).
+// No cambia lo que hace.
+export {};

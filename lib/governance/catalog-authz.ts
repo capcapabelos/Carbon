@@ -44,6 +44,8 @@ import type { SecurableRef } from './policy';
 export type CatalogOperation =
   | 'listNamespaces' | 'loadNamespace' | 'createNamespace' | 'dropNamespace'
   | 'listTables' | 'loadTable' | 'createTable' | 'dropTable' | 'updateTable'
+  // ⭐⭐ S·1 · el SCAN PLANNING del servidor (Iceberg 1.11). Ver `catalog-route.ts`.
+  | 'planTableScan'
   | 'listViews' | 'loadView' | 'createView' | 'dropView';
 
 interface OpSpec {
@@ -67,6 +69,16 @@ export const CATALOG_OPS: Record<CatalogOperation, OpSpec> = {
   createTable:     { requires: ['TABLE_CREATE'],           scope: 'namespace', operation: 'ddl' },
   dropTable:       { requires: ['TABLE_DROP'],             scope: 'table',     operation: 'ddl' },
   updateTable:     { requires: ['TABLE_WRITE_DATA'],       scope: 'table',     operation: 'write' },
+
+  // ⭐⭐⭐ S·1 · Un plan de escaneo **ES acceso al DATO**, no a la metadata: devuelve la
+  // lista de ficheros con sus rutas, y quien la tiene ya sabe qué leer. Por eso exige
+  // `TABLE_READ_DATA` DIRECTAMENTE —sin necesidad de pedir delegación— y no
+  // `TABLE_READ_PROPERTIES` como `loadTable`.
+  //
+  // ⚠️ Confundirlos sería el agujero clásico: conceder «ver el catálogo» y regalar con
+  // ello «saber dónde están las filas». Es el mismo criterio por el que la delegación de
+  // credencial AÑADE `TABLE_READ_DATA` a `loadTable` (ver `requiredPrivileges`).
+  planTableScan:   { requires: ['TABLE_READ_DATA'],        scope: 'table',     operation: 'read' },
 
   listViews:       { requires: ['VIEW_LIST'],              scope: 'namespace', operation: 'resolve' },
   loadView:        { requires: ['VIEW_READ_PROPERTIES'],   scope: 'table',     operation: 'resolve' },

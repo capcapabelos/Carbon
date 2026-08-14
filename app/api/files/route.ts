@@ -286,6 +286,13 @@ async function handlePOST(req: NextRequest) {
   const name = typeof body?.name === 'string' ? body.name.trim() : '';
   const kind = typeof body?.kind === 'string' ? body.kind : '';
   const parentId = typeof body?.parentId === 'string' && body.parentId ? body.parentId : null;
+  // Optional free-form payload (e.g. a description) — omitted entirely for
+  // existing callers, who never set this and rely on the column's
+  // `DEFAULT '{}'::jsonb`. Only accepted when it's actually a plain object,
+  // so a malformed body degrades to "no metadata" instead of a 500.
+  const metadata = body?.metadata && typeof body.metadata === 'object' && !Array.isArray(body.metadata)
+    ? body.metadata
+    : undefined;
 
   if (!name) return NextResponse.json({ error: 'name required' }, { status: 400 });
   if (!kind) return NextResponse.json({ error: 'kind required' }, { status: 400 });
@@ -299,6 +306,7 @@ async function handlePOST(req: NextRequest) {
         parent_id: parentId,
         name,
         kind,
+        ...(metadata ? { metadata } : {}),
       })
       .select()
       .single();

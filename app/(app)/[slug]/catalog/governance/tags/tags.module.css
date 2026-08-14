@@ -1,0 +1,80 @@
+/* app/(app)/[slug]/catalog/governance/tags/tags.module.css
+ * Sober on purpose: Carbon tokens only. Standalone module — this feature
+ * shares no CSS with Warehouse or the rest of the app, same isolation as
+ * catalog.module.css.
+ */
+
+/* Wraps header/search/table — a wider gap than catalog.module.css's own
+ * `.content` flex-gap (16px) gives each section visible breathing room
+ * instead of the sections reading as one dense block. Local to this page
+ * on purpose, so it doesn't also loosen up the Data Catalog browser. */
+.sections {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cds-spacing-08);
+}
+
+.header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--cds-spacing-05);
+}
+
+.title {
+  font-size: var(--cds-heading-04-font-size, 1.75rem);
+  font-weight: 400;
+  color: var(--cds-text-primary);
+  margin: 0;
+}
+
+.subtitle {
+  margin: var(--cds-spacing-03) 0 0;
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-body-compact-01-font-size);
+  max-width: 48rem;
+}
+
+.search {
+  max-width: 24rem;
+}
+
+.descriptionCell {
+  color: var(--cds-text-secondary);
+}
+
+.noResults {
+  padding: var(--cds-spacing-05) 0;
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-body-compact-01-font-size);
+}
+
+/* ── Empty state ── */
+
+.emptyState {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--cds-spacing-03);
+  text-align: center;
+  padding: var(--cds-spacing-09) var(--cds-spacing-06);
+  border: 1px solid var(--cds-border-subtle-01);
+}
+
+.emptyStateIcon {
+  fill: var(--cds-icon-disabled);
+}
+
+.emptyStateTitle {
+  color: var(--cds-text-primary);
+  font-size: var(--cds-heading-compact-01-font-size);
+  font-weight: 600;
+  margin: 0;
+}
+
+.emptyStateDesc {
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-body-compact-01-font-size);
+  margin: 0;
+}

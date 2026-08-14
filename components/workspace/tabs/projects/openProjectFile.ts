@@ -136,6 +136,16 @@ export function openProjectFile(file: OpenableFile, deps: OpenProjectFileDeps): 
       return 'opened';
     }
 
+    // ── Lineage exploration (file_items, el Files nuevo) → shell de Lineage
+    //    migrado a Carbon (viewType 'lineage') — distinto de 'lineage' de
+    //    arriba, que es el project_files/node_graphs legacy. ──
+    case 'lineage_exploration': {
+      const ds = { fileId: file.id, name: file.name };
+      navigateTo({ type: 'lineage', label: file.name, deepState: ds });
+      track('lineage', 'lineage', ds, undefined, '#C9A227');
+      return 'opened';
+    }
+
     // ── Ontology artifacts → Model Manager ──
     case 'object_type': {
       const objectTypeId = file.source_id || meta.object_type_id || meta.objectTypeId;

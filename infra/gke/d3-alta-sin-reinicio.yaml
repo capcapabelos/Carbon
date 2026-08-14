@@ -1,0 +1,155 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# infra/gke/d3-alta-sin-reinicio.yaml
+#
+# ⭐⭐⭐ D·3 · EL GATE · «ORGANIZACIÓN NUEVA = CATÁLOGO NUEVO, SIN REINICIAR NADA».
+#
+# ── QUÉ PRUEBA, Y POR QUÉ ASÍ ────────────────────────────────────────────────
+# D·0 puso el servidor, D·1 pasó los 9 a entidades y D·2 apuntó el IRC a preguntar.
+# Nada de eso demuestra lo que se persigue. Lo que hay que ver es esto:
+#
+#   se crea un catálogo POR API  →  y el IRC lo sirve  SIN QUE NADIE LO REINICIE
+#
+# ⚠️ El pod del IRC **no se toca en toda la prueba**. Si hubiera que reiniciarlo, el
+# paradigma seguiría siendo estático con más pasos.
+#
+# ⚠️ Y lleva su control CRUZADO (regla 87): un catálogo nuevo no debe ver lo de otro. Un
+# alta que funciona pero no aísla no sirve — es el fallo que costó §6·duodecies.
+#
+# ── ⚠️ POR QUÉ CORRE DENTRO DEL CLUSTER ──────────────────────────────────────
+# Clonar un catálogo exige sus propiedades, que **incluyen credenciales**. Se leen y se
+# reenvían sin salir del pod; el log imprime nombres y conteos, nunca valores.
+#
+# ⚠️ Limpia lo que crea: tabla, namespace y el catálogo de sonda.
+#
+#   kubectl apply -f infra/gke/d3-alta-sin-reinicio.yaml
+#   kubectl logs -n catalog job/d3-alta -f | grep GATE
+# ═══════════════════════════════════════════════════════════════════════════════
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: d3-script
+  namespace: catalog
+data:
+  d3.py: |
+    import json, os, sys, urllib.request, urllib.error
+
+    SRV = os.environ["GRAVITINO_URL"].rstrip("/")
+    IRC = os.environ["IRC_URL"].rstrip("/")
+    ML = os.environ.get("METALAKE", "carbon")
+    NUEVO = os.environ.get("CATALOGO_NUEVO", "w_ffff0000ffff0000ffff0000ffff0000")
+    VECINO = os.environ["CATALOGO_VECINO"]
+    NS, TBL = "_d3_probe", "sonda"
+
+    fallos = []
+    def check(n, que, ok, det=""):
+        print(f"GATE {n}: {'OK  ' if ok else 'FAIL'} · {que}{' · ' + det if det else ''}", flush=True)
+        if not ok: fallos.append(que)
+        return ok
+
+    def http(metodo, url, cuerpo=None, cabeceras=None):
+        req = urllib.request.Request(
+            url, method=metodo,
+            data=json.dumps(cuerpo).encode() if cuerpo is not None else None,
+            headers={"Content-Type": "application/json", **(cabeceras or {})})
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                return r.status, json.loads(r.read().decode() or "{}")
+        except urllib.error.HTTPError as e:
+            try: return e.code, json.loads(e.read().decode() or "{}")
+            except Exception: return e.code, {}
+
+    # ── ① clonar un catálogo existente con nombre y prefijo NUEVOS ───────────
+    code, cuerpo = http("GET", f"{SRV}/api/metalakes/{ML}/catalogs/{VECINO}")
+    if code >= 400:
+        print(f"⛔ no se pudo leer el catalogo vecino: HTTP {code}"); sys.exit(3)
+    props = dict(cuerpo["catalog"]["properties"])
+    # 🪤 Clonar NO es reenviar lo que devuelve el GET: la respuesta incluye propiedades
+    # DERIVADAS que el servidor añade y luego RECHAZA al crear (`in-use` ⇒ HTTP 400, sin
+    # mensaje). Se quitan las reservadas antes de mandar.
+    for reservada in ("in-use",):
+        props.pop(reservada, None)
+    props = {k: v for k, v in props.items() if not k.startswith("gravitino.identifier")}
+    wh = props.get("warehouse", "")
+    props["warehouse"] = wh.rsplit("/", 1)[0] + "/" + NUEVO
+    props["catalog-backend-name"] = NUEVO          # ⚠️ lo que AÍSLA en el backend JDBC
+    print(f"GATE 0: clonado de {VECINO} · {len(props)} propiedades · warehouse …/{NUEVO}", flush=True)
+
+    code, cuerpo = http("POST", f"{SRV}/api/metalakes/{ML}/catalogs", {
+        "name": NUEVO, "type": "RELATIONAL", "provider": "lakehouse-iceberg",
+        "comment": "sonda D·3", "properties": props})
+    if not check(1, "el catalogo se crea POR API", code < 400, f"HTTP {code}"):
+        sys.exit(1)
+
+    try:
+        # ── ② EL GATE: el IRC lo sirve, sin que nadie lo reinicie ────────────
+        code, _ = http("POST", f"{IRC}/v1/{NUEVO}/namespaces", {"namespace": [NS]})
+        check(2, "el IRC crea un namespace en el catalogo RECIEN nacido", code < 400, f"HTTP {code}")
+
+        code, cuerpo = http("POST", f"{IRC}/v1/{NUEVO}/namespaces/{NS}/tables", {
+            "name": TBL,
+            "schema": {"type": "struct", "schema-id": 0,
+                       "fields": [{"id": 1, "name": "id", "required": False, "type": "long"}]}})
+        ok = check(2, "y crea una tabla dentro", code < 400, f"HTTP {code}")
+        if ok:
+            loc = cuerpo.get("metadata", {}).get("location", "")
+            check(2, "los bytes van al prefijo NUEVO", NUEVO in loc, loc)
+
+        # ── ③ y VENDE credencial temporal acotada ───────────────────────────
+        code, cuerpo = http("GET", f"{IRC}/v1/{NUEVO}/namespaces/{NS}/tables/{TBL}",
+                            cabeceras={"X-Iceberg-Access-Delegation": "vended-credentials"})
+        cfg = cuerpo.get("config", {}) if code == 200 else {}
+        check(3, "vende credencial TEMPORAL en el catalogo nuevo", "s3.session-token" in cfg,
+              f"HTTP {code}")
+
+        # ── ④ control CRUZADO: el vecino no lo ve ───────────────────────────
+        code, cuerpo = http("GET", f"{IRC}/v1/{VECINO}/namespaces/{NS}/tables")
+        visto = len(cuerpo.get("identifiers", [])) if code == 200 else 0
+        check(4, "el catalogo VECINO no ve la tabla del nuevo", visto == 0, f"HTTP {code}")
+
+        code, _ = http("GET", f"{IRC}/v1/{VECINO}/namespaces/{NS}/tables/{TBL}")
+        check(4, "ni la puede cargar", code >= 400, f"HTTP {code}")
+    finally:
+        # ── limpieza ────────────────────────────────────────────────────────
+        http("DELETE", f"{IRC}/v1/{NUEVO}/namespaces/{NS}/tables/{TBL}?purgeRequested=true")
+        http("DELETE", f"{IRC}/v1/{NUEVO}/namespaces/{NS}")
+        # ⚠️ Gravitino no borra un catálogo «en uso»: sin deshabilitarlo antes devuelve 409
+        # y el catálogo de sonda se queda vivo.
+        http("PATCH", f"{SRV}/api/metalakes/{ML}/catalogs/{NUEVO}", {"inUse": False})
+        c, _ = http("DELETE", f"{SRV}/api/metalakes/{ML}/catalogs/{NUEVO}?force=true")
+        print(f"GATE 5: limpieza · catalogo de sonda borrado (HTTP {c})", flush=True)
+
+    if fallos:
+        print(f"GATE FINAL: ROJO · {len(fallos)} fallo(s): {fallos}", flush=True); sys.exit(1)
+    print("GATE FINAL: VERDE · organizacion nueva = catalogo nuevo, servido SIN reiniciar "
+          "el IRC, vendiendo temporal y aislado del vecino.", flush=True)
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: d3-alta
+  namespace: catalog
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: gate
+          image: python:3.12-alpine
+          command: ["python", "/scripts/d3.py"]
+          env:
+            - { name: GRAVITINO_URL, value: "http://gravitino-server.catalog.svc.cluster.local:8090" }
+            - { name: IRC_URL, value: "http://gravitino-irc.catalog.svc.cluster.local:9001/iceberg" }
+            - { name: METALAKE, value: "carbon" }
+            - { name: CATALOGO_VECINO, value: "w_7b500f4dcd7b44be8850f44eaae192d7" }
+            # 🪤 UN NOMBRE FRESCO EN CADA PASADA, y no es cosmético: el IRC **cachea el
+            # wrapper del catálogo por NOMBRE** (`expireAfterAccess`, 1 h por defecto).
+            # Reusar el nombre de una pasada anterior hace que sirva la configuración
+            # VIEJA — y el gate del vending falla por una razón que no es la que mide.
+            - { name: CATALOGO_NUEVO, value: "w_d3a20000000000000000000000000001" }
+          volumeMounts: [{ name: script, mountPath: /scripts }]
+          resources:
+            requests: { cpu: "50m", memory: "128Mi" }
+      volumes:
+        - { name: script, configMap: { name: d3-script } }

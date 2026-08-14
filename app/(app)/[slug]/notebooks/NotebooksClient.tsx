@@ -11,8 +11,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ChevronRight } from '@carbon/icons-react';
 import { useWorkspaceSlug } from '@/lib/workspace/useWorkspaceSlug';
-import { buildWorkspacePath } from '@/lib/workspace/url';
-import { workspaceShellViewPath } from '@/lib/workspace/openInWorkspaceShell';
+import { platformNavHref } from '@/lib/workspace/openInWorkspaceShell';
 import PlatformSidebar, {
   PLATFORM_SIDEBAR_WIDTH,
   PLATFORM_SIDEBAR_WIDTH_COLLAPSED,
@@ -230,17 +229,8 @@ export default function NotebooksClient({ initialTab }: NotebooksClientProps) {
         expanded={sidebarExpanded}
         onExpandedChange={setSidebarExpanded}
         onNavigate={(id) => {
-          if (id === 'home') {
-            router.push(buildWorkspacePath(slug, '/dashboard'));
-          } else if (id === 'catalog.warehouse-explorer') {
-            router.push(buildWorkspacePath(slug, '/warehouse'));
-          } else if (id === 'sql.sql-editor') {
-            router.push(workspaceShellViewPath(slug, 'sql-editor'));
-          } else if (id === 'projects.workspaces') {
-            router.push(workspaceShellViewPath(slug, 'workspace-home'));
-          } else if (id === 'data.ingestion') {
-            router.push(workspaceShellViewPath(slug, 'integrations'));
-          }
+          const href = platformNavHref(id, slug);
+          if (href) router.push(href);
         }}
       />
       <div

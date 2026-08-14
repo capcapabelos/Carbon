@@ -43,7 +43,7 @@ export default function CreateSchemaModal({
   const canCreate = nameValid && !busy;
 
   const invalidText = isDuplicate
-    ? `A schema named "${trimmed}" already exists in ${catalogName || 'this catalog'}.`
+    ? `A schema named "${trimmed}" already exists in ${catalogName || 'this database'}.`
     : tooLong
       ? `Name is too long (max ${MAX_NAME_LEN} characters).`
       : undefined;
@@ -62,7 +62,7 @@ export default function CreateSchemaModal({
     <Modal
       open={open}
       modalHeading="Create a new schema"
-      modalLabel={catalogName ? `Catalog › ${catalogName}` : undefined}
+      modalLabel={catalogName ? `Database › ${catalogName}` : undefined}
       primaryButtonText={busy ? 'Creating…' : 'Create'}
       secondaryButtonText="Cancel"
       primaryButtonDisabled={!canCreate}
@@ -71,7 +71,7 @@ export default function CreateSchemaModal({
       onSecondarySubmit={handleClose}
     >
       <p>
-        A schema is the second layer of the Warehouse namespace (Catalog › Schema › Table) and is used to organize
+        A schema is the second layer of the Warehouse namespace (Database › Schema › Table) and is used to organize
         tables, volumes and other objects.
       </p>
 
@@ -84,7 +84,7 @@ export default function CreateSchemaModal({
         invalid={trimmed.length > 0 && !nameValid}
         invalidText={invalidText}
         helperText={
-          !invalidText ? `Managed under the ${catalogName || 'catalog'} root — no storage location required.` : undefined
+          !invalidText ? `Managed under the ${catalogName || 'database'} root — no storage location required.` : undefined
         }
         onChange={(e) => setName(e.target.value)}
       />

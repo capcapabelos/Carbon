@@ -1,0 +1,3 @@
+# El jar lo produce el build (`docker build --target jar -o out .`), reproducible desde
+# la imagen pineada: no se versiona el binario.
+out/

@@ -432,6 +432,81 @@ const r = (n: number) => {
   return Object.is(v, -0) ? 0 : v
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// La tinta
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Marca policroma: una FAMILIA fría que recorre la pieza larga y UNA pieza
+ * disidente en cálido.
+ *
+ * No es un degradado decorativo. Es la misma lógica que sostiene el gesto: la
+ * marca ya está partida en dos por el corte, así que el color no inventa una
+ * división nueva — subraya la que hay. La rampa recorre la pieza grande de
+ * punta a punta y el trozo suelto se sale de la familia. Un arcoíris repartido
+ * por igual entre las piezas diría lo contrario: que ninguna manda.
+ */
+export interface SparkPaint {
+  /** Paradas de la rampa, en fracción del eje del degradado. */
+  ramp: Array<{ offset: number; color: string }>
+  /** El color de la pieza disidente: la más pequeña del conjunto. */
+  accent: string
+  /**
+   * El eje del degradado en coordenadas del viewBox. Va de punta a punta de la
+   * silueta —del vértice agudo de arriba a la derecha al de abajo a la
+   * izquierda— para que la rampa se gaste ENTERA dentro de la marca: un eje
+   * más largo dejaría los extremos de la rampa fuera y el ojo sólo vería el
+   * tramo de en medio, que es un color plano con un tinte.
+   */
+  axis: { x1: number; y1: number; x2: number; y2: number }
+}
+
+/**
+ * Cuál de las piezas es la disidente: la de menor área.
+ *
+ * Se deriva y no se escribe a mano (`pieces[1]`) porque el orden de salida lo
+ * decide el bucle de cortes: mover un `cut` o añadir otro reordenaría la lista
+ * y el acento saltaría de pieza sin que nadie tocara el color.
+ */
+function accentIndex(pieces: Pt[][]): number {
+  let best = 0
+  let min = Infinity
+  pieces.forEach((poly, i) => {
+    const a = Math.abs(signedArea(poly))
+    if (a < min) {
+      min = a
+      best = i
+    }
+  })
+  return best
+}
+
+/** Id del degradado dentro del `.svg` de disco. Inline, React le pone el suyo. */
+const RAMP_ID = 'paladio-ramp'
+
+/**
+ * Con una sola parada no hay degradado que emitir: el cuerpo va a color liso.
+ * Es la misma comprobación que hace el componente, y por eso vive aquí y no
+ * duplicada en los dos sitios con criterios que puedan separarse.
+ */
+export function rampIsGradient(paint: { ramp: unknown[] }): boolean {
+  return paint.ramp.length > 1
+}
+
+function rampDefs(paint: SparkPaint, id: string): string {
+  const stops = paint.ramp
+    .map((s) => `    <stop offset="${s.offset}" stop-color="${s.color}"/>`)
+    .join('\n')
+  return [
+    '  <defs>',
+    `  <linearGradient id="${id}" gradientUnits="userSpaceOnUse" ` +
+      `x1="${paint.axis.x1}" y1="${paint.axis.y1}" x2="${paint.axis.x2}" y2="${paint.axis.y2}">`,
+    stops,
+    '  </linearGradient>',
+    '  </defs>',
+  ].join('\n')
+}
+
 function toPath(poly: Pt[]): string {
   const [first, ...rest] = poly
   return `M${r(first[0])} ${r(first[1])}` + rest.map(([x, y]) => `L${r(x)} ${r(y)}`).join('') + 'Z'
@@ -496,11 +571,23 @@ export function toSvg(
   pieces: Pt[][],
   fill: string,
   label: string,
-  opts: { corner?: number; outlineWidth?: number } = {},
+  opts: { corner?: number; outlineWidth?: number; spark?: SparkPaint } = {},
 ): string {
   const corner = opts.corner ?? 0
+  const accent = opts.spark ? accentIndex(pieces) : -1
+
   const body = pieces
-    .map((poly) => `  <path d="${corner > 0 ? toRoundedPath(poly, corner) : toPath(poly)}"/>`)
+    .map((poly, i) => {
+      const d = corner > 0 ? toRoundedPath(poly, corner) : toPath(poly)
+      // Con `spark` cada pieza lleva su tinta: la rampa el cuerpo, el acento la
+      // disidente. Sin él, el color va una sola vez en el <svg> y las piezas no
+      // dicen nada — que es lo que hace el fichero portable a currentColor.
+      if (!opts.spark) return `  <path d="${d}"/>`
+      const body = rampIsGradient(opts.spark) ? `url(#${RAMP_ID})` : opts.spark.ramp[0].color
+      const paint = i === accent ? opts.spark.accent : body
+      const strokeAttr = opts.outlineWidth ? 'stroke' : 'fill'
+      return `  <path d="${d}" ${strokeAttr}="${paint}"/>`
+    })
     .join('\n')
 
   // En modo perfil el color pasa al trazo y el relleno se apaga. `round` en
@@ -511,6 +598,7 @@ export function toSvg(
 
   return [
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${SIZE} ${SIZE}" ${paint} role="img" aria-label="${label}">`,
+    ...(opts.spark && rampIsGradient(opts.spark) ? [rampDefs(opts.spark, RAMP_ID)] : []),
     body,
     '</svg>',
     '',
@@ -533,8 +621,55 @@ const INK = '#1B2A6B' // azul profundo, la tinta de la referencia
  */
 const GRAPHITE = '#3F464E'
 
+/**
+ * La paleta de la marca de línea.
+ *
+ * DOS tintas planas y nada más: morado el cuerpo, rosa la pieza suelta.
+ *
+ * `ramp` admite varias paradas —el código de degradado sigue ahí— pero con una
+ * sola el generador y el componente pintan color liso y no emiten
+ * `<linearGradient>`: un degradado de un solo color es peso muerto en el DOM y
+ * en el fichero.
+ *
+ * El contraste se sigue midiendo contra las cuatro superficies reales en cada
+ * corrida. En el footer, que es donde vive la marca, el morado va sobrado
+ * (5.95:1). La superficie donde no llega al 3:1 es la isla translúcida del
+ * navbar sobre el héroe (2.06:1); está medido y está aceptado.
+ */
+const SPARK: SparkPaint = {
+  // El eje va del vértice agudo de arriba a la derecha al de abajo a la
+  // izquierda: la diagonal larga de la escuadra, la misma que sigue el corte.
+  axis: { x1: 100, y1: 0, x2: 0, y2: 100 },
+  ramp: [{ offset: 0, color: '#5B4BE0' }],
+  accent: '#EF4A6B',
+}
+
+/**
+ * Los fondos contra los que hay que medir. No son «claro y oscuro» en
+ * abstracto: son las superficies REALES donde se pinta la marca hoy.
+ */
+const SURFACES: Array<[string, string]> = [
+  ['footer blanco', '#FFFFFF'],
+  ['isla clara del navbar', '#F2F3F5'],
+  ['isla sobre el héroe', '#353535'],
+  ['héroe oscuro', '#14161A'],
+]
+
+/** Luminancia relativa (WCAG) de un hex de 6 dígitos. */
+function luminance(hex: string): number {
+  const ch = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+  const lin = ch.map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+  return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2]
+}
+
+/** Contraste entre dos tintas, en la escala de WCAG. */
+function contrast(a: string, b: string): number {
+  const [x, y] = [luminance(a) + 0.05, luminance(b) + 0.05]
+  return Math.max(x, y) / Math.min(x, y)
+}
+
 /** La variante elegida como marca de la compañía. La que ve la interfaz. */
-const UI_MARK = 'io-skew.outline'
+const UI_MARK = 'io-skew.spark'
 
 /**
  * La marca elegida: silueta escuadra sólida, cortada por ranuras paralelas a la
@@ -552,7 +687,14 @@ const CUT_BASE: BandParams = {
   samples: 2,
 }
 
-const VARIANTS: Array<{ file: string; label: string; fill: string; params: BandParams }> = [
+const VARIANTS: Array<{
+  file: string
+  label: string
+  fill: string
+  params: BandParams
+  /** Si lleva paleta, la marca se pinta pieza a pieza en vez de a un solo color. */
+  spark?: SparkPaint
+}> = [
   {
     // Petición 1: la misma marca, ranura más fina.
     file: 'io-fine',
@@ -600,6 +742,26 @@ const VARIANTS: Array<{ file: string; label: string; fill: string; params: BandP
     params: { ...CUT_BASE, cuts: [0.68], kerf: 9.2, outlineWidth: 3.2, corner: 5 },
   },
   {
+    // La marca en clave de LÍNEA-LUZ. Misma silueta y mismo corte que
+    // `io-skew.outline` — la identidad no se toca—, dos cambios y nada más:
+    //
+    //  · el trazo baja de 3.2 a 2.8. Eso sólo se nota por encima de ~39 px:
+    //    por debajo manda el engorde óptico de `MIN_STROKE_PX` y la línea sale
+    //    idéntica a la de hoy. La marca no cambia en el navbar, cambia en el
+    //    footer y en el panel de acceso, que es donde se lee como dibujo.
+    //
+    //  · el kerf NO baja con el trazo. Con `outline` el aire real eran 6
+    //    unidades (9.2 - 3.2); aquí salen 6.4, y es deliberado: cuanto más fina
+    //    la línea, más aire pide el hueco para no fundirse. Bajarlo a 8.2 para
+    //    conservar el 6 de antes estrecharía además la ranura en los tamaños
+    //    pequeños, donde el trazo ya viene engordado y el aire está justo.
+    file: 'io-skew.spark',
+    label: 'Paladio',
+    fill: GRAPHITE, // sólo el respaldo del `.mono`; el color lo pone `spark`
+    params: { ...CUT_BASE, cuts: [0.68], kerf: 9.2, outlineWidth: 2.8, corner: 5 },
+    spark: SPARK,
+  },
+  {
     // La misma esquina redondeada, pero rellena: es la que aguanta a 16 px,
     // donde un contorno de 4 unidades se convierte en menos de un píxel.
     file: 'io-skew.round',
@@ -618,8 +780,14 @@ function main() {
   for (const v of VARIANTS) {
     const pieces = buildMark(v.params, 'escuadra', v.file)
     const render = { corner: v.params.corner, outlineWidth: v.params.outlineWidth }
-    writeFileSync(resolve(outDir, `${v.file}.svg`), toSvg(pieces, v.fill, v.label, render), 'utf8')
+    writeFileSync(
+      resolve(outDir, `${v.file}.svg`),
+      toSvg(pieces, v.fill, v.label, { ...render, spark: v.spark }),
+      'utf8',
+    )
     // Gemela monocroma, para heredar el color del contexto igual que logo.svg.
+    // La policroma NO tiene gemela: una marca a una tinta es el respaldo de la
+    // de color, no otra marca, y por eso el `.mono` sale también aquí sin spark.
     writeFileSync(
       resolve(outDir, `${v.file}.mono.svg`),
       toSvg(pieces, 'currentColor', v.label, render),
@@ -629,6 +797,19 @@ function main() {
       ? ` · aire real ${r((v.params.kerf ?? 0) - v.params.outlineWidth)}`
       : ''
     console.log(`${v.file}: ${pieces.length} piezas${air}`)
+    if (v.spark) {
+      // Un color que no se mide es un color elegido a ojo. 3:1 es el suelo de
+      // WCAG 1.4.11 para un gráfico no textual, y se exige contra TODAS las
+      // superficies donde la marca se pinta — no sólo contra la más cómoda.
+      for (const stop of [...v.spark.ramp.map((s) => s.color), v.spark.accent]) {
+        const medidas = SURFACES.map(([name, bg]) => {
+          const c = contrast(stop, bg)
+          return `${name} ${r(c)}:1${c >= 3 ? '' : ' ⚠'}`
+        })
+        const peor = Math.min(...SURFACES.map(([, bg]) => contrast(stop, bg)))
+        console.log(`  ${peor >= 3 ? '·' : '⚠'} ${stop} · ${medidas.join(' · ')}`)
+      }
+    }
   }
 
   emitMarkModule()
@@ -651,9 +832,39 @@ function emitMarkModule() {
   // heredarlo o el navbar dibujaría otra marca distinta del fichero.
   const corner = chosen.params.corner ?? 0
   const stroke = chosen.params.outlineWidth ?? null
-  const paths = buildMark(chosen.params, 'escuadra', UI_MARK).map((poly) =>
-    corner > 0 ? toRoundedPath(poly, corner) : toPath(poly),
-  )
+  const pieces = buildMark(chosen.params, 'escuadra', UI_MARK)
+  const paths = pieces.map((poly) => (corner > 0 ? toRoundedPath(poly, corner) : toPath(poly)))
+  const accent = chosen.spark ? accentIndex(pieces) : -1
+
+  const palette = chosen.spark
+    ? `/**
+ * La rampa fría del cuerpo, en coordenadas del viewBox (\`userSpaceOnUse\`), y
+ * el eje sobre el que se tiende. Va en unidades del viewBox y no en fracciones
+ * de caja para que el degradado escale con la marca y no con el hueco donde se
+ * pinte.
+ */
+export const IO_MARK_RAMP: readonly { offset: number; color: string }[] = [
+${chosen.spark.ramp.map((s) => `  { offset: ${s.offset}, color: '${s.color}' },`).join('\n')}
+]
+
+export const IO_MARK_RAMP_AXIS = ${JSON.stringify(chosen.spark.axis)} as const
+
+/** La tinta de la pieza que se sale de la familia. */
+export const IO_MARK_ACCENT: string | null = '${chosen.spark.accent}'
+
+/**
+ * Índice de esa pieza dentro de \`IO_MARK_PATHS\`. Lo deriva el generador de la
+ * geometría (la de menor área), no está escrito a mano: mover el corte
+ * reordena las piezas y el acento seguiría a la suya.
+ */
+export const IO_MARK_ACCENT_PIECE = ${accent}
+`
+    : `/** Marca a una sola tinta: no hay rampa ni acento. */
+export const IO_MARK_RAMP: readonly { offset: number; color: string }[] = []
+export const IO_MARK_RAMP_AXIS = { x1: 0, y1: 0, x2: 100, y2: 100 } as const
+export const IO_MARK_ACCENT: string | null = null
+export const IO_MARK_ACCENT_PIECE = -1
+`
 
   const body = `// GENERADO POR scripts/brand/gen-io-logo.ts — NO EDITAR A MANO.
 // Regenerar con: npx tsx scripts/brand/gen-io-logo.ts
@@ -674,7 +885,8 @@ export const IO_MARK_STROKE: number | null = ${stroke}
 export const IO_MARK_PATHS: readonly string[] = [
 ${paths.map((d) => `  '${d}',`).join('\n')}
 ]
-`
+
+${palette}`
 
   const out = resolve(process.cwd(), 'lib/brand/io-mark.generated.ts')
   mkdirSync(dirname(out), { recursive: true })

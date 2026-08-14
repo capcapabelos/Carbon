@@ -166,6 +166,115 @@ retirada **y la fecha en que se comprobó por última vez**.
 
 ---
 
+## 4·bis · ⭐⭐⭐ LA RELECTURA (2026-08-14) — reconstruida desde Postgres
+
+> §4·7 pedía *«una relectura entera de la lista, no verbo a verbo»*, con **condición de
+> retirada y fecha de comprobación por entrada**. Esto es esa relectura, y **no se apoya en
+> ningún documento**: sale de la base (`v0-relectura-desde-postgres.ts`,
+> `v1-alcance-y-verbos.ts`) y del runtime.
+
+### ⛔⛔ Lo primero, porque invalida el atajo: **la condición de §3 NO se cumple**
+
+Parecía cumplida —F·2·0 cerrada, `USER_AUTHZ=enforce` en producción desde el 08-12— y **la
+base dice que no**:
+
+```
+securable_kind usados:   workspace  389 grants   ·   schema  24 grants
+                         ⛔ NINGUNO de tabla / dataset
+
+los 12 usuarios humanos:  45 grants, TODOS de alcance `workspace`
+TABLE_WRITE_DATA:         16 grants · ⛔ ningún HUMANO — sólo 2 servicios
+                          (`maintenance` y `sql-editor`/`dml-writer`), sobre workspace
+```
+
+⭐ **El esquema SÍ soporta el alcance por objeto** (`principal_grants` tiene
+`securable_kind` y `securable_id`), pero **ningún dato lo ejerce**. Una retícula capaz que
+no se puebla sigue siendo, en la práctica, una retícula de workspace.
+
+⭐⭐ **Y quien escribe no es el usuario: es el servicio.** El privilegio de escritura vive
+en `sql-editor`/`dml-writer`, y el humano no lo tiene. La atribución existe
+(`carbon.operation-id` + `carbon.principal` en el summary del snapshot, verificado el
+08-14), pero **atribuir no es autorizar**.
+
+⇒ **Retirar hoy la lista de verbos no daría «permiso por usuario»: dejaría pasar cualquier
+verbo bajo el privilegio ancho del servicio.** La lista sigue sustituyendo a algo que aún
+no existe. §3 sigue vigente **y su desbloqueo es poblar el alcance de objeto**, no encender
+`USER_AUTHZ` —que ya está encendido—.
+
+### La tabla, entrada por entrada
+
+`DML_VERBS_PERMITIDOS = {DELETE, MERGE, UPDATE}` (`junction.ts:696`)
+
+| verbo | hoy | su condición de retirada | comprobada | veredicto |
+|---|---|---|---|---|
+| `SELECT` | ✅ | — | 08-14 | lee por Gravitino, con dos namespaces en una sentencia |
+| `UPDATE` · `DELETE` · `MERGE` | ✅ admitidos | — | **08-14** | **commit real verificado en el log del catálogo**, firmado y con CAS intacto |
+| `INSERT` | ⛔ vetado | *«su fuente (`SELECT … FROM …`) no se resuelve»* | **12-08 · CADUCADA** | ⛔⛔ el motivo se midió falso en frío hace dos días **y el veto sigue puesto**. Además es **más ancho que su motivo**: un `INSERT … VALUES` no tiene fuente que resolver y cae igual |
+| `CREATE` | sale por su propio camino (sin `writeTarget`) | — | **08-14** | ⛔ **roto por el catálogo**, no por Junction: el hook `importTable` de Gravitino (§handoff 08-14) |
+| `ALTER` de esquema | ✅ **admitido y FUNCIONANDO** | *el contrato de esquema de Index ya existe* | **08-14** | ✅ verificado de ida y vuelta: `ADD COLUMN` → Index reconcilia `6 → 7 columnas · +[w7_probe]`, `DROP COLUMN` → `7 → 6`. Exige `PLAN_MANDA=on`, **que en producción ya lo está** |
+| `DROP` | ⛔ vetado | *(sin condición escrita)* | — | única entrada sin condición de retirada ⇒ **no se puede saber cuándo tocaría revisarla** |
+
+### ⭐⭐ `PLAN_MANDA`: encendido en PROD, apagado en LOCAL — y eso engaña
+
+**Leído del runtime, no de la consola** (`GET /api/diag/motor` con `x-diag-key`):
+
+```
+"interruptores": { "planManda": true, "userAuthz": "enforce" }   ·   PLAN_MANDA_definida: true
+```
+
+⚠️ **En `.env.local` NO está**, así que **cualquier medición local reproduce el deploy
+equivocado** salvo que se ponga a mano. Es la trampa de esta sesión: se dedujo «apagado en
+producción» a partir del `.env.local` y del texto de un rechazo, y el runtime lo desmintió.
+
+**El diferencial, corrido con el flag en los dos estados** (mismo SQL, misma sesión):
+
+| | `PLAN_MANDA=off` | `PLAN_MANDA=on` (como PROD) |
+|---|---|---|
+| `INSERT … VALUES` | ⛔ *«El DDL de esquema está admitido…»* — **prefijo falso** | ⛔ *«El SQL Editor no admite "INSERT"… Admitidos: DELETE · MERGE · UPDATE»* — **correcto** |
+| `INSERT … SELECT` | ⛔ igual, prefijo falso | ⛔ igual, correcto |
+| `ALTER … ADD COLUMN` | ⛔ *«PLAN_MANDA no está activo»* | ✅ **PASA** · Index reconcilia `6 → 7 columnas` |
+
+🪤 **De ahí sale el diagnóstico correcto del mensaje engañoso.** El prefijo *«El DDL de
+esquema está admitido, pero no se pudo aplicar en este despliegue»* se elige cuando
+`diagAlter.porque` tiene valor — y con el flag **encendido** eso sólo ocurre si **el motor
+no pudo planificar la sentencia**. Pero el prefijo es fijo y **no incluye `porque`** (sólo
+la rama de `ALTER` lo interpola, `junction.ts:2062`), así que **el motivo real se pierde**:
+el usuario lee «en este despliegue» y se va a mirar la configuración, cuando lo que falló
+fue la planificación. Sigue incumpliendo lo que su propio comentario exige: *«un mensaje
+sólo es honesto si su primera línea ya es la verdad»*.
+
+### ⛔ Una discrepancia ABIERTA, medida el 08-14
+
+El editor de la UI devolvió el mensaje de **`PLAN_MANDA=off`** mientras `/api/diag/motor`
+del mismo dominio reporta **`planManda: true`**. Las dos cosas no pueden ser ciertas a la
+vez en el mismo deployment. Hipótesis a separar, sin dar ninguna por buena:
+
+- la petición salió de otro deploy (preview / local) que el diag no representa;
+- la variable se añadió hace 2 días y **la función del editor no la ve** — que es el patrón
+  ya documentado en `vercel-funciones-no-propagan`;
+- el rechazo se produjo por una vía distinta de la que se está leyendo.
+
+**Control barato y decisivo:** repetir un `ALTER TABLE … ADD COLUMN` **desde el editor**. Si
+pasa, el flag manda allí y el mensaje anterior venía de otro sitio. Si vuelve a decir
+«PLAN_MANDA no está activo», hay una discrepancia real entre el diag y el editor.
+
+### El orden que se deduce AHORA
+
+```
+①  poblar el ALCANCE DE OBJETO en los grants     ← la condición real de §3, y no está hecha
+②  cerrar la discrepancia del flag               ← un ALTER desde el editor; ya no es «encender»
+③  soltar INSERT … VALUES                        ← su motivo ya no aplica; el … SELECT espera a ①
+④  dar condición de retirada + fecha a DROP      ← la única entrada que no se puede auditar
+⑤  arreglar el prefijo del mensaje               ← barato, y hoy manda a depurar al sitio falso
+⑥  poner PLAN_MANDA en `.env.local`              ← o toda medición local seguirá mintiendo
+```
+
+⚠️ **① no es «más gobernanza»: es lo que convierte cada verbo nuevo en una concesión de
+permiso en vez de una decisión de plataforma.** Mientras no esté, ③ y siguientes se abren
+para todo el mundo a la vez.
+
+---
+
 ## 5 · Lo que SÍ está maduro — para no tirar el niño con el agua
 
 | | |

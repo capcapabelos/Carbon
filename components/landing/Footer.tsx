@@ -44,7 +44,12 @@ export default function Footer() {
                 gap: `${wordmarkGapPx(MARK_PX)}px`,
               }}
             >
-              <IoMark size={MARK_PX} color={BRAND_COLOR} />
+              {/* Sin `color`: aquí la marca va en su clave de color. La palabra
+                  se queda en grafito y no se suma a la rampa — en un lockup
+                  policromo el símbolo es quien lleva el color y la palabra
+                  hace de ancla neutra; teñir las dos cosas convierte el
+                  degradado en decoración y le quita el acento su papel. */}
+              <IoMark size={MARK_PX} />
               <span
                 style={{
                   // El tamaño lo decide `wordmarkFontPx`, no el ojo: iguala la

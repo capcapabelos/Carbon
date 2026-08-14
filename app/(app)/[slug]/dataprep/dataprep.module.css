@@ -473,10 +473,9 @@
 }
 
 /* .nodeGlyph's white is for a bold color fill backdrop — wrong on the light
-   .nodeBackdropLogo chip an untiered Dataset node renders on (same chip
-   Python/SQL use, but their icons are <img>-based and ignore color
-   entirely, so they never needed this). Declared after .nodeGlyph so equal
-   specificity resolves in its favor when both classes are present. */
+   .nodeBackdropLogo chip an untiered Dataset node (or a real connected
+   source's own brand logo) renders on instead. Declared after .nodeGlyph so
+   equal specificity resolves in its favor when both classes are present. */
 .nodeGlyphMuted {
   color: var(--cds-icon-secondary);
 }
@@ -783,6 +782,58 @@
 
 .topToolStarActive {
   fill: var(--cds-support-warning, #f1c21b);
+}
+
+/* ── Top-right cluster (Coflow / Add data) ──────────────────────────────
+   Mirrors .topToolCluster's positioning on the opposite corner, but these
+   two are real Buttons (icon + label) rather than icon-only ghosts —
+   they're actions, not canvas tools, so they read closer to the top app
+   bar's Run/Share/Publish than to Search/Undo/Redo. */
+
+.topRightCluster {
+  position: absolute;
+  top: var(--cds-spacing-04);
+  right: var(--cds-spacing-04);
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-03);
+}
+
+.coflowPanel {
+  position: absolute;
+  top: calc(var(--cds-spacing-04) + 40px);
+  right: var(--cds-spacing-04);
+  z-index: 6;
+  width: 320px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--cds-spacing-03);
+  padding: var(--cds-spacing-04);
+  border: 1px solid var(--cds-border-subtle-01);
+  border-radius: 12px;
+  background: var(--cds-layer-01);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.16);
+}
+
+.coflowPanelHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.coflowPanelTitle {
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.32px;
+}
+
+/* "Add data" > "Upload files" — the file input itself is never shown, only
+   its native OS picker; the MenuItem is the actual clickable control. */
+.hiddenFileInput {
+  display: none;
 }
 
 /* ── Preview panel ───────────────────────────────────────────────────── */
@@ -2493,6 +2544,25 @@
 
 .catalogBrowsePullButton:hover {
   background: var(--cds-layer-selected-hover, var(--cds-layer-01));
+}
+
+/* ── Index Catalog picker — PrepCanvas's "Add data" > "Index data" modal.
+   Same CatalogTree as .catalogBrowse above, but standalone (a Carbon Modal,
+   not the inspector panel), so it gets its own bounded, scrollable tree
+   instead of .catalogBrowse's full-bleed/anchored-footer treatment, which
+   only makes sense pinned to .inspector's own edges. ──────────────────── */
+
+.indexDataPicker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cds-spacing-04);
+}
+
+.indexDataTree {
+  max-height: 360px;
+  overflow-y: auto;
+  border: 1px solid var(--cds-border-subtle-01);
+  border-radius: 4px;
 }
 
 /* ── From source stage — the full connector list ─────────────────────── */

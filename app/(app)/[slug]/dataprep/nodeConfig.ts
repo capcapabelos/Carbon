@@ -428,6 +428,17 @@ export const NODE_CONFIG: Record<string, OperatorConfig> = {
     kindLabel: 'Python',
     sections: [],
   },
+  // Both reuse PythonStage's same tall-code-editor-plus-parameters shape
+  // (see CUSTOM_STAGES in ArtifactInspector.tsx) — kindLabel here is what
+  // differentiates them in the inspector header.
+  'code-pyspark': {
+    kindLabel: 'PySpark',
+    sections: [],
+  },
+  'code-r': {
+    kindLabel: 'R',
+    sections: [],
+  },
   'tx-ai-function': {
     kindLabel: 'AI Function',
     sections: [{

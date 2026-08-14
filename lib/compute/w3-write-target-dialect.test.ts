@@ -40,7 +40,6 @@ vi.mock('../lakehouse/freshness', () => ({ icebergIdentityReady: async () => fal
 vi.mock('../lakehouse/iceberg-native-write', () => ({
   writeIcebergNativeSnapshot: vi.fn(), writeIcebergNativeFromParquet: vi.fn(),
 }));
-vi.mock('@/lib/workers/polling/dataset-writer', () => ({ writeDatasetRowsPg: vi.fn() }));
 
 const entradaVentas = { id: 'ds-ventas', display_name: 'ventas', workspace_id: 'ws-1', iceberg_namespace: 'main.test' };
 const catalogo = new Map<string, any>([

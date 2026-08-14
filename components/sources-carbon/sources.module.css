@@ -26,22 +26,40 @@
   --setup-card-h: 168px;
   --setup-overhang: calc(var(--setup-card-h) / 2);
 
-  /* ESCALERA DORADA — tres peldaños escritos a mano, y hay que explicar por
-     qué, porque el resto del repo tira de tokens.
+  /* ESCALERA DORADA — peldaños escritos a mano, y hay que explicar por qué,
+     porque el resto del repo tira de tokens.
      Carbon 11 NO tiene escalera amarilla: no existen `--cds-tag-*-yellow`, y
      el único amarillo del sistema es `--cds-support-warning` (#f1c21b), que
      (a) significa ADVERTENCIA —usarlo de adorno ata la decoración al día en
      que alguien recoloree los avisos— y (b) vale lo mismo en white que en
      g100, así que daría un motivo plano que no conmuta con el tema.
-     Los valores son de la rampa amarilla oficial de Carbon (yellow-20/40 en
-     claro, yellow-70/50 en oscuro), elegidos para invertir su claridad entre
-     temas igual que hacen los azules `tag-*` del motivo hermano. */
-  --motif-gold-fill: #fddc69;
+     Los valores de línea son de la rampa amarilla oficial de Carbon
+     (yellow-20/40 en claro, yellow-70/50 en oscuro), elegidos para invertir
+     su claridad entre temas igual que hacen los azules `tag-*` del motivo
+     hermano.
+
+     `--motif-gold-1..5` son la misma idea aplicada al RELLENO: no un color
+     único, sino un espectro de cinco peldaños que se mueve SÓLO en
+     claridad/matiz dentro del mismo amarillo-mostaza — nunca baja de
+     saturación hacia el pastel, porque eso perdería la dureza del tono
+     original (#fddc69 / #684e00, que se conservan como el peldaño 3, el
+     centro de la escalera). Cada lente llena elige uno de los cinco al azar
+     (determinista, ver SourcesMotif.tsx) — el gradiente vive en el CONJUNTO
+     de gemas, no en cada gema por separado. */
+  --motif-gold-1: #e8b400;
+  --motif-gold-2: #f5c623;
+  --motif-gold-3: #fddc69;
+  --motif-gold-4: #fee28c;
+  --motif-gold-5: #ffefc2;
   --motif-gold-line: #d2a106;
 }
 
 :global([data-theme='dark']) .overviewPage {
-  --motif-gold-fill: #684e00;
+  --motif-gold-1: #4a3700;
+  --motif-gold-2: #5c4400;
+  --motif-gold-3: #684e00;
+  --motif-gold-4: #7d5f00;
+  --motif-gold-5: #96730a;
   --motif-gold-line: #b28600;
 }
 
@@ -90,9 +108,9 @@
 }
 
 /* ── Motivo decorativo ───────────────────────────────────────────────── */
-/* Celosía dorada de círculos tangentes anclada al borde derecho. La celosía es
-   CONTINUA; el patrón lo hacen las ESTRELLAS doradas —el hueco de cuatro puntas
-   que dejan cuatro círculos— que se encienden hacia el canto. Ver
+/* Trama Art Decó de lentes (vesicas) trabadas en filas, tipo escama, anclada
+   al borde derecho. El contorno vive siempre, entero; el patrón lo hacen las
+   lentes que se llenan de oro macizo y crecen en densidad hacia el canto. Ver
    SourcesMotif.tsx; aquí sólo se le da caja y color. */
 
 .motif {
@@ -107,15 +125,25 @@
   pointer-events: none;
 }
 
-/* Donde vive el patrón: el hueco entre cuatro círculos, en oro. */
-.motifStar {
-  fill: var(--motif-gold-fill);
+/* Donde vive el patrón: las lentes llenas, en oro macizo. El color no se fija
+   aquí — cada lente trae su propio `--motif-gold-N` inline (ver
+   SourcesMotif.tsx), así que esta clase sólo declara QUÉ variable leer. */
+.motifFill {
+  fill: var(--motif-gold-shade);
 }
 
-/* La celosía, siempre entera y siempre igual. Va DIBUJADA ENCIMA del oro: si
-   quedara debajo, los arcos que cruzan una estrella desaparecerían justo donde
-   el patrón es más denso y los círculos se romperían en el canto. */
-.motifLine {
+/* El rombo recortado dentro de cada lente llena — sin él, una lente maciza se
+   lee como una ficha opaca en vez de una gema con un corte. Mismo color que
+   la banda (no un blanco fijo), para que el recorte funcione en los dos
+   temas. */
+.motifDiamond {
+  fill: var(--cds-layer-01);
+}
+
+/* El contorno, siempre entero e igual en todas las lentes. Va DIBUJADO ENCIMA
+   del oro: si quedara debajo, el borde de las lentes llenas desaparecería
+   justo donde el patrón es más denso, cerca del canto. */
+.motifOutline {
   fill: none;
   stroke: var(--motif-gold-line);
   stroke-width: 1;

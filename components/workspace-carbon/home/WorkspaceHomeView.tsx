@@ -26,6 +26,8 @@ import styles from './home.module.css';
 type WorkspaceHomeViewProps = {
   /** Aplicaciones a ofrecer. Normalmente `WORKSPACE_APPS`; un contenedor puede pasar una lista filtrada por permisos. */
   apps: readonly WorkspaceApp[];
+  /** Nombre de la organización activa. Sin esto, el título cae en el genérico "Welcome to Workspaces" — nunca se deja el masthead sin encabezado. */
+  organizationName?: string;
   /** Se dispara con el id de la app elegida. La vista no navega por su cuenta. */
   onLaunchApp: (id: string) => void;
   /** Hechos del masthead. Sin esto, la franja entera desaparece — no deja hueco ni skeleton. */
@@ -45,6 +47,7 @@ export default function WorkspaceHomeView({
   catalogIsEmpty = false,
   onOpenCatalog,
   onConnectSource,
+  organizationName,
 }: WorkspaceHomeViewProps): ReactElement {
   return (
     // La raíz es un <div>, NO un <main>: el shell ya posee la página y anidar
@@ -77,7 +80,7 @@ export default function WorkspaceHomeView({
           <div className={styles.masthead}>
             <div className={styles.mastheadTop}>
               <div className={styles.mastheadText}>
-                <h1 className={styles.title}>Welcome to Workspaces</h1>
+                <h1 className={styles.title}>{organizationName ? `${organizationName} Workspace` : 'Welcome to Workspaces'}</h1>
                 <p className={styles.subtitle}>
                   Iterate on your Index catalog&apos;s assets through notebooks, no-code flows, and AI
                   agents.

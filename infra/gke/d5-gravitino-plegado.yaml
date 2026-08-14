@@ -1,0 +1,228 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# infra/gke/d5-gravitino-plegado.yaml
+#
+# ⭐⭐⭐ D·5 · EL IRC, PLEGADO DENTRO DEL SERVIDOR — y con autorización de verdad.
+#
+# ── POR QUÉ ES REQUISITO Y NO PREFERENCIA ────────────────────────────────────
+# MEDIDO en D·2: el IRC **suelto** autentica (JWKS contra Keycloak: 401/200/401) pero
+# **NO sabe autorizar**. Al intentarlo, se niega a arrancar:
+#
+#   IllegalArgumentException: Iceberg REST server standalone mode
+#                             doesn't support authorization.
+#
+# ⇒ Y sin autorización, **cualquier token válido del realm entra** — medido: uno de
+# `lakekeeper-operator` daba 200. Eso convierte el catálogo en la «pared al lado de la
+# puerta»: un motor con token propio se saltaría la cara. Por eso no se podía exponer.
+#
+# El modo AUXILIAR lo arregla, y de paso trae dos regalos:
+#   ⭐ `DynamicIcebergConfigProvider` usa el fetcher INTERNO en vez de HTTP
+#      ⇒ desaparece el 500 de caché fría (servidor caído + caché vacía)
+#   ⭐ UNA pieza en vez de dos
+#
+# ── ⚠️ SUPERSEDE `d0-gravitino-server.yaml` Y `d2-irc-dinamico.yaml` ─────────
+# El Deployment `gravitino-irc` deja de existir; su Service se repunta a este pod, que
+# sirve **las dos superficies**: `/api` (8090) y `/iceberg` (9001).
+#
+# ── ⭐ LO QUE NO HACE FALTA (medido en la imagen) ───────────────────────────
+# El servicio auxiliar trae **su propio `libs/` con `postgresql-42.7.0.jar`** ⇒ ningún
+# initContainer de driver. Sólo hay que añadir NUESTRO jar de `r2-token`.
+#
+#   kubectl apply -f infra/gke/d5-gravitino-plegado.yaml
+#   kubectl rollout status deploy/gravitino-server -n catalog
+#   # y el gate de TRES patas: sin token 401 · la cara 200 · otro cliente 403
+# ═══════════════════════════════════════════════════════════════════════════════
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gravitino-server
+  namespace: catalog
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: gravitino-server } }
+  template:
+    metadata:
+      labels: { app: gravitino-server }
+    spec:
+      initContainers:
+        # ① El `libs/` del servicio AUXILIAR (no el del servidor: son distintos), más
+        #    nuestro provider de credenciales de R2. Mismo mecanismo que en B·2.
+        - name: aux-libs
+          image: apache/gravitino:1.2.0
+          command:
+            - sh
+            - -c
+            - >-
+              cp -a /root/gravitino/iceberg-rest-server/libs/. /auxlibs/ &&
+              cp /r2/carbon-r2-credential.jar /auxlibs/ &&
+              ls /auxlibs | wc -l &&
+              ls -l /auxlibs/carbon-r2-credential.jar
+          volumeMounts:
+            - { name: auxlibs, mountPath: /auxlibs }
+            - { name: r2-credential, mountPath: /r2, readOnly: true }
+          resources:
+            requests: { cpu: "50m", memory: "128Mi" }
+
+        # ①·bis ⛔ EL CLASSPATH DEL AUX **NO ES EL DEL IRC SUELTO**, aunque lo parezca.
+        #
+        # Medido: con sólo el `libs/` del servidor, listar namespaces funciona pero listar
+        # TABLAS revienta —
+        #   Cannot initialize FileIO implementation org.apache.iceberg.aws.s3.S3FileIO:
+        #   Missing org.apache.iceberg.aws.s3…
+        # — porque al aux le falta `gravitino-aws-1.2.0.jar`, que la imagen del IRC suelto
+        # sí trae. El fallo aparece **tarde y sólo en el camino que toca los bytes**: la
+        # autenticación, la autorización y los namespaces se veían perfectos.
+        #
+        # ⇒ Se unen los dos `libs/`, misma versión 1.2.0, tomando el que ya sabíamos bueno.
+        - name: aux-libs-irc
+          image: apache/gravitino-iceberg-rest:1.2.0
+          command:
+            - sh
+            - -c
+            - >-
+              cp -an /root/gravitino-iceberg-rest-server/libs/. /auxlibs/ 2>/dev/null || true;
+              ls /auxlibs | wc -l &&
+              ls /auxlibs | grep -c gravitino-aws
+          volumeMounts:
+            - { name: auxlibs, mountPath: /auxlibs }
+          resources:
+            requests: { cpu: "50m", memory: "128Mi" }
+
+        # ② Los DOS confs. El del servidor lleva la autenticación y la autorización; el
+        #    del auxiliar, de dónde saca los catálogos.
+        #
+        # ⛔⛔ EL PREFIJO CAMBIA AL PLEGAR, y equivocarlo NO da error.
+        #
+        # Suelto, el IRC lee `gravitino.iceberg-rest.*` de su propio fichero. **Plegado, el
+        # `AuxiliaryServiceManager` sólo mira las claves que empiezan por
+        # `gravitino.auxService.`** (`AuxiliaryServiceManager.java:239`). Todo lo demás es
+        # INERTE — y el `rewrite_gravitino_server_config.py` escribe justamente la forma
+        # inerte a partir de las variables `GRAVITINO_ICEBERG_REST_*`.
+        #
+        # Medido: con el fichero del aux diciendo `dynamic-config-provider`, el log decía
+        #   Load Iceberg catalog provider: StaticIcebergConfigProvider
+        # y el servicio corría con sus DEFECTOS (backend `memory`, warehouse `/tmp`) ⇒
+        # autenticaba bien y devolvía **404 a todo**. Una configuración que no se lee no
+        # se queja: se comporta como si no existiera.
+        #
+        # ⚠️ En modo auxiliar **NO se pone `gravitino-uri`**: el fetcher es interno. Ponerlo
+        # haría que el servidor se hablara a sí mismo por HTTP, que es el fallo que este
+        # pliegue viene a quitar.
+        #
+        # ⚠️ La clave es `serviceAdmins`, no `service.admins` — el nombre exacto sale de
+        # `Configs.java`, y equivocarlo no da error: simplemente **no restringe nada**.
+        - name: compose-conf
+          image: apache/gravitino:1.2.0
+          env:
+            - { name: KEYCLOAK_REALM, value: "https://charming-consideration-production.up.railway.app/realms/lakehouse" }
+            # ⭐ El ÚNICO principal admitido. Sale del claim `azp` del token, porque el
+            # `aud` que emite Keycloak en `client_credentials` es `account` para todos y
+            # como restricción no vale.
+            - { name: CLIENTE_DE_LA_CARA, value: "carbon-catalog-face" }
+          command:
+            - sh
+            - -c
+            - >-
+              cp -a /root/gravitino/conf/. /conf/ &&
+              {
+              echo 'gravitino.authenticators = oauth';
+              echo 'gravitino.authenticator.oauth.tokenValidatorClass = org.apache.gravitino.server.authentication.JwksTokenValidator';
+              echo "gravitino.authenticator.oauth.jwksUri = $KEYCLOAK_REALM/protocol/openid-connect/certs";
+              echo "gravitino.authenticator.oauth.serverUri = $KEYCLOAK_REALM";
+              echo 'gravitino.authenticator.oauth.serviceAudience = account';
+              echo 'gravitino.authenticator.oauth.principalFields = azp';
+              } >> /conf/gravitino.conf &&
+              {
+              echo 'gravitino.auxService.iceberg-rest.classpath = iceberg-rest-server/libs, iceberg-rest-server/conf';
+              echo 'gravitino.auxService.iceberg-rest.host = 0.0.0.0';
+              echo 'gravitino.auxService.iceberg-rest.httpPort = 9001';
+              echo 'gravitino.auxService.iceberg-rest.catalog-config-provider = dynamic-config-provider';
+              echo 'gravitino.auxService.iceberg-rest.gravitino-metalake = carbon';
+              echo 'gravitino.auxService.iceberg-rest.default-catalog-name = lakehouse';
+              } >> /conf/gravitino.conf &&
+              echo "auth en gravitino.conf: $(grep -c 'authenticator\|authorization' /conf/gravitino.conf)" &&
+              echo "aux con prefijo bueno: $(grep -c 'auxService.iceberg-rest' /conf/gravitino.conf)"
+          volumeMounts:
+            - { name: conf, mountPath: /conf }
+          resources:
+            requests: { cpu: "50m", memory: "128Mi" }
+      containers:
+        - name: gravitino-server
+          image: apache/gravitino:1.2.0
+          env:
+            # ⭐⭐ Lo que enciende el pliegue.
+            - { name: GRAVITINO_AUX_SERVICE_NAMES, value: "iceberg-rest" }
+            # ⛔⛔ ESTAS DOS VAN POR ENV Y NO POR EL CONF, y el motivo se pagó midiendo:
+            # `rewrite_gravitino_server_config.py` **conserva las claves que no conoce y
+            # PISA las que sí**. `gravitino.authorization.*` están en su `env_map`, así que
+            # las líneas que el initContainer añadía se reescribían con los DEFECTOS:
+            #
+            #   gravitino.authorization.enable = false
+            #   gravitino.authorization.serviceAdmins = anonymous
+            #
+            # Sin un solo error: el gate se veía como «autoriza pero no restringe» (un token
+            # de otro cliente entraba con 200). Las del autenticador SÍ sobreviven porque el
+            # script no las conoce — de ahí que la autenticación funcionara y ésta no.
+            - { name: GRAVITINO_AUTHORIZATION_ENABLE, value: "true" }
+            - { name: GRAVITINO_AUTHORIZATION_SERVICE_ADMINS, value: "carbon-catalog-face" }
+            # El almacén de entidades: metalakes y catálogos, en `carbon-catalog`.
+            - { name: GRAVITINO_ENTITY_STORE, value: "relational" }
+            - { name: GRAVITINO_ENTITY_STORE_RELATIONAL, value: "JDBCBackend" }
+            - { name: GRAVITINO_ENTITY_STORE_RELATIONAL_JDBC_URL, value: "jdbc:postgresql://10.99.0.3:5432/gravitino" }
+            - { name: GRAVITINO_ENTITY_STORE_RELATIONAL_JDBC_DRIVER, value: "org.postgresql.Driver" }
+            - { name: GRAVITINO_ENTITY_STORE_RELATIONAL_JDBC_USER, value: "gravitino" }
+            - name: GRAVITINO_ENTITY_STORE_RELATIONAL_JDBC_PASSWORD
+              valueFrom: { secretKeyRef: { name: irc-cloudsql, key: password } }
+            - { name: GRAVITINO_SERVER_WEBSERVER_HOST, value: "0.0.0.0" }
+            - { name: GRAVITINO_SERVER_WEBSERVER_HTTP_PORT, value: "8090" }
+            - { name: GRAVITINO_ICEBERG_REST_HOST, value: "0.0.0.0" }
+            - { name: GRAVITINO_ICEBERG_REST_HTTP_PORT, value: "9001" }
+          # ⚠️ LOS NOMBRES NO SON DECORATIVOS: los Services apuntan por nombre, y un puerto
+          # sin nombre deja el EndpointSlice con `PORTS <unset>` ⇒ pod Ready sin tráfico.
+          ports:
+            - { name: api, containerPort: 8090 }
+            - { name: iceberg, containerPort: 9001 }
+          # 🪤 La sonda NO puede ser un `httpGet`: con la autenticación encendida,
+          # `/api/version` devuelve **401** y el kubelet lo lee como «no está listo» ⇒ el
+          # pod arranca perfectamente, sirve las dos superficies… y se queda 0/1 para
+          # siempre. Encender la auth rompe cualquier health check anónimo.
+          # Un `tcpSocket` prueba lo que importa —que el puerto escucha— sin token.
+          readinessProbe:
+            tcpSocket: { port: api }
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            failureThreshold: 12
+          volumeMounts:
+            - { name: conf, mountPath: /root/gravitino/conf }
+            - { name: auxlibs, mountPath: /root/gravitino/iceberg-rest-server/libs }
+          resources:
+            requests: { cpu: "300m", memory: "768Mi" }
+            limits:   { cpu: "1", memory: "2Gi" }
+      volumes:
+        - { name: conf, emptyDir: {} }
+        - { name: auxlibs, emptyDir: {} }
+        - { name: r2-credential, configMap: { name: irc-r2-credential } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gravitino-server
+  namespace: catalog
+spec:
+  type: ClusterIP
+  selector: { app: gravitino-server }
+  ports:
+    - { name: api, port: 8090, targetPort: api }
+---
+# ⚠️ El MISMO nombre de Service que tenía el IRC suelto, repuntado a este pod: así todo lo
+# que dice `gravitino-irc.catalog.svc:9001` sigue funcionando sin enterarse del pliegue.
+apiVersion: v1
+kind: Service
+metadata:
+  name: gravitino-irc
+  namespace: catalog
+spec:
+  type: ClusterIP
+  selector: { app: gravitino-server }
+  ports:
+    - { name: http, port: 9001, targetPort: iceberg }

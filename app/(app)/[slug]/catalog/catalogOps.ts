@@ -50,6 +50,15 @@ export function collectTags(tables: ScopedTable[]): string[] {
   return Array.from(set).sort();
 }
 
+/** How many tables carry each tag name — the "Used by" column on the
+ *  Governance › Tags home. Counts by name, not by registry id, since a
+ *  table's `tags: string[]` doesn't reference CatalogTagDef.id directly. */
+export function countTagUsage(tables: ScopedTable[]): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const { table } of tables) for (const tag of table.tags) counts[tag] = (counts[tag] ?? 0) + 1;
+  return counts;
+}
+
 export interface CatalogFactsSummary {
   totalDatabases: number;
   totalSchemas: number;

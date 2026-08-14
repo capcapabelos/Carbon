@@ -1,0 +1,77 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# infra/gke/d0b-gravitino-schema.yaml
+#
+# D·0·b · EL ESQUEMA DEL ALMACÉN DE ENTIDADES DE GRAVITINO.
+#
+# ── POR QUÉ HACE FALTA ───────────────────────────────────────────────────────
+# MEDIDO: el servidor **no crea su propio esquema**. Arranca, imprime su banner, dice
+# `Gravitino Server is running[PID:45]`… y muere por dentro:
+#
+#   ERROR while running jettyServer
+#   Cause: PSQLException: ERROR: relation "metalake_meta" does not exist
+#
+# ⚠️ Y el pod se queda **Running**, no CrashLoop: el arrancador es un script que lanza
+# el proceso y devuelve 0. Sin el readinessProbe, esto habría parecido «desplegado».
+# (Regla 85: «desplegado» no es «sirviendo».)
+#
+# ── ⭐ EL DDL SALE DE LA PROPIA IMAGEN ───────────────────────────────────────
+# `apache/gravitino:1.2.0` trae `scripts/postgresql/schema-1.2.0-postgresql.sql` — el de
+# NUESTRA versión exacta. Un initContainer con esa imagen lo copia a un volumen y el
+# contenedor de `psql` lo aplica. **No se copia el DDL al repo**: así no puede quedarse
+# desfasado respecto a la imagen que corre.
+#
+# ⚠️ Sólo se aplica UNA vez. Es idempotente-por-fallo, no por diseño: si las tablas ya
+# existen, `psql` falla ruidosamente en vez de tocar nada.
+#
+#   kubectl apply -f infra/gke/d0b-gravitino-schema.yaml
+#   kubectl logs -n catalog job/d0b-schema
+# ═══════════════════════════════════════════════════════════════════════════════
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: d0b-schema
+  namespace: catalog
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      initContainers:
+        - name: extraer-ddl
+          image: apache/gravitino:1.2.0
+          command:
+            - sh
+            - -c
+            - >-
+              cp /root/gravitino/scripts/postgresql/schema-1.2.0-postgresql.sql /ddl/ &&
+              wc -l /ddl/schema-1.2.0-postgresql.sql
+          volumeMounts: [{ name: ddl, mountPath: /ddl }]
+          resources:
+            requests: { cpu: "50m", memory: "128Mi" }
+      containers:
+        - name: psql
+          image: postgres:16-alpine
+          env:
+            - { name: PGHOST, value: "10.99.0.3" }
+            - { name: PGUSER, value: "gravitino" }
+            - { name: PGDATABASE, value: "gravitino" }
+            - name: PGPASSWORD
+              valueFrom: { secretKeyRef: { name: irc-cloudsql, key: password } }
+          command:
+            - sh
+            - -c
+            - |
+              echo "── antes: tablas en public"
+              psql -At -c "SELECT count(*) FROM pg_tables WHERE schemaname='public'"
+              echo "── aplicando schema-1.2.0-postgresql.sql"
+              psql -v ON_ERROR_STOP=1 -f /ddl/schema-1.2.0-postgresql.sql
+              echo "── despues: tablas en public"
+              psql -At -c "SELECT count(*) FROM pg_tables WHERE schemaname='public'"
+              echo "── ¿existe metalake_meta?"
+              psql -At -c "SELECT to_regclass('public.metalake_meta')"
+          volumeMounts: [{ name: ddl, mountPath: /ddl }]
+          resources:
+            requests: { cpu: "50m", memory: "64Mi" }
+      volumes:
+        - { name: ddl, emptyDir: {} }

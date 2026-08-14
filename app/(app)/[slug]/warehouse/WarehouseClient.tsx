@@ -14,14 +14,14 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useOrganization } from '@clerk/nextjs';
+import { useOrganization, UserButton } from '@clerk/nextjs';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Modal, IconButton, ActionableNotification, SkeletonText } from '@carbon/react';
 import { Db2Database, Settings, Notification } from '@carbon/icons-react';
 import { useWorkspaceSlug } from '@/lib/workspace/useWorkspaceSlug';
-import { buildWorkspacePath } from '@/lib/workspace/url';
-import { workspaceShellViewPath } from '@/lib/workspace/openInWorkspaceShell';
+import { buildWorkspacePath, getAppRootUrl } from '@/lib/workspace/url';
+import { platformNavHref } from '@/lib/workspace/openInWorkspaceShell';
 import AppTopBar from '@/components/workspace-carbon/shared/AppTopBar';
 import PlatformSidebar, {
   PLATFORM_SIDEBAR_WIDTH,
@@ -36,7 +36,7 @@ import UploadFilesModal from '@/components/workspace/tabs/projects/UploadFilesMo
 import CreateMediaSetModal, { type MediaSetCreatePayload } from '@/components/workspace/tabs/projects/CreateMediaSetModal';
 import WarehouseDestinationCard, { type WarehouseDestination } from '@/components/sources-carbon/newsource/WarehouseDestinationCard';
 
-import type { CatalogNode, DatasetTier, SchemaNode, TreeTarget, WarehouseItemKind, WarehouseItemRow, WarehouseSelection } from './types';
+import type { CatalogNode, SchemaNode, TreeTarget, WarehouseItemKind, WarehouseItemRow, WarehouseSelection } from './types';
 import { parseWarehouseDeepLink, resolveWarehouseDeepLink } from './deepLink';
 import { openWorkspaceShellTab } from './workspaceHandoff';
 import { useWarehouseTree } from './hooks/useWarehouseTree';
@@ -51,8 +51,8 @@ import {
 } from './hooks/useWarehouseMutations';
 import WarehouseTreeSidebar from './components/WarehouseTreeSidebar';
 import WarehouseHome from './components/WarehouseHome';
-import CreateMenu from './components/CreateMenu';
 import CreateSchemaModal from './components/CreateSchemaModal';
+import CreateCatalogModal from './components/CreateCatalogModal';
 import CatalogDetail from './components/CatalogDetail';
 import SchemaDetail from './components/SchemaDetail';
 import ItemDetail from './components/ItemDetail';
@@ -101,6 +101,9 @@ export default function WarehouseClient() {
     existingNames: string[];
   } | null>(null);
   const [schemaModalError, setSchemaModalError] = useState<string | null>(null);
+
+  const [catalogModal, setCatalogModal] = useState<{ existingNames: string[] } | null>(null);
+  const [catalogModalError, setCatalogModalError] = useState<string | null>(null);
 
   const [destPicker, setDestPicker] = useState<{ kind: 'upload' | 'media-set' } | null>(null);
   const [warehouseDest, setWarehouseDest] = useState<WarehouseDestination | null>(null);
@@ -190,7 +193,7 @@ export default function WarehouseClient() {
       await createCatalog.mutateAsync({ name });
       setCreatingCatalog(null);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Could not create catalog');
+      toast.error(e instanceof Error ? e.message : 'Could not create database');
       setCreatingCatalog((c) => (c ? { ...c, busy: false } : c));
     }
   }, [creatingCatalog, createCatalog]);
@@ -244,7 +247,7 @@ export default function WarehouseClient() {
         await createSchema.mutateAsync({ catalogId: schemaModal.catalogId, name, comment: comment || undefined });
         setSchemaModal(null);
       } catch (e) {
-        setSchemaModalError(e instanceof Error ? e.message : 'Could not create schema');
+        setSchemaModalError(e instanceof Error ? e.message : 'Could not create database');
       }
     },
     [schemaModal, createSchema],
@@ -252,11 +255,29 @@ export default function WarehouseClient() {
   const requireCatalogThenOpenSchemaModal = useCallback(() => {
     const catalogId = selectionCatalogId(selection) ?? catalogs[0]?.id;
     if (!catalogId) {
-      toast.error('Create a catalog first');
+      toast.error('Create a database first');
       return;
     }
     openSchemaModal(catalogId);
   }, [selection, catalogs, openSchemaModal]);
+
+  // ── Create catalog (database) modal ──
+  const openCatalogModal = useCallback(() => {
+    setCatalogModalError(null);
+    setCatalogModal({ existingNames: catalogs.map((c) => c.name) });
+  }, [catalogs]);
+  const handleSubmitCatalog = useCallback(
+    async (name: string, comment: string) => {
+      setCatalogModalError(null);
+      try {
+        await createCatalog.mutateAsync({ name, comment: comment || undefined });
+        setCatalogModal(null);
+      } catch (e) {
+        setCatalogModalError(e instanceof Error ? e.message : 'Could not create database');
+      }
+    },
+    [createCatalog],
+  );
 
   // ── Description / comment saves ──
   const saveCatalogComment = useCallback(
@@ -277,15 +298,6 @@ export default function WarehouseClient() {
     },
     [patchDataset],
   );
-  const promoteDataset = useCallback(
-    (id: string, to: DatasetTier) => {
-      patchDataset.mutateAsync({ id, tier: to }).catch((e) => {
-        toast.error(e instanceof Error ? e.message : 'Promotion failed');
-      });
-    },
-    [patchDataset],
-  );
-
   // ── Upload / Create a media set (Warehouse-native, destination-gated) ──
   const openDestPicker = useCallback(
     (kind: 'upload' | 'media-set') => {
@@ -389,24 +401,6 @@ export default function WarehouseClient() {
     if (currentItem) void downloadDatasetCsv(currentItem.id, itemName);
   }, [currentItem, itemName]);
 
-  const onCreateObjectType = useCallback(() => {
-    if (!currentItem || !currentItemKind) return;
-    openWorkspaceShellTab(router, slug, {
-      type: 'model',
-      label: 'Ontology Manager',
-      deepState: {
-        createObjectTypeSource: {
-          sourceId: currentItem.id,
-          sourceName: itemName,
-          sourceIcon: currentItemKind === 'volume' ? 'box' : 'th',
-          sourceService: currentItem.service || 'dataset',
-          datasetId: currentItem.id,
-          datasetName: itemName,
-        },
-      },
-    });
-  }, [currentItem, currentItemKind, itemName, router, slug]);
-
   const onCreatePipeline = useCallback(() => {
     if (!currentItem || !currentItemKind) return;
     const seedDatasetNode =
@@ -476,12 +470,12 @@ export default function WarehouseClient() {
 
   const topBarLabel =
     selection.kind === 'home'
-      ? 'Data Warehouse'
+      ? 'Warehouse Manager'
       : selection.kind === 'catalog'
-        ? `Data Warehouse / ${currentCatalog?.name ?? ''}`
+        ? `Warehouse Manager / ${currentCatalog?.name ?? ''}`
         : selection.kind === 'schema'
-          ? `Data Warehouse / ${currentCatalog?.name ?? ''} / ${currentSchema?.name ?? ''}`
-          : `Data Warehouse / ${currentCatalog?.name ?? ''} / ${currentSchema?.name ?? ''} / ${itemName}`;
+          ? `Warehouse Manager / ${currentCatalog?.name ?? ''} / ${currentSchema?.name ?? ''}`
+          : `Warehouse Manager / ${currentCatalog?.name ?? ''} / ${currentSchema?.name ?? ''} / ${itemName}`;
 
   return (
     <>
@@ -490,15 +484,8 @@ export default function WarehouseClient() {
         expanded={sidebarExpanded}
         onExpandedChange={setSidebarExpanded}
         onNavigate={(id) => {
-          if (id === 'home') {
-            router.push(buildWorkspacePath(slug, '/dashboard'));
-          } else if (id === 'sql.sql-editor') {
-            router.push(workspaceShellViewPath(slug, 'sql-editor'));
-          } else if (id === 'projects.workspaces') {
-            router.push(workspaceShellViewPath(slug, 'workspace-home'));
-          } else if (id === 'data.ingestion') {
-            router.push(workspaceShellViewPath(slug, 'integrations'));
-          }
+          const href = platformNavHref(id, slug);
+          if (href) router.push(href);
         }}
       />
       <div
@@ -514,17 +501,13 @@ export default function WarehouseClient() {
             content={<span className={styles.breadcrumb}>{topBarLabel}</span>}
             right={
               <>
-                <CreateMenu
-                  onUpload={() => openDestPicker('upload')}
-                  onCreateCatalog={() => setCreatingCatalog({ name: '', busy: false })}
-                  onCreateSchema={requireCatalogThenOpenSchemaModal}
-                />
                 <IconButton kind="ghost" size="sm" label="Settings">
                   <Settings size={16} />
                 </IconButton>
                 <IconButton kind="ghost" size="sm" label="Notifications">
                   <Notification size={16} />
                 </IconButton>
+                <UserButton afterSignOutUrl={getAppRootUrl('/sign-in')} />
               </>
             }
           />
@@ -574,10 +557,11 @@ export default function WarehouseClient() {
                 onOpenCatalog={openCatalog}
                 onOpenSchema={openSchema}
                 onOpenItem={openItem}
-                onNewCatalog={() => setCreatingCatalog({ name: '', busy: false })}
+                onNewCatalog={openCatalogModal}
                 onNewSchema={requireCatalogThenOpenSchemaModal}
                 onUpload={() => openDestPicker('upload')}
                 onNewMediaSet={() => openDestPicker('media-set')}
+                onCreateDataConnection={() => router.push(buildWorkspacePath(slug, '/integraciones?view=new-source'))}
                 onOpenSqlEditor={onOpenSqlConsole}
               />
             ) : selection.kind === 'catalog' && currentCatalog ? (
@@ -596,6 +580,7 @@ export default function WarehouseClient() {
                 onSelectItem={(itemId, itemKind) => openItem(currentCatalog.id, currentSchema.id, itemId, itemKind)}
                 onNavigateHome={goHome}
                 onNavigateCatalog={() => openCatalog(currentCatalog.id)}
+                onCreateVolume={() => openDestPicker('media-set')}
               />
             ) : selection.kind === 'item' && currentCatalog && currentSchema && currentItem ? (
               <ItemDetail
@@ -606,7 +591,6 @@ export default function WarehouseClient() {
                 descriptor={itemData?.descriptor}
                 history={itemData?.history ?? []}
                 onSaveDescription={(v) => saveDatasetDescription(currentItem.id, v)}
-                onPromote={(to) => promoteDataset(currentItem.id, to)}
                 onNavigateHome={goHome}
                 onNavigateCatalog={() => openCatalog(currentCatalog.id)}
                 onNavigateSchema={() => openSchema(currentCatalog.id, currentSchema.id)}
@@ -614,7 +598,6 @@ export default function WarehouseClient() {
                 onOpenSqlConsole={onOpenSqlConsole}
                 onOpenJupyter={onOpenJupyter}
                 onDownloadCsv={onDownloadCsv}
-                onCreateObjectType={onCreateObjectType}
                 onCreatePipeline={onCreatePipeline}
                 onSeeInLineage={onSeeInLineage}
               />
@@ -638,6 +621,17 @@ export default function WarehouseClient() {
         />
       )}
 
+      {catalogModal && (
+        <CreateCatalogModal
+          open
+          existingNames={catalogModal.existingNames}
+          busy={createCatalog.isPending}
+          error={catalogModalError}
+          onCancel={() => setCatalogModal(null)}
+          onSubmit={handleSubmitCatalog}
+        />
+      )}
+
       {destPicker && (
         <Modal
           open
@@ -654,7 +648,7 @@ export default function WarehouseClient() {
           }}
         >
           <p className={styles.sectionLabel}>
-            Pick the Warehouse catalog and schema. Files land at <strong>{destLabel}</strong>.
+            Pick the Warehouse database and schema. Files land at <strong>{destLabel}</strong>.
           </p>
           <WarehouseDestinationCard value={warehouseDest} onChange={setWarehouseDest} />
         </Modal>

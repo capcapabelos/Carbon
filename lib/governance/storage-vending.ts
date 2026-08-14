@@ -100,7 +100,22 @@ export function __resetVendingCache(): void {
 
 interface MintOptions {
   ttlSeconds?: number;
-  /** Hoy siempre lectura: por la cara no pasa ningún escritor todavía. */
+  /**
+   * ⚠️⚠️ **MEDIDO 2026-08-14 (W·6): `mintTableCredential` ENTERA no tiene llamante en
+   * producción** — ni con `write`, ni con `read`. No es que por aquí no se venda para
+   * escribir: es que por aquí **ya no se vende**.
+   *
+   * Quien acuña hoy es `credential-vending.ts` (P4-bis · F2), por **firma JWT local** y
+   * cero red; de este módulo sólo se siguen usando `locationWithinTenant`,
+   * `tableLocationFromMetadata` y `withVendedCredential`. La vía de aquí —la API de
+   * Cloudflare— quedó sustituida y sobrevive con sus tests.
+   *
+   * Y el escritor **sí pasa**: `loadTable` con delegación pide `mode: 'auto'`, que sube a
+   * `object-read-write` cuando el principal tiene `TABLE_WRITE_DATA`
+   * (`route.ts:742-749`). El comentario anterior decía lo contrario y llevaba a buscar el
+   * camino de escritura donde no está. Ver `sql-editor-cutover-approach.md` §③, que ya
+   * marcaba esto como «ranciedad a verificar».
+   */
   write?: boolean;
   env?: NodeJS.ProcessEnv;
 }

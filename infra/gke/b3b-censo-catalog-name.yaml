@@ -1,0 +1,60 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# infra/gke/b3b-censo-catalog-name.yaml
+#
+# ⭐⭐ ¿POR QUÉ SE VEN ENTRE SÍ LOS 9 CATÁLOGOS? — la consulta que lo decide.
+#
+# B·3 midió el SÍNTOMA (`irc-cutover-approach.md` §6·duodecies): un namespace creado una
+# vez se ve desde los nueve, y un inquilino recibe credencial `read-write` sobre los bytes
+# de otro. La hipótesis —los 9 `JdbcCatalog` comparten `catalog_name`— **explica** el
+# síntoma, y eso no la hace la causa (regla 59).
+#
+# Esto la mide. Y de la respuesta salen dos arreglos distintos:
+#   un solo `catalog_name`          ⇒ darle a cada catálogo el suyo en la config
+#   un `catalog_name` por catálogo  ⇒ la fuga está en otro sitio y hay que buscarla
+#
+# ⚠️ Sólo LEE. `SELECT` y `\d`, nada más.
+# ⚠️ La contraseña llega por `secretKeyRef` y NO se imprime: el pod habla por la VPC con
+#    `carbon-catalog` (10.99.0.3, IP privada, sin proxy ni credencial de servicio).
+#
+#   kubectl apply -f infra/gke/b3b-censo-catalog-name.yaml
+#   kubectl logs -n catalog job/b3b-censo -f
+#   kubectl delete -f infra/gke/b3b-censo-catalog-name.yaml
+# ═══════════════════════════════════════════════════════════════════════════════
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: b3b-censo
+  namespace: catalog
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: psql
+          image: postgres:16-alpine
+          env:
+            - { name: PGHOST, value: "10.99.0.3" }
+            - { name: PGUSER, value: "gravitino" }
+            - { name: PGDATABASE, value: "gravitino" }
+            - name: PGPASSWORD
+              valueFrom: { secretKeyRef: { name: irc-cloudsql, key: password } }
+          command:
+            - sh
+            - -c
+            - |
+              echo "── ① las tablas del backend de Iceberg"
+              psql -At -c "SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY 1"
+
+              echo
+              echo "── ② ⭐ EL CENSO: ¿cuántos catalog_name distintos hay?"
+              psql -c "SELECT catalog_name, count(*) AS tablas FROM iceberg_tables GROUP BY 1 ORDER BY 1"
+
+              echo "── ③ y en los namespaces"
+              psql -c "SELECT catalog_name, count(*) AS ns FROM iceberg_namespace_properties GROUP BY 1 ORDER BY 1"
+
+              echo "── ④ el reparto por namespace, para ver si el prefijo deja rastro"
+              psql -c "SELECT catalog_name, table_namespace, count(*) FROM iceberg_tables GROUP BY 1,2 ORDER BY 1,2 LIMIT 30"
+          resources:
+            requests: { cpu: "50m", memory: "64Mi" }

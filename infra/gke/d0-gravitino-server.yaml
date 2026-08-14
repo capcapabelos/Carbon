@@ -1,0 +1,98 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# infra/gke/d0-gravitino-server.yaml
+#
+# ⭐⭐⭐ D·0 · EL REGISTRO DE INQUILINOS, POR API — el estándar, sin código propio.
+# Encuadre: `docs/architecture/irc-cutover-approach.md` §6·quaterdecies.
+#
+# ── POR QUÉ ESTO Y NO UN PROVIDER PROPIO ─────────────────────────────────────
+# La pregunta era «¿cómo hace una organización nueva para tener su catálogo sin
+# reiniciar nada?». La primera respuesta fue escribir un `IcebergConfigProvider` que
+# leyera de Index. **El estándar del sector dice lo contrario, y los cuatro coinciden**
+# —Polaris, Unity Catalog, Lakekeeper y el propio Gravitino—:
+#
+#   el servicio de catálogo es DUEÑO de su registro de inquilinos, en su propio
+#   almacén, y se muta por su MANAGEMENT API. El control plane LLAMA al catálogo;
+#   el catálogo NUNCA lee al control plane.
+#
+# ⭐ Y **ya lo hacemos así con Lakekeeper**: `provisionTenantWarehouse` llama a su API.
+# Lo desviado era desplegar el IRC **suelto**, que sin servidor detrás sólo sabe leer
+# configuración estática — de ahí los 9 catálogos escritos a mano en un Secret.
+#
+# ⇒ Con el servidor completo detrás, el IRC usa su `dynamic-config-provider` DE SERIE:
+#   *«dynamic-config-provider will poll the catalog properties internally and register
+#   catalogs in Iceberg REST server side»*, con *«real-time updates without server
+#   restarts»*. **Cero Java nuestro**, y el alta de organización pasa a ser una llamada
+#   API en el mismo sitio donde hoy se llama a Lakekeeper: un cambio uno-a-uno.
+#
+# ── LO QUE ESTE MANIFIESTO NO HACE ───────────────────────────────────────────
+# ⚠️ NO toca el IRC. Nace **inerte**: ClusterIP sin ruta, nadie le apunta. Apuntar el
+# IRC al `dynamic-config-provider` es el paso siguiente, y sólo después de que este
+# servidor sirva los 9 catálogos por API.
+#
+# ── ⭐ POR QUÉ NO LLEVA initContainers (a diferencia del IRC) ────────────────
+# Medido en la imagen: `apache/gravitino:1.2.0` **ya trae `postgresql-42.7.0.jar`** en
+# `libs/`, y su `bin/rewrite_gravitino_server_config.py` compone el `.conf` a partir de
+# variables de entorno. El truco de C·0·a —copiar `libs/` y bajar el driver— aquí sobra.
+#
+#   kubectl apply -f infra/gke/d0-gravitino-server.yaml
+#   kubectl rollout status deploy/gravitino-server -n catalog
+# ═══════════════════════════════════════════════════════════════════════════════
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gravitino-server
+  namespace: catalog
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: gravitino-server } }
+  template:
+    metadata:
+      labels: { app: gravitino-server }
+    spec:
+      containers:
+        - name: gravitino-server
+          image: apache/gravitino:1.2.0
+          env:
+            # ⭐ El almacén de entidades — metalakes y catálogos — es RELACIONAL y vive
+            # en `carbon-catalog`, la MISMA base que ya sirve el backend Iceberg del IRC.
+            # No es comodidad: es la topología que el approach persigue (catálogo + su
+            # registro en una base ⇒ commit y asiento en una transacción).
+            #
+            # ⚠️ Sus tablas son SUYAS y distintas de `iceberg_tables`: conviven.
+            - { name: GRAVITINO_ENTITY_STORE, value: "relational" }
+            - { name: GRAVITINO_ENTITY_STORE_RELATIONAL, value: "JDBCBackend" }
+            - { name: GRAVITINO_ENTITY_STORE_RELATIONAL_JDBC_URL, value: "jdbc:postgresql://10.99.0.3:5432/gravitino" }
+            - { name: GRAVITINO_ENTITY_STORE_RELATIONAL_JDBC_DRIVER, value: "org.postgresql.Driver" }
+            - { name: GRAVITINO_ENTITY_STORE_RELATIONAL_JDBC_USER, value: "gravitino" }
+            - name: GRAVITINO_ENTITY_STORE_RELATIONAL_JDBC_PASSWORD
+              valueFrom: { secretKeyRef: { name: irc-cloudsql, key: password } }
+            - { name: GRAVITINO_SERVER_WEBSERVER_HOST, value: "0.0.0.0" }
+            - { name: GRAVITINO_SERVER_WEBSERVER_HTTP_PORT, value: "8090" }
+          # ⚠️ EL NOMBRE DEL PUERTO NO ES DECORATIVO: el Service apunta por nombre, y un
+          # puerto sin nombre deja el EndpointSlice con `PORTS <unset>` ⇒ el pod aparece
+          # Ready y **no le llega tráfico**. Trampa ya pagada en C·0·a.
+          ports: [{ name: http, containerPort: 8090 }]
+          readinessProbe:
+            httpGet: { path: /api/version, port: http }
+            initialDelaySeconds: 20
+            periodSeconds: 10
+            failureThreshold: 12
+          resources:
+            # ⚠️ El `request` es lo que el planificador APARTA, use o no. Medido: el
+            # servidor consume ~332 MiB, así que reservar 1 GiB le quitaba medio giga de
+            # margen al nodo — y L·2 (OpenMetadata) ya necesitaba un segundo nodo.
+            # El `limit` NO se toca: acotar el techo y bajar la reserva son cosas distintas.
+            requests: { cpu: "250m", memory: "512Mi" }
+            limits:   { cpu: "1", memory: "2Gi" }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gravitino-server
+  namespace: catalog
+spec:
+  type: ClusterIP
+  selector: { app: gravitino-server }
+  ports:
+    - { name: http, port: 8090, targetPort: http }

@@ -1,21 +1,19 @@
 // lib/compute/junction-pg-write.test.ts
 //
-// El brazo PG de `write()` — la pieza que deshace el empate de la migración.
+// El brazo PG de `write()` — RETIRADO el 2026-08-13, y este test cambia de oficio.
 //
-// Antes lanzaba, y eso ataba dos cambios que son independientes: pasar un
-// escritor por la puerta, y flipear un dataset a nativo. Cada uno exigía el otro.
+// Antes fijaba el CABLEADO de la delegación en `writeDatasetRowsPg`: el brazo
+// existía para deshacer un empate de migración (pasar un escritor por la puerta
+// exigía flipear sus datasets, y flipear exigía brazo nativo). Ese empate murió
+// con el substrato: `dataset_rows` se borró el 2026-07-31 y el destino ya no lo
+// decide un flag sino el `maxMode` del puerto.
 //
-// Lo que se fija aquí es el CABLEADO, no la lógica de Postgres (esa es la del
-// escritor de siempre, que ya estaba probada y que este cambio solo extrajo). Es
-// deliberado: el fallo que esta semana costó más caro —el fan-out tirando el
-// `operationId`— no fue un error de lógica, fue un argumento que no se pasó.
+// Lo que se fija AHORA es que no reviva en silencio. Un `maxMode: 'pg'` mal puesto
+// tiene que estallar en la puerta —con el motivo escrito— en vez de escribir
+// contra una tabla que no existe. Es la misma forma que `ingest.stream` (410) y
+// `row.edit` (409): cerrar en voz alta.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-
-const pgWrite = vi.fn();
-vi.mock('@/lib/workers/polling/dataset-writer', () => ({
-  writeDatasetRowsPg: (...a: unknown[]) => pgWrite(...a),
-}));
 
 let resolvedSink: 'pg' | 'iceberg' = 'pg';
 vi.mock('../lakehouse/write-router', () => ({
@@ -92,78 +90,47 @@ const handle = () =>
 beforeEach(() => {
   resolvedSink = 'pg';
   statsUpdates.length = 0;
-  pgWrite.mockReset();
-  pgWrite.mockResolvedValue({
-    transactionId: 'txn-1', rowsWritten: 3, sizeBytes: 120, finalRowCount: 3,
-  });
 });
 
-describe('write() sobre sink PG', () => {
-  it('ya no lanza: delega y devuelve un CommitResult con sink pg', async () => {
+describe('write() sobre sink PG — el brazo está retirado', () => {
+  it('lanza en vez de escribir un plano que ya no existe', async () => {
     const h = await handle();
-    const r = await h.write({ kind: 'rows', columns: [{ name: 'id', type: 'number' }] as any, rows: filas(3) });
-
-    expect(pgWrite).toHaveBeenCalledTimes(1);
-    expect(r).toMatchObject({ sink: 'pg', rows: 3, transactionId: 'txn-1', snapshotId: null });
+    await expect(
+      h.write({ kind: 'rows', columns: [{ name: 'id', type: 'number' }] as any, rows: filas(3) }),
+    ).rejects.toThrow(/NO EXISTE/);
   });
 
-  it('traduce los modos del contrato a los del escritor PG', async () => {
-    const casos = [['replace', 'REPLACE'], ['append', 'APPEND'], ['upsert', 'UPSERT']] as const;
-    for (const [contrato, pg] of casos) {
-      pgWrite.mockClear();
-      const h = await handle();
-      await h.write({
-        kind: 'rows', columns: [] as any, rows: filas(1), writeMode: contrato,
-      });
-      expect(pgWrite.mock.calls[0][0].mode, contrato).toBe(pg);
-    }
-  });
-
-  it('agrupa las filas en lotes (la RAM la acota el lote, no el dataset)', async () => {
+  it('el error nombra la causa y dónde se arregla, no sólo que falló', async () => {
     const h = await handle();
-    await h.write({ kind: 'rows', columns: [] as any, rows: filas(1200) });
+    const err = await h
+      .write({ kind: 'rows', columns: [] as any, rows: filas(1) })
+      .then(() => null, (e: Error) => e);
 
-    const batches = pgWrite.mock.calls[0][0].batches;
-    const tamaños: number[] = [];
-    for await (const b of batches) tamaños.push(b.length);
-    expect(tamaños).toEqual([500, 500, 200]);
+    // Un `sink=pg` sólo puede venir de haberle bajado el techo a un puerto: el
+    // mensaje tiene que llevar al registro, que es donde está la decisión.
+    expect(err?.message).toContain('manual.table');
+    expect(err?.message).toContain('port-registry.ts');
   });
 
-  it('propaga la gobernanza al metadata de la txn', async () => {
+  it('no deja stats a medias: no escribió, no estampa', async () => {
     const h = await handle();
-    await h.write({
-      kind: 'rows', columns: [] as any, rows: filas(1), metadata: { origen: 'test' },
-    });
-    expect(pgWrite.mock.calls[0][0].metadata).toMatchObject({
-      origen: 'test', sink: 'pg', writer: 'manual.table',
-    });
+    await h.write({ kind: 'rows', columns: [] as any, rows: filas(3) }).catch(() => {});
+    expect(statsUpdates.filter((u) => u.table === 'datasets')).toHaveLength(0);
   });
 
-  it('actualiza row_count — pero NO toca el esquema', async () => {
-    const h = await handle();
-    await h.write({ kind: 'rows', columns: [{ name: 'otra', type: 'string' }] as any, rows: filas(3) });
-
-    const stats = statsUpdates.filter((u) => u.table === 'datasets');
-    expect(stats).toHaveLength(1);
-    expect(stats[0].payload).toMatchObject({ row_count: 3, size_bytes: 120, status: 'active' });
-    // Las `columns` de un WriteRequest son la proyección del llamante, no el
-    // esquema autoritativo: persistirlas borraría la PK del dataset.
-    expect(stats[0].payload).not.toHaveProperty('schema');
-    expect(stats[0].payload).not.toHaveProperty('column_count');
-  });
-
-  it('rechaza parquet sobre PG en vez de fingir que puede', async () => {
+  it('parquet sobre PG muere por la misma puerta, no por una rama aparte', async () => {
     const h = await handle();
     await expect(
       h.write({ kind: 'parquet', columns: [] as any, sourcePath: 's3://x/y.parquet' }),
-    ).rejects.toThrow(/no tiene equivalente/);
-    expect(pgWrite).not.toHaveBeenCalled();
+    ).rejects.toThrow(/NO EXISTE/);
   });
 
-  it('con sink iceberg no pasa por el brazo PG', async () => {
+  it('con sink iceberg el brazo retirado no se toca', async () => {
     resolvedSink = 'iceberg';
     const h = await handle();
-    await h.write({ kind: 'rows', columns: [] as any, rows: filas(1) }).catch(() => {});
-    expect(pgWrite).not.toHaveBeenCalled();
+    const err = await h
+      .write({ kind: 'rows', columns: [] as any, rows: filas(1) })
+      .then(() => null, (e: Error) => e);
+    expect(err?.message ?? '').not.toContain('NO EXISTE');
   });
 });

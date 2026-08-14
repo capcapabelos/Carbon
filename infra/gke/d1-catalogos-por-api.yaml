@@ -1,0 +1,167 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# infra/gke/d1-catalogos-por-api.yaml
+#
+# ⭐⭐⭐ D·1 · LOS 9 CATÁLOGOS, DE CONFIGURACIÓN ESTÁTICA A ENTIDADES POR API.
+# Encuadre: `docs/architecture/irc-cutover-approach.md` §6·quaterdecies.
+#
+# ── QUÉ HACE ─────────────────────────────────────────────────────────────────
+# Lee el Secret `irc-catalogs` —el fragmento de config con los 9 catálogos— y crea el
+# catálogo equivalente en el servidor Gravitino por su Management API. Es el **backfill**
+# de lo existente; lo nuevo lo dará de alta el worker de provisioning con la misma
+# llamada, en el mismo sitio donde hoy llama a Lakekeeper.
+#
+# ── ⚠️ POR QUÉ CORRE DENTRO DEL CLUSTER ──────────────────────────────────────
+# Las propiedades de un catálogo **incluyen credenciales** (R2 y la BD). Hacerlo desde
+# fuera obligaría a sacarlas, componer el JSON y mandarlas: tres sitios donde pueden
+# quedarse. Aquí el Secret se monta, se parsea y se manda **sin salir del pod**, y el
+# script imprime nombres y conteos — nunca valores.
+#
+# ⭐ Y traduce, no inventa: las claves del `.conf` (`catalog-backend`, `uri`, `warehouse`,
+# `jdbc-*`, `io-impl`, `s3-*`, `credential-providers`) son **las mismas** que las
+# propiedades de un catálogo `lakehouse-iceberg` en Gravitino.
+#
+# ⚠️ `catalog-backend-name` se pone SIEMPRE, y con el nombre del catálogo: es lo que
+# aísla en el backend JDBC (§6·duodecies). Un catálogo creado sin él volvería a caer en
+# el `catalog_name = 'jdbc'` compartido.
+#
+# ⚠️ Idempotente: si el catálogo ya existe, lo deja como está y sigue.
+#
+#   kubectl apply -f infra/gke/d1-catalogos-por-api.yaml
+#   kubectl logs -n catalog job/d1-catalogos
+# ═══════════════════════════════════════════════════════════════════════════════
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: d1-script
+  namespace: catalog
+data:
+  d1.py: |
+    # D·1 · del `.conf` estático a entidades del servidor Gravitino.
+    import json, os, sys, urllib.request, urllib.error
+
+    SERVER = os.environ["GRAVITINO_URL"].rstrip("/")
+    METALAKE = os.environ.get("METALAKE", "carbon")
+    CONF = "/catalogs/catalogs.conf"
+    PREFIJO = "gravitino.iceberg-rest.catalog."
+
+    # ⚠️ Con la autorización encendida, el servidor exige token **y** que el principal sea
+    # el dueño del metalake. Se pide con la credencial del cliente de la cara, montada como
+    # Secret: nunca viaja por el manifiesto.
+    def token():
+        import urllib.parse
+        datos = urllib.parse.urlencode({
+            "grant_type": "client_credentials",
+            "client_id": os.environ["OIDC_CLIENT_ID"],
+            "client_secret": os.environ["OIDC_CLIENT_SECRET"],
+        }).encode()
+        req = urllib.request.Request(os.environ["OIDC_TOKEN_URL"], data=datos,
+                                     headers={"Content-Type": "application/x-www-form-urlencoded"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return json.loads(r.read().decode())["access_token"]
+
+    TOKEN = token()
+
+    def pedir(metodo, ruta, cuerpo=None):
+        req = urllib.request.Request(
+            SERVER + ruta, method=metodo,
+            data=json.dumps(cuerpo).encode() if cuerpo is not None else None,
+            headers={"Content-Type": "application/json", "Accept": "application/vnd.gravitino.v1+json",
+                     "Authorization": "Bearer " + TOKEN},
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                return r.status, json.loads(r.read().decode() or "{}")
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read().decode() or "{}")
+
+    # ── ① el metalake ────────────────────────────────────────────────────────
+    code, _ = pedir("POST", "/api/metalakes",
+                    {"name": METALAKE, "comment": "Carbon · inquilinos", "properties": {}})
+    print(f"metalake {METALAKE}: HTTP {code}" + (" (ya existía)" if code >= 400 else ""), flush=True)
+
+    # ── ② parsear los 9 del .conf ────────────────────────────────────────────
+    catalogos = {}
+    with open(CONF) as f:
+        for linea in f:
+            linea = linea.strip()
+            if not linea.startswith(PREFIJO) or "=" not in linea:
+                continue
+            clave, valor = linea.split("=", 1)
+            resto = clave.strip()[len(PREFIJO):]
+            if "." not in resto:
+                continue
+            nombre, prop = resto.split(".", 1)
+            catalogos.setdefault(nombre, {})[prop] = valor.strip()
+
+    print(f"catalogos leidos del .conf: {len(catalogos)} · {sorted(catalogos)}", flush=True)
+
+    # ── ③ crearlos por API ───────────────────────────────────────────────────
+    creados, existian, fallos = 0, 0, []
+    for nombre in sorted(catalogos):
+        props = dict(catalogos[nombre])
+        # ⚠️ Lo que aísla en el backend JDBC. Sin esto, todos comparten `catalog_name`.
+        props["catalog-backend-name"] = nombre
+        # 🪤 FORZADO, no `setdefault`. El Secret `irc-catalogs` dice `s3-secret-key`: el
+        # volteo a `r2-token` lo hacía un `sed` del initContainer sobre el CONF, así que
+        # **la fuente que copiamos nunca tuvo el valor bueno**. Con `setdefault` los 9
+        # nacieron con la llave LARGA y el `loadTable` seguía devolviendo 200 — sólo el
+        # log del IRC lo delataba (`Generate credential: s3-secret-key`).
+        props["credential-providers"] = "r2-token"
+
+        code, cuerpo = pedir("POST", f"/api/metalakes/{METALAKE}/catalogs", {
+            "name": nombre,
+            "type": "RELATIONAL",
+            "provider": "lakehouse-iceberg",
+            "comment": f"inquilino {nombre}",
+            "properties": props,
+        })
+        if code < 400:
+            creados += 1
+            print(f"  ✅ {nombre} creado ({len(props)} propiedades)", flush=True)
+        elif "AlreadyExists" in json.dumps(cuerpo):
+            existian += 1
+            print(f"  ↔️  {nombre} ya existía", flush=True)
+        else:
+            fallos.append(nombre)
+            # El mensaje puede citar una propiedad; se recorta para no arrastrar valores.
+            print(f"  ⛔ {nombre}: HTTP {code} · {json.dumps(cuerpo)[:160]}", flush=True)
+
+    # ── ④ lo que el servidor dice tener ──────────────────────────────────────
+    code, cuerpo = pedir("GET", f"/api/metalakes/{METALAKE}/catalogs")
+    servidos = cuerpo.get("identifiers", [])
+    print(f"\nRESUMEN: {creados} creados · {existian} ya estaban · {len(fallos)} fallos", flush=True)
+    print(f"el servidor sirve {len(servidos)} catalogos: {sorted(i['name'] for i in servidos)}", flush=True)
+    if fallos:
+        sys.exit(1)
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: d1-catalogos
+  namespace: catalog
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: alta
+          image: python:3.12-alpine
+          command: ["python", "/scripts/d1.py"]
+          env:
+            - { name: GRAVITINO_URL, value: "http://gravitino-server.catalog.svc.cluster.local:8090" }
+            - { name: METALAKE, value: "carbon" }
+            - { name: OIDC_TOKEN_URL, value: "https://charming-consideration-production.up.railway.app/realms/lakehouse/protocol/openid-connect/token" }
+            - name: OIDC_CLIENT_ID
+              valueFrom: { secretKeyRef: { name: carbon-catalog-face, key: client-id } }
+            - name: OIDC_CLIENT_SECRET
+              valueFrom: { secretKeyRef: { name: carbon-catalog-face, key: client-secret } }
+          volumeMounts:
+            - { name: script, mountPath: /scripts }
+            - { name: catalogs, mountPath: /catalogs, readOnly: true }
+          resources:
+            requests: { cpu: "50m", memory: "128Mi" }
+      volumes:
+        - { name: script, configMap: { name: d1-script } }
+        - { name: catalogs, secret: { secretName: irc-catalogs } }

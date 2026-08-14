@@ -13,7 +13,7 @@
 // editor anterior), Save-a-snippets (era un `// TODO` sin implementar),
 // Share, historial de queries. Sus botones se conservan visualmente (a
 // pedido explícito) pero no hacen nada — ver el toolbar más abajo.
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import Editor, { type Monaco, type OnMount } from '@monaco-editor/react';
 import type { editor as MonacoEditor } from 'monaco-editor';
 import { useUser } from '@clerk/nextjs';
@@ -58,6 +58,7 @@ import {
   Document,
 } from '@carbon/icons-react';
 import { useDarkMode } from '@/context/DarkModeContext';
+import { WorkspaceContext } from '@/components/workspace/WorkspaceShell';
 import TypeBadge from '@/components/workspace/shared/TypeBadge';
 import CatalogTree from './CatalogTree';
 import styles from './CarbonSqlEditor.module.css';
@@ -338,6 +339,15 @@ export default function CarbonSqlEditor({ onMountTrackRecent }: CarbonSqlEditorP
   const { darkMode } = useDarkMode();
   const { user } = useUser();
   const userId = user?.id || '';
+
+  // Navegación a la sección Query History (components/workspace-carbon/queryhistory) —
+  // plain useContext (no el useWorkspace() que lanza), igual que FilesTab.tsx: este
+  // componente también se monta standalone en /dev-sql-editor-carbon-preview, fuera
+  // de WorkspaceShell, y ahí debe degradar a no-op en vez de reventar.
+  const workspaceCtx = useContext(WorkspaceContext);
+  const openQueryHistory = useCallback(() => {
+    workspaceCtx?.navigateTo({ id: 'query-history', type: 'query-history', label: 'Query History' });
+  }, [workspaceCtx]);
 
   useEffect(() => {
     onMountTrackRecent?.();
@@ -699,7 +709,17 @@ export default function CarbonSqlEditor({ onMountTrackRecent }: CarbonSqlEditorP
           </OverflowMenu>
         </div>
 
-        <Tabs selectedIndex={sidebarSection} onChange={({ selectedIndex }) => setSidebarSection(selectedIndex)}>
+        <Tabs
+          selectedIndex={sidebarSection}
+          onChange={({ selectedIndex }) => {
+            // "Queries" ya no es un stub local — navega a la sección real
+            // (components/workspace-carbon/queryhistory). No hay nada que
+            // mostrar aquí: se sale del editor, así que `sidebarSection`
+            // nunca llega a valer 1.
+            if (selectedIndex === 1) { openQueryHistory(); return; }
+            setSidebarSection(selectedIndex);
+          }}
+        >
           <TabList aria-label="Secciones del panel lateral" className={styles.sidebarTabs}>
             <Tab>Tables</Tab>
             <Tab>Queries</Tab>
@@ -720,14 +740,10 @@ export default function CarbonSqlEditor({ onMountTrackRecent }: CarbonSqlEditorP
             className={styles.search}
           />
 
-          {sidebarSection === 0 ? (
-            <CatalogTree
-              searchTerm={catalogSearch}
-              onPickObject={(fqn) => { insertAtCursor(`"${fqn}"`); setDirty(true); }}
-            />
-          ) : (
-            <p className={styles.emptyState}>No saved queries yet.</p>
-          )}
+          <CatalogTree
+            searchTerm={catalogSearch}
+            onPickObject={(fqn) => { insertAtCursor(`"${fqn}"`); setDirty(true); }}
+          />
         </div>
       </aside>
 
@@ -759,7 +775,7 @@ export default function CarbonSqlEditor({ onMountTrackRecent }: CarbonSqlEditorP
 
           <div className={styles.tabBarSpacer} />
 
-          <Button kind="ghost" size="sm" renderIcon={QueryIcon}>
+          <Button kind="ghost" size="sm" renderIcon={QueryIcon} onClick={openQueryHistory}>
             Queries
           </Button>
         </div>
@@ -837,7 +853,7 @@ export default function CarbonSqlEditor({ onMountTrackRecent }: CarbonSqlEditorP
               Share
             </Button>
 
-            <IconButton kind="ghost" size="sm" label="Query history">
+            <IconButton kind="ghost" size="sm" label="Query history" onClick={openQueryHistory}>
               <Restart size={16} />
             </IconButton>
           </div>

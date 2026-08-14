@@ -259,11 +259,24 @@ describe('registro de tipos', () => {
     }
   });
 
-  it('los siete tipos del CHECK de la migración están declarados', () => {
+  it('los tipos del CHECK de la migración están declarados', () => {
     // Si esto se rompe, el vocabulario de SQL y el de TS han divergido.
+    //
+    // ⭐ F·2 (2026-08-14) · entran `row_filter` y `column_mask`, los dos primeros de
+    // ACCESO A CELDA — los otros siete gobiernan ciclo de vida y salida. Este test es
+    // el que obliga a que la migración vaya con ellos: `policies_type_check` sellaba
+    // los siete viejos, así que sin ampliarlo la inserción falla en RUNTIME.
+    // Ver `supabase/migrations/20261280_policy_celda.sql`.
     expect([...POLICY_TYPES].sort()).toEqual([
-      'compaction', 'custom', 'egress', 'orphan_cleanup',
-      'retention', 'snapshot_expiry', 'tier_expectation',
+      'column_mask', 'compaction', 'custom', 'egress', 'orphan_cleanup',
+      'retention', 'row_filter', 'snapshot_expiry', 'tier_expectation',
     ]);
+  });
+
+  it('⭐ los dos de celda son `union` — un nivel específico no puede AFLOJAR', () => {
+    // Con `override` un adjunto en el dataset sustituiría al del workspace, que en un
+    // filtro de seguridad significa abrir. Ver `policy-applier.ts`, decisión ①.
+    expect(policyStrategy('row_filter')).toBe('union');
+    expect(policyStrategy('column_mask')).toBe('union');
   });
 });

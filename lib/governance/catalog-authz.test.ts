@@ -83,3 +83,20 @@ describe('el mapa operación → privilegio', () => {
     expect(CATALOG_OPS.dropTable.operation).toBe('ddl');
   });
 });
+
+describe('S·1 · el privilegio del scan planning', () => {
+  it('⭐⭐ exige TABLE_READ_DATA — un plan ES acceso al dato', () => {
+    // Si exigiera `TABLE_READ_PROPERTIES` como `loadTable`, conceder «ver el catálogo»
+    // regalaría «saber dónde están las filas»: el plan trae las rutas de los ficheros.
+    expect(requiredPrivileges('planTableScan')).toEqual(['TABLE_READ_DATA']);
+  });
+
+  it('y no cambia por pedir delegación: ya exige el dato', () => {
+    expect(requiredPrivileges('planTableScan', true)).toEqual(['TABLE_READ_DATA']);
+  });
+
+  it('se registra como lectura, no como resolución', () => {
+    expect(CATALOG_OPS.planTableScan.operation).toBe('read');
+    expect(CATALOG_OPS.planTableScan.scope).toBe('table');
+  });
+});

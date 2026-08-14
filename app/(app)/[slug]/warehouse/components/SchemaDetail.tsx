@@ -7,7 +7,8 @@
 
 import { useState } from 'react';
 import {
-  Button,
+  MenuButton,
+  MenuItem,
   ContentSwitcher,
   Switch,
   Search,
@@ -15,11 +16,18 @@ import {
   TabList,
   Tab,
 } from '@carbon/react';
-import { DataViewAlt, Table as TableIcon, Box, Document } from '@carbon/icons-react';
+import {
+  DataViewAlt, Table as TableIcon, Box, Document,
+  FlowStream, Model, View, Function as FunctionIcon, Column,
+} from '@carbon/icons-react';
 import type { CatalogNode, SchemaNode, WarehouseItemRow } from '../types';
 import { WarehouseBreadcrumb, EditableDescription, fmtDate } from './shared';
 import ItemStubTab from './ItemStubTab';
 import styles from '../warehouse.module.css';
+
+function DockerIcon({ size = 16 }: { size?: number }) {
+  return <img src="/logos/docker.webp" alt="" width={size} height={size} style={{ display: 'block' }} />;
+}
 
 const OBJECT_TYPES = ['Tables', 'Volumes', 'Unstructured', 'Models', 'Functions', 'Services', 'Connections'] as const;
 type ObjectType = (typeof OBJECT_TYPES)[number];
@@ -39,6 +47,12 @@ interface SchemaDetailProps {
   onSelectItem: (itemId: string, itemKind: 'table' | 'volume' | 'unstructured') => void;
   onNavigateHome: () => void;
   onNavigateCatalog: () => void;
+  /** Reuses the same media-set destination picker as the top-bar "New"
+   *  menu's "Create a volume" (see CreateMenu.tsx) — a volume IS a media
+   *  set here. The current schema is already the active selection when
+   *  this view is mounted, so the picker seeds its destination from it
+   *  automatically, no extra params needed. */
+  onCreateVolume: () => void;
 }
 
 const KIND_BY_OBJECT_TYPE: Record<'Tables' | 'Volumes' | 'Unstructured', 'table' | 'volume' | 'unstructured'> = {
@@ -47,7 +61,7 @@ const KIND_BY_OBJECT_TYPE: Record<'Tables' | 'Volumes' | 'Unstructured', 'table'
   Unstructured: 'unstructured',
 };
 
-export default function SchemaDetail({ catalog, schema, onSaveComment, onSelectItem, onNavigateHome, onNavigateCatalog }: SchemaDetailProps) {
+export default function SchemaDetail({ catalog, schema, onSaveComment, onSelectItem, onNavigateHome, onNavigateCatalog, onCreateVolume }: SchemaDetailProps) {
   const [tab, setTab] = useState(0);
   const [objectType, setObjectType] = useState<ObjectType>('Tables');
   const [filter, setFilter] = useState('');
@@ -70,18 +84,29 @@ export default function SchemaDetail({ catalog, schema, onSaveComment, onSelectI
     <div className={styles.detailHeader}>
       <WarehouseBreadcrumb
         items={[
-          { label: 'Data Warehouse', onClick: onNavigateHome },
+          { label: 'Warehouse Manager', onClick: onNavigateHome },
           { label: catalog.name, onClick: onNavigateCatalog },
+          { label: schema.name },
         ]}
       />
 
       <div className={styles.detailTitleRow}>
         <DataViewAlt size={24} aria-hidden="true" />
-        <h1 className={styles.detailTitle}>{schema.name}</h1>
+        <div className={styles.detailTitleGroup}>
+          <h1 className={styles.detailTitle}>{schema.name}</h1>
+          <span className={styles.detailTypeLabel}>Schema</span>
+        </div>
         <div className={styles.detailActions}>
-          <Button kind="primary" size="sm" disabled title="Coming soon">
-            Create
-          </Button>
+          <MenuButton label="Create" kind="primary" size="sm">
+            <MenuItem label="Dataset" renderIcon={TableIcon} disabled />
+            <MenuItem label="Volume" renderIcon={Box} onClick={onCreateVolume} />
+            <MenuItem label="Topic" renderIcon={FlowStream} disabled />
+            <MenuItem label="Model" renderIcon={Model} disabled />
+            <MenuItem label="View" renderIcon={View} disabled />
+            <MenuItem label="Function" renderIcon={FunctionIcon} disabled />
+            <MenuItem label="Dataset format" renderIcon={Column} disabled />
+            <MenuItem label="Docker image" renderIcon={DockerIcon} disabled />
+          </MenuButton>
         </div>
       </div>
 

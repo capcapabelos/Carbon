@@ -1,0 +1,95 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# infra/gke/d7-catalog-expuesto.yaml
+#
+# ⭐⭐⭐ D·7 · `catalog.paladio.io` — el catálogo, expuesto Y ACOTADO.
+#
+# ── POR QUÉ SE PUEDE EXPONER AHORA Y NO ANTES ────────────────────────────────
+# Hasta D·6 el catálogo **autenticaba pero no autorizaba**: cualquier token del realm
+# entraba (medido: `lakekeeper-operator` → 200). Exponerlo así habría sido la «puerta con
+# la pared al lado» — un motor con token propio hablándole al catálogo por detrás de la
+# cara. Con D·6 el gate es de cuatro patas:
+#
+#   sin token 401 · `carbon-catalog-face` 200 · otro cliente legítimo 403 · vending ✅
+#
+# ⇒ Exponer deja de ser un agujero: **la puerta sigue siendo la única entrada**, porque el
+# catálogo sólo obedece al principal de la cara.
+#
+# ── LAS TRES PIEZAS, Y EL ORDEN IMPORTA ──────────────────────────────────────
+#   ① DNS      A `catalog` → 8.232.149.8 (GoDaddy, TTL 600) ⇐ **manual, y va PRIMERO**
+#   ② cert     `carbon-catalog-cert` + entrada en `carbon-sql-certmap`  (ya creados)
+#   ③ ruta     esto
+#
+# ⚠️ El certificado gestionado **no se emite hasta que el nombre resuelve** al balanceador.
+# Aplicar esto antes del DNS no rompe nada, pero el TLS queda en PROVISIONING.
+#
+# ── ⚠️ POR QUÉ HAY UN `ReferenceGrant` ───────────────────────────────────────
+# El Gateway vive en `spark` y declara `allowedRoutes.namespaces.from: Same`, así que la
+# ruta **tiene que estar en `spark`**. Pero el Service está en `catalog`. La Gateway API
+# no deja cruzar de namespace sin permiso EXPLÍCITO del lado destino: ese permiso es el
+# `ReferenceGrant`, y vive donde está el Service. Sin él la ruta queda `ResolvedRefs=False`
+# — que se lee como un 404 y es un permiso que falta.
+#
+#   kubectl apply -f infra/gke/d7-catalog-expuesto.yaml
+#   # y el gate, ya desde fuera:
+#   curl -s -o /dev/null -w '%{http_code}\n' https://catalog.paladio.io/iceberg/v1/config?warehouse=lakehouse   # 401
+# ═══════════════════════════════════════════════════════════════════════════════
+---
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: permite-ruta-desde-spark
+  namespace: catalog
+spec:
+  # Quién puede apuntar aquí: sólo HTTPRoutes del namespace `spark`.
+  from:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      namespace: spark
+  # A qué: sólo Services, y sólo el del catálogo. No se concede el namespace entero.
+  to:
+    - group: ""
+      kind: Service
+      name: gravitino-irc
+---
+# ⛔⛔ SIN ESTO, EL BALANCEADOR DEVUELVE 503 CON TODO CORRECTO DETRÁS.
+#
+# El health check por defecto del Gateway es un `GET /` **anónimo**, y este catálogo
+# contesta **401 a todo** desde D·6 ⇒ el LB marca el backend como enfermo y responde 503
+# sin llegar a preguntarle nunca. Medido: cert ACTIVE, DNS resolviendo, ruta
+# `Accepted=True`, pod 1/1 sirviendo… y 503.
+#
+# Es la MISMA trampa que la readinessProbe del pod, un piso más arriba: **encender la
+# autenticación rompe todo chequeo anónimo**. Un TCP prueba lo que importa —que el puerto
+# escucha— sin necesitar token.
+apiVersion: networking.gke.io/v1
+kind: HealthCheckPolicy
+metadata:
+  name: gravitino-irc-hc
+  namespace: catalog
+spec:
+  targetRef:
+    group: ""
+    kind: Service
+    name: gravitino-irc
+  default:
+    config:
+      type: TCP
+      tcpHealthCheck:
+        port: 9001
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: catalog-route
+  namespace: spark
+spec:
+  parentRefs:
+    - name: carbon-bridge-gw
+      namespace: spark
+  hostnames:
+    - catalog.paladio.io
+  rules:
+    - backendRefs:
+        - name: gravitino-irc
+          namespace: catalog
+          port: 9001

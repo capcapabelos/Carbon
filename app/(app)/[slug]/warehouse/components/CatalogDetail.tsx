@@ -40,11 +40,14 @@ export default function CatalogDetail({ catalog, onSaveComment, onCreateSchema, 
 
   return (
     <div className={styles.detailHeader}>
-      <WarehouseBreadcrumb items={[{ label: 'Data Warehouse', onClick: onNavigateHome }]} />
+      <WarehouseBreadcrumb items={[{ label: 'Warehouse Manager', onClick: onNavigateHome }, { label: catalog.name }]} />
 
       <div className={styles.detailTitleRow}>
         <Db2Database size={24} aria-hidden="true" />
-        <h1 className={styles.detailTitle}>{catalog.name}</h1>
+        <div className={styles.detailTitleGroup}>
+          <h1 className={styles.detailTitle}>{catalog.name}</h1>
+          <span className={styles.detailTypeLabel}>Database</span>
+        </div>
         <div className={styles.detailActions}>
           <IconButton kind="ghost" size="sm" label="More actions" disabled>
             <OverflowMenuVertical size={16} />
@@ -59,7 +62,7 @@ export default function CatalogDetail({ catalog, onSaveComment, onCreateSchema, 
       </div>
 
       <Tabs selectedIndex={tab} onChange={({ selectedIndex }) => setTab(selectedIndex)}>
-        <TabList aria-label="Catalog detail sections">
+        <TabList aria-label="Database detail sections">
           <Tab>Overview</Tab>
           <Tab>Permissions</Tab>
           <Tab>Details</Tab>
@@ -128,14 +131,14 @@ export default function CatalogDetail({ catalog, onSaveComment, onCreateSchema, 
         </div>
 
         <aside className={styles.aboutRail}>
-          <p className={styles.aboutTitle}>About this catalog</p>
+          <p className={styles.aboutTitle}>About this database</p>
           <div className={styles.aboutRow}>
             <span className={styles.aboutKey}>Owner</span>
             <span className={styles.aboutValue}>{catalog.owner || '—'}</span>
           </div>
           <div className={styles.aboutRow}>
             <span className={styles.aboutKey}>Type</span>
-            <span className={styles.aboutValue}>Catalog</span>
+            <span className={styles.aboutValue}>Database</span>
           </div>
           <div className={styles.aboutRow}>
             <span className={styles.aboutKey}>Schemas</span>

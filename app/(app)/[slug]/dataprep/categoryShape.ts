@@ -11,11 +11,13 @@ export type CategoryShape = 'circle' | 'diamond' | 'tag' | 'flag';
 
 // Preparation → circle, Join → diamond, Transformation → tag, Parse → flag
 // (a tag mirrored — the point sits on the leading/left edge instead of the
-// trailing one). I/O is intentionally absent — it reads as the plain
-// rounded-square default.
+// trailing one), Code → circle (same shape as Preparation — the two never
+// share a badge color, so there's no ambiguity reading the canvas). I/O is
+// intentionally absent — it reads as the plain rounded-square default.
 export const CATEGORY_SHAPE: Partial<Record<OperatorCategory, CategoryShape>> = {
   prep: 'circle',
   join: 'diamond',
   transform: 'tag',
   parse: 'flag',
+  code: 'circle',
 };

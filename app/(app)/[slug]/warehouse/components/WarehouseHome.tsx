@@ -1,14 +1,22 @@
 // app/(app)/[slug]/warehouse/components/WarehouseHome.tsx
-// Landing screen — title bar (Índex/Share still cosmetic stubs, "New" is
-// real), a Chrome-omnibox-style search over a flat catalog+schema+item
-// index (own state, deliberately NOT the tree's search — legacy notes
-// that reusing one input for both was itself the imprecision), a taskbar
-// of quick actions, and Favorites/Recent columns.
+// Landing screen — this is the metalake overview, one level above the
+// databases themselves: everything that creates a database, a connection
+// to an external location, or (eventually) a secret/permission/policy/
+// credential starts here, not from a per-view toolbar. That's why "New"
+// left the app top bar (WarehouseClient.tsx) entirely — this is now the
+// one place creation happens, via the "New database" button next to the
+// title (a database is the top-level container everything else nests
+// under, so it's the one creation action that belongs at this level — the
+// rest happen from inside a database). A Chrome-omnibox-style search over
+// a flat catalog+schema+item index (own state, deliberately NOT the
+// tree's search — legacy notes that reusing one input for both was itself
+// the imprecision) and a single tabbed band below (Favorites/Recent over
+// the same tile list this screen already had) round out the rest.
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, ClickableTile, Search, Tag } from '@carbon/react';
-import { Db2Database, DataViewAlt, StarFilled, Time, CloudUpload, MediaLibrary, Terminal } from '@carbon/icons-react';
+import { Button, ClickableTile, Search, Tag, Tabs, TabList, Tab } from '@carbon/react';
+import { Add, Db2Database, DataViewAlt } from '@carbon/icons-react';
 import type { CatalogNode, SchemaNode, WarehouseItemKind, WarehouseItemRow } from '../types';
 import { iconForItemKind, itemKindLabel } from './itemIcons';
 import { fmtDate } from './shared';
@@ -42,6 +50,7 @@ interface WarehouseHomeProps {
   onNewSchema: () => void;
   onUpload: () => void;
   onNewMediaSet: () => void;
+  onCreateDataConnection: () => void;
   onOpenSqlEditor: () => void;
 }
 
@@ -55,10 +64,13 @@ export default function WarehouseHome({
   onNewSchema,
   onUpload,
   onNewMediaSet,
+  onCreateDataConnection,
   onOpenSqlEditor,
 }: WarehouseHomeProps) {
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
+  // Which list the Favorites/Recent band is showing — 0 = Favorites, 1 = Recent.
+  const [assetsTab, setAssetsTab] = useState(0);
   const searchBoxRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -84,7 +96,7 @@ export default function WarehouseHome({
         key: `c:${catalog.id}`,
         Icon: Db2Database,
         label: catalog.name,
-        kindLabel: 'Catalog',
+        kindLabel: 'Database',
         meta: '',
         onClick: () => onOpenCatalog(catalog.id),
       });
@@ -159,33 +171,25 @@ export default function WarehouseHome({
       .map((x) => x.row);
   }, [catalogs, onOpenItem]);
 
-  const taskbarItems = [
-    { key: 'catalog', label: 'New catalog', Icon: Db2Database, onClick: onNewCatalog },
-    { key: 'schema', label: 'New schema', Icon: DataViewAlt, onClick: onNewSchema },
-    { key: 'upload', label: 'Upload files', Icon: CloudUpload, onClick: onUpload },
-    { key: 'media-set', label: 'Create a media set', Icon: MediaLibrary, onClick: onNewMediaSet },
-    { key: 'sql', label: 'SQL Editor', Icon: Terminal, onClick: onOpenSqlEditor },
-  ];
+  // "Your assets" — intentionally left with no cards (product decision, not
+  // a placeholder-in-progress). Creation now happens via the Create menu
+  // next to the title, not from tiles in this section.
+  const assetCards: { key: string; Icon: typeof Db2Database; title: string; description: string; onClick: () => void }[] = [];
+
+  const bandRows = assetsTab === 0 ? favoriteRows : recentRows;
 
   return (
     <div className={styles.home}>
       <div className={styles.homeHeader}>
-        <h1 className={styles.homeTitle}>Data Warehouse</h1>
-        <div className={styles.homeHeaderActions}>
-          <Button kind="ghost" size="sm" disabled title="Coming soon">
-            Índex
-          </Button>
-          <Button kind="ghost" size="sm" disabled title="Coming soon">
-            Share
-          </Button>
-        </div>
+        <h1 className={styles.homeTitle}>Warehouse Manager</h1>
+        <Button kind="primary" size="sm" renderIcon={Add} onClick={onNewCatalog}>New database</Button>
       </div>
 
       <div ref={searchBoxRef} className={styles.homeSearchBox}>
         <Search
           size="lg"
-          labelText="Search catalogs, schemas, tables"
-          placeholder="Search catalogs, schemas, tables…"
+          labelText="Search databases, schemas, tables"
+          placeholder="Search databases, schemas, tables…"
           value={query}
           onChange={(e) => {
             setQuery(e.target.value);
@@ -222,54 +226,43 @@ export default function WarehouseHome({
         )}
       </div>
 
-      <div className={styles.homeTaskbar}>
-        {taskbarItems.map((it) => (
-          <Button key={it.key} kind="ghost" size="sm" renderIcon={it.Icon} onClick={it.onClick}>
-            {it.label}
-          </Button>
-        ))}
+      <div className={styles.homeAssetsSection}>
+        <span className={styles.sectionLabel}>Your assets</span>
+        <div className={styles.homeAssetCards}>
+          {assetCards.map((card) => (
+            <ClickableTile key={card.key} className={styles.homeAssetCard} onClick={card.onClick} renderIcon={card.Icon}>
+              <span className={styles.homeAssetCardTitle}>{card.title}</span>
+              <p className={styles.homeAssetCardDesc}>{card.description}</p>
+            </ClickableTile>
+          ))}
+        </div>
       </div>
 
-      <div className={styles.homeGrid}>
-        <div className={styles.homeCol}>
-          <div className={styles.homeColTitle}>
-            <StarFilled size={14} className={styles.homeColTitleIconFavorite} aria-hidden="true" />
-            Favorites
-          </div>
-          {favoriteRows.length === 0 ? (
-            <p className={styles.homeEmpty}>No favorites yet.</p>
-          ) : (
-            <div className={styles.homeCardList}>
-              {favoriteRows.map((r) => (
-                <ClickableTile key={r.key} className={styles.homeCard} onClick={r.onClick}>
-                  <r.Icon size={16} aria-hidden="true" />
-                  <span className={styles.homeRowLabel}>{r.label}</span>
-                  <span className={styles.homeRowMeta}>{r.meta}</span>
-                </ClickableTile>
-              ))}
-            </div>
-          )}
+      <div className={styles.homeRecentSection}>
+        <div className={styles.homeRecentHeader}>
+          <Tabs selectedIndex={assetsTab} onChange={({ selectedIndex }) => setAssetsTab(selectedIndex)}>
+            <TabList aria-label="Assets view">
+              <Tab>Favorites</Tab>
+              <Tab>Recent</Tab>
+            </TabList>
+          </Tabs>
         </div>
 
-        <div className={styles.homeCol}>
-          <div className={styles.homeColTitle}>
-            <Time size={14} aria-hidden="true" />
-            Recent items
+        {bandRows.length === 0 ? (
+          <p className={styles.homeEmpty}>
+            {assetsTab === 0 ? 'No favorites yet.' : 'No data yet — create a database to get started.'}
+          </p>
+        ) : (
+          <div className={styles.homeCardList}>
+            {bandRows.map((r) => (
+              <ClickableTile key={r.key} className={styles.homeCard} onClick={r.onClick}>
+                <r.Icon size={16} aria-hidden="true" />
+                <span className={styles.homeRowLabel}>{r.label}</span>
+                <span className={styles.homeRowMeta}>{r.meta}</span>
+              </ClickableTile>
+            ))}
           </div>
-          {recentRows.length === 0 ? (
-            <p className={styles.homeEmpty}>No data yet — create a catalog to get started.</p>
-          ) : (
-            <div className={styles.homeCardList}>
-              {recentRows.map((r) => (
-                <ClickableTile key={r.key} className={styles.homeCard} onClick={r.onClick}>
-                  <r.Icon size={16} aria-hidden="true" />
-                  <span className={styles.homeRowLabel}>{r.label}</span>
-                  <span className={styles.homeRowMeta}>{r.meta}</span>
-                </ClickableTile>
-              ))}
-            </div>
-          )}
-        </div>
+        )}
       </div>
     </div>
   );

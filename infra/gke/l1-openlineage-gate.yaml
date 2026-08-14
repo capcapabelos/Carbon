@@ -1,0 +1,213 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# infra/gke/l1-openlineage-gate.yaml
+#
+# ⭐⭐⭐ L·1 · ¿EMITE NUESTRO MOTOR LINAJE POR SÍ SOLO?
+# Gate de `index-gobernanza-mapa.md` §5·quater (absorber OpenLineage).
+#
+# La decisión: **se absorbe lo que DESCRIBE, se deriva lo que DECIDE.** El linaje es
+# descriptivo, así que no se construye: lo EMITE el motor. Un listener y tres `--conf`.
+#
+# ── LO QUE MIDE, Y POR QUÉ ESTE ORDEN ────────────────────────────────────────
+#   ① ⛔ ¿CARGA el listener con Spark 4.1.2?  ← la compatibilidad NO está documentada:
+#      openlineage-spark declara Scala 2.13, pero su página de instalación no nombra
+#      Spark 4.x. Es exactamente un «no medido», así que se mide antes de tocar nada.
+#   ② ⭐⭐ ¿emite eventos con INPUTS, OUTPUTS y **columnLineage**?  ← el nivel de
+#      columna es lo que hace que esto valga; sin él es un grafo de tablas.
+#   ③ ⭐⭐⭐ ¿reconoce una tabla ICEBERG NUESTRA, leída por la cara?  ← que funcione
+#      con parquet local no prueba que funcione con nuestro sustrato.
+#
+# ── QUÉ TOCA DE PRODUCCIÓN ───────────────────────────────────────────────────
+# ⚠️ **SÓLO LEE.** El gate ③ hace un `SELECT` sobre una tabla existente y escribe el
+# resultado en un parquet LOCAL del pod. No crea, no borra y no commitea nada en el
+# warehouse. El transporte es `console`: los eventos van al log, no a un servidor —
+# así el gate no depende de tener OpenMetadata en pie (que hoy NO lo está).
+#
+# ⚠️ Y NO toca el CR `carbon-connect`. Cablear el listener ahí reinicia Spark Connect
+# y con él la sesión caliente del SQL Editor (el 47× de la sesión fría). Primero se
+# mide en un pod desechable; el CR se toca cuando este gate esté verde.
+#
+#   kubectl apply -f infra/gke/l1-openlineage-gate.yaml
+#   kubectl logs -n spark job/l1-openlineage -f | grep -E 'GATE|columnLineage'
+#   kubectl delete -f infra/gke/l1-openlineage-gate.yaml
+# ═══════════════════════════════════════════════════════════════════════════════
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: l1-script
+  namespace: spark
+data:
+  l1.py: |
+    # L·1 · el motor emite su propio linaje.
+    import os, sys, json, glob
+    from pyspark.sql import SparkSession
+
+    def gate(n, txt):
+        print(f"GATE {n}: {txt}", flush=True)
+
+    EVENTS = "/tmp/ol-events"
+    os.makedirs(EVENTS, exist_ok=True)
+
+    b = SparkSession.builder.appName("l1-openlineage")
+    conf = {
+        # ── El listener. Si Spark 4.1.2 no lo admite, revienta AQUI y ese es el dato.
+        "spark.extraListeners": "io.openlineage.spark.agent.OpenLineageSparkListener",
+        "spark.openlineage.transport.type": "file",
+        "spark.openlineage.transport.location": f"{EVENTS}/events.jsonl",
+        "spark.openlineage.namespace": "carbon",
+        # El plan logico entero en cada evento inunda el log y no aporta al gate.
+        "spark.openlineage.facets.spark.logicalPlan.disabled": "true",
+        # ── El catalogo, para el gate ③ (por la CARA, como cualquier motor nuestro)
+        "spark.sql.extensions": "org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions",
+        "spark.sql.catalog.carbon": "org.apache.iceberg.spark.SparkCatalog",
+        "spark.sql.catalog.carbon.type": "rest",
+        "spark.sql.catalog.carbon.uri": os.environ["CATALOG_URI"],
+        "spark.sql.catalog.carbon.warehouse": os.environ["CATALOG_WAREHOUSE"],
+        "spark.sql.catalog.carbon.oauth2-server-uri": os.environ["CATALOG_OAUTH_URI"],
+        "spark.sql.catalog.carbon.scope": "openid",
+        "spark.sql.catalog.carbon.credential": os.environ["CATALOG_CREDENTIAL"],
+        "spark.sql.catalog.carbon.header.X-Iceberg-Access-Delegation": "vended-credentials",
+        "spark.sql.catalog.carbon.io-impl": "org.apache.iceberg.aws.s3.S3FileIO",
+    }
+    for k, v in conf.items():
+        b = b.config(k, v)
+    spark = b.getOrCreate()
+    spark.sparkContext.setLogLevel("WARN")
+
+    # ── ① ¿CARGO el listener? ────────────────────────────────────────────────
+    # Se pregunta al propio contexto, no al classloader: `Class.forName` via py4j
+    # mira el classloader del SISTEMA y los jars de --packages viven en el de
+    # USUARIO — el fallo que abortó la medicion de T·0 entera (regla 52).
+    listeners = spark.conf.get("spark.extraListeners", "")
+    gate(1, f"spark.extraListeners = {listeners or '(vacio)'}")
+    gate(1, f"Spark {spark.version} · si has llegado aqui, el listener CARGO sin tumbar el contexto")
+
+    # ── ② ¿emite con columnas? — datos locales, sin tocar nada ────────────────
+    spark.sql("CREATE OR REPLACE TEMPORARY VIEW origen AS "
+              "SELECT id, id * 2 AS doble, concat('n-', id) AS nombre FROM range(100)")
+    spark.sql("SELECT id, doble, nombre FROM origen").write.mode("overwrite").parquet("/tmp/l1_local")
+    df = spark.read.parquet("/tmp/l1_local")
+    df.selectExpr("id", "doble + 1 AS doble_mas_uno").write.mode("overwrite").parquet("/tmp/l1_derivado")
+    gate(2, "escritura local hecha (parquet -> parquet, con una columna DERIVADA)")
+
+    # ── ③ ¿reconoce una tabla NUESTRA? ───────────────────────────────────────
+    # Solo LECTURA. El destino es un parquet local: no se commitea nada.
+    tabla = os.environ.get("L1_TABLA", "")
+    if tabla:
+        try:
+            n = spark.sql(f"SELECT count(*) c FROM {tabla}").collect()[0]["c"]
+            gate(3, f"lectura de {tabla} OK · {n} filas")
+            spark.sql(f"SELECT * FROM {tabla} LIMIT 10").write.mode("overwrite").parquet("/tmp/l1_iceberg")
+            gate(3, "iceberg -> parquet local hecho (el evento deberia llevar la tabla como INPUT)")
+        except Exception as e:
+            gate(3, f"⚠️ no se pudo leer {tabla}: {type(e).__name__} - {str(e)[:180]}")
+            gate(3, "   (NO invalida ①②: la compatibilidad ya quedo probada arriba)")
+    else:
+        gate(3, "sin L1_TABLA: gate ③ omitido")
+
+    spark.stop()
+
+    # ── El veredicto sale de los EVENTOS, no de que el job no fallara ─────────
+    eventos = []
+    for f in glob.glob(f"{EVENTS}/*"):
+        with open(f) as fh:
+            for linea in fh:
+                linea = linea.strip()
+                if linea:
+                    try:
+                        eventos.append(json.loads(linea))
+                    except Exception:
+                        pass
+    gate(4, f"eventos emitidos = {len(eventos)}")
+    if not eventos:
+        gate(4, "⛔ CERO eventos: el listener cargo pero no emitio. Gate ROJO.")
+        sys.exit(1)
+
+    con_io, con_col = 0, 0
+    for e in eventos:
+        ins = e.get("inputs") or []
+        outs = e.get("outputs") or []
+        if ins and outs:
+            con_io += 1
+        for o in outs:
+            cl = ((o.get("facets") or {}).get("columnLineage") or {}).get("fields")
+            if cl:
+                con_col += 1
+                # Un ejemplo concreto vale mas que el conteo: se imprime UNO entero.
+                if con_col == 1:
+                    campo = list(cl.items())[0]
+                    gate(5, f"⭐ columnLineage · {o.get('name')} :: {campo[0]} <- "
+                            f"{json.dumps(campo[1])[:220]}")
+    gate(4, f"eventos con inputs Y outputs = {con_io}")
+    gate(5, f"outputs con columnLineage = {con_col}")
+
+    # ── ⑥ ⭐⭐⭐ ¿CON QUÉ IDENTIDAD nombra nuestras tablas? ────────────────────
+    # Es lo que decide L·3 (la proyección Index → OpenMetadata): si el nombre que
+    # emite el motor CASA con nuestra coordenada, la identidad no hay que traducirla.
+    vistos = {}
+    for e in eventos:
+        for d in (e.get("inputs") or []) + (e.get("outputs") or []):
+            clave = f"{d.get('namespace')} :: {d.get('name')}"
+            # ⭐ El facet `symlinks` es lo que decide si la identidad se resuelve
+            # SOLA: OpenLineage nombra por UBICACIÓN, y el symlink es donde pone el
+            # identificador del CATÁLOGO. Si viene, no hay traductor que escribir.
+            f = d.get("facets") or {}
+            sym = (f.get("symlinks") or {}).get("identifiers")
+            if sym:
+                clave += f"   ⭐ symlinks={json.dumps(sym)[:200]}"
+            else:
+                clave += f"   facets={sorted(f.keys())}"
+            vistos[clave] = True
+    gate(6, f"datasets nombrados por el motor = {len(vistos)}")
+    for v in sorted(vistos):
+        print(f"   · {v}", flush=True)
+
+    veredicto = "VERDE" if (con_io and con_col) else "ROJO"
+    gate("FINAL", f"{veredicto} · el motor {'EMITE' if veredicto=='VERDE' else 'NO emite'} "
+                  f"linaje a nivel de COLUMNA por si solo, con Spark {spark.version}")
+    sys.exit(0 if veredicto == "VERDE" else 1)
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: l1-openlineage
+  namespace: spark
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: spark
+          image: oci.stackable.tech/sdp/spark-k8s:4.1.2-stackable26.7.0
+          command: ["/stackable/spark/bin/spark-submit"]
+          args:
+            - "--master"
+            - "local[1]"
+            # ⭐ El MISMO mecanismo que ya trae Iceberg y el driver JDBC al cluster:
+            #    una coordenada Maven. Es lo que T·0 dejó medido.
+            - "--packages"
+            - "org.apache.iceberg:iceberg-spark-runtime-4.1_2.13:1.11.0,io.openlineage:openlineage-spark_2.13:1.52.0"
+            - "--conf"
+            - "spark.jars.ivy=/tmp/ivy"
+            - "--conf"
+            - "spark.driver.memory=1100m"
+            - "/stackable/scripts/l1.py"
+          env:
+            - { name: CATALOG_URI, value: "https://app.paladio.io/api/iceberg" }
+            - { name: CATALOG_WAREHOUSE, value: "w_7b500f4dcd7b44be8850f44eaae192d7" }
+            - { name: CATALOG_OAUTH_URI, value: "https://charming-consideration-production.up.railway.app/realms/lakehouse/protocol/openid-connect/token" }
+            - name: CATALOG_CREDENTIAL
+              valueFrom: { secretKeyRef: { name: carbon-catalog-oauth-etl, key: credential } }
+            # Una tabla REAL, y sólo para leerla.
+            - { name: L1_TABLA, value: "carbon.main.default.bronze_clientes" }
+            - { name: HOME, value: "/tmp" }
+          volumeMounts:
+            - { name: script, mountPath: /stackable/scripts }
+            - { name: tmp, mountPath: /tmp }
+          resources:
+            requests: { cpu: "200m", memory: "1400Mi" }
+            limits:   { cpu: "1", memory: "1800Mi" }
+      volumes:
+        - { name: script, configMap: { name: l1-script } }
+        - { name: tmp, emptyDir: {} }

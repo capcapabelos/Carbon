@@ -55,7 +55,7 @@ export default function TreeHoverPreview({
   if (target.kind === 'catalog') {
     Icon = Db2Database;
     title = target.catalog.name;
-    subtitle = `Catalog · ${target.catalog.schemas.length} schema${target.catalog.schemas.length === 1 ? '' : 's'}`;
+    subtitle = `Database · ${target.catalog.schemas.length} schema${target.catalog.schemas.length === 1 ? '' : 's'}`;
     rows = target.catalog.schemas.slice(0, 5).map((s) => {
       const count = s.datasets.length + s.volumes.length + s.unstructuredDatasets.length + s.views.length;
       return { Icon: DataViewAlt, label: s.name, meta: `${count} item${count === 1 ? '' : 's'}` };

@@ -6,6 +6,40 @@
 export type GovernanceStatus = 'governed' | 'unclassified' | 'deprecated';
 export type TableKind = 'table' | 'view';
 
+/** Carbon's `Tag`/`Tag`-adjacent color palette actually in use across this
+ *  feature (see components/tagTypes.ts) — colocated here, not there, so
+ *  domain types (this file) stay the single dependency-free base that
+ *  everything else (tagTypes.ts, seedData.ts, the governance pages) can
+ *  import from without a cycle. */
+export type CarbonTagType = 'green' | 'red' | 'cool-gray' | 'blue' | 'cyan' | 'purple' | 'teal' | 'gray';
+
+/** A role or group allowed to apply this tag — picked from the same
+ *  workspace roles used elsewhere (see lib/hooks/useWorkspaceRole.ts) plus
+ *  the workspace's named groups (see GroupsSection.tsx). Visual-only here:
+ *  no enforcement, just what the tag's own "who can use this" list shows. */
+export interface TagAssignee {
+  id: string;
+  label: string;
+  kind: 'role' | 'group';
+}
+
+/** A tag *definition* — the governed registry entry (id, name, color,
+ *  description, who can apply it) an asset's `tags: string[]` entries
+ *  resolve against. Visual-only for this pass, same as the rest of this
+ *  feature: seeded in seedData.ts, edited only in local state by the
+ *  Governance › Tags page.
+ *
+ *  `id` is the stable identifier an asset's `tags: string[]` actually
+ *  references; `name` is only the display label — they start in sync
+ *  (auto-slugged) but can diverge once someone edits the id by hand. */
+export interface CatalogTagDef {
+  id: string;
+  name: string;
+  color: CarbonTagType;
+  description: string;
+  assignees: TagAssignee[];
+}
+
 export interface CatalogColumn {
   id: string;
   name: string;

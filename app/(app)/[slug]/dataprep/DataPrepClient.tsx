@@ -17,11 +17,12 @@
 
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { useRouter } from "next/navigation";
+import { UserButton } from "@clerk/nextjs";
 import { Button, Tag, TextInput } from "@carbon/react";
 import { Play, Time, Share, Rocket, DataUnstructured } from "@carbon/icons-react";
 import { useWorkspaceSlug } from "@/lib/workspace/useWorkspaceSlug";
-import { buildWorkspacePath } from "@/lib/workspace/url";
-import { workspaceShellViewPath } from "@/lib/workspace/openInWorkspaceShell";
+import { buildWorkspacePath, getAppRootUrl } from "@/lib/workspace/url";
+import { platformNavHref } from "@/lib/workspace/openInWorkspaceShell";
 import AppTopBar from "@/components/workspace-carbon/shared/AppTopBar";
 import PlatformSidebar, {
   PLATFORM_SIDEBAR_WIDTH,
@@ -448,6 +449,27 @@ export default function DataPrepClient() {
     [addNode, pan, zoom],
   );
 
+  // "Add data" > "Upload files" — visual only (see PrepCanvas's own prop
+  // comment): one 'src-external' node per chosen file, labeled with its
+  // real filename, staggered slightly so a multi-file drop doesn't stack
+  // every node exactly on top of the last. No fetch — there's no
+  // catalog/schema destination for this canvas to upload into yet.
+  const handleUploadFiles = useCallback(
+    (files: File[]) => {
+      const rect = viewportRef.current?.getBoundingClientRect();
+      const baseX = rect
+        ? (rect.width / 2 - pan.x) / zoom - NODE_COL_WIDTH / 2
+        : 40;
+      const baseY = rect
+        ? (rect.height / 2 - pan.y) / zoom - NODE_APPROX_HEIGHT / 2
+        : 40;
+      files.forEach((file, i) => {
+        addNode('src-external', baseX + i * 32, baseY + i * 32, file.name);
+      });
+    },
+    [addNode, pan, zoom],
+  );
+
   const handleSubmitPrompt = useCallback(
     (text: string) => {
       if (!text) return;
@@ -536,17 +558,8 @@ export default function DataPrepClient() {
         expanded={sidebarExpanded}
         onExpandedChange={setSidebarExpanded}
         onNavigate={(id) => {
-          if (id === "home") {
-            router.push(buildWorkspacePath(slug, "/dashboard"));
-          } else if (id === "catalog.warehouse-explorer") {
-            router.push(buildWorkspacePath(slug, "/warehouse"));
-          } else if (id === "sql.sql-editor") {
-            router.push(workspaceShellViewPath(slug, "sql-editor"));
-          } else if (id === "projects.workspaces") {
-            router.push(workspaceShellViewPath(slug, "workspace-home"));
-          } else if (id === "data.ingestion") {
-            router.push(workspaceShellViewPath(slug, "integrations"));
-          }
+          const href = platformNavHref(id, slug);
+          if (href) router.push(href);
         }}
       />
       <div
@@ -597,6 +610,7 @@ export default function DataPrepClient() {
                 <Button kind="primary" size="sm" renderIcon={Rocket}>
                   Publish
                 </Button>
+                <UserButton afterSignOutUrl={getAppRootUrl("/sign-in")} />
               </>
             }
           />
@@ -625,6 +639,9 @@ export default function DataPrepClient() {
               onFitToScreen={handleFitToScreen}
               onQuickAdd={handleQuickAdd}
               onSubmitPrompt={handleSubmitPrompt}
+              onCreateSourceArtifact={handleCreateSourceArtifact}
+              onUploadFiles={handleUploadFiles}
+              onPullDatasets={handlePullDatasets}
             />
             <PreviewPanel
               expanded={previewExpanded}

@@ -1,0 +1,210 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# infra/gke/c0a-irc-postgres.yaml
+#
+# ⭐⭐⭐ C·0·a · EL IRC SOBRE POSTGRES — el mecanismo, probado sin gastar un euro.
+# Gate de `irc-cutover-approach.md` §6.
+#
+# ── POR QUÉ ESTE PASO EXISTE ─────────────────────────────────────────────────
+# El cutover a Gravitino no lo bloquea el catálogo: lo bloquea SU BASE. Hoy corre
+# sobre **SQLite en un `emptyDir`** —efímero a propósito— y un catálogo es *donde se
+# serializa el commit*. Sin base durable no hay cutover (invariante nº4).
+#
+# Y hay un segundo bloqueante, MEDIDO hoy:
+#
+#   kubectl exec … -- ls …/libs/ | grep -iE 'postgres|sqlite'
+#   → sqlite-jdbc-3.42.0.0.jar        ⛔ NINGÚN driver de PostgreSQL
+#
+# ⇒ Antes de crear una Cloud SQL de pago (y de habilitar su API), se prueba el
+# MECANISMO contra un Postgres desechable. Si el driver no entra, el diseño cambia —
+# y eso vale saberlo antes de provisionar infraestructura, no después.
+#
+# ── CÓMO ENTRA EL DRIVER, SIN CONSTRUIR IMAGEN ───────────────────────────────
+# No se puede montar un volumen SOBRE `libs/` sin tapar los jars de la imagen. El
+# truco es que el PRIMER initContainer use LA MISMA IMAGEN y copie `libs/` al volumen;
+# el segundo baja el driver al mismo sitio; y el contenedor final monta el volumen
+# encima. Resultado: `libs/` = los jars originales **+** el driver.
+#
+# ⚠️ Se prefiere esto a una imagen propia porque mantiene el upgrade de versión en
+# «cambiar un tag», que es justo lo que se pierde al forkear una imagen.
+#
+# ── QUÉ TOCA ─────────────────────────────────────────────────────────────────
+# ⚠️ MODIFICA el `gravitino-irc` existente — que nace INERTE a propósito (ClusterIP
+# sin ruta, nadie le apunta, SQLite efímero). No hay estado que perder: ése era el
+# sentido de que naciera así.
+#
+#   kubectl apply -f infra/gke/c0a-irc-postgres.yaml
+#   kubectl rollout status deploy/gravitino-irc -n catalog
+#   # el gate de verdad — la durabilidad se prueba MATANDO el pod:
+#   kubectl delete pod -n catalog -l app=gravitino-irc
+# ═══════════════════════════════════════════════════════════════════════════════
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: irc-pg
+  namespace: catalog
+type: Opaque
+stringData:
+  # Desechable, y sólo alcanzable dentro del namespace. La base de VERDAD (C·0·b)
+  # llevará credencial gestionada, no esto.
+  password: c0a-probe-not-a-real-secret
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: irc-pg
+  namespace: catalog
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: irc-pg } }
+  template:
+    metadata:
+      labels: { app: irc-pg }
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          env:
+            - { name: POSTGRES_DB, value: gravitino }
+            - { name: POSTGRES_USER, value: gravitino }
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: irc-pg, key: password } }
+            - { name: PGDATA, value: /var/lib/postgresql/data/pgdata }
+          ports: [{ containerPort: 5432 }]
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql/data }
+          resources:
+            requests: { cpu: "50m", memory: "192Mi" }
+            limits:   { cpu: "300m", memory: "384Mi" }
+      volumes:
+        # ⚠️ emptyDir A PROPÓSITO: esto prueba el MECANISMO (driver + esquema +
+        # que el estado sobrevive al reinicio DEL IRC), no la durabilidad del
+        # almacenamiento. La durabilidad real es C·0·b, y es una base gestionada.
+        - { name: data, emptyDir: {} }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: irc-pg
+  namespace: catalog
+spec:
+  selector: { app: irc-pg }
+  ports: [{ port: 5432, targetPort: 5432 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gravitino-irc
+  namespace: catalog
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: gravitino-irc } }
+  template:
+    metadata:
+      labels: { app: gravitino-irc }
+    spec:
+      initContainers:
+        # ① La MISMA imagen copia sus propios jars al volumen. Sin esto, montar el
+        #    volumen sobre `libs/` dejaría al servidor sin su propio código.
+        - name: copy-libs
+          image: apache/gravitino-iceberg-rest:1.2.0
+          command: ["sh", "-c", "cp -a /root/gravitino-iceberg-rest-server/libs/. /libs/ && ls /libs | wc -l"]
+          volumeMounts:
+            - { name: libs, mountPath: /libs }
+          resources:
+            requests: { cpu: "50m", memory: "128Mi" }
+        # ② El driver, al mismo sitio. Misma versión que ya usa Spark (T·0/T·1):
+        #    un solo número de versión para el mismo driver en toda la plataforma.
+        # ③ ⭐⭐ C·1 · LOS 9 CATÁLOGOS — el compartido + los 8 inquilinos.
+        #
+        # `conf/` tiene más ficheros que el .conf, así que se copia entero y se
+        # AÑADEN los bloques: montar el Secret encima taparía el resto.
+        #
+        # ⚠️ Y el conf TIENE que quedar escribible: el entrypoint corre
+        # `rewrite_config.py`, que lo BORRA y lo reescribe. Un montaje read-only
+        # revienta el arranque (trampa ya anotada en index-gobernanza-mapa §8·1·e).
+        #
+        # ⭐ Lo que hace que esto funcione: `rewrite_config.py` **parsea el conf
+        # existente y sólo actualiza las claves de su `env_map`** — las claves
+        # `catalog.<name>.*` que no conoce **las conserva**. Verificado leyendo el
+        # script, no supuesto.
+        - name: compose-conf
+          image: apache/gravitino-iceberg-rest:1.2.0
+          command:
+            - sh
+            - -c
+            - >-
+              cp -a /root/gravitino-iceberg-rest-server/conf/. /conf/ &&
+              cat /catalogs/catalogs.conf >> /conf/gravitino-iceberg-rest-server.conf &&
+              grep -c 'iceberg-rest.catalog\.' /conf/gravitino-iceberg-rest-server.conf
+          volumeMounts:
+            - { name: conf, mountPath: /conf }
+            - { name: catalogs, mountPath: /catalogs, readOnly: true }
+          resources:
+            requests: { cpu: "50m", memory: "128Mi" }
+        - name: fetch-pg-driver
+          image: curlimages/curl:8.10.1
+          # ⚠️ Como ROOT y no por comodidad: `copy-libs` corre como root y deja el
+          # volumen suyo; la imagen de curl corre con uid 100 y el `curl` moría con
+          # un `(23) client returned ERROR on write` — que se lee como fallo de RED
+          # y era de PERMISOS. Un error cuyo mensaje apunta al sitio equivocado.
+          securityContext:
+            runAsUser: 0
+          command:
+            - sh
+            - -c
+            - >-
+              curl -fsSL -o /libs/postgresql-42.7.4.jar
+              https://repo1.maven.org/maven2/org/postgresql/postgresql/42.7.4/postgresql-42.7.4.jar
+              && ls -l /libs/postgresql-42.7.4.jar
+          volumeMounts:
+            - { name: libs, mountPath: /libs }
+          resources:
+            requests: { cpu: "50m", memory: "64Mi" }
+      containers:
+        - name: gravitino-irc
+          image: apache/gravitino-iceberg-rest:1.2.0
+          env:
+            - { name: GRAVITINO_CATALOG_BACKEND, value: "jdbc" }
+            # ⭐⭐ C·0·b · LA BASE DURABLE. `carbon-catalog` (Cloud SQL POSTGRES_16,
+            # europe-west1, IP PRIVADA 10.99.0.3 vía VPC peering — sin IP pública, sin
+            # proxy y sin credencial de servicio: el pod habla por la VPC).
+            #
+            # ⚠️ Es la MISMA región que el cómputo, y eso no es comodidad: el catálogo
+            # está en el camino de TODA lectura y una query de N tablas hace ≥N cargas.
+            # Desde `us-east-1` eran 119 ms POR CARGA.
+            - { name: GRAVITINO_URI, value: "jdbc:postgresql://10.99.0.3:5432/gravitino" }
+            - { name: GRAVITINO_JDBC_DRIVER, value: "org.postgresql.Driver" }
+            - { name: GRAVITINO_JDBC_USER, value: "gravitino" }
+            - name: GRAVITINO_JDBC_PASSWORD
+              valueFrom: { secretKeyRef: { name: irc-cloudsql, key: password } }
+            - { name: GRAVITINO_WAREHOUSE, value: "s3://lakehouse/_probe-gravitino" }
+            - { name: GRAVITINO_IO_IMPL, value: "org.apache.iceberg.aws.s3.S3FileIO" }
+            - { name: GRAVITINO_S3_REGION, value: "auto" }
+            - { name: GRAVITINO_S3_PATH_STYLE_ACCESS, value: "true" }
+            - name: GRAVITINO_S3_ENDPOINT
+              valueFrom: { secretKeyRef: { key: endpoint, name: gravitino-r2 } }
+            - name: GRAVITINO_S3_ACCESS_KEY
+              valueFrom: { secretKeyRef: { key: accessKeyId, name: gravitino-r2 } }
+            - name: GRAVITINO_S3_SECRET_KEY
+              valueFrom: { secretKeyRef: { key: secretAccessKey, name: gravitino-r2 } }
+          # ⚠️ EL NOMBRE NO ES DECORATIVO: el Service apunta a `targetPort: http`, y
+          # un puerto sin nombre deja el EndpointSlice con `PORTS <unset>` ⇒ el pod
+          # aparece Ready, con la IP correcta y las labels correctas… y **no le llega
+          # tráfico**. El síntoma es `HTTP 000`, que se lee como un problema de red.
+          ports: [{ name: http, containerPort: 9001 }]
+          volumeMounts:
+            - { name: libs, mountPath: /root/gravitino-iceberg-rest-server/libs }
+            - { name: conf, mountPath: /root/gravitino-iceberg-rest-server/conf }
+            - { name: data, mountPath: /data }
+          resources:
+            requests: { cpu: "250m", memory: "1Gi" }
+            limits:   { cpu: "1", memory: "1536Mi" }
+      volumes:
+        - { name: libs, emptyDir: {} }
+        # Escribible a propósito: `rewrite_config.py` borra y reescribe el .conf.
+        - { name: conf, emptyDir: {} }
+        # ⚠️ Los 9 catálogos llevan credenciales (R2 + la BD) ⇒ Secret, NUNCA
+        # ConfigMap, y NUNCA en el repo. Se genera en el cluster.
+        - { name: catalogs, secret: { secretName: irc-catalogs } }
+        - { name: data, emptyDir: {} }

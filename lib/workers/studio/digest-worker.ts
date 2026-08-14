@@ -99,33 +99,20 @@ async function digestDataset(
   const totalRows = meta.row_count;
   const schema = meta.schema; // may have column info
 
-  // ── Stride-based sampling: O(SAMPLE_SIZE) via index ──
-  // For 60M rows with SAMPLE_SIZE=1000: step=60000, reads rows 0, 60000, 120000...
-  let sampleQuery: string;
-  let sampleParams: any[];
-
-  if (totalRows <= SAMPLE_SIZE) {
-    // Small dataset — just read everything
-    sampleQuery = `SELECT data FROM dataset_rows WHERE dataset_id = $1 ORDER BY row_index LIMIT $2`;
-    sampleParams = [datasetId, SAMPLE_SIZE];
-  } else {
-    // Large dataset — stride sampling via modulo on indexed column
-    const step = Math.floor(totalRows / SAMPLE_SIZE);
-    sampleQuery = `SELECT data FROM dataset_rows WHERE dataset_id = $1 AND row_index % $2 = 0 LIMIT $3`;
-    sampleParams = [datasetId, step, SAMPLE_SIZE];
-  }
-
-  // Route through the lakehouse read seam (Stage 0b · reader 'studio.digest').
-  // Defaults to Postgres (mode=off) → identical to before; flips to Iceberg via
-  // lakehouse_read_flags. The Iceberg path can't replicate row_index stride
-  // sampling (no row_index until Phase 4), so it takes an arbitrary limit-N
-  // sample — fine for an approximate digest. Both paths return [{ data }].
+  // ⛔ EL MUESTREO POR ZANCADA SE FUE CON LA TABLA QUE LO SOSTENÍA.
+  //
+  // Aquí había dos consultas a `dataset_rows` —lectura entera para datasets
+  // pequeños, y `row_index % step = 0` para grandes— más su rama `postgres` en el
+  // seam. La tabla se borró el 2026-07-31 (`20261262`), así que esa rama no
+  // muestreaba: **fallaba**. Y un digest que falla al muestrear no dice «este
+  // dataset no tiene forma»: no dice nada, y quien lo lea creerá lo primero.
+  //
+  // ⚠️ Lo que se PIERDE, y conviene decirlo en vez de que se descubra: el muestreo
+  // por zancada daba una muestra repartida por toda la tabla. Iceberg toma los N
+  // primeros. Para un digest aproximado sirve, pero **no es la misma muestra** — si
+  // el dataset está ordenado por algo, el digest lo estará también.
   const source = await resolveDatasetRowSource('studio.digest', datasetId);
   const sampleRows = await source.run<Array<{ data: Record<string, any> }>>({
-    postgres: async () => {
-      const { rows } = await workerDb.query(sampleQuery, sampleParams);
-      return rows as Array<{ data: Record<string, any> }>;
-    },
     iceberg: async () => {
       const ice = await readDatasetFromIceberg(datasetId, {
         schema: Array.isArray(schema) ? schema : [],

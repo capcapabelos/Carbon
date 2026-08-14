@@ -80,3 +80,69 @@ describe('workspaceFromNamespace', () => {
     expect(workspaceFromNamespace('test.w_nohex')).toBeNull();
   });
 });
+
+// ═══════════════════════════════════════════════════════════════════
+// ⭐⭐⭐ S·1 · EL SCAN PLANNING — la superficie donde la política de fila deja de
+// depender del motor. Es la PRIMERA ruta con sufijo que se gobierna, así que lo que
+// más importa fijar aquí es que **abrirla no abrió las demás**.
+// ═══════════════════════════════════════════════════════════════════
+
+describe('S·1 · el scan planning se enruta', () => {
+  it('POST …/tables/{t}/scan → planTableScan, con namespace y tabla', () => {
+    expect(r('POST', 'namespaces/main%1Fdefault/tables/ventas/scan')).toEqual({
+      operation: 'planTableScan', namespace: 'main.default', table: 'ventas',
+    });
+  });
+
+  it('el namespace multinivel se decodifica igual que en el resto', () => {
+    expect(r('POST', 'namespaces/prod%1Fw_7b500f4dcd7b44be8850f44eaae192d7/tables/ds_ab/scan'))
+      .toMatchObject({ operation: 'planTableScan', namespace: 'prod.w_7b500f4dcd7b44be8850f44eaae192d7' });
+  });
+
+  it('⭐ y sirve con nombre LÓGICO — la traducción a físico es de la cara, no de aquí', () => {
+    expect(r('POST', 'namespaces/main%1Fdefault/tables/bronze_clientes/scan'))
+      .toMatchObject({ table: 'bronze_clientes' });
+  });
+});
+
+describe('⛔ S·1 · lo que abrir el scan NO abrió', () => {
+  it('sólo POST: un GET al mismo sitio no se sirve', () => {
+    expect(r('GET', 'namespaces/main/tables/ventas/scan')).toBeNull();
+    expect(r('DELETE', 'namespaces/main/tables/ventas/scan')).toBeNull();
+  });
+
+  it('⭐ `/plan` NO se enruta — es la ruta que el servidor ANUNCIA y no sirve', () => {
+    // Medido el 2026-08-14: el `/v1/config` publica `…/{table}/plan` y el recurso
+    // registrado es `{table}/scan`. Enrutar `/plan` sería mandar a un 404 con la
+    // apariencia de estar soportado.
+    expect(r('POST', 'namespaces/main/tables/ventas/plan')).toBeNull();
+  });
+
+  it('los otros sufijos siguen cerrados', () => {
+    expect(r('POST', 'namespaces/main/tables/ventas/metrics')).toBeNull();
+    expect(r('GET', 'namespaces/main/tables/ventas/credentials')).toBeNull();
+    expect(r('POST', 'namespaces/main/tables/ventas/plan-tasks')).toBeNull();
+  });
+
+  it('una VISTA no se planifica', () => {
+    expect(r('POST', 'namespaces/main/views/v1/scan')).toBeNull();
+  });
+
+  it('⭐ nada más profundo pasa: un sufijo de dos tramos sigue siendo 404', () => {
+    expect(r('POST', 'namespaces/main/tables/ventas/scan/tasks')).toBeNull();
+    expect(r('POST', 'namespaces/main/tables/ventas/scan/../credentials')).toBeNull();
+  });
+
+  it('⭐ una TABLA llamada `scan` no se confunde con el sufijo', () => {
+    // `namespaces/main/tables/scan` es un commit sobre la tabla «scan», no un plan sin
+    // tabla. La diferencia la da la POSICIÓN, no el texto — que es la misma razón por la
+    // que el nombre físico se reescribe por posición comprobada y no por búsqueda.
+    expect(r('POST', 'namespaces/main/tables/scan')).toEqual({
+      operation: 'updateTable', namespace: 'main', table: 'scan',
+    });
+    // Y su plan sí es un plan, sobre esa misma tabla.
+    expect(r('POST', 'namespaces/main/tables/scan/scan')).toEqual({
+      operation: 'planTableScan', namespace: 'main', table: 'scan',
+    });
+  });
+});

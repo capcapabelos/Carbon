@@ -44,7 +44,13 @@ import {
 import { esNombreFisico, logicalFromPhysical, physicalFromLogical, normalizeNamespace, namespaceToSegment } from '@/lib/governance/catalog-names';
 import { añadeSnapshot, firmarCommit } from '@/lib/governance/commit-signature';
 import { operacionEnVuelo } from '@/lib/governance/write-claim';
-import { materializeTable, compensateMaterialise, MaterializeError } from '@/lib/governance/table-materialise';
+import {
+  materializeTable,
+  compensateMaterialise,
+  compensateIfPhantom,
+  reconcileDropInIndex,
+  MaterializeError,
+} from '@/lib/governance/table-materialise';
 import { vendCredential } from '@/lib/governance/credential-vending';
 
 export const dynamic = 'force-dynamic';
@@ -193,8 +199,17 @@ async function handle(req: NextRequest, path: string[]): Promise<NextResponse> {
       // segmento por POSICIÓN comprobada —`namespaces/{ns}/{kind}/{tabla}`— y no
       // por búsqueda-y-reemplazo: un nombre lógico puede coincidir con `tables` o
       // con el namespace, y sustituir a ciegas cambiaría el segmento equivocado.
-      if (restFisico.length === 4 && restFisico[0] === 'namespaces') {
-        restFisico = [restFisico[0]!, restFisico[1]!, restFisico[2]!, encodeURIComponent(fisico)];
+      // ⭐ S·1 · Se admite un tramo MÁS después de la tabla (`…/{tabla}/scan`), y se
+      // conserva tal cual. Sin esto, un scan viajaría con el nombre LÓGICO —la condición
+      // era `length === 4` exacta— y el catálogo devolvería 404 sobre una tabla que
+      // existe: el fallo se leería como «no está» cuando lo que pasa es que no se tradujo.
+      const soloTabla = restFisico.length === 4;
+      const tablaConSufijo = restFisico.length === 5 && restFisico[4] === 'scan';
+      if (restFisico[0] === 'namespaces' && (soloTabla || tablaConSufijo)) {
+        restFisico = [
+          restFisico[0]!, restFisico[1]!, restFisico[2]!, encodeURIComponent(fisico),
+          ...restFisico.slice(4),
+        ];
       }
     }
   }
@@ -384,6 +399,10 @@ async function handle(req: NextRequest, path: string[]): Promise<NextResponse> {
   // de datos que nadie gobierna. Por eso `compensateMaterialise` se llama abajo si el
   // catálogo rechaza.
   let materializado: string | null = null;
+  /** ⭐ G·1 · El nombre FÍSICO con el que se reenvió el `createTable`. Se guarda porque
+   *  abajo hay que poder preguntarle al catálogo **por esa tabla** cuando contesta error:
+   *  el nombre lógico no sirve para eso, y reconstruirlo sería preguntar por otra cosa. */
+  let fisicoCreado: string | null = null;
   if (routed.operation === 'createTable' && body && routed.namespace) {
     try {
       const cuerpo = parseLossless(body) as { name?: unknown; schema?: unknown };
@@ -403,6 +422,7 @@ async function handle(req: NextRequest, path: string[]): Promise<NextResponse> {
           createdBy: auth.principal.id,
         });
         materializado = r.datasetId;
+        fisicoCreado = r.physicalName;
         cuerpo.name = r.physicalName;
         body = JSON.stringify(cuerpo);
 
@@ -560,12 +580,122 @@ async function handle(req: NextRequest, path: string[]): Promise<NextResponse> {
   // ⚠️ Se compensa y **se dice**: si además falla el borrado, el incidente se registra
   // con el id, porque una fila fantasma que nadie sabe que existe es peor que una
   // apuntada. No se lanza — el usuario ya tiene su error, que es el del catálogo.
+  // ⭐⭐⭐ G·1 (2026-08-14) · **UN ERROR DE ESTE CATÁLOGO NO SIGNIFICA QUE NO SE HAYA
+  // CREADO**, y por eso este bloque ya no se fía del código de estado.
+  //
+  // Medido contra Gravitino 1.2.0: su hook `createTable` → `importTable` → `loadTable`
+  // **crea la tabla y luego falla al releerla**, porque aplana el namespace multinivel
+  // (pide `prod.w_<hex>.t` y relee `prod.t`). Resultado: **500 con la tabla creada**.
+  // Compensar por `!res.ok` borraba entonces la fila de Index de una tabla que SÍ
+  // existía ⇒ **cada `CREATE` dejaba una huérfana en el catálogo**. Medido: una por
+  // intento (`w8b-huerfanas-de-create.ts`).
+  //
+  // ⚠️ Esto es exactamente lo que T·1·a —treinta líneas más abajo— ya había aprendido
+  // para `updateTable`: *«no se infiere del `!res.ok`: se PREGUNTA al catálogo»*. La
+  // disciplina estaba escrita; sólo faltaba aplicarla aquí.
+  //
+  // ── Y si existe, se responde ÉXITO ──────────────────────────────────────────
+  // No es maquillar un error ajeno: es que **la operación que el cliente pidió ocurrió**.
+  // El fallo fue del post-proceso del catálogo (importar la entidad a su metalake), no
+  // del `createTable`. Devolver el 500 dejaría al usuario sin poder crear una tabla que
+  // ya está creada — y al reintentar chocaría consigo misma.
+  //
+  // ⚠️ **Acotado a propósito**: sólo cuando el catálogo CONFIRMA que la tabla está. Un
+  // rechazo legítimo (nombre duplicado, esquema inválido, permiso) no crea nada, así que
+  // la comprobación devuelve 404 y el error sigue su camino intacto.
+  // ⚠️ **No arregla el CTAS**: un `stage-create` no crea nada hasta el commit, así que no
+  // hay tabla que encontrar. Ese sigue roto — ver `escrituras-sustrato-debilidades.md`.
   if (materializado && !res.ok) {
-    const ok = await compensateMaterialise(materializado);
-    console.warn(
-      `[w4] el catálogo rechazó el createTable (${res.status}) · dataset ${materializado} ` +
-        `${ok ? 'compensado' : '🛑 NO se pudo compensar: queda una fila fantasma'}`,
-    );
+    let existe: boolean | null = null; // `null` = no se pudo preguntar
+    let cuerpoTabla: string | null = null;
+
+    if (fisicoCreado) {
+      try {
+        // `upstream` apunta al namespace (`POST …/tables`); la tabla cuelga de ahí. Se
+        // deriva de la MISMA url que se usó para crear, no se reconstruye: reconstruirla
+        // es cómo se preguntan dos cosas distintas creyendo que son la misma (T·1·a).
+        const urlTabla = `${upstream.split('?')[0]}/${encodeURIComponent(fisicoCreado)}`;
+        const comprobar = await fetch(urlTabla, { method: 'GET', headers });
+        existe = comprobar.ok;
+        if (comprobar.ok) cuerpoTabla = await comprobar.text();
+      } catch (e) {
+        console.warn(`[g1] no se pudo comprobar si ${fisicoCreado} existe: ${(e as Error).message}`);
+      }
+    }
+
+    if (existe && cuerpoTabla) {
+      console.warn(
+        `[g1] el catálogo devolvió ${res.status} en createTable PERO la tabla existe ` +
+          `(${fisicoCreado}) · dataset ${materializado} conservado y respuesta convertida en 200`,
+      );
+      return new NextResponse(cuerpoTabla, {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }
+
+    if (existe === false) {
+      const ok = await compensateMaterialise(materializado);
+      console.warn(
+        `[w4] el catálogo rechazó el createTable (${res.status}) · dataset ${materializado} ` +
+          `${ok ? 'compensado' : '🛑 NO se pudo compensar: queda una fila fantasma'}`,
+      );
+    } else {
+      // ⚠️ La duda NO borra. Sin poder preguntar, compensar podría destruir el gobierno
+      // de una tabla que sí existe — el daño irreversible frente a una fila de más, que
+      // es visible y compensable después.
+      console.warn(
+        `[g1] createTable falló (${res.status}) y NO se pudo comprobar si la tabla existe · ` +
+          `dataset ${materializado} CONSERVADO a propósito: la duda no borra`,
+      );
+    }
+  }
+
+  // ⛔⛔ T·1·a · LA OTRA MITAD DE LA COMPENSACIÓN — los fallos POSTERIORES.
+  //
+  // W4·3 (arriba) cubre el rechazo del `createTable`, y sólo eso: `materializado` vive
+  // dentro de ESTA petición. Pero un CTAS atómico son tres operaciones —escenificar,
+  // escribir los ficheros, commitear lo escenificado— y el canary T·1 murió en la
+  // tercera, que es otra petición HTTP. Ahí `materializado` es null, no se compensaba
+  // nada, y la fila huérfana además **bloqueaba el reintento** (el `CREATE` siguiente
+  // choca con ella).
+  //
+  // ⚠️ **No se infiere del `!res.ok`: se PREGUNTA al catálogo.** Un fallo puede ser un
+  // conflicto de requisitos, un permiso o un corte de red, y borrar la fila ante
+  // cualquiera de ellos convertiría un error transitorio en pérdida de gobierno. Sólo
+  // se compensa lo que el catálogo confirma que NO EXISTE.
+  //
+  // ⚠️ Y sólo sobre tablas que nació la cara (`compensateIfPhantom` → acotado por
+  // `service`): una tabla de ingesta cuyo commit falla no es un fantasma de este
+  // camino, y su ledger tiene su propio reconciliador.
+  if (!materializado && !res.ok && routed.operation === 'updateTable' && routed.table) {
+    const dsId = resolveDatasetTarget(routed.table, routed.namespace)?.datasetId ?? null;
+    if (dsId) {
+      try {
+        // `upstream` ya apunta a la tabla física: un GET sobre esa misma URL ES el
+        // `loadTable`. No se reconstruye la ruta — reconstruirla es cómo se preguntan
+        // dos cosas distintas creyendo que son la misma.
+        const comprobar = await fetch(upstream, { method: 'GET', headers });
+        if (comprobar.status === 404) await compensateIfPhantom(dsId, false);
+      } catch (e) {
+        // Si ni siquiera se puede preguntar, NO se compensa: la duda no borra.
+        console.warn(`[t1a] no se pudo comprobar si ${dsId} existe en el catálogo: ${(e as Error).message}`);
+      }
+    }
+  }
+
+  // ⭐⭐ T·1·b · SOLTAR TAMBIÉN SUELTA DE INDEX.
+  //
+  // Sin esto el `DROP` se llevaba la tabla y dejaba la fila, así que el `CREATE`
+  // siguiente chocaba con un fantasma — una deriva que el motor creaba y no podía
+  // deshacer. Medido en el canary T·1: `TABLE_OR_VIEW_ALREADY_EXISTS` después de un
+  // `DROP TABLE IF EXISTS` que no había lanzado.
+  //
+  // Sólo si el catálogo dijo que sí: reconciliar un DROP que falló borraría la fila de
+  // una tabla que sigue existiendo, que es el fantasma al revés y peor.
+  if (routed.operation === 'dropTable' && res.ok && routed.table) {
+    const dsId = resolveDatasetTarget(routed.table, routed.namespace)?.datasetId ?? null;
+    if (dsId) await reconcileDropInIndex(dsId);
   }
 
   // La firma sólo vale si el commit ENTRÓ. Se anota después del `fetch` y sólo si

@@ -1,0 +1,289 @@
+# El plan gobernado — hoja de ruta a la política de celda en el CATÁLOGO
+
+> **Fecha: 2026-08-14.** La sesión de hoy cambió el terreno: **el scan planning del catálogo
+> funciona** (`/scan`, no `/plan` — §0·2). Eso mueve la política de celda de *«aplicarla en
+> el motor y pagar un impuesto por cada motor nuevo»* a *«aplicarla en el plan, y que
+> cualquier motor la herede»*, que es donde está el estándar en 2026.
+>
+> **Regla de la casa: cada hecho lleva el comando que lo demuestra.** Lo que no lo lleva va
+> marcado ⏳ u opinión.
+>
+> **Anula:** la recomendación «salida A» de [`plano-gobernado-approach.md`](plano-gobernado-approach.md)
+> §7·bis como *destino* — sigue valiendo como *puente*. Ver §7·bis·3 de aquel documento.
+>
+> **Se apoya en:** [`escrituras-sustrato-debilidades.md`](escrituras-sustrato-debilidades.md)
+> §4·bis (la relectura medida) y en el aplicador ya construido (`lib/governance/policy-applier.ts`).
+
+---
+
+## 0 · El punto de partida, medido hoy
+
+### 0·1 · Lo que YA está
+
+| | | gate |
+|---|---|---|
+| 🏁 | El catálogo **planifica**: `POST …/tables/{t}/scan` → `status=completed` + `plan-tasks` | `f0c-scan-endpoint-real.ts` |
+| 🏁 | El motor **sabe hablarlo**: Spark trae **Iceberg 1.11.0** | visto en el summary de los snapshots |
+| 🏁 | El **modelo de políticas**: `policies` + `policy_attachments` + resolución por cadena | `lib/governance/policy.ts` · 252 tests |
+| 🏁 | El **aplicador** de celda: *(principal, objetos, políticas) → (filtros, máscaras)*, puro | 20 tests |
+| 🏁 | La cara ya **traduce** nombre lógico↔físico y namespace, y autoriza por operación | en producción |
+| 🏁 | Los **grants de usuario** aplican (`USER_AUTHZ=enforce`) y `PLAN_MANDA=on` | `/api/diag/motor` |
+
+### 0·2 · 🪤 La trampa que lo tuvo oculto — y que hay que recordar
+
+El servidor **anuncia una ruta y sirve otra**: su `/v1/config` publica
+`POST /v1/{prefix}/tables/{table}/plan` (la constante `V1_SUBMIT_TABLE_SCAN_PLAN` de la
+spec) y el recurso registrado es **`{table}/scan`**. Ocho variantes de `/plan` dieron 404 y
+se concluyó «no lo sirve». **Era falso.**
+
+> ⭐ **Regla nueva:** `endpoints[]` no sólo promete de más — **puede nombrar mal lo que sí
+> existe**. Cuando la ruta anunciada falle, **buscar la ruta real en el binario** antes de
+> concluir ausencia (`zipfile` sobre el jar, strings de `@Path`).
+
+### 0·3 · Lo que falta, y es corto
+
+1. ⛔ La cara **no enruta** `/scan` (`routeCatalogRequest` no lo conoce).
+2. ⛔ La cara anuncia **`endpoints: []`** y no publica **`scan-planning-mode`** ⇒ ningún
+   motor sabe que puede delegar.
+3. ⛔ El **vending no se condiciona a la política** ⇒ hoy la política sería esquivable.
+4. ⛔ **`createTable` roto** (parche G·1 escrito, **sin desplegar**).
+
+### 0·4 · La diferencia de diseño con Unity Catalog, y por qué es buena
+
+UC aplica la política en el plan **porque el catálogo es dueño de la política**. Aquí
+**Gravitino no conoce nuestras políticas** —viven en Index—, así que:
+
+```
+motor → /scan → LA CARA (resuelve, autoriza, INYECTA política) → Gravitino (planifica)
+```
+
+⭐ Index sigue siendo **fuente única**: no se replica el modelo de políticas en el catálogo,
+que es la divergencia que mata a este tipo de sistemas. El precio es que la cara está en el
+camino caliente de la planificación — y por eso §3 lleva presupuesto de latencia.
+
+---
+
+## 1 · La tesis
+
+> **La política deja de ser una propiedad de la consulta y pasa a ser una propiedad del
+> PLAN.** Quien pregunta recibe un plan que ya sólo contiene lo que puede ver; no hay
+> «consulta sin filtrar» en ningún punto del camino.
+
+Consecuencia que ordena todo lo demás: **si el motor puede obtener los bytes sin pasar por
+el plan, la política es decorativa.** Por eso §4 (conmutación del vending) no es opcional ni
+posterior: es la mitad que cierra la puerta de atrás.
+
+---
+
+## 2 · Definición de HECHO — el listón de esta iteración
+
+Ninguna fase se da por cerrada sin las seis:
+
+| | |
+|---|---|
+| ① | **Canary por el camino del PRODUCTO** (`runQuery`), no por `curl` — un `curl` a la cara da 403 aunque todo esté bien: no reproduce su autorización por usuario |
+| ② | **Control negativo que distinga**, no que sólo mire «¿no fue 200?» (regla 80). Para política: **dos principales, misma tabla, distinto resultado** |
+| ③ | **Fallar cerrado**: ante duda, se restringe. Una política que no se puede evaluar no se ignora |
+| ④ | **Reversible**: bandera por workspace, y el camino viejo intacto hasta el cutover |
+| ⑤ | **Observable**: cada plan filtrado deja qué política lo restringió (el aplicador ya devuelve `procedencia`) |
+| ⑥ | **Medido en frío y en vivo**: tests + gate contra el catálogo real |
+
+⚠️ **Y el trinquete de esta casa:** «desplegado» no es «sirviendo lo desplegado» (regla 85).
+Todo gate se lee del **runtime** (`/api/diag/motor`), nunca de la consola de Vercel.
+
+---
+
+## 3 · Las fases
+
+### **S·0 · Cerrar lo que sangra** — *antes de construir encima*
+
+Nada de lo que sigue se prueba bien sobre un plano que no deja crear tablas.
+
+- Desplegar **G·1** (la cara pregunta al catálogo en vez de compensar a ciegas).
+- Decidir el **CTAS**: descomponer en `CREATE` + relleno (pierde atomicidad) o esperar
+  versión. ⚠️ La decisión afecta a la promesa del editor, no sólo al código.
+
+**Gate:** crear una tabla **desde el editor** y que aparezca en Index y en el catálogo ·
+`w8-create-sin-ctas.ts` verde · **cero huérfanas** (`w8b-huerfanas-de-create.ts`).
+
+---
+
+### **S·1 · La llave: enrutar `/scan`** ⭐⭐⭐
+
+Sin esto no se puede probar nada de lo demás. Es pequeño porque la cara ya sabe hacer lo
+difícil (resolver nombre, namespace, inquilino y privilegio).
+
+1. `routeCatalogRequest` reconoce `POST …/tables/{t}/scan` como operación gobernada.
+2. Exige **`TABLE_READ_DATA`** — es acceso al dato, no a la metadata. Mismo privilegio que
+   `loadTable` con delegación, por el mismo motivo.
+3. Traduce nombre y namespace **como el resto** (reutilizar, no reescribir).
+4. Reenvía a `{table}/scan` — ⚠️ **no a `/plan`**: la ruta real (§0·2).
+
+**Gate:** `s1-gate-scan-por-la-cara.ts` — un `/scan` por la cara devuelve `plan-tasks` ·
+**control negativo cruzado**: la misma petición bajo el prefijo de otro inquilino no
+devuelve plan.
+
+⚠️ **El canary NO va por `runQuery`, y es a propósito**: el `/scan` no lo pide el usuario,
+lo pide **el motor**. Hasta S·2 Spark ni lo intenta, así que un canary por `runQuery` no
+tocaría esta ruta ni con el cambio desplegado. Se reproduce al motor con **su misma
+credencial** (`carbon-catalog-oauth-editor`); un token cualquiera del realm mediría a otro
+sujeto.
+
+### 🏁 Estado de S·1 (2026-08-14)
+
+🏁 **Implementado y probado en frío** — `lib/governance/catalog-route.ts` (enruta),
+`catalog-authz.ts` (privilegio) y `route.ts` (reescritura del segmento físico).
+**264/264 en `lib/governance`**, 12 tests nuevos.
+
+⭐ **La decisión de fondo:** `planTableScan` exige **`TABLE_READ_DATA`**, no
+`TABLE_READ_PROPERTIES`. Un plan **es acceso al dato** —trae las rutas de los ficheros—, así
+que tratarlo como metadata regalaría «saber dónde están las filas» a quien sólo podía «ver
+el catálogo».
+
+🪤 **Dos trampas que costaron su test:**
+- La reescritura al nombre físico exigía `rest.length === 4` **exacto**, así que un scan
+  (5 tramos) habría viajado con el nombre **lógico** y el catálogo habría dicho 404 sobre
+  una tabla que existe — leído como «no está» cuando era «no se tradujo».
+- Una **tabla llamada `scan`** no es un sufijo: `…/tables/scan` sigue siendo un commit sobre
+  esa tabla. La diferencia la da la POSICIÓN, no el texto.
+
+⏭️ **Línea base medida contra producción**: la cara responde
+`404 operación no gobernada` ⇒ **falta desplegar** (vive en Vercel).
+⚠️ Y hasta entonces el control cruzado ④ **es NO CONCLUYENTE**: hoy pasaría por 404 de
+ruta, no por gobierno. El gate lo detecta y lo dice — un control que aprueba por el motivo
+equivocado no controla nada (regla 80).
+
+---
+
+### **S·2 · Que el motor delegue** — anunciarlo
+
+La cara sirve su propio `/v1/config` con `endpoints: []`. Hay que publicar lo que soporta y
+**`scan-planning-mode`**.
+
+⚠️ **Con `scan-planning-mode: server` el cliente DEBE usar `planTableScan`** — deja de
+planificar en cliente. Es un cambio de comportamiento del motor, así que **canary por
+workspace**, nunca global de golpe.
+
+**Gate:** con el canary apagado, Spark planifica en cliente (como hoy) · encendido para UN
+workspace, el catálogo registra el `/scan` y la query devuelve **las mismas filas**.
+⭐ *Mismas filas* es el control: si cambian sin política, algo se rompió en la traducción.
+
+---
+
+### **S·3 · El plan FILTRADO** — conectar el aplicador ⭐⭐⭐
+
+Aquí entra lo construido: el `PlanTableScanRequest` lleva **`filter`** y **`select`**.
+
+1. Resolver las políticas efectivas del dataset (`policy-queries`, ya existe).
+2. Llamar a `aplicarPoliticaDeCelda` (ya existe, puro).
+3. **Inyectar** el predicado en `filter` y recortar `select`.
+4. Anotar la `procedencia` en el evento de acceso.
+
+⚠️ **Presupuesto de latencia**: esto entra en el camino caliente. Las políticas se cachean
+por *(dataset, versión)* como ya se cachea el prefijo y el token. Un plan que tarda más que
+la query que evita no es gobernanza, es un impuesto.
+
+**Gate — y es el que de verdad importa:** **dos principales, la misma tabla, distinto número
+de filas**, por `runQuery`. Y el negativo simétrico: sin política, los dos ven lo mismo.
+
+⏭️ **DECISIÓN PENDIENTE (del owner):** por `select` sólo se puede **ocultar** una columna, no
+enmascararla — no se puede devolver un hash desde un plan de escaneo. Si el caso es *«no ve
+el DNI»*, ocultar basta; si es *«lo ve hasheado para poder unir»*, hace falta el motor o una
+vista. **Afecta al alcance de S·3 y conviene cerrarla antes de empezarla.**
+
+---
+
+### **S·4 · Cerrar la puerta de atrás** — la conmutación del vending (F·1) ⭐⭐⭐
+
+> **«Si una tabla tiene política de celda, el catálogo NO vende credencial para ella.»**
+
+Es la regla que F·1 dejó escrita **y nunca se implementó**: `credential-vending.ts` sólo usa
+la cadena de securables para averiguar el dueño, jamás pregunta si hay política. Sin esto,
+todo S·3 se esquiva pidiendo la llave.
+
+Es literalmente lo que hace UC: *«tables with row filters or column masks are NOT supported
+when using credential vending»*.
+
+**Gate:** tabla **con** política → `loadTable` con delegación **no** trae credencial y el
+motor cae al plan · tabla **sin** política → la trae, como hoy. Y el control que lo cierra:
+**con la credencial de una tabla con política, no se puede leer el fichero**.
+
+---
+
+### **S·5 · Robustez del write path** — lo que la industria da por sentado
+
+- **Reintento ante conflicto de commit.** Iceberg usa concurrencia optimista y *asume* que
+  el perdedor reintenta. No hay un solo bucle de reintento en nuestro camino. Hoy no se nota
+  porque la concurrencia es baja; **con agentes escribiendo se nota el primer día**.
+- **Declarar el nivel de aislamiento** en vez de heredar el del motor sin saberlo.
+- ⚠️ Y una obligación heredada: **un 500 de este catálogo no significa que no se haya
+  escrito** — cualquier reintento debe comprobar antes, o duplica.
+
+**Gate:** dos escrituras concurrentes sobre la misma tabla → **las dos acaban**, una tras
+reintentar · y un reintento tras 500 **no duplica**.
+
+---
+
+### **S·6 · Las etiquetas** (F·3) — para que N tablas no cuesten N políticas
+
+La política madura se escribe sobre **etiquetas**, no sobre objetos. Ya hay germen
+(`object_tags`, 10 filas, con `category`, `confidence` y `source`). Nacen en la ingesta.
+
+**Gate:** un dataset ingerido llega con sus etiquetas · una política escrita sobre una
+etiqueta rige en una tabla nueva **sin tocar la política**.
+
+---
+
+## 4 · El orden, y por qué
+
+```
+S·0  cerrar lo que sangra        ← no se prueba nada encima de un plano roto
+S·1  enrutar /scan               ← la llave: sin ella nada es medible
+S·2  anunciar el modo            ← que el motor delegue, con canary por workspace
+S·3  inyectar la política        ← lo que ya está construido, conectado
+S·4  conmutar el vending         ← sin esto, S·3 es decorativo
+S·5  robustez de escritura       ← antes de los agentes, no después
+S·6  etiquetas                   ← lo que hace la política sostenible
+```
+
+⚠️ **S·3 y S·4 son una sola entrega funcional.** Desplegar S·3 sin S·4 crea el peor estado
+posible: un control que parece existir y se rodea pidiendo una credencial. Si hay que parar
+en medio, se para **antes** de S·3, no entre S·3 y S·4.
+
+---
+
+## 5 · Riesgos abiertos
+
+| | |
+|---|---|
+| ⛔ | **`createTable` sigue roto** y el CTAS no tiene salida elegida (S·0) |
+| ⛔ | **Los grants no alcanzan al objeto**: `securable_kind` sólo usa `workspace` y `schema`, y **ningún humano tiene `TABLE_WRITE_DATA`**. La política discrimina por rol de workspace, no por persona sobre tabla |
+| ⚠️ | **Se perdió el commit multi-tabla**: Lakekeeper exponía `/transactions/commit`, Gravitino **no lo expone**. §4·1 lo daba por «comprado y sin estrenar» — ya no está comprado |
+| ⚠️ | **La cara entra en el camino de la planificación** ⇒ su latencia y su disponibilidad pasan a ser las del scan. Presupuesto y caché en S·3 |
+| ⚠️ | **Gravitino 1.2 vs 1.3**: la caché de planes (`scan-plan-cache-*`) está documentada en 1.3.0; hay que medir qué de eso responde en 1.2.0 antes de contar con ello |
+| ⚠️ | **El despliegue embarca el árbol**, no el commit — desplegar desde worktree limpio |
+
+---
+
+## 6 · Comandos que se corren
+
+```bash
+# el estado del catálogo y del plan
+npx dotenv -e .env.local -- npx tsx scripts/warehouse/f0c-scan-endpoint-real.ts
+npx dotenv -e .env.local -- npx tsx scripts/warehouse/w6-canary-escritura-gravitino.ts --dry
+
+# el plano de escritura y sus huérfanas
+npx dotenv -e .env.local -- npx tsx scripts/warehouse/w8-create-sin-ctas.ts
+npx dotenv -e .env.local -- npx tsx scripts/warehouse/w8b-huerfanas-de-create.ts
+
+# la malla, desde Postgres (no desde los docs)
+npx dotenv -e .env.local -- npx tsx scripts/governance/v0-relectura-desde-postgres.ts
+npx dotenv -e .env.local -- npx tsx scripts/governance/v1-alcance-y-verbos.ts
+
+# en frío
+npx vitest run lib/governance          # 252 verdes
+npx tsc --noEmit                       # 5 errores preexistentes, ninguno de este frente
+
+# el runtime — NUNCA la consola de Vercel
+curl -H "x-diag-key: $SPARK_BRIDGE_JWT_SECRET" https://app.paladio.io/api/diag/motor
+```

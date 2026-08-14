@@ -20,6 +20,7 @@ const STORAGE_KEY = 'platform-sidebar-expanded-sections';
 export function usePersistedExpandedSections(): {
   expandedSections: Set<string>;
   toggleSection: (id: string) => void;
+  openSection: (id: string) => void;
   hydrated: boolean;
 } {
   const [expandedSections, setExpandedSections] = useState<Set<string>>(() => new Set());
@@ -33,17 +34,29 @@ export function usePersistedExpandedSections(): {
     setHydrated(true);
   }, []);
 
+  const persist = (next: Set<string>) => {
+    try {
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify([...next]));
+    } catch { /* best-effort persistence */ }
+    return next;
+  };
+
   const toggleSection = (id: string) => {
     setExpandedSections((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
-      try {
-        window.localStorage.setItem(STORAGE_KEY, JSON.stringify([...next]));
-      } catch { /* best-effort persistence */ }
-      return next;
+      return persist(next);
     });
   };
 
-  return { expandedSections, toggleSection, hydrated };
+  // "Asegura abierta", no "conmuta". Lo usa el click sobre una sección con el
+  // rail colapsado: ahí el submenú nunca ha podido verse, así que conmutar
+  // decidiría en función de un estado que el usuario no ha visto — la mitad
+  // de las veces expandiría el rail y cerraría la sección a la vez.
+  const openSection = (id: string) => {
+    setExpandedSections((prev) => (prev.has(id) ? prev : persist(new Set(prev).add(id))));
+  };
+
+  return { expandedSections, toggleSection, openSection, hydrated };
 }

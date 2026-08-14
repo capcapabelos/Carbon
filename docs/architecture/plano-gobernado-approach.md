@@ -216,7 +216,7 @@ contrato.
 | 🏁 **F·0** | **¿Implementa Lakekeeper `planTableScan`?** → **NO** (§7·bis) | `scripts/warehouse/f0-scan-planning.ts` | **HECHO 2026-08-12** |
 | 🏁 **F·1** | **El vendado de credencial cuando hay política** → lo contesta el estándar, no nosotros (§7·ter) | la práctica de UC/Polaris/Dremio/Snowflake | **HECHO 2026-08-12** |
 | 🏁 **F·2·0** | **LOS GRANTS DE USUARIO** — la pieza que falta en cinco sitios (§7·sexies), con el paradigma maduro del §7·septies (§7·octies) | `g0-censo-de-sujetos.ts` · `g1-derivar-grants-de-usuario.ts --apply` → **24/24** · `g2-aplicador-de-usuario.ts` → **17/17** · `g3-future-grants.ts` → **5/5** · 20 tests puros | **HECHO 2026-08-12** · queda **encender** (`USER_AUTHZ=enforce`) |
-| **F·2** | **El modelo de políticas** con el vocabulario de UC: `tag`, `row_filter`, `column_mask`, `role` como objetos de Index | esquema + tests | ⏳ *depende de F·2·0* |
+| **F·2** | **El modelo de políticas** con el vocabulario de UC: `tag`, `row_filter`, `column_mask`, `role` como objetos de Index | esquema + tests | 🟡 **EN CURSO (08-14)** · `row_filter` y `column_mask` declarados + **aplicador puro construido** (20 tests) + migración escrita **sin aplicar**. Falta el reescritor que use su salida, y `tag` como objeto. Ver §7·nonies |
 | **F·3** | **Las etiquetas nacen en la ingesta** (contrato ODCS) | un dataset ingerido llega con sus etiquetas | ⏳ |
 | **F·4** | **El aplicador**: filtro y máscara donde se decidió en F·0/F·1 | un usuario ve **menos filas** y no puede esquivarlo · **con control negativo** | ⏳ |
 | **F·5** | **La superficie del cliente**: sus roles y sus políticas | un cliente crea rol y política sin que intervenga nadie | ⏳ |
@@ -276,7 +276,97 @@ declaración de `endpoints[]`, que es autoritativa, no en el POST.**
 |---|---|---|---|
 | **A · Aplicar en el MOTOR** | Inyectar filtro y máscara en el plan, en la puerta (donde ya sabemos qué tablas toca la query) | Lo más barato AHORA: reusa todo lo de P·0-P·5 | **Impuesto por motor**: cada motor nuevo obliga a reimplementarlo. Y hay que **cerrar el vendado**, o se esquiva leyendo el fichero |
 | **B · Contribuir el scan planning a Lakekeeper** | Implementar `planTableScan` en un catálogo Rust ajeno | Alto y con calendario ajeno | Es el sitio correcto, pero no controlamos su hoja de ruta |
-| **C · Cambiar de catálogo** | A uno que lo implemente | Migración del control-plane entero | ~~Ninguno lo tiene maduro todavía~~ ⛔ **CADUCADO 08-12**: **Gravitino 1.2.0 (marzo 2026) YA implementa scan planning offload** y motores como DuckDB y Spark delegan en él. Ver [`index-gobernanza-mapa.md`](index-gobernanza-mapa.md) §6·1 |
+| **C · Cambiar de catálogo** | A uno que lo implemente | Migración del control-plane entero | ~~Ninguno lo tiene maduro todavía~~ ~~⛔ CADUCADO 08-12: Gravitino 1.2.0 YA implementa scan planning offload~~ ⛔⛔ **DESMENTIDO EN VIVO 08-14 — ver §7·bis·2** |
+
+## 7·bis·3 · ⭐⭐⭐ F·0·c — EL SCAN PLANNING **FUNCIONA** (y §7·bis·2 estaba mal)
+
+**Medido el 2026-08-14** (`scripts/warehouse/f0c-scan-endpoint-real.ts`):
+
+```
+POST …/tables/{tabla}/scan   → 200 · status=completed · plan-tasks ✅
+POST …/tables/{tabla}/plan   → 500 NotFoundException
+```
+
+🪤 **El servidor ANUNCIA una ruta y SIRVE otra.** Su `/v1/config` publica
+`POST /v1/{prefix}/tables/{table}/plan` (la constante `V1_SUBMIT_TABLE_SCAN_PLAN` de la
+spec), pero el recurso registrado en `IcebergTableOperations` es **`{table}/scan`** —
+comprobado abriendo el jar. §7·bis·2 concluyó «no lo sirve» tras probar sólo `/plan`, y
+**era falso**.
+
+⇒ La lección **se invierte**: `endpoints[]` no sólo promete de más; también puede **nombrar
+mal lo que sí existe**. Cuando la ruta anunciada falle, **buscar la ruta real en el
+binario** antes de concluir ausencia.
+
+### ⇒ **El bloqueante de la política de celda CAE, y la salida C se reabre**
+
+La política de fila/columna puede aplicarse **en el catálogo**, que es donde deja de
+depender del motor — y es exactamente lo que hace el estándar en 2026: UC y Snowflake
+Horizon **aplican máscaras y filtros durante el server-side scan planning**, de modo que la
+política vale para cualquier motor con cliente Iceberg 1.11. Nuestro Spark **ya trae
+1.11.0**.
+
+⛔ **Lo que falta para usarlo, medido:**
+1. **La cara no enruta `/scan`** (`routeCatalogRequest` no lo conoce).
+2. **La cara anuncia `endpoints: []`** y no publica **`scan-planning-mode`**, así que ningún
+   motor sabe que puede delegar la planificación.
+3. El `PlanTableScanRequest` lleva **`filter`** y **`select`**: ahí es donde la cara
+   inyectaría el predicado del aplicador y recortaría columnas.
+4. ⚠️ **Gravitino no conoce nuestras políticas** (viven en Index). A diferencia de UC, aquí
+   el catálogo planifica pero **la política la pone la cara al reenviar** — lo que mantiene
+   a Index como fuente única y no parte el modelo en dos.
+
+---
+
+## 7·bis·2 · ⛔ F·0·b — ~~el catálogo NUEVO lo ANUNCIA y **no lo sirve**~~ **CORREGIDO por §7·bis·3**
+
+**Medido el 2026-08-14** (`scripts/warehouse/f0b-scan-planning-gravitino.ts`), ya con
+Gravitino 1.2.0 en producción y el cutover cerrado.
+
+El `/v1/config` del catálogo nuevo **sí declara** el endpoint que a Lakekeeper le faltaba:
+
+```
+POST /v1/{prefix}/tables/{table}/plan        ← anunciado entre sus 24 endpoints
+```
+
+⛔ **Pero no responde.** Por las DOS rutas —la anunciada y la de la spec, con namespace—:
+
+```
+javax.ws.rs.NotFoundException: HTTP 404 Not Found   (envuelto en un 500)
+```
+
+Es un **404 de Jersey**: el recurso no está registrado en el servidor. No es un 4xx de
+forma del cuerpo, que sería «existe y no te entiendo». Y **no es un flag apagado**: no hay
+ninguna clave de plan/scan en `gravitino.conf`.
+
+⚠️ **Reserva honesta:** no se ha probado el IRC **suelto** ni otra build. Lo medido es el
+**modo auxiliar plegado**, que es el que está en producción (D·5) — y ya se sabe que ese
+modo **no trae los mismos jars** que el suelto (§4 del handoff del 08-14).
+
+### ⭐⭐⭐ Lo que esto enseña, y vale más que el dato
+
+> **La lista `endpoints[]` de `/v1/config` es una DECLARACIÓN, no un inventario de lo que
+> el servidor sirve.**
+
+F·0 apoyó su veredicto en esa lista **precisamente por considerarla autoritativa** («el
+veredicto se apoya en la declaración de `endpoints[]`, no en el POST»). Contra Lakekeeper
+acertó por casualidad: allí la lista y la realidad coincidían. Aquí **divergen**, y un
+cliente Iceberg que lea la declaración y decida delegar la planificación se comerá un 404.
+
+Es la regla 90 en su forma más cara: **la fuente que copias puede no haber tenido nunca el
+valor bueno** — y la nota que declaraba caducada la salida C venía de documentación de
+terceros, no de una medición nuestra.
+
+### Lo que NO cambia (y desbloquea trabajo igualmente)
+
+⭐ **F·2 no depende de esto.** Su dependencia declarada es **F·2·0 —los grants de usuario—,
+que está CERRADA** (`USER_AUTHZ=enforce` en producción desde el 08-12). El **modelo** de
+políticas (`tag`, `row_filter`, `column_mask`, `role` como objetos de Index) se puede
+construir hoy.
+
+⛔ Lo que sigue bloqueado es la **APLICACIÓN de política de celda en el catálogo**. Hasta
+que haya scan planning, la salida vigente es la **A** (aplicar en el motor, desde la
+puerta) — con la recomendación de abajo intacta, que ahora vale el doble: constrúyase de
+forma que mover la llamada al catálogo sea **un cambio de sitio, no de diseño**.
 
 ⭐ **Recomendación: A, pero construida para que B/C sean un cambio de sitio, no de
 diseño.** El aplicador debe recibir *(principal, objetos resueltos, política)* y

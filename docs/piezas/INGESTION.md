@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| **Versión** | **v1.1** — I·0 contestada: el coste de entrar por la cara, medido |
-| **Estado** | ⚠️ **Vive en el paradigma ANTERIOR al cluster** · 🏁 el camino a la cara, despejado |
+| **Versión** | **v1.2** — el brazo PG RETIRADO; queda UN camino, y es transitorio |
+| **Estado** | ⚠️ **Vive en el paradigma ANTERIOR al cluster** · 🏁 el camino a la cara, despejado · ⏳ **con fecha de caducidad**: [`ingesta-como-query-approach.md`](../architecture/ingesta-como-query-approach.md) |
 | **Última medición** | **2026-08-13** — `scripts/warehouse/i0-ingesta-por-la-cara.ts` |
 
 ---
@@ -41,8 +41,10 @@
     ⭐ Aquí, y sólo aquí, la ingesta toca gobernanza: el dataset NACE con su sitio
       │
  ④ EL DESVÍO                   resolveDatasetRowSink(dataset)
-    ├── 'iceberg'  ⇒ el camino vivo
-    └── 'pg'       ⇒ ⛔ CAMINO MUERTO (ver abajo)
+    └── 'iceberg'  ⇒ el ÚNICO camino. El destino lo decide la CAPACIDAD del
+                     puerto (`write-router:102` → `mode = spec.maxMode`), no un
+                     flag, y los tres del sync declaran `iceberg_native`
+    🪦 'pg'        ⇒ RETIRADO el 08-13. Hoy lanza (ver §②)
       │
  ⑤ TRANSPORTE — Node → Python  lib/lakehouse/iceberg-native-write.ts
     writeIcebergNativeSnapshot  (un POST)   ·  writeIcebergNativeFanout (por particiones)
@@ -267,28 +269,51 @@ nada**.
 ⭐ **Y desde el 08-13 se sabe lo que cuesta arreglarlo, y es mucho menos de lo que
 parecía.** Ver §«I·0 · el coste, medido».
 
-### ⛔ ② El sink `pg` es código muerto — pero NO es una mina, y la diferencia importa
+### 🏁 ② El sink `pg` — RETIRADO (2026-08-13)
 
-`dataset-writer.ts` conserva SQL contra **`dataset_rows`** —`DELETE FROM`,
-`INSERT INTO`, `SELECT data FROM`— y esa tabla **ya no existe**: se borró el
-2026-07-31 (migración `20261262`). Su propio log todavía dice *«dataset_rows WILL be
-written»*.
+`dataset-writer.ts` conservaba un motor de escritura completo contra **`dataset_rows`**
+—`PostgresBackend` con INSERT multi-fila, UPSERT por `(dataset_id, row_index)` y COPY
+FROM STDIN con tabla temporal, más `writeDatasetRowsPg`, el control-plane que
+**compartía con la puerta**—. Esa tabla **no existe** desde el 2026-07-31 (migración
+`20261262`), y su propio log seguía diciendo *«dataset_rows WILL be written»*.
 
-⚠️ **Corrección de v1.0 (08-13).** La v1.0 decía que *«si un dataset resolviera a
-`pg` —un pin de entrada de pipeline, un flag rancio en un worker sin reiniciar— la
-ingesta moriría»*. **Eso ya no puede pasar**: `write-router.ts:102` hace
-`mode = spec.maxMode` **sin consultar nada** —la máquina de flags se retiró el
-2026-08-03 con el plano de datos PG— y los tres puertos de ingesta
-(`sync.full` · `sync.incremental` · `sync.append`) declaran `iceberg_native`.
+**Era inalcanzable, y eso es lo que hizo barata la retirada.** `write-router.ts:102`
+hace `mode = spec.maxMode` **sin consultar nada** —la máquina de flags se fue con el
+plano PG— y los tres puertos del sync (`sync.full` · `sync.incremental` ·
+`sync.append`) declaran `iceberg_native`.
 
-⇒ La rama `pg` de `dataset-writer.ts` es **inalcanzable**, no una mina armada. Sigue
-habiendo que retirarla —código muerto que se lee como opción disponible— pero deja de
-ser un riesgo en caliente. **Un peligro descrito de más también desordena las
-prioridades.**
+⇒ Se retiró entero: **−808 líneas** en 6 ficheros, `check:dataset-rows-seam` **9 → 0**
+para este fichero. Y cayó con él el brazo `postgres` de `write()` en
+`lib/compute/junction.ts`, que delegaba aquí — ningún writerId que cruce la puerta
+puede resolver a `pg` (los tres que lo hacen declaran `iceberg_native`).
 
-⛔ **Lo que SÍ queda alcanzable y sí muere** son los puertos con `maxMode: 'pg'`:
-`row.edit` (cerrado a propósito con 409 en P·2) y **`ingest.stream`**, que no lo está
-y ejecuta `INSERT INTO dataset_rows` contra una tabla que no existe.
+**Lo que queda en su sitio es un error ruidoso**, no un hueco: un `sink=pg` en el sync
+o en la puerta lanza nombrando la causa y el fichero donde se arregla. Aceptar la
+escritura sería prometer una durabilidad que no existe.
+
+> ⚠️ **Un peligro descrito de más desordena las prioridades tanto como uno descrito de
+> menos.** La v1.0 de este doc decía que la rama `pg` era una mina armada; la v1.1 lo
+> corrigió a inalcanzable. Ninguna de las dos versiones estaba tomando la decisión
+> correcta, que era **borrarla**: código muerto que se lee como opción disponible es
+> deuda de lectura aunque nunca se ejecute.
+
+#### ⚠️ Corrección de v1.1 — `ingest.stream` YA estaba cerrado
+
+La v1.1 decía que `ingest.stream` *«no está cerrado y ejecuta `INSERT INTO
+dataset_rows` contra una tabla que no existe»*. **Es falso, y el código lo desmiente:**
+`app/api/datasets/ingest/route.ts:370-381` hace `void batch` y devuelve **410
+`ingest_stream_closed`** antes de tocar nada. Se cerró en D·2, con su comentario y su
+mensaje. El trinquete lo dice hasta en la línea del baseline (*«Apretado 4→3 (D·2):
+`ingest.stream` cerrado (410), su INSERT se fue»*) — se leyó la tabla de puertos
+(`maxMode: 'pg'`) y no la ruta.
+
+⇒ De los puertos con `maxMode: 'pg'`: `row.edit` cerrado (409), `ingest.stream` cerrado
+(410), `dataset.manifest` mudado a Index (`dataset_file_manifest`, mig. `20261258`).
+**Ninguno alcanza el plano borrado.**
+
+⛔ **El único resto con pulso** es `handleAbortTransaction`
+(`ingest/route.ts:434`): un `.delete()` sobre `dataset_rows` cuyo error no se
+comprueba, así que falla en silencio. Cosmético, pero es lo que queda.
 
 ### ⚠️ ③ Spark no está en el camino
 
@@ -391,15 +416,16 @@ escritor, no en el del inquilino. Es anterior a esto y no lo arregla I·1.
 | 🏁 | **I·1·a** · que el token de inquilino se derive del destino | `warehouse-token.ts` · 7 tests, con control negativo |
 | ⛔⛔ | **I·1·b** · apuntar `LAKEHOUSE_REST_URI` de `warehouse-writer` a `/api/iceberg` | ⛔ **BLOQUEADO POR EL RELEASE**, no por la variable — ver §I·1·b |
 | ⛔⛔ | **I·2** · ¿firma la cara los commits de `upsert`? | ⭐ **Contestado en código: SÍ debería** (§I·2). Falta medirlo, y medirlo exige I·1·b |
-| ⛔ | **Retirar el sink `pg`** y su SQL contra `dataset_rows` | `grep dataset_rows lib/workers/` → 0 · y el trinquete que lo mantenga a 0 |
-| ⛔ | **`ingest.stream`**: cerrarlo como se cerró `row.edit`, o darle brazo nativo | Que no quede ningún puerto alcanzable escribiendo una tabla que no existe |
+| 🏁 | ~~**Retirar el sink `pg`** y su SQL contra `dataset_rows`~~ | **HECHO 08-13** — `check:dataset-rows-seam` 9 → 0 en `dataset-writer.ts`, y el trinquete lo mantiene |
+| 🏁 | ~~**`ingest.stream`**: cerrarlo como se cerró `row.edit`~~ | **YA ESTABA** — 410 desde D·2 (`ingest/route.ts:370`). Era un error de este doc, no una tarea |
+| ⛔ | **El `.delete()` mudo de `handleAbortTransaction`** (`ingest/route.ts:434`) | El último acceso ejecutable a la tabla borrada. Falla en silencio |
 | ⛔⛔ | **Darle un disparador al barrido de ratificación** — hoy `ratifyOpenTransactions` sólo lo llama su test, y hay **5 txn `open`** esperando | Un cron/worker que lo corra · y la cola de `open` con más de 1 h a **0** |
 | ⛔ | **`created_by` → `user_id`** en el respaldo de `ensureWorkspaceId` | Un test que resuelva el workspace **sin credencial** |
 | 🟡 | **Registrar si el destino se ELIGIÓ o se asumió** | Hoy 17 de 26 fuentes están en `main.default` sin que nadie lo decidiera, y no hay forma de distinguirlo |
 | ⛔ | **Trinquete del espejo TS↔Python** de `JSON_ENCODED_BASE_TYPES` | Un `check:` que falle si divergen. Hoy sólo lo sostiene un comentario |
 | ⛔ | **Registrar la pérdida de tipo** — desconocido→`string`, `decimal(38,9)` | Un aviso en el nacimiento del dataset cuando la traducción no es fiel |
 | 🟡 | **Contrato en la ingesta** (ODCS) — que el dataset nazca con su semántica y sus etiquetas | Un dataset ingerido llega con clasificación, no sólo con columnas. ⭐ **La información ya se resuelve** (tipos, nulabilidad, FKs): falta el objeto donde ponerla |
-| 🟡 | ¿Debe la ingesta pasar a Spark? | **Decisión abierta**: hoy PyIceberg funciona y hace streaming. Migrar sin motivo medido sería mover por uniformidad |
+| ⭐ | ~~¿Debe la ingesta pasar a Spark?~~ | **YA NO ESTÁ ABIERTA.** El motivo medido apareció: `numeric(20,10)` pierde el décimo decimal por este carril y llega entero por el de Spark. No es uniformidad, es fidelidad — ver [`ingesta-como-query-approach.md`](../architecture/ingesta-como-query-approach.md) §4·bis |
 
 ---
 

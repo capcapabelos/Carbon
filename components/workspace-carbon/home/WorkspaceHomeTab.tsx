@@ -12,6 +12,7 @@
 
 import type { ReactElement } from 'react';
 import { useRouter } from 'next/navigation';
+import { useOrganization } from '@clerk/nextjs';
 import { useWorkspace } from '@/components/workspace/WorkspaceShell';
 import { useWorkspaceSlug } from '@/lib/workspace/useWorkspaceSlug';
 import { buildWorkspacePath } from '@/lib/workspace/url';
@@ -22,6 +23,10 @@ export default function WorkspaceHomeTab(): ReactElement {
   const ws = useWorkspace();
   const router = useRouter();
   const slug = useWorkspaceSlug();
+  // `useWorkspace()` no trae el nombre de la organización (ver el `value` de
+  // WorkspaceContext en WorkspaceShell.tsx) — se pide directo a Clerk, igual
+  // que hace el propio WorkspaceShell para el mismo dato.
+  const { organization } = useOrganization();
 
   // `Record<WorkspaceAppId, …>` es exhaustivo y `WorkspaceAppId` se deriva del
   // catálogo: añadir una app a `WORKSPACE_APPS` ROMPE LA COMPILACIÓN aquí hasta
@@ -52,6 +57,7 @@ export default function WorkspaceHomeTab(): ReactElement {
       onLaunchApp={(id) => LAUNCHERS[id as WorkspaceAppId]?.()}
       onOpenCatalog={() => router.push(buildWorkspacePath(slug, '/warehouse'))}
       onConnectSource={ws.openIntegrations}
+      organizationName={organization?.name}
       // `facts` y `catalogIsEmpty` se dejan SIN pasar a propósito: no hay
       // todavía un endpoint que los responda, y la vista está diseñada para que
       // su ausencia no deje hueco. Inventar contadores sería peor que no

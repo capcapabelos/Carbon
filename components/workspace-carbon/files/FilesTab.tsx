@@ -25,16 +25,18 @@ import {
 } from '@carbon/react';
 import {
   Home, Share, Folder, FolderMoveTo, Star, StarFilled, TrashCan,
-  ChevronRight, ChevronDown, Chat, OverflowMenuVertical, Add, Checkmark, Close,
+  ChevronRight, ChevronDown, OverflowMenuVertical, Add, Checkmark, Close,
   User, Dashboard as DashboardIcon, Document, Column, DataBase, Renew,
+  IbmCloudPakMantaAutomatedDataLineage, Launch, Edit, Link,
 } from '@carbon/icons-react';
+import FileContextMenu from './FileContextMenu';
 import styles from './files.module.css';
 
 // ============================================================================
 // TYPES
 // ============================================================================
 
-export type FileKind = 'folder' | 'pipeline' | 'experiment' | 'dashboard' | 'file' | 'source' | 'sync';
+export type FileKind = 'folder' | 'pipeline' | 'experiment' | 'dashboard' | 'file' | 'source' | 'sync' | 'lineage_exploration';
 
 export interface FileEntry {
   id: string;
@@ -131,6 +133,7 @@ const KIND_LABEL: Record<FileKind, string> = {
   file: 'File',
   source: 'Source',
   sync: 'Sync',
+  lineage_exploration: 'Lineage exploration',
 };
 
 const KIND_ICON: Record<FileKind, { Icon: ComponentType<{ size?: number; style?: CSSProperties }>; color: string }> = {
@@ -141,6 +144,9 @@ const KIND_ICON: Record<FileKind, { Icon: ComponentType<{ size?: number; style?:
   file: { Icon: Document, color: 'var(--cds-icon-secondary)' },
   source: { Icon: DataBase, color: 'var(--cds-support-info)' },
   sync: { Icon: Renew, color: 'var(--cds-support-info)' },
+  // Mismo icono + color que LineageShellView (components/workspace-carbon/lineage) —
+  // una exploración de lineage guardada es la misma entidad vista desde Files.
+  lineage_exploration: { Icon: IbmCloudPakMantaAutomatedDataLineage, color: '#C9A227' },
 };
 
 function truncateOwner(owner: string): string {
@@ -185,6 +191,7 @@ const TYPE_FILTER_ITEMS = [
   { id: 'file', label: 'File' },
   { id: 'source', label: 'Source' },
   { id: 'sync', label: 'Sync' },
+  { id: 'lineage_exploration', label: 'Lineage exploration' },
 ];
 
 const MODIFIED_FILTER_ITEMS = [
@@ -284,6 +291,29 @@ export default function FilesTab({ entries: staticEntries, ownerEmail: ownerEmai
   const [modifiedFilter, setModifiedFilter] = useState(MODIFIED_FILTER_ITEMS[0]);
   const [favorited, setFavorited] = useState(false);
 
+  // ── Selección de fila — mismo criterio que el legacy ProjectDetailView:
+  //    click en cualquier parte de la fila (salvo el link del nombre, que
+  //    abre) selecciona; un solo id a la vez, sin multi-seleccion.
+  //    Se limpia al navegar de carpeta o al hacer click fuera. `selectedEntry`
+  //    (derivado de `byId`) se resuelve mas abajo, junto a `byId`. ──
+  const [selectedEntryId, setSelectedEntryId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!selectedEntryId) return;
+    const onMouseDown = (ev: MouseEvent) => {
+      if (!(ev.target as HTMLElement).closest('[data-keep-selection]')) setSelectedEntryId(null);
+    };
+    document.addEventListener('mousedown', onMouseDown);
+    return () => document.removeEventListener('mousedown', onMouseDown);
+  }, [selectedEntryId]);
+
+  // ── Menu de click derecho (carpetas e items por igual) ──
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; entry: FileEntry } | null>(null);
+  const handleRowContextMenu = useCallback((e: React.MouseEvent, entry: FileEntry) => {
+    e.preventDefault();
+    setContextMenu({ x: e.clientX, y: e.clientY, entry });
+  }, []);
+
   // Folder navigation — the path of folders currently drilled into. The last
   // entry is the folder being viewed; everything before it is the breadcrumb
   // trail. Empty stack = root (the owner's personal space).
@@ -291,6 +321,8 @@ export default function FilesTab({ entries: staticEntries, ownerEmail: ownerEmai
   const currentFolder = folderStack.length ? folderStack[folderStack.length - 1] : null;
   const currentParentId = currentFolder?.id ?? null;
   const ancestors = folderStack.slice(0, -1);
+
+  useEffect(() => { setSelectedEntryId(null); }, [currentParentId]);
 
   // Deep-link — resolve `deepState.folderId` into a full breadcrumb via the
   // same `scope=path` endpoint the modal/UI could use for the same purpose,
@@ -439,11 +471,12 @@ export default function FilesTab({ entries: staticEntries, ownerEmail: ownerEmai
 
   const handleRowOpen = useCallback((e: FileEntry) => {
     if (e.kind === 'folder') { navigateIntoFolder(e); return; }
-    // Source/sync rows are pointers into Data Gateway, not documents this
-    // tab can render — deep-link straight to SourceDetailView (Overview for
-    // a source; Edit syncs, focused, for a sync) via the same canonical
-    // dispatcher the legacy Files browser and global search use.
-    if ((e.kind === 'source' || e.kind === 'sync') && workspaceCtx) {
+    // Source/sync/lineage_exploration rows are pointers into their owning
+    // app, not documents this tab can render — deep-link straight there
+    // (SourceDetailView for source/sync, the Lineage shell for
+    // lineage_exploration) via the same canonical dispatcher the legacy
+    // Files browser and global search use.
+    if ((e.kind === 'source' || e.kind === 'sync' || e.kind === 'lineage_exploration') && workspaceCtx) {
       const result = openProjectFile(
         { id: e.id, type: e.kind, name: e.name, metadata: { credentialId: e.credentialId, service: e.service } },
         { navigateTo: (v) => workspaceCtx.navigateTo(v as any), trackRecent: workspaceCtx.trackRecent },
@@ -462,6 +495,7 @@ export default function FilesTab({ entries: staticEntries, ownerEmail: ownerEmai
   }, [folderEntries, search, typeFilter]);
 
   const byId = useMemo(() => new Map(filtered.map((e) => [e.id, e])), [filtered]);
+  const selectedEntry = selectedEntryId ? (byId.get(selectedEntryId) ?? null) : null;
   const rows = useMemo(
     () => filtered.map((e) => ({
       id: e.id, name: e.name, type: KIND_LABEL[e.kind], owner: e.owner, createdAt: e.createdAt, updatedAt: e.updatedAt ?? '', cols: '',
@@ -500,7 +534,6 @@ export default function FilesTab({ entries: staticEntries, ownerEmail: ownerEmai
             </IconButton>
 
             <div className={styles.titleActions}>
-              <Button kind="ghost" size="sm" renderIcon={Chat}>Send feedback</Button>
               <OverflowMenu size="md" aria-label="More actions" renderIcon={OverflowMenuVertical}>
                 <OverflowMenuItem itemText="Rename" />
                 <OverflowMenuItem itemText="Move" />
@@ -558,6 +591,35 @@ export default function FilesTab({ entries: staticEntries, ownerEmail: ownerEmai
               selectedItem={modifiedFilter}
               onChange={(d: { selectedItem: typeof MODIFIED_FILTER_ITEMS[number] | null }) => setModifiedFilter(d.selectedItem ?? MODIFIED_FILTER_ITEMS[0])}
             />
+
+            {selectedEntry && (
+              <div className={styles.selectionActions} data-keep-selection>
+                <IconButton kind="ghost" size="sm" label="Open" align="bottom" onClick={() => handleRowOpen(selectedEntry)}>
+                  <Launch size={16} />
+                </IconButton>
+                <span className={styles.selectionSep} />
+                <IconButton kind="ghost" size="sm" label="Rename" align="bottom">
+                  <Edit size={16} />
+                </IconButton>
+                <IconButton kind="ghost" size="sm" label="Move…" align="bottom">
+                  <FolderMoveTo size={16} />
+                </IconButton>
+                <IconButton kind="ghost" size="sm" label="Copy link" align="bottom">
+                  <Link size={16} />
+                </IconButton>
+                <span className={styles.selectionSep} />
+                <IconButton kind="ghost" size="sm" label="Share…" align="bottom">
+                  <Share size={16} />
+                </IconButton>
+                <IconButton kind="ghost" size="sm" label="Add to favorites" align="bottom">
+                  <Star size={16} />
+                </IconButton>
+                <span className={styles.selectionSep} />
+                <IconButton kind="ghost" size="sm" label="Move to trash…" align="bottom" className={styles.selectionBtnDanger}>
+                  <TrashCan size={16} />
+                </IconButton>
+              </div>
+            )}
           </div>
         </div>
 
@@ -645,12 +707,19 @@ export default function FilesTab({ entries: staticEntries, ownerEmail: ownerEmai
                       if (!e) return null;
                       const { Icon, color } = KIND_ICON[e.kind];
                       return (
-                        <TableRow {...getRowProps({ row })} key={row.id}>
+                        <TableRow
+                          {...getRowProps({ row })}
+                          key={row.id}
+                          data-keep-selection
+                          className={e.id === selectedEntryId ? styles.rowSelected : undefined}
+                          onClick={() => setSelectedEntryId(e.id)}
+                          onContextMenu={(ev: React.MouseEvent) => { setSelectedEntryId(e.id); handleRowContextMenu(ev, e); }}
+                        >
                           {row.cells.map((cell) => {
                             if (cell.info.header === 'name') {
                               return (
                                 <TableCell key={cell.id}>
-                                  <button type="button" className={styles.nameCell} onClick={() => handleRowOpen(e)}>
+                                  <button type="button" className={styles.nameCell} onClick={(ev) => { ev.stopPropagation(); handleRowOpen(e); }}>
                                     <Icon size={16} style={{ fill: color, flexShrink: 0 }} />
                                     <span className={styles.nameText}>{e.name}</span>
                                   </button>
@@ -690,6 +759,15 @@ export default function FilesTab({ entries: staticEntries, ownerEmail: ownerEmai
           )}
         </div>
       </div>
+
+      <FileContextMenu
+        open={!!contextMenu}
+        x={contextMenu?.x ?? 0}
+        y={contextMenu?.y ?? 0}
+        entry={contextMenu?.entry ?? null}
+        onClose={() => setContextMenu(null)}
+        onOpen={handleRowOpen}
+      />
     </div>
   );
 }

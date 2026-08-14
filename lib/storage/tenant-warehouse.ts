@@ -32,10 +32,10 @@
 // ═══════════════════════════════════════════════════════════════════
 
 import supabaseAdmin from '@/lib/db/client';
-import { upstreamToken } from '@/lib/governance/catalog-upstream';
+
 // ⭐ D·5 · El ÚNICO sitio que compone la coordenada. Ver
 // docs/architecture/tenencia-derivada-approach.md y `check:tenencia-derivada`.
-import { coordenadasDeInquilino } from './tenant-coordinates';
+import { coordenadasDeInquilino, prefijoDeCara } from './tenant-coordinates';
 
 export class TenantWarehouseError extends Error {
   readonly code = 'TENANT_WAREHOUSE';
@@ -167,6 +167,47 @@ export interface TenantWarehouse {
   dedicatedStorage: boolean;
 }
 
+/**
+ * ⚠️ **LA ÚLTIMA DEPENDENCIA DE LAKEKEEPER**, y se llama así para que se vea.
+ *
+ * E·4 suprimió el camino de SERVICIO —la cara sólo habla con Gravitino—, pero el ALTA de
+ * un inquilino sigue creando su warehouse por la API de gestión de Lakekeeper. Eso exige
+ * un token de `lakekeeper-operator`, no el de `carbon-catalog-face` (que allí no es nadie).
+ *
+ * Antes compartía función con la cara, y compartirla era el problema: al mover la cara a
+ * Gravitino, el alta se habría llevado la credencial nueva a un servidor que la rechaza —
+ * un 403 en el onboarding, lejos del cambio que lo causó. Separarlas convierte una
+ * dependencia escondida en una **con nombre y un solo llamante**.
+ *
+ * ⏭️ Desaparece cuando el alta pase a `POST /api/metalakes/carbon/catalogs`.
+ */
+async function lakekeeperManagementToken(env: NodeJS.ProcessEnv): Promise<string> {
+  const uri = env.LAKEHOUSE_CATALOG_OAUTH2_SERVER_URI;
+  const cred = env.LAKEHOUSE_CATALOG_CREDENTIAL;
+  if (!uri || !cred) {
+    throw new TenantWarehouseError(
+      'el alta no tiene con qué hablar con Lakekeeper: falta LAKEHOUSE_CATALOG_CREDENTIAL ' +
+        '(o LAKEHOUSE_CATALOG_OAUTH2_SERVER_URI).',
+    );
+  }
+  const sep = cred.indexOf(':');
+  if (sep < 1) throw new TenantWarehouseError('LAKEHOUSE_CATALOG_CREDENTIAL debe ser `client_id:secret`');
+  const res = await fetch(uri, {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      grant_type: 'client_credentials',
+      client_id: cred.slice(0, sep),
+      client_secret: cred.slice(sep + 1),
+      scope: env.LAKEHOUSE_CATALOG_SCOPE ?? 'openid',
+    }),
+  });
+  if (!res.ok) throw new TenantWarehouseError(`el emisor rechazó la credencial del alta: ${res.status}`);
+  const body = (await res.json()) as { access_token?: string };
+  if (!body.access_token) throw new TenantWarehouseError('el emisor no devolvió `access_token`');
+  return body.access_token;
+}
+
 function managementBase(env: NodeJS.ProcessEnv): string {
   const base = (env.LAKEHOUSE_REST_URI ?? '').replace(/\/$/, '').replace(/\/catalog$/, '');
   if (!base) throw new TenantWarehouseError('falta LAKEHOUSE_REST_URI');
@@ -288,7 +329,7 @@ export async function provisionTenantWarehouse(
   if (existente?.state === 'active') return existente;
 
   try {
-    const jwt = await upstreamToken(env);
+    const jwt = await lakekeeperManagementToken(env);
 
     // ② el warehouse. Si ya existe con ese nombre se reutiliza: crear dos para
     // la misma organización sería exactamente el fallo que la fila evita.
@@ -411,11 +452,20 @@ export async function tenantUpstreamPrefix(
   const cacheado = prefijoPorInquilino.get(workspaceId);
   if (cacheado && cacheado.expiresAt > ahora) return cacheado.prefix;
 
-  const wh = await loadTenantWarehouse(workspaceId);
-  // `isDedicated` exige `active` Y un motivo. Un warehouse en `provisioning` o
-  // `failed` no se puede servir (404 de tabla inexistente, que parece del dato y
-  // es del alta), y uno sin motivo no se DEBE servir (ver el bloque de arriba).
-  const prefix = isDedicated(wh) ? (wh?.warehouseId ?? null) : null;
+  // ⭐⭐ EL PREFIJO ES EL NOMBRE DEL CATÁLOGO-DE-INQUILINO, Y SE DERIVA.
+  //
+  // 🏁 E·4 · Con Lakekeeper el prefijo era el **UUID de su warehouse** —suyo, opaco, y por
+  // tanto había que LEERLO de la fila—. Con Gravitino es `w_<hex>`, una coordenada
+  // **nuestra**: se deriva y no se guarda. Esa rama está suprimida, no apagada.
+  //
+  // ⚠️ Se deriva con `prefijoDeCara`, el derivador único — nunca reescribiendo la fórmula
+  // aquí. Un `w_` + hex a mano en un segundo sitio es la forma pequeña del problema de
+  // siempre: dos verdades que no discuten hasta el día que discrepan.
+  //
+  // ⚠️ Y **ya no se consulta `isDedicated`**: cada inquilino tiene su catálogo por
+  // construcción (C·1·b lo comprobó EN CRUZ), así que no hay «compartido» que heredar. Lo
+  // que antes era una excepción comercial es ahora el caso único.
+  const prefix = prefijoDeCara(workspaceId);
   prefijoPorInquilino.set(workspaceId, { prefix, expiresAt: ahora + ttlMs });
   return prefix;
 }

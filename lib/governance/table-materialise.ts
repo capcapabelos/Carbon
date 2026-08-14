@@ -38,49 +38,14 @@ import { workerDb } from '@/lib/db/worker-pool';
 import { createDatasetArtifact } from '@/lib/workers/pipelines/dataset-output-materialiser';
 import { datasetTableName } from '@/lib/warehouse/query/fqn';
 import { baseSchemaFromIcebergSchema } from '@/lib/types/iceberg-types';
-import { normalizeNamespace } from './catalog-names';
+// ⭐ T·1·0 · `schemaIdFromNamespace` MUDÓ a `catalog-names` — su sitio es el módulo
+// de la resolución, porque es la clave con la que se resuelve una coordenada. Vivía
+// aquí, con el que CREA, y de ahí salió que el que crea y el que resuelve usaran
+// claves distintas. Se re-exporta para no romper a sus llamantes.
+import { normalizeNamespace, schemaIdFromNamespace } from './catalog-names';
 import { opaqueNamespaceFor } from '@/lib/lakehouse/opaque-namespace';
 
-/**
- * El `schema_id` de Index que le corresponde a un namespace Iceberg.
- *
- * El namespace es `<catalog>.<schema>` (`main.default`, `main.test`), y esa
- * correspondencia **no se inventa aquí**: es la que ya usa todo el Warehouse
- * (`catalogs.name` + `schemas.name` dentro del workspace).
- *
- * Devuelve `null` si no existe — que el llamante convierte en el error del estándar
- * (`NoSuchNamespaceException`), **no en una creación implícita**: crear el schema de
- * paso convertiría una errata del usuario en una coordenada nueva del Warehouse.
- */
-export async function schemaIdFromNamespace(
-  workspaceId: string,
-  namespace: string,
-): Promise<string | null> {
-  const ns = normalizeNamespace(namespace);
-  const partes = ns.split('.').filter(Boolean);
-  if (partes.length < 2) return null;
-  // El namespace puede tener más de dos niveles; el catálogo es el primero y el
-  // schema, el resto unido — que es como se nombran hoy (`main.default`).
-  const catalogo = partes[0]!;
-  const schema = partes.slice(1).join('.');
-
-  const { data: cats, error: errC } = await supabaseAdmin
-    .from('catalogs')
-    .select('id')
-    .eq('workspace_id', workspaceId)
-    .eq('name', catalogo);
-  if (errC) throw new Error(`materialise: catálogo ${catalogo}: ${errC.message}`);
-  const catIds = (cats ?? []).map((c: { id: string }) => c.id);
-  if (!catIds.length) return null;
-
-  const { data: schs, error: errS } = await supabaseAdmin
-    .from('schemas')
-    .select('id')
-    .in('catalog_id', catIds)
-    .eq('name', schema);
-  if (errS) throw new Error(`materialise: schema ${ns}: ${errS.message}`);
-  return (schs ?? [])[0]?.id ?? null;
-}
+export { schemaIdFromNamespace };
 
 export interface MaterializeInput {
   workspaceId: string;
@@ -247,5 +212,88 @@ export async function compensateMaterialise(datasetId: string): Promise<boolean>
     console.error(`[w4] 🛑 no se pudo compensar el dataset ${datasetId}: ${error.message}`);
     return false;
   }
+  return true;
+}
+
+/**
+ * ⭐⭐ T·1·a · ¿Es este dataset un FANTASMA — una fila de Index sin tabla detrás?
+ *
+ * La compensación de W4·3 sólo cubría **el rechazo del `createTable`**: `if
+ * (materializado && !res.ok)`, con `materializado` viviendo dentro de esa misma
+ * petición. Pero el CTAS atómico de Spark son TRES operaciones —escenificar, escribir
+ * los ficheros, commitear lo escenificado— y el fallo del canary T·1 llegó en la
+ * tercera, una petición HTTP distinta donde `materializado` ya no existe. No compensó
+ * nada, y quedó una fila huérfana que además **bloqueaba el reintento**.
+ *
+ * ⚠️ **No se infiere del control-flow, se PREGUNTA.** Un `!res.ok` no demuestra que la
+ * tabla no exista: puede ser un conflicto de requisitos, un permiso, un corte de red.
+ * Borrar la fila ante cualquier fallo convertiría un error transitorio en pérdida de
+ * gobierno. Por eso el llamante pasa el veredicto del CATÁLOGO (`existeEnCatalogo`) y
+ * aquí sólo se actúa sobre un «no existe» comprobado — es el mismo criterio que hizo
+ * desaparecer el `aborted` escrito desde un `catch` en el control-plane nativo.
+ *
+ * Devuelve `true` si compensó (había fantasma y se borró).
+ */
+export async function compensateIfPhantom(
+  datasetId: string,
+  existeEnCatalogo: boolean,
+): Promise<boolean> {
+  if (existeEnCatalogo) return false;
+  const ok = await compensateMaterialise(datasetId);
+  console.warn(
+    `[t1a] fallo POSTERIOR al materialise · dataset ${datasetId} sin tabla en el catálogo ` +
+      `${ok ? '⇒ compensado' : '⇒ 🛑 NO se pudo compensar: queda una fila fantasma'}`,
+  );
+  return ok;
+}
+
+/**
+ * ⭐⭐ T·1·b · Soltar una tabla también la suelta de Index.
+ *
+ * `dropTable` se reenviaba al catálogo y ahí se acababa: la tabla desaparecía de
+ * Lakekeeper y **la fila de Index se quedaba en pie**. Medido en el canary T·1: la
+ * segunda pasada murió con `TABLE_OR_VIEW_ALREADY_EXISTS` **después de un `DROP TABLE
+ * IF EXISTS` que no lanzó** — el `DROP` se llevó la tabla y el `CREATE` siguiente
+ * siguió chocando con la fila, porque la colisión se comprueba contra Index.
+ *
+ * ⇒ Era una deriva que el motor **creaba y no podía deshacer**, y que bloqueaba el
+ * reintento. Las dos mitades de W4 son materializar al crear y reconciliar al soltar;
+ * sólo estaba la primera.
+ *
+ * ⚠️ **Borra la fila entera, no la marca.** Un dataset cuya tabla ya no existe no es un
+ * dataset «vacío»: es un fantasma, exactamente lo que W5·c censó. Y a diferencia de
+ * `compensateMaterialise` **no se acota por `service`**: el usuario soltó la tabla, y
+ * da igual si nació por SQL, por ingesta o por pipeline — lo que gobernaba ya no está.
+ *
+ * ⚠️ El puntero del plano de Files se borra también: dejarlo apuntaría a un dataset
+ * que ya no existe, y ese es el fantasma de la otra mitad.
+ */
+export async function reconcileDropInIndex(datasetId: string): Promise<boolean> {
+  const { data: fila, error: errSel } = await supabaseAdmin
+    .from('datasets')
+    .select('id, file_id, name')
+    .eq('id', datasetId)
+    .maybeSingle();
+  if (errSel) {
+    console.error(`[t1b] 🛑 no se pudo leer el dataset ${datasetId}: ${errSel.message}`);
+    return false;
+  }
+  // Ya no está: el DROP llegó a un dataset que Index no conocía (tabla física sin
+  // fila — la otra cara de la deriva). No hay nada que reconciliar y no es un fallo.
+  if (!fila) return false;
+
+  const fileId = (fila as { file_id: string | null }).file_id;
+  const { error } = await supabaseAdmin.from('datasets').delete().eq('id', datasetId);
+  if (error) {
+    console.error(`[t1b] 🛑 dropTable no reconciliado · dataset ${datasetId}: ${error.message}`);
+    return false;
+  }
+  if (fileId) {
+    await supabaseAdmin.from('project_files').delete().eq('id', fileId).then(() => {});
+  }
+  console.log(
+    `[t1b] dropTable reconciliado · dataset ${datasetId} (${(fila as { name: string }).name}) ` +
+      `retirado de Index${fileId ? ' + su puntero de Files' : ''}`,
+  );
   return true;
 }

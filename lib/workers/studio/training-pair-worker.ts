@@ -141,30 +141,21 @@ async function sampleDatasetRows(
   const schema = Array.isArray(meta?.schema) ? meta.schema : [];
 
   const sampleSize = Math.min(maxSample, total);
-  let query: string;
-  let params: any[];
 
-  if (total <= sampleSize) {
-    query = `SELECT row_index, data FROM dataset_rows WHERE dataset_id = $1 ORDER BY row_index LIMIT $2`;
-    params = [datasetId, sampleSize];
-  } else {
-    const step = Math.floor(total / sampleSize);
-    const offset = Math.floor(Math.random() * step);
-    query = `SELECT row_index, data FROM dataset_rows
-             WHERE dataset_id = $1 AND (row_index + $2) % $3 = 0
-             LIMIT $4`;
-    params = [datasetId, offset, step, sampleSize];
-  }
-
-  // Route through the lakehouse read seam (Stage 0b · reader 'studio.training_pairs').
-  // Defaults to Postgres (mode=off) → identical to before; flips to Iceberg via
-  // lakehouse_read_flags. Like studio.digest, the Iceberg path can't replicate the
-  // row_index stride/modulo sampling (no row_index until Phase 4), so it takes an
-  // arbitrary limit-N sample — fine for an approximate training-pair sampler. The
-  // synthetic row_index is the scan position; it is not consumed downstream.
+  // ⛔ El muestreo por zancada se fue con `dataset_rows` (borrada el 2026-07-31,
+  // `20261262`). Aquí era además ALEATORIO —un desplazamiento al azar dentro del
+  // paso— para que dos ejecuciones no vieran siempre las mismas filas. Esa rama no
+  // muestreaba: fallaba.
+  //
+  // ⚠️ Y lo que se pierde es MÁS que en el digest: Iceberg toma los N primeros,
+  // así que el muestreo deja de ser aleatorio. Para pares de entrenamiento eso
+  // importa —una muestra sesgada entrena sesgado—, y queda anotado aquí en vez de
+  // aparecer como un modelo que rinde raro.
+  //
+  // El `row_index` que sale ahora es la POSICIÓN DE ESCANEO, no la identidad de la
+  // fila. No se consume aguas abajo; si algún día se consume, no vale.
   const __src = await resolveDatasetRowSource('studio.training_pairs', datasetId, { workspaceId: null });
   const { rows } = await __src.run<{ rows: Array<{ row_index: number; data: Record<string, any> }> }>({
-    postgres: () => workerDb.query(query, params),
     iceberg: async () => {
       const ice = await readDatasetFromIceberg(datasetId, { schema, limit: sampleSize });
       return { rows: ice.map((r, i) => ({ row_index: i, data: r as Record<string, any> })) };

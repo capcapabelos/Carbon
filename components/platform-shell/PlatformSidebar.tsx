@@ -16,6 +16,7 @@ import { BRAND_NAME, wordmarkFontPx, wordmarkGapPx } from '@/lib/brand/wordmark'
 import { useDarkMode } from '@/context/DarkModeContext';
 import { getAppRootUrl } from '@/lib/workspace/url';
 import { usePersistedExpandedSections } from './usePersistedExpandedSections';
+import { isPlatformNavEnabled } from '@/lib/workspace/platformNav';
 import styles from './PlatformSidebar.module.css';
 
 // `SideNavLink`/`SideNavMenuItem` son polimórficos (genéricos sobre el
@@ -29,6 +30,9 @@ type ConcreteNavLinkProps = {
   renderIcon?: ComponentType;
   isActive?: boolean;
   onClick?: (e: MouseEvent) => void;
+  className?: string;
+  'aria-disabled'?: boolean;
+  title?: string;
   children?: ReactNode;
 };
 // `@ts-expect-error`, no un cast: hasta comparar la unión polimórfica contra
@@ -56,20 +60,26 @@ const MARK_PX = 20;
 
 type NavLeaf = { id: string; label: string };
 type NavGroup = { label: string; children: NavLeaf[] };
-// A section is either a flat list of leaves, or (Open Graph only, so far)
-// a couple of labeled sub-groups within the same expandable menu.
-type NavSection =
-  | { id: string; label: string; icon: ComponentType; children: NavLeaf[] }
-  | { id: string; label: string; icon: ComponentType; groups: NavGroup[] };
+// A section can be a flat list of leaves, a set of labeled sub-groups
+// (Open Graph), or — Catalog only, so far — both at once: top-level leaves
+// followed by one labeled group underneath.
+type NavSection = {
+  id: string;
+  label: string;
+  icon: ComponentType;
+  children?: NavLeaf[];
+  groups?: NavGroup[];
+};
 
 function sectionLeaves(section: NavSection): NavLeaf[] {
-  return 'groups' in section ? section.groups.flatMap((g) => g.children) : section.children;
+  return [...(section.children ?? []), ...(section.groups ?? []).flatMap((g) => g.children)];
 }
 
-// Estructura completa, visible siempre. Sólo Catalog>Warehouse Explorer,
-// SQL>SQL Editor y Data>Ingestion tienen un destino real en WorkspaceShell
-// hoy (ver mapViewTypeToPlatformNavId ahí) — el resto de hojas se ven pero
-// WorkspaceShell.onNavigate las ignora hasta que tengan vista propia.
+// Estructura completa, visible siempre. Qué entrada NAVEGA y a dónde no se
+// decide aquí: lo dice `lib/workspace/platformNav.ts`, la única tabla de
+// destinos, igual para las seis pantallas que montan este sidebar. Las hojas
+// sin pantalla detrás se pintan deshabilitadas (`isPlatformNavEnabled`) en
+// vez de tragarse el click en silencio.
 const SECTIONS: NavSection[] = [
   {
     id: 'projects',
@@ -85,9 +95,21 @@ const SECTIONS: NavSection[] = [
     label: 'Catalog',
     icon: Db2Database,
     children: [
-      { id: 'catalog.warehouse-explorer', label: 'Warehouse Explorer' },
-      { id: 'catalog.data-governance', label: 'Data Governance' },
-      { id: 'catalog.lineage', label: 'Lineage' },
+      { id: 'catalog.warehouse-explorer', label: 'Warehouse Manager' },
+      { id: 'catalog.data-origins', label: 'Data Origins' },
+      { id: 'catalog.share', label: 'Share' },
+    ],
+    groups: [
+      {
+        label: 'Governance',
+        children: [
+          { id: 'catalog.lineage', label: 'Lineage' },
+          { id: 'catalog.governance.tags', label: 'Tags' },
+          { id: 'catalog.governance.data-quality', label: 'Data Quality' },
+          { id: 'catalog.governance.permissions-policies', label: 'Permissions & Policies' },
+          { id: 'catalog.governance.properties', label: 'Properties' },
+        ],
+      },
     ],
   },
   {
@@ -163,14 +185,19 @@ const SECTIONS: NavSection[] = [
 // complex to represent") si esa inferencia ocurre dentro de un `.map()`
 // inline. Con un componente propio de props concretas, el tipo se resuelve
 // una sola vez.
-function NavLeafItem({ child, activeId, onSelect }: { child: NavLeaf; activeId: string; onSelect: (id: string) => void }): ReactElement {
+function NavLeafItem({ child, activeId, onSelect }: { child: NavLeaf; activeId: string | null; onSelect: (id: string) => void }): ReactElement {
+  const enabled = isPlatformNavEnabled(child.id);
   return (
     <NavMenuItem
       href={`#${child.id}`}
       isActive={activeId === child.id}
+      className={enabled ? undefined : styles.navLeafDisabled}
+      aria-disabled={enabled ? undefined : true}
+      // El resto de etiquetas del menú están en inglés; el tooltip también.
+      title={enabled ? undefined : 'Not available yet'}
       onClick={(e) => {
         e.preventDefault();
-        onSelect(child.id);
+        if (enabled) onSelect(child.id);
       }}
     >
       {child.label}
@@ -179,8 +206,18 @@ function NavLeafItem({ child, activeId, onSelect }: { child: NavLeaf; activeId: 
 }
 
 type PlatformSidebarProps = {
-  /** Entrada activa (id de Home o de una hoja, p. ej. "catalog.lineage"). Sin esto, el componente lleva su propio estado. */
-  activeId?: string;
+  /**
+   * Entrada activa (id de Home o de una hoja, p. ej. "catalog.lineage").
+   * Tres estados, no dos:
+   *   - `undefined` → no controlado: el componente lleva su propio estado.
+   *   - un id       → controlado, esa entrada resaltada.
+   *   - `null`      → CONTROLADO y nada resaltado. Es lo que pasa la pantalla
+   *     cuando su vista actual no vive en el sidebar. Sin este tercer estado,
+   *     `activeId ?? internalActiveId` caía al estado interno y el resaltado
+   *     se quedaba pegado a lo último que se pulsó — señalando una entrada
+   *     donde el usuario ya no está.
+   */
+  activeId?: string | null;
   /** Se dispara al elegir Home o una hoja. Opcional: sin backend detrás, el componente igual funciona con su estado interno. */
   onNavigate?: (id: string) => void;
   /** Colapsado/expandido, para cuando quien lo monta ya tiene ese estado (p. ej. persistido). Sin esto, el componente lleva el suyo (arranca expandido). */
@@ -195,11 +232,13 @@ export default function PlatformSidebar({
   expanded: controlledExpanded,
   onExpandedChange,
 }: PlatformSidebarProps) {
-  const [internalActiveId, setInternalActiveId] = useState('home');
-  const activeId = controlledActiveId ?? internalActiveId;
+  const [internalActiveId, setInternalActiveId] = useState<string | null>('home');
+  // `!== undefined`, no `??`: ver la nota de `activeId` en los props — `null`
+  // es un valor controlado legítimo ("nada activo"), no "usa el interno".
+  const activeId = controlledActiveId !== undefined ? controlledActiveId : internalActiveId;
   const [internalExpanded, setInternalExpanded] = useState(true);
   const expanded = controlledExpanded ?? internalExpanded;
-  const { expandedSections, toggleSection, hydrated: sectionsHydrated } = usePersistedExpandedSections();
+  const { expandedSections, toggleSection, openSection, hydrated: sectionsHydrated } = usePersistedExpandedSections();
 
   // ── Pie: organización activa, tema, cuenta — todo real, mismos hooks que
   // ya usa el resto de la app (CatalogTree, WarehouseCatalogSidebar). ──
@@ -218,11 +257,12 @@ export default function PlatformSidebar({
     onNavigate?.(id);
   };
 
-  const toggleExpanded = () => {
-    const next = !expanded;
+  const setExpanded = (next: boolean) => {
     setInternalExpanded(next);
     onExpandedChange?.(next);
   };
+
+  const toggleExpanded = () => setExpanded(!expanded);
 
   return (
     <SideNav
@@ -270,11 +310,19 @@ export default function PlatformSidebar({
           const sectionIsActive = sectionLeaves(section).some((c) => c.id === activeId);
           return (
             <SideNavMenu
-              // Remounts once localStorage finishes loading (post-mount
-              // effect in usePersistedExpandedSections) so `defaultExpanded`
-              // — only read by Carbon on mount — picks up the restored
-              // value. See that hook for why this can't just be a prop update.
-              key={`${section.id}-${sectionsHydrated ? 'hydrated' : 'initial'}`}
+              // Carbon lee `defaultExpanded` SÓLO al montar: no hay prop
+              // `expanded`/`onToggle` con la que corregirlo después. Así que
+              // la clave lleva todo lo que debe poder reabrir una sección, y
+              // un cambio en cualquiera de ellos la remonta leyendo el
+              // `defaultExpanded` de abajo:
+              //   - `sectionsHydrated`: localStorage llega en un efecto
+              //     post-montaje (ver usePersistedExpandedSections).
+              //   - `expanded`: con el rail a 48px el submenú queda fuera de
+              //     vista; al expandirlo hay que repintarlo abierto.
+              //   - `sectionIsActive`: navegar dentro del shell cambia la
+              //     sección activa sin desmontar el sidebar, y la sección de
+              //     destino tiene que abrirse sola.
+              key={`${section.id}-${sectionsHydrated ? 'hydrated' : 'initial'}-${expanded ? 'wide' : 'rail'}-${sectionIsActive ? 'active' : 'idle'}`}
               title={section.label}
               renderIcon={section.icon}
               isActive={sectionIsActive}
@@ -284,23 +332,32 @@ export default function PlatformSidebar({
                 // button lives inside this <li> and the click bubbles up
                 // here. Only persist on that button, not on a leaf link
                 // (<a>) navigation click, which also bubbles through.
-                if ((e.target as HTMLElement).closest('button')) toggleSection(section.id);
+                if (!(e.target as HTMLElement).closest('button')) return;
+                if (expanded) {
+                  toggleSection(section.id);
+                  return;
+                }
+                // Rail colapsado: el submenú de Carbon se abre igual, pero
+                // dentro de una columna de 48px con overflow oculto — el
+                // click parecía no hacer NADA. Con el rail así, pulsar una
+                // sección significa "enséñamela": ensancha y ábrela.
+                openSection(section.id);
+                setExpanded(true);
               }}
             >
-              {'groups' in section
-                ? section.groups.map((group) => (
-                    <li key={group.label} className={styles.navGroup}>
-                      <span className={styles.navGroupLabel}>{group.label}</span>
-                      <ul className={styles.navGroupList}>
-                        {group.children.map((child) => (
-                          <NavLeafItem key={child.id} child={child} activeId={activeId} onSelect={navigate} />
-                        ))}
-                      </ul>
-                    </li>
-                  ))
-                : section.children.map((child) => (
-                    <NavLeafItem key={child.id} child={child} activeId={activeId} onSelect={navigate} />
-                  ))}
+              {section.children?.map((child) => (
+                <NavLeafItem key={child.id} child={child} activeId={activeId} onSelect={navigate} />
+              ))}
+              {section.groups?.map((group) => (
+                <li key={group.label} className={styles.navGroup}>
+                  <span className={styles.navGroupLabel}>{group.label}</span>
+                  <ul className={styles.navGroupList}>
+                    {group.children.map((child) => (
+                      <NavLeafItem key={child.id} child={child} activeId={activeId} onSelect={navigate} />
+                    ))}
+                  </ul>
+                </li>
+              ))}
             </SideNavMenu>
           );
         })}

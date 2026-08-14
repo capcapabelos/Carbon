@@ -81,20 +81,103 @@ export function esNombreFisico(name: string): boolean {
 }
 
 /**
+ * El `schema_id` de Index que le corresponde a un namespace Iceberg.
+ *
+ * El namespace es `<catalog>.<schema>` (`main.default`, `main.test`), y esa
+ * correspondencia **no se inventa aquí**: es la que ya usa todo el Warehouse
+ * (`catalogs.name` + `schemas.name` dentro del workspace).
+ *
+ * Devuelve `null` si no existe — que el llamante convierte en el error del estándar
+ * (`NoSuchNamespaceException`), **no en una creación implícita**: crear el schema de
+ * paso convertiría una errata del usuario en una coordenada nueva del Warehouse.
+ *
+ * ⭐ Vive AQUÍ, con la resolución de nombres, y no en `table-materialise`: es la
+ * clave con la que se resuelve una coordenada, y el que CREA y el que RESUELVE tienen
+ * que usar exactamente la misma. Tenerla en el módulo del que crea fue justamente
+ * cómo se separaron (ver T·1·0 abajo).
+ */
+export async function schemaIdFromNamespace(
+  workspaceId: string,
+  namespace: string,
+): Promise<string | null> {
+  const ns = normalizeNamespace(namespace);
+  const partes = ns.split('.').filter(Boolean);
+  if (partes.length < 2) return null;
+  // El namespace puede tener más de dos niveles; el catálogo es el primero y el
+  // schema, el resto unido — que es como se nombran hoy (`main.default`).
+  const catalogo = partes[0]!;
+  const schema = partes.slice(1).join('.');
+
+  const { data: cats, error: errC } = await supabaseAdmin
+    .from('catalogs')
+    .select('id')
+    .eq('workspace_id', workspaceId)
+    .eq('name', catalogo);
+  if (errC) throw new Error(`resolución de coordenada: catálogo ${catalogo}: ${errC.message}`);
+  const catIds = (cats ?? []).map((c: { id: string }) => c.id);
+  if (!catIds.length) return null;
+
+  const { data: schs, error: errS } = await supabaseAdmin
+    .from('schemas')
+    .select('id')
+    .in('catalog_id', catIds)
+    .eq('name', schema);
+  if (errS) throw new Error(`resolución de coordenada: schema ${ns}: ${errS.message}`);
+  return (schs ?? [])[0]?.id ?? null;
+}
+
+/** El nombre lógico casa con el que pidió el motor. Exacto primero, y sólo después
+ *  sin mayúsculas — para que el día que existan dos que sólo difieran en el caso,
+ *  gane el que el usuario escribió. */
+function eligeporNombre(
+  filas: readonly { id: string; name: string }[],
+  nombre: string,
+): string | null {
+  const exacto = filas.find((f) => f.name === nombre);
+  const flojo = exacto ?? filas.find((f) => f.name.toLowerCase() === nombre.toLowerCase());
+  return flojo ? datasetTableName(flojo.id) : null;
+}
+
+/**
  * Nombre LÓGICO → nombre FÍSICO (`ds_<hex>`), dentro de un inquilino y un namespace.
  *
  * Devuelve `null` si no existe — que NO es lo mismo que «no puedes verla».
+ *
+ * ── ⭐⭐⭐ T·1·0 · SE RESUELVE POR LA COORDENADA, NO POR LA UBICACIÓN ────────────
+ *
+ * Esto buscaba por `iceberg_namespace`, que es **dónde viven los bytes**, usando como
+ * clave el namespace que teclea el motor, que es **cómo se llama la tabla**. Eran la
+ * misma cosa mientras existió el espejo `{catalog}.{schema}` — y el paradigma de
+ * nombres lo retiró a propósito (`opaque-namespace.ts`: *«el namespace físico debe
+ * espejar lo INMUTABLE, no lo EDITABLE»*).
+ *
+ * ⛔ **Medido el 2026-08-13** (`scripts/warehouse/t10-resolucion-coordenada.ts`):
+ *
+ * ```
+ * 123 datasets · 95 con lógica == física (el espejo) · ⛔ 8 DIVERGEN
+ * de los 8 divergentes: 8/8 NO RESUELVEN por su nombre lógico
+ * 7 de ellos son `sql_editor.create_table` — tablas que creó LA PROPIA CARA
+ * ```
+ *
+ * ⇒ Una tabla nacida por la cara con el régimen opaco encendido era **invisible desde
+ * el instante en que nacía**, y no sólo para el CTAS atómico de Spark: para cualquier
+ * `loadTable`/`updateTable`/`INSERT` posterior sobre su nombre. Es la causa del 404
+ * `unknown-table` que tumbó el canary T·1, que se había atribuido al camino atómico.
+ *
+ * ⭐ **La reparación es hacer que el que CREA y el que RESUELVE usen la misma clave.**
+ * `materializeTable` comprueba la colisión por `(workspace, schema_id, name)`; ahora
+ * esto busca por lo mismo. No es un caso especial añadido: es quitar el que había.
+ *
+ * ⚠️ **El camino por ubicación se conserva como respaldo**, y no por prudencia vaga:
+ * un motor puede pedir la tabla por su coordenada FÍSICA (`prod.w_<hex>`), que no es
+ * un schema de Index y por tanto no resuelve a `schema_id`. Ahí la ubicación es la
+ * respuesta correcta, no un apaño.
  *
  * ⭐ **La búsqueda es insensible a mayúsculas, y no por comodidad.** Spark, con la
  * configuración por defecto (`spark.sql.caseSensitive=false`), baja a minúsculas
  * todo identificador que el usuario no cite: quien escribe `FROM Diets` le manda
  * `diets` al catálogo. Resolver sólo con igualdad exacta haría que la misma tabla
  * se encontrase o no **según el motor**, que es la peor clase de fallo.
- *
- * ⚠️ Es seguro porque está MEDIDO: el 2026-08-10, sobre los 89 datasets con tabla
- * física, hay **0 colisiones** al comparar sin mayúsculas dentro de una coordenada.
- * Y aun así se prueba primero la igualdad exacta, para que el día que existan dos
- * que sólo difieran en el caso, gane el que el usuario escribió.
  */
 export async function physicalFromLogical(
   workspaceId: string,
@@ -108,6 +191,24 @@ export async function physicalFromLogical(
   const ns = normalizeNamespace(namespace);
   if (!ns) return null;
 
+  // ── ① Por COORDENADA (cómo se llama) ──────────────────────────────────────
+  const schemaId = await schemaIdFromNamespace(workspaceId, ns);
+  if (schemaId) {
+    const { data, error } = await supabaseAdmin
+      .from('datasets')
+      .select('id, name')
+      .eq('workspace_id', workspaceId)
+      .eq('schema_id', schemaId);
+    if (error) {
+      throw new Error(`resolución de nombre: datasets ${workspaceId}/${ns}: ${error.message}`);
+    }
+    const encontrado = eligeporNombre((data ?? []) as { id: string; name: string }[], nombre);
+    if (encontrado) return encontrado;
+  }
+
+  // ── ② Por UBICACIÓN (dónde viven los bytes) ───────────────────────────────
+  // El motor pidió un namespace que no es un schema de Index: sólo puede ser el
+  // físico. Y también cubre el dataset legacy cuyo `schema_id` no case.
   const { data, error } = await supabaseAdmin
     .from('datasets')
     .select('id, name')
@@ -120,10 +221,7 @@ export async function physicalFromLogical(
   if (error) throw new Error(`resolución de nombre: datasets ${workspaceId}/${ns}: ${error.message}`);
   if (!data?.length) return null;
 
-  const filas = data as { id: string; name: string }[];
-  const exacto = filas.find((f) => f.name === nombre);
-  const flojo = exacto ?? filas.find((f) => f.name.toLowerCase() === nombre.toLowerCase());
-  return flojo ? datasetTableName(flojo.id) : null;
+  return eligeporNombre(data as { id: string; name: string }[], nombre);
 }
 
 /**

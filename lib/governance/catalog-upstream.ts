@@ -41,9 +41,24 @@ export class UpstreamError extends Error {
   }
 }
 
-/** La base del catálogo destino, sin barra final. */
+// ── ⓪ EL CATÁLOGO ES GRAVITINO. PUNTO. ─────────────────────────────
+//
+// 🏁 E·4 · **El camino a Lakekeeper está SUPRIMIDO, no apagado.** Durante el cutover hubo
+// una bandera (`CATALOG_UPSTREAM`) y las dos rutas convivieron; eso era el andamio, y el
+// andamio se quita. Dejar la rama muerta habría costado lo de siempre: alguien la reactiva
+// sin querer, o la lee como si describiera el sistema.
+//
+// El cutover se verificó por el camino del producto (`e3-canary-editor-gravitino.ts`) —
+// lectura real por `runQuery` **y** control negativo con una tabla no migrada.
+//
+// ⚠️ **Queda UNA dependencia de Lakekeeper, y vive fuera de aquí a propósito**: el ALTA de
+// inquilinos (`tenant-warehouse.ts`) sigue creando warehouses por su API de gestión. Tiene
+// su propio token, con su nombre, para que se vea. Cuando el alta pase a Gravitino, esa
+// función desaparece y con ella la última referencia.
+
+/** La base del catálogo, sin barra final. */
 export function upstreamBase(env: NodeJS.ProcessEnv = process.env): string {
-  return (env.LAKEHOUSE_REST_URI ?? '').replace(/\/$/, '');
+  return (env.GRAVITINO_CATALOG_URI ?? '').replace(/\/$/, '');
 }
 
 // ── ① La credencial ────────────────────────────────────────────────
@@ -78,17 +93,21 @@ export async function upstreamToken(env: NodeJS.ProcessEnv = process.env): Promi
   const ahora = Date.now();
   if (cache && cache.expiresAt > ahora) return cache.token;
 
+  // ⚠️ El cliente es `carbon-catalog-face`, y **sólo ése**: el catálogo autentica por JWKS
+  // contra el realm y luego **autoriza a un único principal**. Un token de cualquier otro
+  // cliente del realm —`lakekeeper-operator`, por ejemplo— recibe **403**, medido. Eso es
+  // lo que impide que un motor con token propio se salte la puerta.
   const uri = env.LAKEHOUSE_CATALOG_OAUTH2_SERVER_URI;
-  const cred = env.LAKEHOUSE_CATALOG_CREDENTIAL;
+  const cred = env.GRAVITINO_CATALOG_CREDENTIAL;
   if (!uri || !cred) {
     throw new UpstreamError(
-      'la cara no tiene con qué hablar con el catálogo: falta LAKEHOUSE_CATALOG_CREDENTIAL ' +
-        '(o LAKEHOUSE_CATALOG_OAUTH2_SERVER_URI). Sin credencial, Lakekeeper responde 401 a todo.',
+      'la cara no tiene con qué hablar con el catálogo: falta GRAVITINO_CATALOG_CREDENTIAL ' +
+        '(o LAKEHOUSE_CATALOG_OAUTH2_SERVER_URI). Sin credencial, el catálogo responde 401 a todo.',
     );
   }
   const sep = cred.indexOf(':');
   if (sep < 1) {
-    throw new UpstreamError('LAKEHOUSE_CATALOG_CREDENTIAL debe tener la forma `client_id:secret`');
+    throw new UpstreamError('GRAVITINO_CATALOG_CREDENTIAL debe tener la forma `client_id:secret`');
   }
 
   const res = await fetch(uri, {
@@ -139,7 +158,7 @@ export async function upstreamPrefix(env: NodeJS.ProcessEnv = process.env): Prom
   if (prefixCache && prefixCache.expiresAt > ahora) return prefixCache.prefix;
 
   const base = upstreamBase(env);
-  if (!base) throw new UpstreamError('catálogo destino sin configurar (LAKEHOUSE_REST_URI)');
+  if (!base) throw new UpstreamError('catálogo sin configurar (GRAVITINO_CATALOG_URI)');
   const warehouse = env.LAKEHOUSE_REST_WAREHOUSE ?? 'lakehouse';
   const token = await upstreamToken(env);
 

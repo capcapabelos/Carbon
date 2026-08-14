@@ -1,51 +1,40 @@
 // lib/workers/polling/dataset-writer.ts
 /**
- * Dataset Writer v3.0 — Storage Backend Architecture
+ * Dataset Writer v4.0 — un solo destino: el lakehouse
  *
- * v3.0 CHANGES (from v2.0):
+ * v4.0 (2026-08-13) — SE SUELTA EL BRAZO POSTGRES
  * ─────────────────────────────────────────────────────────────────────
- * REMOVED:
- *   - supabaseAdmin (PostgREST) for row operations → replaced by pg direct
- *   - SNAPSHOT delete-all-then-insert → replaced by UPSERT strategy
- *   - Full array accumulation → replaced by streaming batch writes
- *   - JSON.stringify per row for size calc → replaced by pg-level byte count
+ * Este fichero llevaba dentro un motor de escritura completo contra el plano de
+ * datos de Postgres —`PostgresBackend` (INSERT multi-fila, UPSERT por
+ * `(dataset_id, row_index)`, COPY FROM STDIN con tabla temporal) y el
+ * control-plane compartido `writeDatasetRowsPg`—. Todo eso escribía
+ * `dataset_rows`, tabla **borrada el 2026-07-31** (migración `20261262`).
  *
- * ADDED:
- *   - StorageBackend interface (pluggable: Postgres today, S3+DuckDB tomorrow)
- *   - PostgresBackend: pg direct, multi-row INSERT/UPSERT, streaming
- *   - writeDatasetStreaming(): accepts AsyncIterable<batch> — zero RAM accumulation
- *   - UPSERT mode: dataset_id + row_index conflict → UPDATE (no delete-all)
- *   - REPLACE mode: transactional swap (insert new → delete old) — no lock window
- *   - Batch size tunable per write
+ * Era INALCANZABLE, no una mina armada, y la diferencia importaba: el destino ya
+ * no lo decide un flag sino la CAPACIDAD del puerto (`write-router.ts` →
+ * `mode = spec.maxMode`), y los tres puertos del sync —`sync.full`,
+ * `sync.incremental`, `sync.append`— declaran `iceberg_native`. Ni una llamada
+ * podía aterrizar en el brazo PG.
  *
- * UNCHANGED:
- *   - Public API: writeDataset() still accepts array (wraps streaming internally)
- *   - findOrCreateDataset() logic (uses supabaseAdmin for metadata — lightweight)
- *   - DatasetMeta caching
- *   - init() / initDirect() contract
- *   - markError() / deleteAll()
- *   - All consuming workers need ZERO changes
+ * ⇒ Se retira entero. Lo que queda es UN camino:
  *
- * ARCHITECTURE:
- * ┌──────────────────────────────────────────────────────────────────┐
- * │ v2: rows[] → supabaseAdmin.insert(batch) → PostgREST HTTP      │
- * │ v3: rows[] | AsyncIterable → backend.writeRows() → pg direct   │
- * └──────────────────────────────────────────────────────────────────┘
+ *     batches → writeDatasetIcebergNative → ml-runner /lakehouse/ingest → R2
  *
- * STORAGE BACKEND SELECTION:
- *   datasets.storage_backend = 'postgres' (default) → PostgresBackend
- *   datasets.storage_backend = 's3'                 → S3Backend (future)
+ * Un `sink.sink === 'pg'` en el sync pasa a ser un ERROR RUIDOSO: no hay
+ * substrato debajo, así que aceptar la escritura sería prometer una durabilidad
+ * que no existe. Mismo criterio que `ingest.stream` (410) y `row.edit` (409).
  *
- * When S3Backend is implemented:
- *   - Rows written as Parquet/JSONL to R2/S3
- *   - dataset_rows stores only a pointer: { storage: 's3', key: '...' }
- *   - AI workers read via DuckDB in-process (native Parquet reader)
- *   - Threshold: auto-select S3 when row_count > STORAGE_THRESHOLD
+ * ⏳ Y este camino también es transitorio: la ingesta pasa a ser una SENTENCIA
+ * ejecutada por Spark y gobernada por la cara. Ver
+ * docs/architecture/ingesta-como-query-approach.md §T·5 — este fichero es la
+ * primera entrada de su inventario de retirada.
  *
- * PERFORMANCE (200 tables × 150 rows = 30K rows):
- *   v2: 60 HTTP POSTs × ~25ms = ~1.5s + DELETE lock = ~3s total
- *   v3: 60 pg batches × ~5ms  = ~0.3s + UPSERT (no lock) = ~0.3s total
- *   → ~10x faster for the target workload
+ * Lo que NO cambia:
+ *   - API pública: writeDataset() sigue aceptando array (envuelve el streaming)
+ *   - findOrCreateDataset() — la coordenada se sigue acuñando en Index, y es el
+ *     único punto donde la ingesta toca gobernanza
+ *   - DatasetMeta caching · init() / initDirect() · markError() / deleteAll()
+ *   - Los workers consumidores no cambian una línea
  *
  * Used by:
  *   - BasePollingWorker (DB services: postgresql, mysql, oracle, etc.)
@@ -57,7 +46,6 @@ import supabaseAdmin from '@/lib/db/client';
 import { workerDb } from '@/lib/db/worker-pool';
 import { createDatasetArtifact } from '@/lib/workers/pipelines/dataset-output-materialiser';
 import { workerLogger } from '@/lib/logger';
-import { from as copyFrom } from 'pg-copy-streams';
 import { recordSchemaVersion } from '@/lib/datasets/recordSchemaVersion';
 import { ensurePrimaryKey, carryOverPrimaryKey } from '@/lib/schema/detectPrimaryKey';
 import { resolveDatasetRowSink, type DatasetRowSink } from '@/lib/lakehouse/write-router';
@@ -123,655 +111,21 @@ interface DatasetMeta {
   fileId: string | null;
   /** null when there's no legacy project to anchor the pointer to. */
   projectId: string | null;
-  storageBackend: StorageBackendType;
 }
 
-type StorageBackendType = 'postgres' | 's3';
 export type WriteMode = 'UPSERT' | 'REPLACE' | 'APPEND';
-
-// ============================================================================
-// STORAGE BACKEND INTERFACE
-// ============================================================================
-
-/**
- * Pluggable storage layer for dataset rows.
- *
- * Today: PostgresBackend (pg direct, multi-row INSERT).
- * Tomorrow: S3Backend (Parquet to R2/S3, read via DuckDB).
- *
- * Contract:
- *   - writeRows: persists batches from an async iterable. Caller controls memory.
- *   - readRows: returns batches as async iterable. Consumer pulls at their pace.
- *   - deleteRows: removes all rows for a dataset.
- *   - getRowCount: count without loading data.
- *   - upsertRows: insert-or-update by conflict key (dataset_id + row_index).
- */
-export interface StorageBackend {
-  /** Write row batches from an async iterable. Returns total rows + bytes written. */
-  writeRows(
-    datasetId: string,
-    transactionId: string,
-    batches: AsyncIterable<Record<string, any>[]>,
-    startIndex?: number,
-  ): Promise<{ rowsWritten: number; sizeBytes: number }>;
-
-  /** Upsert row batches — insert or update on (dataset_id, row_index) conflict. */
-  upsertRows(
-    datasetId: string,
-    transactionId: string,
-    batches: AsyncIterable<Record<string, any>[]>,
-    startIndex?: number,
-  ): Promise<{ rowsWritten: number; sizeBytes: number }>;
-
-  /**
-   * Capa 3 — high-throughput upsert via COPY FROM STDIN + temp table.
-   *
-   * Optional: backends without native COPY support (S3, file backends) leave
-   * this undefined and the writer falls back to upsertRows() automatically.
-   *
-   * Used for syncs estimated to ingest >= COPY_THRESHOLD rows. The temp-table
-   * pattern preserves the same UPSERT semantics as upsertRows() (conflict
-   * resolution on dataset_id + row_index) while bypassing the SQL parser
-   * for the bulk write — typically 5-10× faster on million-row tables.
-   */
-  upsertRowsCopy?(
-    datasetId: string,
-    transactionId: string,
-    batches: AsyncIterable<Record<string, any>[]>,
-    startIndex?: number,
-  ): Promise<{ rowsWritten: number; sizeBytes: number }>;
-
-  /** Delete all rows for a dataset. Returns count deleted. */
-  deleteRows(datasetId: string): Promise<number>;
-
-  /** Delete rows with row_index >= threshold (cleanup after REPLACE). */
-  deleteRowsBeyond(datasetId: string, maxIndex: number): Promise<number>;
-
-  /** Count rows without loading them. */
-  getRowCount(datasetId: string): Promise<number>;
-
-  /** Read rows as async iterable of batches. */
-  readRows(
-    datasetId: string,
-    options?: { limit?: number; offset?: number; batchSize?: number },
-  ): AsyncIterable<Record<string, any>[]>;
-}
-
-// ============================================================================
-// POSTGRES BACKEND
-// ============================================================================
-
-/**
- * PostgresBackend — pg direct via workerDb pool.
- *
- * Uses multi-row INSERT with VALUES for writes (~5ms per batch of 500).
- * Uses INSERT ... ON CONFLICT for upserts (no delete-all needed).
- * All operations go through the worker pool (20 connections, 2-5ms latency).
- *
- * WHY NOT supabaseAdmin:
- *   supabaseAdmin = PostgREST = HTTP per operation = 15-25ms overhead.
- *   workerDb = pg Pool = TCP connection = 2-5ms overhead.
- *   For 60 batches: 1.5s (HTTP) vs 0.3s (pg direct) = 5x difference.
- */
-class PostgresBackend implements StorageBackend {
-
-  async writeRows(
-    datasetId: string,
-    transactionId: string,
-    batches: AsyncIterable<Record<string, any>[]>,
-    startIndex: number = 0,
-  ): Promise<{ rowsWritten: number; sizeBytes: number }> {
-    let totalRows = 0;
-    let totalBytes = 0;
-    let currentIndex = startIndex;
-
-    for await (const batch of batches) {
-      if (batch.length === 0) continue;
-
-      const { bytes } = await this.insertBatch(datasetId, transactionId, batch, currentIndex);
-      totalRows += batch.length;
-      totalBytes += bytes;
-      currentIndex += batch.length;
-    }
-
-    return { rowsWritten: totalRows, sizeBytes: totalBytes };
-  }
-
-  async upsertRows(
-    datasetId: string,
-    transactionId: string,
-    batches: AsyncIterable<Record<string, any>[]>,
-    startIndex: number = 0,
-  ): Promise<{ rowsWritten: number; sizeBytes: number }> {
-    let totalRows = 0;
-    let totalBytes = 0;
-    let currentIndex = startIndex;
-
-    for await (const batch of batches) {
-      if (batch.length === 0) continue;
-
-      const { bytes } = await this.upsertBatch(datasetId, transactionId, batch, currentIndex);
-      totalRows += batch.length;
-      totalBytes += bytes;
-      currentIndex += batch.length;
-    }
-
-    return { rowsWritten: totalRows, sizeBytes: totalBytes };
-  }
-
-  async deleteRows(datasetId: string): Promise<number> {
-    const result = await workerDb.query(
-      `DELETE FROM dataset_rows WHERE dataset_id = $1`,
-      [datasetId]
-    );
-    return result.rowCount || 0;
-  }
-
-  async deleteRowsBeyond(datasetId: string, maxIndex: number): Promise<number> {
-    const result = await workerDb.query(
-      `DELETE FROM dataset_rows WHERE dataset_id = $1 AND row_index >= $2`,
-      [datasetId, maxIndex]
-    );
-    return result.rowCount || 0;
-  }
-
-  async getRowCount(datasetId: string): Promise<number> {
-    const result = await workerDb.query(
-      `SELECT COUNT(*)::int AS count FROM dataset_rows WHERE dataset_id = $1`,
-      [datasetId]
-    );
-    return result.rows[0]?.count || 0;
-  }
-
-  async *readRows(
-    datasetId: string,
-    options: { limit?: number; offset?: number; batchSize?: number } = {},
-  ): AsyncIterable<Record<string, any>[]> {
-    const batchSize = options.batchSize || 500;
-    const maxRows = options.limit || Infinity;
-    let offset = options.offset || 0;
-    let totalRead = 0;
-
-    while (totalRead < maxRows) {
-      const fetchSize = Math.min(batchSize, maxRows - totalRead);
-      const result = await workerDb.query(
-        `SELECT data FROM dataset_rows 
-         WHERE dataset_id = $1 
-         ORDER BY row_index 
-         LIMIT $2 OFFSET $3`,
-        [datasetId, fetchSize, offset]
-      );
-
-      if (result.rows.length === 0) break;
-
-      yield result.rows.map((r: any) => r.data);
-
-      totalRead += result.rows.length;
-      offset += result.rows.length;
-
-      if (result.rows.length < fetchSize) break;
-    }
-  }
-
-  // ──────────────────────────────────────────────────────────────────
-  // INTERNAL: Multi-row INSERT
-  // ──────────────────────────────────────────────────────────────────
-
-  private async insertBatch(
-    datasetId: string,
-    transactionId: string,
-    rows: Record<string, any>[],
-    startIndex: number,
-  ): Promise<{ bytes: number }> {
-    if (rows.length === 0) return { bytes: 0 };
-
-    // Build multi-row VALUES clause:
-    // INSERT INTO dataset_rows (dataset_id, transaction_id, row_index, data)
-    // VALUES ($1, $2, $3, $4), ($1, $2, $5, $6), ...
-    const values: any[] = [];
-    const placeholders: string[] = [];
-    let paramIdx = 3; // $1 = dataset_id, $2 = transaction_id
-
-    let totalBytes = 0;
-
-    for (let i = 0; i < rows.length; i++) {
-      const json = JSON.stringify(rows[i]);
-      totalBytes += json.length;
-      placeholders.push(`($1, $2, $${paramIdx}, $${paramIdx + 1}::jsonb)`);
-      values.push(startIndex + i, json);
-      paramIdx += 2;
-    }
-
-    const sql = `
-      INSERT INTO dataset_rows (dataset_id, transaction_id, row_index, data)
-      VALUES ${placeholders.join(', ')}
-    `;
-
-    await workerDb.query(sql, [datasetId, transactionId, ...values]);
-    return { bytes: totalBytes };
-  }
-
-  // ──────────────────────────────────────────────────────────────────
-  // INTERNAL: Multi-row UPSERT (ON CONFLICT)
-  // ──────────────────────────────────────────────────────────────────
-
-  private async upsertBatch(
-    datasetId: string,
-    transactionId: string,
-    rows: Record<string, any>[],
-    startIndex: number,
-  ): Promise<{ bytes: number }> {
-    if (rows.length === 0) return { bytes: 0 };
-
-    const values: any[] = [];
-    const placeholders: string[] = [];
-    let paramIdx = 3;
-
-    let totalBytes = 0;
-
-    for (let i = 0; i < rows.length; i++) {
-      const json = JSON.stringify(rows[i]);
-      totalBytes += json.length;
-      placeholders.push(`($1, $2, $${paramIdx}, $${paramIdx + 1}::jsonb)`);
-      values.push(startIndex + i, json);
-      paramIdx += 2;
-    }
-
-    // UPSERT: on conflict (dataset_id, row_index) → update data + transaction_id
-    // Requires UNIQUE INDEX on (dataset_id, row_index) — see migration note below
-    const sql = `
-      INSERT INTO dataset_rows (dataset_id, transaction_id, row_index, data)
-      VALUES ${placeholders.join(', ')}
-      ON CONFLICT (dataset_id, row_index)
-      DO UPDATE SET data = EXCLUDED.data, transaction_id = EXCLUDED.transaction_id
-    `;
-
-    await workerDb.query(sql, [datasetId, transactionId, ...values]);
-    return { bytes: totalBytes };
-  }
-
-  // ──────────────────────────────────────────────────────────────────
-  // CAPA 3 — Bulk UPSERT via COPY FROM STDIN + temp table
-  //
-  // ┌─────────────────────────────────────────────────────────────────┐
-  // │ Why this exists                                                 │
-  // ├─────────────────────────────────────────────────────────────────┤
-  // │ Multi-row INSERT VALUES (upsertBatch above) tops out around     │
-  // │ 30-50K rows/sec because Postgres has to parse the VALUES list,  │
-  // │ bind every parameter, and walk the executor for each row.       │
-  // │                                                                 │
-  // │ COPY FROM STDIN bypasses the parser entirely — rows are         │
-  // │ streamed directly into the storage layer. Throughput jumps to   │
-  // │ 150-500K rows/sec depending on row width. For million-row       │
-  // │ syncs that's the difference between 30 seconds and 4 minutes.   │
-  // │                                                                 │
-  // │ The catch: COPY does NOT support ON CONFLICT, so we can't       │
-  // │ upsert directly. The standard workaround is the temp-table      │
-  // │ pattern below — COPY into a temp table that lives only for the  │
-  // │ transaction, then INSERT...SELECT...ON CONFLICT to merge into   │
-  // │ the real dataset_rows. The merge is server-side and parallel.  │
-  // └─────────────────────────────────────────────────────────────────┘
-  //
-  // Lifecycle (per call):
-  //   1. withClient → checkout one pg PoolClient (held for the txn)
-  //   2. BEGIN
-  //   3. CREATE TEMP TABLE _stg_<random> (...) ON COMMIT DROP
-  //   4. COPY _stg FROM STDIN — stream every batch through the pipe
-  //      with proper backpressure (await 'drain' when write returns false)
-  //   5. INSERT INTO dataset_rows SELECT * FROM _stg ON CONFLICT DO UPDATE
-  //   6. COMMIT  → ON COMMIT DROP nukes the temp table
-  //   7. release → connection returns to the pool
-  //
-  // Failure paths:
-  //   - Stream error mid-COPY: destroy stream → ROLLBACK → throw
-  //   - Merge SQL fails: ROLLBACK → throw (caller retries via BullMQ)
-  //   - Empty input (zero batches): COMMIT cleanly with rowsWritten=0;
-  //     the empty INSERT...SELECT is a few ms of harmless overhead.
-  //
-  // COPY text format escaping:
-  //   The COPY text format uses backslash for escapes (\n, \t, \\, etc.).
-  //   JSON.stringify NEVER emits raw control chars in its output —
-  //   newlines/tabs/quotes inside string values get serialized as the
-  //   literal 2-char sequences \n, \t, \". So we only need to double
-  //   the literal backslashes that ARE in the JSON output (typically
-  //   from escaped chars or unicode). One regex pass handles it.
-  //   ──────────────────────────────────────────────────────────────────
-
-  async upsertRowsCopy(
-    datasetId: string,
-    transactionId: string,
-    batches: AsyncIterable<Record<string, any>[]>,
-    startIndex: number = 0,
-  ): Promise<{ rowsWritten: number; sizeBytes: number }> {
-    return workerDb.withClient(async (client) => {
-      let totalRows = 0;
-      let totalBytes = 0;
-      let currentIndex = startIndex;
-
-      // Random suffix so concurrent COPY calls on the same connection
-      // (shouldn't happen — withClient is single-tenant — but defense in
-      // depth) cannot collide on the temp table name.
-      const tempTable = `_stg_dataset_rows_${Math.random().toString(36).substring(2, 10)}`;
-
-      await client.query('BEGIN');
-
-      try {
-        // Temp table mirrors the real dataset_rows column types. We don't
-        // use `LIKE dataset_rows INCLUDING ALL` because that would copy
-        // indexes/constraints (we explicitly do NOT want a unique index
-        // on the staging table — collisions resolve at MERGE time, not
-        // at INSERT time).
-        await client.query(`
-          CREATE TEMP TABLE ${tempTable} (
-            dataset_id     uuid,
-            transaction_id uuid,
-            row_index      bigint,
-            data           jsonb
-          ) ON COMMIT DROP
-        `);
-
-        // Open the COPY pipe. pg-copy-streams' from() returns a Submittable
-        // Writable; client.query() with a Submittable returns it directly
-        // (instead of wrapping in a Promise<QueryResult> like a normal SQL).
-        const copyStream = client.query(
-          copyFrom(
-            `COPY ${tempTable} (dataset_id, transaction_id, row_index, data) ` +
-            `FROM STDIN WITH (FORMAT text)`
-          )
-        );
-
-        try {
-          // Stream the rows. We accumulate bytes and counts as we go so
-          // the consumer (writeDatasetStreaming) gets an accurate stats
-          // payload for transaction commit + dataset row_count update.
-          for await (const batch of batches) {
-            if (batch.length === 0) continue;
-
-            for (const row of batch) {
-              const json = JSON.stringify(row);
-              totalBytes += json.length;
-
-              // Escape backslashes for COPY text format. JSON.stringify
-              // never emits raw newlines/tabs (those become \n, \t as
-              // 2-char escapes inside the JSON string), so backslashes
-              // are the only character we need to double here.
-              const escaped = json.replace(/\\/g, '\\\\');
-
-              const line = `${datasetId}\t${transactionId}\t${currentIndex}\t${escaped}\n`;
-
-              // Backpressure: if write() returns false, the internal
-              // buffer is full and we MUST wait for 'drain' before
-              // pushing more data. Otherwise we OOM the Node process.
-              if (!copyStream.write(line)) {
-                await new Promise<void>((resolve, reject) => {
-                  const onDrain = () => {
-                    copyStream.off('error', onError);
-                    resolve();
-                  };
-                  const onError = (err: Error) => {
-                    copyStream.off('drain', onDrain);
-                    reject(err);
-                  };
-                  copyStream.once('drain', onDrain);
-                  copyStream.once('error', onError);
-                });
-              }
-
-              currentIndex++;
-              totalRows++;
-            }
-          }
-
-          // Signal end-of-stream to the COPY protocol and wait for the
-          // server to acknowledge that all rows landed in the temp table.
-          // 'finish' fires after the COPY protocol completes successfully;
-          // 'error' fires on any wire-protocol or constraint violation.
-          copyStream.end();
-          await new Promise<void>((resolve, reject) => {
-            const onFinish = () => {
-              copyStream.off('error', onError);
-              resolve();
-            };
-            const onError = (err: Error) => {
-              copyStream.off('finish', onFinish);
-              reject(err);
-            };
-            copyStream.once('finish', onFinish);
-            copyStream.once('error', onError);
-          });
-        } catch (streamErr) {
-          // Force-destroy the stream on any error to make sure the
-          // connection isn't stuck in COPY-IN mode. Without this the
-          // pool's release() would return a wedged client to the next
-          // caller.
-          try {
-            if (!copyStream.destroyed) copyStream.destroy();
-          } catch {
-            /* best effort */
-          }
-          throw streamErr;
-        }
-
-        // Merge the staging table into dataset_rows with the same UPSERT
-        // semantics as upsertBatch above. Server-side and parallelizable
-        // by Postgres — typically completes in <1s for million-row merges
-        // on a JSONB table with the (dataset_id, row_index) unique index.
-        await client.query(
-          `INSERT INTO dataset_rows (dataset_id, transaction_id, row_index, data)
-           SELECT dataset_id, transaction_id, row_index, data
-           FROM ${tempTable}
-           ON CONFLICT (dataset_id, row_index)
-           DO UPDATE SET data = EXCLUDED.data, transaction_id = EXCLUDED.transaction_id`
-        );
-
-        await client.query('COMMIT');
-      } catch (err) {
-        // ROLLBACK is best-effort: if it fails (e.g. connection already
-        // dead), the pool will quarantine the client on release.
-        try {
-          await client.query('ROLLBACK');
-        } catch {
-          /* best effort */
-        }
-        throw err;
-      }
-
-      return { rowsWritten: totalRows, sizeBytes: totalBytes };
-    });
-  }
-}
-
-// ============================================================================
-// S3 BACKEND (FUTURE — interface ready, implementation deferred)
-// ============================================================================
-
-// class S3Backend implements StorageBackend {
-//   /**
-//    * Future implementation:
-//    *   writeRows → serialize to Parquet/JSONL → PUT to R2/S3
-//    *   readRows → DuckDB.query(`SELECT * FROM read_parquet('s3://...')`)
-//    *   deleteRows → DELETE object from S3
-//    *
-//    * Auto-selected when dataset exceeds STORAGE_THRESHOLD rows.
-//    * dataset_rows gets a single pointer row: { storage: 's3', key: 'bucket/path' }
-//    *
-//    * Dependencies (install when needed):
-//    *   - @aws-sdk/client-s3 (or cloudflare R2 SDK)
-//    *   - duckdb (npm package, native binary)
-//    *   - @duckdb/node-api for async queries
-//    */
-// }
-
-// ============================================================================
-// BACKEND REGISTRY
-// ============================================================================
-
-const backends: Record<StorageBackendType, StorageBackend> = {
-  postgres: new PostgresBackend(),
-  s3: new PostgresBackend(), // Placeholder — swap with S3Backend when ready
-};
-
-function getBackend(type: StorageBackendType): StorageBackend {
-  return backends[type] || backends.postgres;
-}
-
-// Future: auto-select based on volume
-// const STORAGE_THRESHOLD = 100_000;
-// function selectBackend(estimatedRows: number, currentBackend: StorageBackendType): StorageBackendType {
-//   if (currentBackend === 's3') return 's3'; // Once on S3, stay on S3
-//   return estimatedRows > STORAGE_THRESHOLD ? 's3' : 'postgres';
-// }
 
 // ============================================================================
 // BATCH SIZE CONFIG
 // ============================================================================
 
 const BATCH_CONFIG = {
-  /** Rows per INSERT/UPSERT batch — sweet spot for pg with JSONB */
+  /** Filas por lote al envolver un array en el stream de `writeDataset`. */
   DEFAULT_BATCH_SIZE: 500,
-
-  /** Max parameters per query (Postgres limit is 65535, we stay well under) */
-  MAX_PARAMS: 10_000,
 };
 
-/**
- * Capa 3 — threshold above which writeDatasetStreaming dispatches to the
- * COPY FROM STDIN path instead of multi-row INSERT VALUES.
- *
- * Below ~5K rows the multi-row INSERT path wins because the temp-table /
- * BEGIN / COMMIT overhead of COPY (~50-100ms baseline) outweighs the
- * per-row throughput advantage. Above ~50K rows COPY pulls decisively
- * ahead — more rows we COPY, the bigger the win.
- *
- * 50K is the conservative default. Tunable via env var:
- *   DATASET_COPY_THRESHOLD=10000  → use COPY earlier (smaller syncs)
- *   DATASET_COPY_THRESHOLD=200000 → use COPY only for very large syncs
- */
 // ============================================================================
-// writeDatasetRowsPg — el control-plane + data-plane de PG, COMPARTIDO
-//
-// Extraído de DatasetWriter.writeDatasetStreaming sin cambiar su comportamiento.
-// Existe porque la puerta (lib/compute/junction.ts) necesita escribir Postgres y
-// NO debe volver a aprender a hacerlo: `write()` lanzaba en su brazo PG, y eso
-// ataba la migración de un escritor a que sus datasets estuvieran ya flipeados a
-// nativo — un empate, porque flipear exigía que el escritor tuviera brazo nativo
-// escrito a mano. Ver docs/architecture/junction-write-spectrum.md.
-//
-// Es el gemelo de `withNativeControlPlane` para el substrato legacy: abre la txn
-// del ledger, escribe las filas con la semántica del modo, limpia el sobrante de
-// un REPLACE y commitea. Lo que NO hace son las STATS del dataset: cada llamante
-// tiene las suyas (el sync reconcilia esquema y PK; la puerta no es autoridad de
-// esquema), así que se devuelven los números y decide el llamante.
-//
-// ⚠️ DEUDA CONOCIDA, no introducida aquí: este camino escribe `aborted` desde un
-// `catch`, que es exactamente el patrón que B1/B2 eliminó del lado Iceberg —
-// desde un catch no se distingue "no aterrizó" de "aterrizó y no supe apuntarlo",
-// y aquí las filas parciales YA están en `dataset_rows`. Se extrae TAL CUAL para
-// que este cambio sea un refactor puro; alinearlo con el invariante es ahora un
-// arreglo en UN sitio en vez de dos. Ver junction-b1b2-control-plane-repair.md.
-// ============================================================================
-
-export interface PgRowWriteOptions {
-  datasetId: string;
-  /** El backend de la fila `datasets` (default: postgres). */
-  storageBackend?: StorageBackendType;
-  batches: AsyncIterable<Record<string, any>[]>;
-  mode: WriteMode;
-  /** Se estampa en `metadata` de la txn del ledger (servicio, credencial, …). */
-  metadata?: Record<string, any>;
-  /** Pista de volumen: activa COPY FROM STDIN por encima del umbral. */
-  estimatedRows?: number;
-  /** Solo para los logs. */
-  label?: string;
-}
-
-export interface PgRowWriteResult {
-  transactionId: string;
-  rowsWritten: number;
-  sizeBytes: number;
-  /** Total de la tabla tras la escritura (APPEND suma; los demás reemplazan). */
-  finalRowCount: number;
-}
-
-export async function writeDatasetRowsPg(opts: PgRowWriteOptions): Promise<PgRowWriteResult> {
-  const { datasetId, batches, mode } = opts;
-  const label = opts.label ?? datasetId;
-  const backend = getBackend(opts.storageBackend ?? 'postgres');
-
-  const { data: txn, error: txnErr } = await supabaseAdmin
-    .from('dataset_transactions')
-    .insert({
-      dataset_id: datasetId,
-      type: mode === 'APPEND' ? 'APPEND' : 'SNAPSHOT',
-      status: 'open',
-      metadata: {
-        write_mode: mode,
-        triggered_at: new Date().toISOString(),
-        ...(opts.metadata ?? {}),
-      },
-    })
-    .select('id')
-    .single();
-  if (txnErr || !txn) {
-    throw new Error(`[pg-row-write] ledger txn open failed: ${txnErr?.message ?? 'no row'}`);
-  }
-  const txnId = txn.id as string;
-
-  try {
-    let startIndex = 0;
-    if (mode === 'APPEND') startIndex = await backend.getRowCount(datasetId);
-
-    let result: { rowsWritten: number; sizeBytes: number };
-    const estimatedRows = Number(opts.estimatedRows ?? 0);
-    const useCopy =
-      (mode === 'UPSERT' || mode === 'REPLACE') &&
-      estimatedRows >= COPY_THRESHOLD &&
-      typeof backend.upsertRowsCopy === 'function';
-
-    if (useCopy) {
-      result = await backend.upsertRowsCopy!(datasetId, txnId, batches, startIndex);
-    } else if (mode === 'UPSERT' || mode === 'REPLACE') {
-      result = await backend.upsertRows(datasetId, txnId, batches, startIndex);
-    } else {
-      result = await backend.writeRows(datasetId, txnId, batches, startIndex);
-    }
-
-    if (mode === 'REPLACE' && result.rowsWritten > 0) {
-      const deleted = await backend.deleteRowsBeyond(datasetId, result.rowsWritten);
-      if (deleted > 0) {
-        workerLogger.debug({ label, deleted }, `🧹 [pg-row-write] REPLACE cleanup: ${deleted} stale rows`);
-      }
-    }
-
-    await supabaseAdmin
-      .from('dataset_transactions')
-      .update({
-        status: 'committed',
-        row_count: result.rowsWritten,
-        size_bytes: result.sizeBytes,
-        committed_at: new Date().toISOString(),
-      })
-      .eq('id', txnId);
-
-    return {
-      transactionId: txnId,
-      rowsWritten: result.rowsWritten,
-      sizeBytes: result.sizeBytes,
-      finalRowCount: mode === 'APPEND' ? startIndex + result.rowsWritten : result.rowsWritten,
-    };
-  } catch (writeErr) {
-    await supabaseAdmin.from('dataset_transactions').update({ status: 'aborted' }).eq('id', txnId);
-    throw writeErr;
-  }
-}
-
-const COPY_THRESHOLD = parseInt(
-  process.env.DATASET_COPY_THRESHOLD || '50000',
-  10,
-);
-
-// ============================================================================
-// DATASET WRITER v3.0
+// DATASET WRITER v4.0
 // ============================================================================
 
 export class DatasetWriter {
@@ -1033,25 +387,22 @@ export class DatasetWriter {
       const displayName = metadata?.display_name as string | undefined;
       const contentType = (metadata?.content_type as 'table' | 'page' | 'file') || 'table';
       const dataset = await this.findOrCreateDataset(datasetName, columns, displayName, contentType, foreignKeys);
-      const isNew = !this.datasetCache.has(datasetName) || dataset.storageBackend === 'postgres';
 
-      // ── Stage 0c write seam (doc 04 §3) ──
-      // Resolve, per dataset, whether this write lands in Postgres (today) or as
-      // a snapshot straight to the Iceberg lakehouse. Defaults to `pg`, so this
-      // is a no-op for every dataset until one is flipped via lakehouse_write_flags.
-      // workspaceId only sharpens workspace-scoped flag overrides; resolve still
-      // works (global/dataset scope) if it can't be determined.
+      // ── El desvío ──
+      // El destino ya no lo decide un flag: lo decide la CAPACIDAD del puerto
+      // (`write-router.ts` → `mode = spec.maxMode`). Los tres puertos del sync
+      // declaran `iceberg_native`, así que esto resuelve a `iceberg` SIEMPRE.
+      // Se sigue resolviendo —en vez de llamar al brazo nativo a pelo— porque es
+      // donde el puerto queda registrado en el log y en el ledger.
       let sinkWorkspaceId: string | null = null;
       try {
         sinkWorkspaceId = await this.ensureWorkspaceId();
       } catch {
-        /* metadata-only: leave null, flag still resolves at global/dataset scope */
+        /* metadata-only: leave null, el puerto resuelve igual */
       }
       const sink = await resolveDatasetRowSink(writerIdForWriteMode(mode), dataset.id, {
         workspaceId: sinkWorkspaceId,
       });
-      // Reveal the routing decision on EVERY sync write — this is the line that tells
-      // you, per dataset, whether the worker is writing R2 or Postgres and WHY.
       workerLogger.info(
         {
           datasetName, datasetId: dataset.id, writer: sink.writerId,
@@ -1062,53 +413,19 @@ export class DatasetWriter {
       if (sink.sink === 'iceberg') {
         return this.writeDatasetIcebergNative(datasetName, dataset, columns, batches, mode, sink, metadata, foreignKeys);
       }
-      // PG path: expected ONLY for dataset-scoped `pg` pins (pipeline inputs, deferred
-      // to Karma). A normal sync landing here means the flip didn't reach this worker
-      // (stale process / flag-load failure) — surface it loudly instead of silently
-      // writing dataset_rows.
-      workerLogger.warn(
-        { datasetName, datasetId: dataset.id, writer: sink.writerId, mode: sink.mode, reason: sink.reason },
-        `🐘 [DatasetWriter] PG path for ${datasetName} (writer=${sink.writerId}, mode=${sink.mode}) — dataset_rows WILL be written. Expected only for a pipeline-input pin; otherwise the R2 flip is NOT active on this worker (restart it / check lakehouse_write_flags).`,
+
+      // ⛔ No hay brazo PG. El plano de datos de Postgres se demolió el 2026-07-31
+      // (`dataset_rows`, migración 20261262) y con él se fue el escritor que vivía
+      // aquí. Un `pg` en este punto sólo puede venir de haberle bajado el `maxMode`
+      // a un puerto del sync, y aceptar la escritura sería prometer una durabilidad
+      // que no existe: no hay tabla debajo.
+      //
+      // Se falla en voz alta, igual que `ingest.stream` (410) y `row.edit` (409).
+      throw new Error(
+        `[DatasetWriter] sink=pg para ${datasetName} (writer=${sink.writerId}, mode=${sink.mode}, ` +
+          `${sink.reason}): el plano de datos de Postgres NO EXISTE. Devuelve el puerto a ` +
+          `maxMode=iceberg_native en lib/lakehouse/port-registry.ts.`,
       );
-
-      // El control-plane + la escritura de filas viven en `writeDatasetRowsPg`
-      // (mismo fichero, arriba): el sync y LA PUERTA comparten exactamente este
-      // camino, así que Postgres se escribe en un solo sitio.
-      const result = await writeDatasetRowsPg({
-        datasetId: dataset.id,
-        storageBackend: dataset.storageBackend,
-        batches,
-        mode,
-        estimatedRows: Number(metadata?.estimated_rows ?? 0),
-        label: datasetName,
-        metadata: {
-          service: this.serviceType,
-          credential_id: this.credentialId,
-          ...(metadata ?? {}),
-        },
-      });
-
-      // ── Update dataset stats ── (específico del sync: reconcilia esquema y PK)
-      await this.updateDatasetStats(
-        dataset.id, columns, result.finalRowCount, result.sizeBytes, foreignKeys,
-      );
-
-      workerLogger.info({
-        datasetName, datasetId: dataset.id,
-        rows: result.rowsWritten, bytes: result.sizeBytes,
-        mode, isNew, backend: dataset.storageBackend,
-      }, `✅ [DatasetWriter] ${mode}: ${datasetName} (${result.rowsWritten} rows)`);
-
-      // Cache after successful write
-      this.datasetCache.set(datasetName, dataset);
-
-      return {
-        datasetId: dataset.id,
-        transactionId: result.transactionId,
-        rowsWritten: result.rowsWritten,
-        sizeBytes: result.sizeBytes,
-        isNew,
-      };
 
     } catch (err: any) {
       workerLogger.error({ datasetName, error: err.message },
@@ -1204,12 +521,13 @@ export class DatasetWriter {
 
   /**
    * Resolve a table's dataset + workspace + write-sink UP FRONT, before any stream is
-   * built, so the caller (handleFullSync) can decide whether this table writes
-   * iceberg_native (→ partitionable fan-out) or Postgres (→ sequential single stream).
-   * Reuses findOrCreateDataset (the prewarm cache already holds the row) +
-   * resolveDatasetRowSink exactly as writeDatasetStreaming does internally. Returns null
-   * when there's no output folder. Called only for large fan-out CANDIDATE tables, so the
-   * extra flag read stays off the small-table hot path.
+   * built, so the caller (handleFullSync) can decide whether this table goes por el
+   * fan-out particionado o por un único stream secuencial.
+   *
+   * ⚠️ El sink ya no elige SUBSTRATO —sólo hay uno— pero se sigue resolviendo aquí: es
+   * lo que decide el RÉGIMEN de ejecución, y `writeDatasetStreaming` lo resuelve
+   * igual por dentro. Reusa findOrCreateDataset (el prewarm ya tiene la fila).
+   * Devuelve null si no hay carpeta de salida.
    */
   async resolveDatasetSink(
     datasetName: string,
@@ -1438,7 +756,7 @@ export class DatasetWriter {
       // satélite, así que aquí no queda nada que limpiar a mano.
       if (err?.code === '23505') {
         let refetch = supabaseAdmin.from('datasets')
-          .select('id, file_id, project_id, storage_backend, sync_file_id')
+          .select('id, file_id, project_id, sync_file_id')
           .eq('workspace_id', workspaceId)
           .eq('name', datasetName);
         refetch = targetSchemaId
@@ -1463,7 +781,6 @@ export class DatasetWriter {
       id: created.datasetId,
       fileId: created.fileId,
       projectId: this.projectId,
-      storageBackend: 'postgres',
     };
     this.datasetCache.set(datasetName, meta);
     workerLogger.info(
@@ -1474,7 +791,7 @@ export class DatasetWriter {
   }
 
   private async adoptCoordinate(
-    existing: { id: string; file_id: string | null; project_id: string | null; storage_backend: string | null },
+    existing: { id: string; file_id: string | null; project_id: string | null },
     datasetName: string,
     contentType: 'table' | 'page' | 'file',
     fileType: string,
@@ -1494,7 +811,6 @@ export class DatasetWriter {
       id: existing.id,
       fileId: existing.file_id,
       projectId: existing.project_id,
-      storageBackend: (existing.storage_backend || 'postgres') as DatasetMeta['storageBackend'],
     };
     this.datasetCache.set(datasetName, meta);
     return meta;
@@ -1549,7 +865,7 @@ export class DatasetWriter {
     const targetSchemaId = await this.ensureTargetSchemaId();
 
     let lookup = supabaseAdmin.from('datasets')
-      .select('id, file_id, project_id, storage_backend, sync_file_id')
+      .select('id, file_id, project_id, sync_file_id')
       .eq('workspace_id', workspaceId)
       .eq('name', datasetName);
     lookup = targetSchemaId
@@ -1654,7 +970,11 @@ export class DatasetWriter {
       schema: seedCols,
       column_count: seedCols.length,
       content_type: contentType,
-      storage_backend: 'postgres', // Default — future: auto-select
+      // ⚠️ MIENTE, y está medido: los bytes de este dataset van a R2, no a Postgres.
+      // La columna es NOT NULL DEFAULT 'postgres' y nunca aprendió a decir `iceberg`
+      // — ver docs/architecture/pasarela.md. Se sigue escribiendo tal cual porque
+      // corregirla es un cambio de plano de datos, no de este escritor.
+      storage_backend: 'postgres',
       // Warehouse placement: the resolved target coordinate schema (same one
       // the lookup above deduped by). NULL only if main.default couldn't be
       // resolved → the DB trigger `warehouse_dataset_schema()` assigns it.
@@ -1681,7 +1001,7 @@ export class DatasetWriter {
       // the winner and adopt it instead of failing the sync.
       if ((dsErr as any).code === '23505') {
         let refetch = supabaseAdmin.from('datasets')
-          .select('id, file_id, project_id, storage_backend, sync_file_id')
+          .select('id, file_id, project_id, sync_file_id')
           .eq('workspace_id', workspaceId)
           .eq('name', datasetName);
         refetch = targetSchemaId
@@ -1706,7 +1026,6 @@ export class DatasetWriter {
       id: dataset!.id,
       fileId: file?.id ?? null,
       projectId: this.projectId,
-      storageBackend: 'postgres',
     };
     this.datasetCache.set(datasetName, meta);
 
@@ -1818,15 +1137,18 @@ export class DatasetWriter {
       query = query.eq('credential_id', this.credentialId);
     }
 
-    const { data, error } = await query.select('id, file_id, storage_backend');
+    const { data, error } = await query.select('id, file_id');
     if (error || !data) return 0;
 
-    // Delete rows via appropriate backend
+    // Sólo el puntero del plano de Files. Las filas del dataset viven en R2 y su
+    // ciclo de vida es del catálogo, no de este borrado: aquí no hay nada que
+    // borrar desde que `dataset_rows` dejó de existir.
+    //
+    // ⚠️ DEUDA CONOCIDA, medida al retirar el brazo PG: esto NO suelta la tabla
+    // Iceberg ni sus bytes. Un `deleteAll()` deja hoy la tabla huérfana en el
+    // catálogo. Es el mismo hueco que T·1·b encontró por el otro lado (soltar no
+    // reconcilia Index) — ver ingesta-como-query-approach.md §4·ter.
     for (const ds of data) {
-      const backend = getBackend(ds.storage_backend || 'postgres');
-      await backend.deleteRows(ds.id).catch(() => {});
-
-      // Delete project_file
       await supabaseAdmin.from('project_files')
         .delete().eq('id', ds.file_id).then(() => {});
     }
@@ -1835,33 +1157,3 @@ export class DatasetWriter {
     return data.length;
   }
 }
-
-// ============================================================================
-// REQUIRED MIGRATION
-// ============================================================================
-
-/**
- * Before deploying v3.0, run this migration:
- *
- * -- 1. Add unique index for UPSERT support
- * CREATE UNIQUE INDEX IF NOT EXISTS idx_dataset_rows_dataset_row
- *   ON dataset_rows (dataset_id, row_index);
- *
- * -- 2. Add storage_backend column to datasets
- * ALTER TABLE datasets
- *   ADD COLUMN IF NOT EXISTS storage_backend TEXT NOT NULL DEFAULT 'postgres';
- *
- * -- 3. Add index for deleteRowsBeyond
- * CREATE INDEX IF NOT EXISTS idx_dataset_rows_dataset_index
- *   ON dataset_rows (dataset_id, row_index);
- *
- * -- 4. (Optional) Add storage_path for future S3 backend
- * ALTER TABLE datasets
- *   ADD COLUMN IF NOT EXISTS storage_path TEXT;
- *
- * Notes:
- *   - Index #1 is REQUIRED for ON CONFLICT to work
- *   - Index #3 may already be covered by #1 (unique index doubles as btree)
- *   - Run CONCURRENTLY on production to avoid table lock:
- *     CREATE UNIQUE INDEX CONCURRENTLY ...
- */

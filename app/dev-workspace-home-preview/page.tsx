@@ -127,6 +127,7 @@ export default function DevWorkspaceHomePreview() {
         onLaunchApp={(id) => setLastAction(`launch ${id}`)}
         onOpenCatalog={() => setLastAction('open catalog')}
         onConnectSource={() => setLastAction('connect source')}
+        organizationName="Acme Corp"
       />
     </div>
   );

@@ -173,3 +173,9 @@ main().catch((e) => {
   console.error(`\n${(e as Error).message}`);
   process.exit(1);
 });
+
+// ⚠️ `export {}` convierte este fichero en MÓDULO. Sin él TypeScript lo trata como un
+// script de scope GLOBAL, y sus constantes (`BASE`, `forma`, `fallos`…) chocan con las de
+// los hermanos de su carpeta: errores `TS2451`/`TS2393` que no son de ningún script en
+// particular sino de compartir espacio de nombres. No cambia lo que hace.
+export {};

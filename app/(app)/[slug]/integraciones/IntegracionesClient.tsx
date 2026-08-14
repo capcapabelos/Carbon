@@ -22,12 +22,13 @@ import { useDarkMode } from '@/context/DarkModeContext';
 import { useUser, useAuth } from '@clerk/nextjs';
 import { useIntegrationStatus } from '@/hooks/useIntegrationStatus';
 import { Button, IconButton } from '@carbon/react';
-import { Add, ArrowLeft, DataBase } from '@carbon/icons-react';
+import { Add, ArrowLeft, DataBase, Locked } from '@carbon/icons-react';
 
 import { IntegrationRegistry, IntegrationDefinition } from './lib/registry';
 import ConnectionOverview from '@/components/sources-carbon/ConnectionOverview';
 import type { ConnectedSource } from '@/components/sources-carbon/ConnectionOverview';
 import SourcesList from '@/components/sources-carbon/SourcesList';
+import sourcesStyles from '@/components/sources-carbon/sources.module.css';
 import NewSourceSelector, { getProtocolLabel } from '@/components/sources-carbon/NewSourceSelector';
 import SourceSetupWizard from '@/components/sources-carbon/newsource/SourceSetupWizard';
 import type { SourceConfig } from '@/components/sources-carbon/newsource/SourceSetupWizard';
@@ -36,14 +37,13 @@ import AppTopBar from '@/components/workspace-carbon/shared/AppTopBar';
 import PlatformSidebar, { PLATFORM_SIDEBAR_WIDTH, PLATFORM_SIDEBAR_WIDTH_COLLAPSED } from '@/components/platform-shell/PlatformSidebar';
 import { usePersistedSidebarExpanded } from '@/components/platform-shell/usePersistedSidebarExpanded';
 import { useWorkspaceSlug } from '@/lib/workspace/useWorkspaceSlug';
-import { buildWorkspacePath } from '@/lib/workspace/url';
-import { workspaceShellViewPath } from '@/lib/workspace/openInWorkspaceShell';
+import { platformNavHref } from '@/lib/workspace/openInWorkspaceShell';
 
 // ============================================================================
 // TYPES
 // ============================================================================
 
-type ActiveView = 'overview' | 'sources' | 'new-source' | 'setup-source' | 'source-detail';
+type ActiveView = 'overview' | 'sources' | 'secrets' | 'new-source' | 'setup-source' | 'source-detail';
 
 interface IntegracionesClientProps {
   initialView?: string;
@@ -73,7 +73,22 @@ interface IntegracionesClientProps {
 const MAIN_TABS: { id: ActiveView; label: string }[] = [
   { id: 'overview', label: 'Ingestion Pipeline' },
   { id: 'sources', label: 'Sources' },
+  { id: 'secrets', label: 'Secrets' },
 ];
+
+// Stub — sin backend todavía (ver plan). Reutiliza el patrón de empty-state
+// de SourcesList en vez de duplicar CSS o tocar el legacy integrations.module.css.
+function SecretsEmptyState() {
+  return (
+    <div className={sourcesStyles.emptyStateFull}>
+      <Locked size={32} className={sourcesStyles.emptyStateIcon} />
+      <h3 className={sourcesStyles.emptyStateTitle}>Secrets</h3>
+      <p className={sourcesStyles.emptyStateDesc}>
+        Próximamente: guardá credenciales y tokens reutilizables para tus fuentes de datos.
+      </p>
+    </div>
+  );
+}
 
 // ============================================================================
 // MAIN COMPONENT
@@ -123,22 +138,13 @@ export default function IntegracionesClient({
     ? (sidebarExpanded ? PLATFORM_SIDEBAR_WIDTH : PLATFORM_SIDEBAR_WIDTH_COLLAPSED)
     : undefined;
   const handleSidebarNavigate = useCallback((id: string) => {
-    if (id === 'home') {
-      router.push(buildWorkspacePath(slug, '/dashboard'));
-    } else if (id === 'catalog.warehouse-explorer') {
-      router.push(buildWorkspacePath(slug, '/warehouse'));
-    } else if (id === 'sql.sql-editor') {
-      router.push(workspaceShellViewPath(slug, 'sql-editor'));
-    } else if (id === 'projects.workspaces') {
-      router.push(workspaceShellViewPath(slug, 'workspace-home'));
-    } else if (id === 'data.ingestion') {
-      router.push(workspaceShellViewPath(slug, 'integrations'));
-    }
+    const href = platformNavHref(id, slug);
+    if (href) router.push(href);
   }, [router, slug]);
 
   // ── Navigation ──
   const canRestoreDeep = initialView === 'source-detail' && initialIntegrationId && initialCredentialId;
-  const safeInitialView = (initialView === 'overview' || initialView === 'sources' || initialView === 'new-source') ? initialView as ActiveView
+  const safeInitialView = (initialView === 'overview' || initialView === 'sources' || initialView === 'secrets' || initialView === 'new-source') ? initialView as ActiveView
     : canRestoreDeep ? 'source-detail' as ActiveView : 'overview';
 
   const [activeView, setActiveView] = useState<ActiveView>(safeInitialView);
@@ -590,7 +596,7 @@ export default function IntegracionesClient({
 
   const navSegments: { label: string; logo?: string; onClick?: () => void }[] = [];
 
-  if (activeView === 'overview' || activeView === 'sources') {
+  if (activeView === 'overview' || activeView === 'sources' || activeView === 'secrets') {
     navSegments.push({ label: 'Ingestion Pipeline' });
   } else if (activeView === 'new-source') {
     navSegments.push({ label: 'Ingestion Pipeline', onClick: () => setActiveView('overview') });
@@ -622,12 +628,12 @@ export default function IntegracionesClient({
         iconColor="#2D8659"
         content={
           <>
-            {activeView !== 'overview' && activeView !== 'sources' && (
+            {activeView !== 'overview' && activeView !== 'sources' && activeView !== 'secrets' && (
               <IconButton kind="ghost" size="sm" label="Back" onClick={handleNavBack} className={topbarStyles.backBtn}>
                 <ArrowLeft size={16} />
               </IconButton>
             )}
-            {(activeView === 'overview' || activeView === 'sources') ? (
+            {(activeView === 'overview' || activeView === 'sources' || activeView === 'secrets') ? (
               <nav className={topbarStyles.tabs}>
                 {MAIN_TABS.map(tab => (
                   <button
@@ -675,6 +681,7 @@ export default function IntegracionesClient({
       <div className={styles.contentArea}>
         {activeView === 'overview' && <ConnectionOverview recentSources={connectedSources} onNewSource={handleNewSource} onSelectSource={handleSelectExistingSource} onUploadStatic={onUploadStatic} onGenerateTestData={onGenerateTestData} />}
         {activeView === 'sources' && <SourcesList sources={connectedSources} onNewSource={handleNewSource} onSelectSource={handleSelectExistingSource} onEditSource={handleEditSource} onMoveToTrash={handleMoveSourceToTrash} onDisconnect={handleDisconnect} />}
+        {activeView === 'secrets' && <SecretsEmptyState />}
         {activeView === 'new-source' && <NewSourceSelector onBack={handleBackFromSelector} onSelectSource={handleSelectSourceType} hideHeader />}
         {activeView === 'setup-source' && selectedIntegration && (
           <SourceSetupWizard integration={selectedIntegration} onBack={handleBackFromSetup} onComplete={handleSetupComplete} userId={userId} oauthConnected={oauthConnected} resumeStep={resumeWizardStep} hideHeader onSourceNameChange={setWizardSourceName} />

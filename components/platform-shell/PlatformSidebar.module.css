@@ -77,6 +77,30 @@
   padding: 0;
 }
 
+/* Hoja declarada en el menú pero todavía sin pantalla detrás (ver
+   `isPlatformNavEnabled` en lib/workspace/platformNav.ts). Se sigue viendo
+   —el menú enseña hacia dónde va la plataforma— pero deja de fingir que
+   navega: sin hover, sin cursor de enlace. `pointer-events` queda ACTIVO a
+   propósito para que el `title` pueda explicar por qué no responde.
+
+   `!important` en el hover: Carbon lo pinta con
+   `.cds--side-nav__menu a.cds--side-nav__link:not(…):not(…):hover`, un
+   compuesto que una clase de módulo no gana por especificidad sin
+   encadenarse hasta volverse ilegible. La clase la recibe el <li>
+   (`SideNavMenuItem` la aplica ahí, no al <a>), de ahí el descendiente. */
+
+.navLeafDisabled :global(.cds--side-nav__link) {
+  cursor: default;
+}
+
+.navLeafDisabled :global(.cds--side-nav__link):hover {
+  background-color: transparent !important;
+}
+
+.navLeafDisabled :global(.cds--side-nav__link-text) {
+  color: var(--cds-text-disabled) !important;
+}
+
 /* ── Pie: organización, tema, cuenta ─────────────────────────────────────
    Fuera de `SideNavItems` a propósito — son filas "tarjeta" (fondo propio,
    radio), no enlaces de navegación planos, así que no encajan en las clases

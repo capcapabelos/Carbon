@@ -74,9 +74,33 @@ export function routeCatalogRequest(method: string, segments: string[]): RoutedR
   const m = method.toUpperCase();
   const [head, nsRaw, kind, tableRaw, ...rest] = segments;
 
-  // Nada más allá de {table}: `/metrics`, `/credentials`, `/plan`… no se gobiernan
-  // todavía, así que no se sirven. Mejor un 404 honesto que un agujero.
-  if (rest.length > 0) return null;
+  // ⭐⭐⭐ S·1 · EL SCAN PLANNING — el único sufijo que se gobierna.
+  //
+  // Iceberg 1.11 movió la planificación al servidor: el motor manda el filtro y el
+  // catálogo devuelve los ficheros que hay que leer. Es **la superficie donde la política
+  // de fila deja de depender del motor**, así que se gobierna en vez de cerrarse.
+  //
+  // 🪤 **La ruta es `/scan`, NO `/plan`.** El servidor ANUNCIA `…/tables/{table}/plan` en
+  // su `/v1/config` (la constante `V1_SUBMIT_TABLE_SCAN_PLAN` de la spec) y **registra
+  // `{table}/scan`** — medido el 2026-08-14 abriendo el jar, después de que ocho variantes
+  // de `/plan` dieran 404 y se concluyera por error que no lo servía. Si algún día el
+  // servidor honra su propio anuncio, aquí se añade `plan` como alias; hasta entonces,
+  // aceptar `/plan` sería enrutar hacia un 404.
+  //
+  // ⚠️ El resto de sufijos siguen SIN servirse: `/metrics`, `/credentials`… Un `null` aquí
+  // es un 404 gobernado, no un proxy a ciegas — reenviar lo que no entendemos sería abrir
+  // un túnel por la puerta que se supone que lo cierra.
+  if (rest.length > 0) {
+    const esScan =
+      m === 'POST' && head === 'namespaces' && kind === 'tables' &&
+      tableRaw !== undefined && rest.length === 1 && rest[0] === 'scan';
+    if (!esScan) return null;
+    return {
+      operation: 'planTableScan',
+      namespace: decodeNamespace(nsRaw!),
+      table: decodeURIComponent(tableRaw),
+    };
+  }
   if (head !== 'namespaces') return null;
 
   // /v1/namespaces

@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Versión** | **v1.0** — primera imagen trazada en código y medida en producción |
+| **Versión** | **v1.1** — el ciclo de vida COMPLETO: crea, compensa y reconcilia |
 | **Estado** | 🏁 **Viva y aplicando** … **para 1 de los 4 carriles** |
-| **Última medición** | **2026-08-12** |
+| **Última medición** | **2026-08-13** — `scripts/warehouse/t10-resolucion-coordenada.ts` |
 
 ---
 
@@ -63,6 +63,9 @@
 | ⭐ **Lo que no se sabe traducir, se NIEGA** | Un nombre que no casa devuelve `unknown-table` … salvo los **nombres lógicos**, que sí se resuelven contra Index, y los que no resuelven **se reenvían tal cual** para que muera en el catálogo con su error estándar |
 | ⭐ **La metadata NO es menos sensible** | `.snapshots`, `.files`, `.history` llegan con la tabla base en el namespace. Se traducen al dataset y se autorizan **con el privilegio de siempre** |
 | ⭐ **Materializa antes de reenviar** | Un `createTable` da de alta el dataset en Index y **sólo entonces** reenvía, con el nombre físico que ella misma acuñó. Con **compensación** si el upstream falla (`compensateMaterialise`) |
+| ⭐⭐⭐ **Resuelve por COORDENADA, no por ubicación** | **T·1·0** — `physicalFromLogical` busca por `(workspace, schema_id, name)`, la MISMA clave con la que `materializeTable` comprueba la colisión. Antes buscaba por `iceberg_namespace`, que es *dónde viven los bytes*: coincidían sólo mientras existió el espejo, y sin él **8 de 8 tablas divergentes eran invisibles — 7 creadas por la propia cara** |
+| ⭐⭐ **Compensa también los fallos POSTERIORES** | **T·1·a** — un CTAS atómico son tres operaciones y el fallo puede llegar en otra petición. Se compensa **preguntando al catálogo** si la tabla existe, nunca infiriéndolo del `!res.ok`: la duda no borra |
+| ⭐⭐ **Soltar suelta de Index** | **T·1·b** — un `dropTable` aceptado retira la fila (y su puntero de Files). Sin esto el `CREATE` siguiente chocaba con un fantasma que el motor había creado y no podía deshacer |
 
 ---
 

@@ -14,6 +14,11 @@
   flex-wrap: wrap;
 }
 
+.nameField,
+.descriptionField {
+  width: 100%;
+}
+
 .search {
   width: 100%;
 }

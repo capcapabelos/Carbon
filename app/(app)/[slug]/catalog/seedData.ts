@@ -4,7 +4,7 @@
 // data-catalog domain knowledge, not from any real schema in this repo.
 // Nothing here is fetched, queried, or persisted.
 
-import type { CatalogColumn, CatalogDatabase, CatalogSampleRow, CatalogTable, GovernanceStatus, TableKind } from './types';
+import type { CatalogColumn, CatalogDatabase, CatalogSampleRow, CatalogTable, CatalogTagDef, GovernanceStatus, TableKind, TagAssignee } from './types';
 
 // ── Column builder ──────────────────────────────────────────────────────
 
@@ -587,3 +587,58 @@ function buildSampleRows(table: CatalogTable, count = 6): CatalogSampleRow[] {
 export const SAMPLE_ROWS_BY_TABLE_ID: Record<string, CatalogSampleRow[]> = Object.fromEntries(
   SEED_DATABASES.flatMap((db) => db.schemas.flatMap((schema) => schema.tables.map((table) => [table.id, buildSampleRows(table)]))),
 );
+
+// ── Group registry (TagFormModal's "roles or groups" picker) ───────────
+// Plausible named groups, same invented-but-realistic spirit as the rest
+// of this seed data — no relation to the real, persisted Groups feature
+// (components/workspace/tabs/organization/GroupsSection.tsx, backed by
+// workspace_groups in Supabase). That one is live org data; this one is a
+// static option list for a visual-only modal.
+
+export const SEED_GROUPS: TagAssignee[] = [
+  { id: 'group:data-engineering', label: 'Data Engineering', kind: 'group' },
+  { id: 'group:analytics', label: 'Analytics', kind: 'group' },
+  { id: 'group:finance', label: 'Finance', kind: 'group' },
+  { id: 'group:security-compliance', label: 'Security & Compliance', kind: 'group' },
+];
+
+// ── Tag registry (Governance › Tags) ────────────────────────────────────
+// One definition per bare string already used in SEED_DATABASES' `tags:
+// []` arrays — every existing tag resolves to a real registry entry, none
+// orphaned. Colors are Carbon's own palette (see TAG_COLOR_OPTIONS),
+// distinct per tag purely so the Tags home reads at a glance. Assignees
+// are empty except where restricting who can apply the tag is itself part
+// of the tag's point (pii, pii-adjacent, financial).
+
+export const SEED_TAGS: CatalogTagDef[] = [
+  { id: 'core', name: 'core', color: 'blue', description: 'Foundational tables other assets depend on.', assignees: [] },
+  {
+    id: 'pii',
+    name: 'pii',
+    color: 'red',
+    description: 'Contains personally identifiable information — access is restricted.',
+    assignees: [
+      { id: 'role:owner', label: 'Owner', kind: 'role' },
+      { id: 'role:admin', label: 'Admin', kind: 'role' },
+      { id: 'group:security-compliance', label: 'Security & Compliance', kind: 'group' },
+    ],
+  },
+  {
+    id: 'pii-adjacent',
+    name: 'pii-adjacent',
+    color: 'purple',
+    description: "Doesn't hold PII directly, but sits next to tables that do.",
+    assignees: [{ id: 'group:security-compliance', label: 'Security & Compliance', kind: 'group' }],
+  },
+  {
+    id: 'financial',
+    name: 'financial',
+    color: 'teal',
+    description: 'Financial or billing data subject to extra review.',
+    assignees: [{ id: 'group:finance', label: 'Finance', kind: 'group' }],
+  },
+  { id: 'reporting', name: 'reporting', color: 'cyan', description: 'Feeds dashboards and scheduled reports.', assignees: [] },
+  { id: 'high-volume', name: 'high-volume', color: 'green', description: 'Large tables — mind the cost of a full scan.', assignees: [] },
+  { id: 'raw', name: 'raw', color: 'cool-gray', description: 'Unprocessed ingestion output, not yet curated.', assignees: [] },
+  { id: 'legacy', name: 'legacy', color: 'gray', description: "Kept for compatibility; new work shouldn't depend on it.", assignees: [] },
+];

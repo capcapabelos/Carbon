@@ -140,8 +140,8 @@ hay que preguntarse **de quién son**, y ahí la mitad del trabajo desaparece:
 
 | Clase | Ficheros | Qué hacer |
 |---|---|---|
-| ⛔ **ES EL TUBO** — muere con la Fase A de `ingesta-como-query` | `lib/workers/polling/dataset-writer.ts` **(9 accesos, el mayor)** | **NADA.** Se borra entero cuando la ingesta pase a ser un `SELECT` |
-| ⚠️ **Alcanzable y roto** — puerto con `maxMode: 'pg'` | `app/api/datasets/ingest` (`ingest.stream`) · `app/api/datasets/rows` (`row.edit`, ya cerrado con 409) | **Cerrar como se cerró `row.edit`**: un 410 honesto, no un INSERT a una tabla ausente |
+| 🏁 ~~**ES EL TUBO**~~ — **la clasificación estaba mal** | `lib/workers/polling/dataset-writer.ts` **(9 → 0)** | **RETIRADO el 08-13.** Ver la corrección de abajo |
+| ⚠️ **Alcanzable y roto** — puerto con `maxMode: 'pg'` | ~~`app/api/datasets/ingest` (`ingest.stream`)~~ · `app/api/datasets/rows` (`row.edit`) | **NINGUNO lo estaba**: `row.edit` cerrado (409) e `ingest.stream` cerrado (410) desde D·2. Queda el `.delete()` mudo de `handleAbortTransaction` |
 | ✅ **Inalcanzable** — la rama existe pero el puerto resuelve a iceberg | `parse` · `manual-table` · `model-node-materialiser` · `cdc/sink` | Borrar la rama muerta |
 | 📖 **Sólo lectores** — leen una tabla vacía y devuelven nada | `studio/digest-worker` · `studio/training-pair-worker` · `table-export/run-export` · `datasets/route` | **Miden en falso**: un muestreo sobre 0 filas dice «no hay datos», no «miré donde no era» |
 | 🗂️ **Ni siquiera son filas** | `fileBackedDatasetUpload` (6) · `sdk/v1/.../files` · `media-set/item` · `notebooks/.../upload` | Son manifiestos de fichero — ya mudados a `dataset_file_manifest`. Menciones residuales |
@@ -155,6 +155,25 @@ hay que preguntarse **de quién son**, y ahí la mitad del trabajo desaparece:
 >
 > **Antes de limpiar un rescoldo hay que preguntar de quién es.** Los que pertenecen
 > a una pieza que va a desaparecer no se limpian: se esperan.
+
+### ⚠️ Corrección (2026-08-13): la pregunta era buena, la RESPUESTA estaba incompleta
+
+Se preguntó *«¿de quién es?»* y se contestó **«del tubo»**. Falso: los 9 accesos tenían
+**dos dueños**. `writeDatasetRowsPg` no lo llamaba sólo el sync — lo llamaba **la
+puerta** (`junction.ts`, brazo `postgres` de `write()`), y la puerta **no desaparece con
+la Fase A**. Esperar a que el tubo muriera habría dejado un plano de datos inexistente
+colgando de una pieza que sobrevive.
+
+⇒ Se retiró entero el 08-13: `PostgresBackend` + `writeDatasetRowsPg` + el brazo de la
+puerta que delegaba en él. **−808 líneas**, trinquete 9 → 0, 48 tests verdes.
+
+> ⭐ **Y la lección original SOBREVIVE intacta, sólo que afilada:** lo que se retiró no
+> es un pulido —comentario y `throw` sobre código que se iba a borrar— sino **el borrado
+> mismo**. La regla no era «espera»: era **«no pulas lo que vas a borrar; bórralo»**. Lo
+> que sí hay que esperar es el camino VIVO, que necesita sustituto.
+>
+> Y la pregunta *«¿de quién es?»* sólo sirve si se contesta **buscando llamantes**, no
+> leyendo el nombre del fichero.
 
 ⇒ **El barrido real son las clases ⚠️, ✅, 📖, 🗂️ y 💬 — 9 accesos** de los 43. El
 resto se va solo.

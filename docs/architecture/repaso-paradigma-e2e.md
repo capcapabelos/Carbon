@@ -140,7 +140,7 @@ truncar en silencio (arreglado en el censo, **no** en el resto del repo).
 
 | | Qué | Dónde |
 |---|---|---|
-| ⛔ | el sink `pg` con SQL contra **`dataset_rows`**, tabla que **ya no existe** | `lib/workers/polling/dataset-writer.ts` |
+| 🏁 | ~~el sink `pg` con SQL contra **`dataset_rows`**~~ — **RETIRADO 08-13** (−808 líneas, trinquete 9 → 0), junto al brazo `postgres` de la puerta que delegaba en él | ~~`lib/workers/polling/dataset-writer.ts`~~ |
 | ⛔ | `__row_index` / `__row_id` grabados en **127 de 188** tablas | el Parquet, no el código |
 | ⛔ | 4 warehouses `carbon-test-w-*` **vivos en Lakekeeper y no registrados en Index** | CATALOG-STORE |
 | ⚠️ | cuenta de servicio `…-ml-runner` **fósil**: sin concesiones y sin credencial | CATALOG-STORE capa 4 |

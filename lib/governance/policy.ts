@@ -48,6 +48,16 @@ export type PolicyType =
   | 'orphan_cleanup'
   | 'egress'
   | 'tier_expectation'
+  // ⭐⭐ F·2 · los dos primeros tipos de ACCESO A CELDA. Los siete de arriba gobiernan
+  // el CICLO DE VIDA y la SALIDA del dato; ninguno decide qué ve un principal dentro
+  // de una tabla. Estos dos sí, y son el vocabulario que usa la industria (UC, Ranger,
+  // Snowflake): un predicado que restringe FILAS y una máscara que tapa COLUMNAS.
+  //
+  // ⚠️ **Requieren migración**: `policies_type_check` sella los siete valores viejos en
+  // la BD, así que insertar uno de éstos falla en RUNTIME hasta ampliarlo. Ver
+  // `supabase/migrations/*_policy_celda.sql`.
+  | 'row_filter'
+  | 'column_mask'
   | 'custom';
 
 /**
@@ -126,6 +136,43 @@ export const POLICY_TYPE_SPECS = {
       mode: z.enum(['off', 'prefer', 'require']),
       tier: tierEnum,
     }).strict(),
+  },
+  row_filter: {
+    // ⭐⭐⭐ `union`, y NO `override` — es una decisión de SEGURIDAD, no de estilo.
+    //
+    // Con `override` gana el más específico, así que adjuntar un filtro laxo en el
+    // dataset **anularía** el del workspace: un permiso escrito como política. Con
+    // `union` los predicados se ACUMULAN con `AND`, y entonces un nivel más específico
+    // sólo puede **restringir más**. La diferencia entre una política y un agujero.
+    //
+    // ⚠️ Queda una vía de escape, heredada del modelo: `enabled:false` omite ese
+    // adjunto. Es deliberado (permite excepciones auditables) pero **en un filtro de
+    // fila desactivar es ABRIR**, así que esa acción merece su propio privilegio el día
+    // que haya superficie de cliente (F·5).
+    strategy: 'union',
+    label: 'Filtro de fila',
+    schema: z.object({
+      /** Expresión booleana del dialecto (Carbon SQL = Spark SQL ANSI). */
+      predicate: z.string().min(1),
+      /** Roles que NO lo sufren. Vacío o ausente = lo sufre todo el mundo. */
+      exceptRoles: z.array(z.string().min(1)).optional(),
+    }).strict(),
+  },
+  column_mask: {
+    // `union` por el mismo motivo, y además porque cada nivel puede tapar columnas
+    // DISTINTAS: la unión es la semántica natural de «tapa esto, y además esto».
+    strategy: 'union',
+    label: 'Máscara de columna',
+    schema: z.object({
+      column: z.string().min(1),
+      /** `expression` es la puerta de escape; las otras tres no admiten SQL del usuario. */
+      masking: z.enum(['null', 'redact', 'hash', 'expression']),
+      expression: z.string().min(1).optional(),
+      exceptRoles: z.array(z.string().min(1)).optional(),
+    }).strict().refine(
+      (v) => v.masking !== 'expression' || Boolean(v.expression),
+      { message: "column_mask con masking 'expression' necesita `expression`" },
+    ),
   },
   custom: {
     strategy: 'union',

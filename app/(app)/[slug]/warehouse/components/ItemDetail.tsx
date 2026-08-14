@@ -1,38 +1,29 @@
 // app/(app)/[slug]/warehouse/components/ItemDetail.tsx
-// Item detail — breadcrumb, title + TierBadge + Actions menu, 8 tabs
-// (Overview/Sample Data/Details/History/Lineage/Permissions/Insights/
-// Quality). The Actions menu is 1:1 with legacy's (Preview, SQL Console,
-// Analyze in Jupyter, Download CSV, Create object type [datasets only],
-// Create pipeline, See in lineage [datasets/unstructured only]), plus one
-// addition: a "Promote to {tier}" item — legacy had a fully working
-// promote handler (usePatchDataset here) with literally no UI trigger
-// anywhere to invoke it; adding the missing button is exactly the kind of
-// polish asked for, not new scope.
+// Item detail — breadcrumb, title + TierBadge + Actions menu, 6 tabs
+// (Overview/Details/History/Permissions/Data quality/Charts). The Actions
+// menu is 1:1 with legacy's (Detailed view, SQL Console, Analyze in code
+// workspaces, Download CSV, Create new flow, See in lineage
+// [datasets/unstructured only]).
 'use client';
 
 import { useState } from 'react';
-import { MenuButton, MenuItem, MenuItemDivider, Tabs, TabList, Tab } from '@carbon/react';
+import { MenuButton, MenuItem, Tabs, TabList, Tab } from '@carbon/react';
 import {
   View,
   Terminal,
   Notebook,
   Download,
-  DataBase,
   FlowData,
   ChartRelationship,
-  ArrowUp,
   Column,
-  DataTable as DataTableIcon,
   Information,
   Time as TimeIcon,
 } from '@carbon/icons-react';
-import type { DatasetDescriptor, DatasetTransaction, DatasetTier, WarehouseItemKind, WarehouseItemRow } from '../types';
-import { TIER_META, tierOrNull, canPromote, TIER_ORDER } from '@/lib/datasets/tier';
-import { iconForItemKind } from './itemIcons';
+import type { DatasetDescriptor, DatasetTransaction, WarehouseItemKind, WarehouseItemRow } from '../types';
+import { iconForItemKind, itemKindLabel } from './itemIcons';
 import { WarehouseBreadcrumb } from './shared';
 import TierBadge from './TierBadge';
 import ItemOverviewTab from './ItemOverviewTab';
-import ItemSampleDataTab from './ItemSampleDataTab';
 import ItemDetailsTab from './ItemDetailsTab';
 import ItemHistoryTab from './ItemHistoryTab';
 import ItemStubTab from './ItemStubTab';
@@ -46,7 +37,6 @@ interface ItemDetailProps {
   descriptor: DatasetDescriptor | undefined;
   history: DatasetTransaction[];
   onSaveDescription: (v: string | null) => Promise<void>;
-  onPromote: (to: DatasetTier) => void;
   onNavigateHome: () => void;
   onNavigateCatalog: () => void;
   onNavigateSchema: () => void;
@@ -54,7 +44,6 @@ interface ItemDetailProps {
   onOpenSqlConsole: () => void;
   onOpenJupyter: () => void;
   onDownloadCsv: () => void;
-  onCreateObjectType: () => void;
   onCreatePipeline: () => void;
   onSeeInLineage: () => void;
 }
@@ -67,7 +56,6 @@ export default function ItemDetail({
   descriptor,
   history,
   onSaveDescription,
-  onPromote,
   onNavigateHome,
   onNavigateCatalog,
   onNavigateSchema,
@@ -75,7 +63,6 @@ export default function ItemDetail({
   onOpenSqlConsole,
   onOpenJupyter,
   onDownloadCsv,
-  onCreateObjectType,
   onCreatePipeline,
   onSeeInLineage,
 }: ItemDetailProps) {
@@ -84,44 +71,34 @@ export default function ItemDetail({
   const name = item.display_name || item.name;
   const fqn = `${catalogName}.${schemaName}.${name}`;
 
-  const currentTier = itemKind === 'table' ? tierOrNull(item.tier) : null;
-  const nextTier: DatasetTier | undefined = currentTier
-    ? TIER_ORDER[TIER_ORDER.indexOf(currentTier) + 1]
-    : TIER_ORDER[0];
-  const canShowPromote = itemKind === 'table' && !!nextTier && canPromote(currentTier, nextTier);
-
-  const isDataset = itemKind === 'table';
   const showLineage = itemKind === 'table' || itemKind === 'unstructured';
 
   return (
     <div className={styles.detailHeader}>
       <WarehouseBreadcrumb
         items={[
-          { label: 'Data Warehouse', onClick: onNavigateHome },
+          { label: 'Warehouse Manager', onClick: onNavigateHome },
           { label: catalogName, onClick: onNavigateCatalog },
           { label: schemaName, onClick: onNavigateSchema },
+          { label: name },
         ]}
       />
 
       <div className={styles.detailTitleRow}>
         <Icon size={24} aria-hidden="true" />
-        <h1 className={styles.detailTitle}>{name}</h1>
+        <div className={styles.detailTitleGroup}>
+          <h1 className={styles.detailTitle}>{name}</h1>
+          <span className={styles.detailTypeLabel}>{itemKindLabel(itemKind)}</span>
+        </div>
         <TierBadge tier={item.tier} kind={itemKind} />
         <div className={styles.detailActions}>
           <MenuButton label="Actions" kind="tertiary" size="sm">
-            <MenuItem label="Preview" renderIcon={View} onClick={onOpenPreview} />
+            <MenuItem label="Detailed view" renderIcon={View} onClick={onOpenPreview} />
             <MenuItem label="SQL Console" renderIcon={Terminal} onClick={onOpenSqlConsole} />
-            <MenuItem label="Analyze in Jupyter" renderIcon={Notebook} onClick={onOpenJupyter} />
+            <MenuItem label="Analyze in code workspaces" renderIcon={Notebook} onClick={onOpenJupyter} />
             <MenuItem label="Download as CSV" renderIcon={Download} onClick={onDownloadCsv} />
-            {isDataset && <MenuItem label="Create object type" renderIcon={DataBase} onClick={onCreateObjectType} />}
-            <MenuItem label="Create new pipeline" renderIcon={FlowData} onClick={onCreatePipeline} />
+            <MenuItem label="Create new flow" renderIcon={FlowData} onClick={onCreatePipeline} />
             {showLineage && <MenuItem label="See in lineage" renderIcon={ChartRelationship} onClick={onSeeInLineage} />}
-            {canShowPromote && (
-              <>
-                <MenuItemDivider />
-                <MenuItem label={`Promote to ${TIER_META[nextTier].label}`} renderIcon={ArrowUp} onClick={() => onPromote(nextTier)} />
-              </>
-            )}
           </MenuButton>
         </div>
       </div>
@@ -129,13 +106,11 @@ export default function ItemDetail({
       <Tabs selectedIndex={tab} onChange={({ selectedIndex }) => setTab(selectedIndex)}>
         <TabList aria-label="Item detail sections">
           <Tab renderIcon={Column}>Overview</Tab>
-          <Tab renderIcon={DataTableIcon}>Sample Data</Tab>
           <Tab renderIcon={Information}>Details</Tab>
           <Tab renderIcon={TimeIcon}>History</Tab>
-          <Tab renderIcon={ChartRelationship}>Lineage</Tab>
           <Tab>Permissions</Tab>
-          <Tab>Insights</Tab>
-          <Tab>Quality</Tab>
+          <Tab>Data quality</Tab>
+          <Tab>Charts</Tab>
         </TabList>
       </Tabs>
 
@@ -143,15 +118,11 @@ export default function ItemDetail({
         {tab === 0 && (
           <ItemOverviewTab description={item.description} onSaveDescription={onSaveDescription} columns={descriptor?.schema ?? []} />
         )}
-        {tab === 1 && <ItemSampleDataTab datasetId={item.id} fqn={fqn} />}
-        {tab === 2 && (descriptor ? <ItemDetailsTab item={item} descriptor={descriptor} fqn={fqn} /> : <p className={styles.emptyHint}>Loading…</p>)}
-        {tab === 3 && <ItemHistoryTab history={history} />}
-        {tab === 4 && (
-          <ItemStubTab title="Lineage" description="Inter-item lineage lives in the Lineage app — use “See in lineage” from Actions." />
-        )}
-        {tab === 5 && <ItemStubTab title="Permissions" />}
-        {tab === 6 && <ItemStubTab title="Insights" />}
-        {tab === 7 && <ItemStubTab title="Quality" />}
+        {tab === 1 && (descriptor ? <ItemDetailsTab item={item} descriptor={descriptor} fqn={fqn} /> : <p className={styles.emptyHint}>Loading…</p>)}
+        {tab === 2 && <ItemHistoryTab history={history} />}
+        {tab === 3 && <ItemStubTab title="Permissions" />}
+        {tab === 4 && <ItemStubTab title="Data quality" />}
+        {tab === 5 && <ItemStubTab title="Charts" />}
       </div>
     </div>
   );

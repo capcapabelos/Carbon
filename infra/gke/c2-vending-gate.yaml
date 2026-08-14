@@ -1,0 +1,148 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# infra/gke/c2-vending-gate.yaml
+#
+# ⭐⭐⭐ C·2 · EL VENDING, **EJERCIDO** — no declarado.
+# Gate de `irc-cutover-approach.md` §6.
+#
+# ── POR QUÉ ESTE GATE EXISTE ─────────────────────────────────────────────────
+# El IRC **declara** `…/tables/{t}/credentials`, y eso es lo que hizo que el cutover
+# pareciera viable. Pero declarar un endpoint no es servirlo: hoy Spark lee con
+# `X-Iceberg-Access-Delegation: vended-credentials`, así que **si el IRC no vende de
+# verdad, el camino de lectura entero se cae el día del cambio**.
+#
+# ⚠️ Y hay una sospecha concreta que este gate tiene que resolver: el vending suele
+# implementarse con **STS**, y **R2 no habla STS de AWS**. Si Gravitino sólo sabe
+# vender por STS, habrá que decidir entre `s3-secret-key` (entregar la llave larga,
+# peor) o quedarse sin delegación. **Ese hallazgo vale tanto como un verde.**
+#
+# ── QUÉ MIDE ─────────────────────────────────────────────────────────────────
+#   ① el motor CONECTA con el IRC del cluster y ve su catálogo-de-inquilino
+#   ② ⭐ ESCRIBE una tabla (CTAS) — el camino completo: catálogo + R2
+#   ③ ⭐⭐ LEE lo escrito · si el vending no funcionara, aquí muere
+#   ④ control negativo + limpieza
+#
+# ⚠️ NO toca producción: usa el IRC del cluster (ClusterIP, inerte, nadie le apunta)
+# y su propio namespace de sonda. Nada de esto pasa por la cara ni por Lakekeeper.
+#
+#   kubectl apply -f infra/gke/c2-vending-gate.yaml
+#   kubectl logs -n spark job/c2-vending -f | grep GATE
+#   kubectl delete -f infra/gke/c2-vending-gate.yaml
+# ═══════════════════════════════════════════════════════════════════════════════
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: c2-script
+  namespace: spark
+data:
+  c2.py: |
+    # C·2 · ¿sirve el IRC el camino de lectura de HOY?
+    import os, sys
+    from pyspark.sql import SparkSession
+
+    def gate(n, txt):
+        print(f"GATE {n}: {txt}", flush=True)
+
+    CAT = "carbon"
+    PREFIX = os.environ["IRC_PREFIX"]        # el catálogo-de-inquilino
+    NS  = os.environ.get("C2_NS", "c2_probe")
+    TBL = os.environ.get("C2_TABLE", "c2_vending")
+    FQN = f"{CAT}.{NS}.`{TBL}`"
+
+    b = SparkSession.builder.appName("c2-vending")
+    conf = {
+        "spark.sql.extensions": "org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions",
+        f"spark.sql.catalog.{CAT}": "org.apache.iceberg.spark.SparkCatalog",
+        f"spark.sql.catalog.{CAT}.type": "rest",
+        f"spark.sql.catalog.{CAT}.uri": os.environ["IRC_URI"],
+        # ⭐ El prefijo ES el catálogo-de-inquilino. Mismo papel que el `warehouse`
+        #    de Lakekeeper: por eso la cara no tiene que cambiar.
+        f"spark.sql.catalog.{CAT}.warehouse": PREFIX,
+        # ⭐⭐ LA CLAVE DEL GATE: exactamente la cabecera que usa el camino de hoy.
+        f"spark.sql.catalog.{CAT}.header.X-Iceberg-Access-Delegation": "vended-credentials",
+        f"spark.sql.catalog.{CAT}.io-impl": "org.apache.iceberg.aws.s3.S3FileIO",
+    }
+    for k, v in conf.items():
+        b = b.config(k, v)
+    spark = b.getOrCreate()
+    spark.sparkContext.setLogLevel("WARN")
+
+    # ── ① ¿ve el catálogo del inquilino? ─────────────────────────────────────
+    ns = [r[0] for r in spark.sql(f"SHOW NAMESPACES IN {CAT}").collect()]
+    gate(1, f"catalogo={PREFIX} · namespaces={ns}")
+
+    spark.sql(f"CREATE NAMESPACE IF NOT EXISTS {CAT}.{NS}")
+    gate(1, f"namespace {NS} asegurado")
+
+    # ── ② ESCRIBIR — catálogo + bytes ────────────────────────────────────────
+    try:
+        spark.sql(f"DROP TABLE IF EXISTS {FQN}")
+    except Exception:
+        pass
+    spark.sql(f"CREATE TABLE {FQN} USING iceberg AS "
+              f"SELECT id, id * 3 AS triple, concat('v-', id) AS etiqueta FROM range(50)")
+    gate(2, "⭐ CTAS OK — el IRC acepto la escritura y los bytes fueron a R2")
+
+    # ── ③ LEER — aqui muere si el vending no sirve ───────────────────────────
+    n = spark.sql(f"SELECT count(*) c FROM {FQN}").collect()[0]["c"]
+    fila = spark.sql(f"SELECT * FROM {FQN} ORDER BY id LIMIT 1").collect()[0]
+    gate(3, f"⭐⭐ LECTURA OK — {n} filas · primera: {fila}")
+    gate(3, "   ⇒ el vending del IRC SIRVE el camino de lectura de hoy")
+
+    # ── ④ el fichero fisico, para saber DONDE aterrizo ───────────────────────
+    loc = spark.sql(f"SELECT file_path FROM {CAT}.{NS}.`{TBL}`.files LIMIT 1").collect()
+    if loc:
+        gate(4, f"fichero: {loc[0]['file_path']}")
+
+    # ── ⑤ limpieza ───────────────────────────────────────────────────────────
+    spark.sql(f"DROP TABLE {FQN}")
+    try:
+        spark.sql(f"DROP NAMESPACE {CAT}.{NS}")
+    except Exception as e:
+        gate(5, f"(el namespace no se pudo soltar: {type(e).__name__})")
+    gate(5, "limpieza hecha")
+
+    gate("FINAL", f"VERDE · el IRC sirve escritura Y lectura con vended-credentials "
+                  f"sobre el catalogo-de-inquilino {PREFIX}")
+    spark.stop()
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: c2-vending
+  namespace: spark
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: spark
+          image: oci.stackable.tech/sdp/spark-k8s:4.1.2-stackable26.7.0
+          command: ["/stackable/spark/bin/spark-submit"]
+          args:
+            - "--master"
+            - "local[1]"
+            - "--packages"
+            - "org.apache.iceberg:iceberg-spark-runtime-4.1_2.13:1.11.0"
+            - "--conf"
+            - "spark.jars.ivy=/tmp/ivy"
+            - "--conf"
+            - "spark.driver.memory=1100m"
+            - "/stackable/scripts/c2.py"
+          env:
+            # El IRC del cluster: ClusterIP, sin ruta externa. No pasa por la cara.
+            - { name: IRC_URI, value: "http://gravitino-irc.catalog.svc.cluster.local:9001/iceberg" }
+            # El inquilino donde vive el dato de verdad (aunque hoy la cara le sirva
+            # el compartido — ver C·1).
+            - { name: IRC_PREFIX, value: "w_7b500f4dcd7b44be8850f44eaae192d7" }
+            - { name: HOME, value: "/tmp" }
+          volumeMounts:
+            - { name: script, mountPath: /stackable/scripts }
+            - { name: tmp, mountPath: /tmp }
+          resources:
+            requests: { cpu: "200m", memory: "1400Mi" }
+            limits:   { cpu: "1", memory: "1800Mi" }
+      volumes:
+        - { name: script, configMap: { name: c2-script } }
+        - { name: tmp, emptyDir: {} }

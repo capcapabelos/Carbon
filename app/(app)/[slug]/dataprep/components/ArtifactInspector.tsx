@@ -125,6 +125,8 @@ const CUSTOM_STAGES: Record<string, ComponentType<CustomStageProps>> = {
   'tx-pivot': PivotStage,
   'tx-sql': SqlStage,
   'tx-python': PythonStage,
+  'code-pyspark': PythonStage,
+  'code-r': PythonStage,
   'src-database': SourceStage,
   'src-external': FromSourceStage,
   'prep-auto-columns': AutoColumnsStage,

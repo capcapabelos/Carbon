@@ -50,6 +50,23 @@
   background: var(--cds-background);
   color: var(--cds-text-primary);
   font-family: var(--font-ibm-plex-sans, sans-serif);
+
+  /* `--motif-blue-1..5`: ver el comentario largo junto a `.motifQuarterBlue`
+     más abajo. Viven aquí, en la SUPERFICIE, por la misma razón que el resto
+     de tokens de este bloque: un solo sitio, no repetido por vista. */
+  --motif-blue-1: var(--cds-tag-background-blue);
+  --motif-blue-2: var(--cds-tag-hover-blue);
+  --motif-blue-3: var(--cds-tag-border-blue);
+  --motif-blue-4: var(--cds-interactive);
+  --motif-blue-5: var(--cds-tag-color-blue);
+}
+
+:global([data-theme='dark']) .page {
+  --motif-blue-1: var(--cds-tag-background-blue);
+  --motif-blue-2: var(--cds-button-primary);
+  --motif-blue-3: var(--cds-tag-border-blue);
+  --motif-blue-4: var(--cds-link-primary);
+  --motif-blue-5: var(--cds-link-primary-hover);
 }
 
 /* ── Zona superior ────────────────────────────────────────────────────── */
@@ -91,7 +108,7 @@
   pointer-events: none;
 }
 
-/* ESCALERA DE AZULES — tres peldaños, ni uno más, y los tres son tokens.
+/* ESCALERA DE AZULES — tres peldaños, y los tres son tokens.
    Carbon ya tiene la escalera que necesita este motivo y coincide casi exacto
    con la de la lámina original (azul claro / azul medio / classic blue):
      · --cds-tag-background-blue  #d0e2ff ↔ #0043ce   relleno suave
@@ -100,7 +117,18 @@
    Los dos primeros INVIERTEN su claridad entre white y g100, que es justo lo
    que se quiere: tinte claro sobre superficie clara, azul profundo sobre
    superficie oscura. Escribir estos azules a mano rompería esa inversión —
-   por eso la regla del fichero no admite excepción aquí. */
+   por eso la regla del fichero no admite excepción aquí.
+
+   `--motif-blue-1..5` (declaradas en `.page`, arriba del fichero): el mismo
+   espectro de cinco peldaños que tiene el oro del Ingestion Pipeline (ver
+   sources.module.css), pero SIN un solo hex escrito a mano — la regla dura
+   de este fichero no admite esa excepción. En vez de inventar color, la
+   escalera ENCADENA cinco tokens de Carbon que ya conviven en esta paleta
+   azul (tag/hover/border + interactive/link), en el mismo orden de
+   intensidad en los dos temas: de la tinta actual (peldaño 1, el fill de
+   hoy) a un azul más profundo/vívido (peldaño 5), nunca hacia el pastel.
+   Cada pieza azul elige uno de los cinco por hash — ver HomeMotif.tsx —, así
+   que el gradiente vive en el CONJUNTO de piezas, no en cada una. */
 
 .motifArc {
   fill: none;
@@ -118,8 +146,13 @@
   fill: var(--cds-layer-accent-01);
 }
 
+/* El color no se fija aquí — cada pieza trae su propio `--motif-blue-N`
+   inline (ver HomeMotif.tsx), así que esta clase sólo declara QUÉ variable
+   leer. */
+/* Sin `shade`, cae en el peldaño 1 (el fill de siempre) — sólo las piezas
+   `quarter` traen la variable inline; `dot` y `arc` no la necesitan. */
 .motifQuarterBlue {
-  fill: var(--cds-tag-background-blue);
+  fill: var(--motif-blue-shade, var(--motif-blue-1));
 }
 
 /* El peldaño más alto de la escalera, y por eso la forma más rara del motivo:

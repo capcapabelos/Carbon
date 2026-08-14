@@ -11,7 +11,7 @@ import type { DatasetTier } from '@/lib/datasets/tier';
 // output ports so the same node can sit at the front of a flow, in the
 // middle, or at the end, per the user's own framing ("puede actuar como
 // input, como artefacto en medio de un flow, como output").
-export type OperatorCategory = 'source' | 'prep' | 'join' | 'parse' | 'transform' | 'dataset';
+export type OperatorCategory = 'source' | 'prep' | 'join' | 'parse' | 'transform' | 'code' | 'dataset';
 
 export interface Operator {
   id: string;

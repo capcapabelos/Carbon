@@ -34,7 +34,7 @@ export default function TreeContextMenu({
 }: TreeContextMenuProps) {
   if (!state) return null;
   const { target } = state;
-  const kindLabel = target.kind === 'catalog' ? 'catalog' : target.kind === 'schema' ? 'schema' : 'item';
+  const kindLabel = target.kind === 'catalog' ? 'database' : target.kind === 'schema' ? 'schema' : 'item';
 
   return (
     <Menu open x={state.x} y={state.y} onClose={onClose} label={`${kindLabel} actions`}>

@@ -34,7 +34,6 @@ const NAV_STYLES = `
   --nb-text: #1d1d1f;
   --nb-text2: rgba(0,0,0,0.55);
   --nb-text-muted: rgba(0,0,0,0.4);
-  --nb-mark-color: #ffffff;
   --nb-mark-opacity: 1;
   --nb-brand-opacity: 0.75;
   --nb-accent: #0071e3;
@@ -87,7 +86,6 @@ body[data-theme='dark'] {
   --nb-text: #1d1d1f;
   --nb-text2: rgba(0,0,0,0.55);
   --nb-text-muted: rgba(0,0,0,0.4);
-  --nb-mark-color: #1d1d1f;
   --nb-brand-opacity: 0.9;
   --nb-hover-bg: rgba(0,0,0,0.04);
   --nb-active-bg: rgba(0,0,0,0.07);
@@ -471,13 +469,17 @@ export default function Navbar({ forceDark = false }: { forceDark?: boolean }) {
               textDecoration: 'none', transition: 'opacity 0.2s',
             }}
           >
-            {/* El mismo lockup del footer, a escala de navbar. La marca va
-                inline y en currentColor porque aquí se invierte sobre el
-                héroe oscuro; `--nb-mark-color` es quien la voltea. */}
+            {/* El mismo lockup del footer, a escala de navbar, y en la misma
+                clave de color.
+                Ya no pasa `--nb-mark-color`: esa variable existía para VOLTEAR
+                una marca a una tinta según el fondo, y una rampa no se voltea.
+                Lo que la sostiene aquí es que la paleta es isoluminante — los
+                cuatro tonos tienen el mismo valor, así que no hay un fondo
+                contra el que se caiga y otro contra el que cante. El generador
+                mide las cuatro superficies del producto en cada corrida. */}
             <IoMark
               className="nb-brand-icon"
               size={NAV_MARK_PX}
-              color="var(--nb-mark-color)"
               style={{ opacity: 'var(--nb-mark-opacity)' }}
             />
             <span

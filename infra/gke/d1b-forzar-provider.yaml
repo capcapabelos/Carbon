@@ -1,0 +1,115 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# infra/gke/d1b-forzar-provider.yaml
+#
+# ⭐ D·1·b · `credential-providers = r2-token` en los catálogos YA creados.
+#
+# ── 🪤 EL FALLO QUE ESTO REPARA, Y POR QUÉ ERA INVISIBLE ─────────────────────
+# D·1 copió a Gravitino las propiedades del Secret `irc-catalogs`… y ese Secret **sigue
+# diciendo `s3-secret-key`**: el volteo a `r2-token` lo hacía un `sed` en el
+# initContainer, sobre el CONF, en cada arranque. O sea que **la fuente que copiamos
+# nunca tuvo el valor bueno** — el bueno sólo existía en memoria del pod.
+#
+# Y encima el script usaba `setdefault`, que **no pisa lo que ya está**. Resultado: los 9
+# catálogos nacieron con la llave LARGA, y sólo se vio en el log del IRC:
+#
+#   Generate credential: s3-secret-key for Iceberg table: …
+#
+# ⚠️ El síntoma era mudo: `loadTable` devolvía **200** con `s3.access-key-id` y
+# `s3.secret-access-key` y sin `s3.session-token`. Un cliente funciona igual — con la
+# llave permanente. **Que la respuesta sea 200 no dice qué credencial lleva dentro.**
+#
+# ⇒ Este Job fuerza la propiedad por la API de alteración, sobre TODOS los catálogos del
+# metalake, y de paso retira el catálogo de sonda de D·3.
+#
+#   kubectl apply -f infra/gke/d1b-forzar-provider.yaml
+#   kubectl logs -n catalog job/d1b-provider
+# ═══════════════════════════════════════════════════════════════════════════════
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: d1b-script
+  namespace: catalog
+data:
+  d1b.py: |
+    import json, os, sys, urllib.request, urllib.error
+
+    SRV = os.environ["GRAVITINO_URL"].rstrip("/")
+    ML = os.environ.get("METALAKE", "carbon")
+    QUIERO = os.environ.get("PROVIDER", "r2-token")
+    SONDA = os.environ.get("CATALOGO_SONDA", "")
+
+    def http(metodo, ruta, cuerpo=None):
+        req = urllib.request.Request(
+            SRV + ruta, method=metodo,
+            data=json.dumps(cuerpo).encode() if cuerpo is not None else None,
+            headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=60) as r:
+                return r.status, json.loads(r.read().decode() or "{}")
+        except urllib.error.HTTPError as e:
+            try: return e.code, json.loads(e.read().decode() or "{}")
+            except Exception: return e.code, {}
+
+    # ── retirar el catálogo de sonda de D·3 ──────────────────────────────────
+    # ⚠️ Gravitino no borra un catálogo «en uso»: primero se deshabilita.
+    if SONDA:
+        http("PATCH", f"/api/metalakes/{ML}/catalogs/{SONDA}", {"inUse": False})
+        code, _ = http("DELETE", f"/api/metalakes/{ML}/catalogs/{SONDA}?force=true")
+        print(f"sonda {SONDA}: borrada (HTTP {code})", flush=True)
+
+    # ── forzar el provider en todos ──────────────────────────────────────────
+    code, cuerpo = http("GET", f"/api/metalakes/{ML}/catalogs")
+    nombres = sorted(i["name"] for i in cuerpo.get("identifiers", []))
+    print(f"catalogos en {ML}: {len(nombres)}", flush=True)
+
+    malos = []
+    for n in nombres:
+        code, cuerpo = http("GET", f"/api/metalakes/{ML}/catalogs/{n}")
+        actual = cuerpo.get("catalog", {}).get("properties", {}).get("credential-providers")
+        if actual == QUIERO:
+            print(f"  ↔️  {n}: ya en {QUIERO}", flush=True)
+            continue
+        code, cuerpo = http("PUT", f"/api/metalakes/{ML}/catalogs/{n}", {
+            "updates": [{"@type": "setProperty", "property": "credential-providers", "value": QUIERO}]})
+        if code < 400:
+            print(f"  ✅ {n}: {actual} → {QUIERO}", flush=True)
+        else:
+            malos.append(n)
+            print(f"  ⛔ {n}: HTTP {code} · {json.dumps(cuerpo)[:140]}", flush=True)
+
+    # ── verificar leyendo de vuelta, que es lo único que cuenta ──────────────
+    quedan = []
+    for n in nombres:
+        _, cuerpo = http("GET", f"/api/metalakes/{ML}/catalogs/{n}")
+        if cuerpo.get("catalog", {}).get("properties", {}).get("credential-providers") != QUIERO:
+            quedan.append(n)
+    print(f"\nRESUMEN: {len(nombres)} catalogos · {len(quedan)} sin `{QUIERO}`", flush=True)
+    if quedan or malos:
+        print(f"⛔ pendientes: {quedan}", flush=True); sys.exit(1)
+    print(f"⭐ todos los catalogos venden por `{QUIERO}`", flush=True)
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: d1b-provider
+  namespace: catalog
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: alta
+          image: python:3.12-alpine
+          command: ["python", "/scripts/d1b.py"]
+          env:
+            - { name: GRAVITINO_URL, value: "http://gravitino-server.catalog.svc.cluster.local:8090" }
+            - { name: METALAKE, value: "carbon" }
+            - { name: PROVIDER, value: "r2-token" }
+            - { name: CATALOGO_SONDA, value: "w_ffff0000ffff0000ffff0000ffff0000" }
+          volumeMounts: [{ name: script, mountPath: /scripts }]
+          resources:
+            requests: { cpu: "50m", memory: "128Mi" }
+      volumes:
+        - { name: script, configMap: { name: d1b-script } }

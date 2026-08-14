@@ -86,7 +86,13 @@ import LineageIcon from '@/components/workspace/shared/LineageIcon';
 import { prepareIntegrationsDeepLink } from '@/components/workspace/tabs/integrationsNav';
 import IoMark from '@/components/brand/IoMark';
 import { BRAND_NAME } from '@/lib/brand/wordmark';
-import { getAppRootUrl, buildWorkspacePath } from '@/lib/workspace/url';
+import { getAppRootUrl } from '@/lib/workspace/url';
+import {
+  platformNavTarget,
+  platformNavIdForShellView,
+  type PlatformShellView,
+} from '@/lib/workspace/platformNav';
+import { WS_VIEW_PARAM } from '@/lib/workspace/openInWorkspaceShell';
 import { useWorkspaceSlug } from '@/lib/workspace/useWorkspaceSlug';
 import { renderDatasetIcon, DATASET_COLOR } from '@/lib/icons/dataset';
 import { BI_COLOR, BI_ICON, BI_LABEL } from '@/lib/icons/bi';
@@ -104,6 +110,8 @@ const IntegrationsTab   = dynamic(() => import('./tabs/IntegrationsTab'),       
 const SettingsTab       = dynamic(() => import('./tabs/SettingsTab'),                { loading: () => <ViewLoader />, ssr: false });
 const FilesTab          = dynamic(() => import('@/components/workspace-carbon/files/FilesTab'), { loading: () => <ViewLoader />, ssr: false });
 const WorkspaceHomeTab  = dynamic(() => import('@/components/workspace-carbon/home/WorkspaceHomeTab'), { loading: () => <ViewLoader />, ssr: false });
+const QueryHistoryView  = dynamic(() => import('@/components/workspace-carbon/queryhistory/QueryHistoryView'), { loading: () => <ViewLoader />, ssr: false });
+const LineageShellView  = dynamic(() => import('@/components/workspace-carbon/lineage/LineageShellView'), { loading: () => <ViewLoader />, ssr: false });
 const ModelTab          = dynamic(() => import('./tabs/modelmanager/ModelTab'),      { loading: () => <ViewLoader />, ssr: false });
 const LineageTab        = dynamic(() => import('./tabs/lineage/LineageTab'),          { loading: () => <ViewLoader />, ssr: false });
 const GraphsTab         = dynamic(() => import('./tabs/graphs/GraphTab'),            { loading: () => <ViewLoader />, ssr: false });
@@ -224,7 +232,16 @@ export type TabType =
   // Home de Workspaces (launcher de aplicaciones sobre el catálogo). Es un
   // tipo propio y NO reutiliza 'home': 'home' renderiza `children` —la página
   // del dashboard— y el launcher cuelga de Projects › Workspaces.
-  | 'workspace-home';
+  | 'workspace-home'
+  // Sección propia de Query History (components/workspace-carbon/queryhistory)
+  // — peer de 'sql-editor', no una pestaña suya. PlatformSidebar ya traía la
+  // hoja 'sql.query-history' sin mapeo; este tipo es lo que le faltaba.
+  | 'query-history'
+  // Shell de Lineage migrado a Carbon (components/workspace-carbon/lineage)
+  // — distinto de 'graph' (el LineageTab/LineageEditor viejo, --ws-*, que
+  // sigue vivo para node-graph/openGraph). PlatformSidebar ya traía la hoja
+  // 'catalog.lineage' sin mapeo; este tipo apunta la UI nueva ahí.
+  | 'lineage';
 
 export interface WorkspaceTab {
   id: string;
@@ -388,6 +405,8 @@ const C: Record<string, string> = {
   map: '#15803d',
   'object-explorer': '#6366f1',
   'sql-editor': '#8E8E93',
+  'query-history': '#8E8E93',
+  lineage: '#C9A227',
   'code-file': '#0078D4',
   'bi': BI_COLOR,
   'semantic-graph': '#14b8a6',
@@ -402,6 +421,8 @@ const VIEW_ICONS: Record<TabType, any> = {
   studio: Brain,
   dashboards: Layers,
   'sql-editor': Layers,
+  'query-history': Clock,
+  lineage: Network,
   pages: Layers,
   datasets: Database,
   organization: Layers,
@@ -427,6 +448,8 @@ const VIEW_LABELS: Record<TabType, string> = {
   studio: 'Training Studio',
   dashboards: 'Dashboard',
   'sql-editor': 'SQL Editor',
+  'query-history': 'Query History',
+  lineage: 'Lineage',
   pages: 'Notepad',
   datasets: 'Dataset',
   organization: 'Organization',
@@ -915,7 +938,7 @@ function ToolRail({
         {/* La marca hereda el color del contexto, así que ya no hace falta el
             `filter: brightness(0) invert(1)` que blanqueaba el <img>. */}
         <span role="img" aria-label={BRAND_NAME} style={{ display: 'inline-flex' }}>
-          <IoMark size={22} color="#fff" />
+          <IoMark size={22} tone="mono" color="#fff" />
         </span>
       </div>
       <Div />
@@ -1019,24 +1042,16 @@ function NotificationsPanel({ darkMode }: { darkMode: boolean }) {
 
 const HOME_VIEW: WorkspaceTab = { id: 'home', type: 'home', label: 'Home', pinned: true, closeable: false };
 
-// PlatformSidebar (Carbon UI Shell) reemplaza a ToolRail (2026-08-07) con una
-// superficie recortada a sólo cinco destinos reales — el resto de TabType no
-// tiene entrada en el nuevo sidebar todavía. Este par de funciones es la
-// única traducción entre los dos vocabularios: el id de nav de Carbon
-// ("catalog.warehouse-explorer") y el TabType/callback de WorkspaceContext.
-// 'organization' no es una hoja de SECTIONS — es la fila fija del pie
-// (organización activa, ver PlatformSidebar.tsx) — pero comparte el mismo
-// vocabulario de ids, así que entra en el mismo mapeo.
-function mapViewTypeToPlatformNavId(type: TabType): string | undefined {
-  switch (type) {
-    case 'home': return 'home';
-    case 'sql-editor': return 'sql.sql-editor';
-    case 'integrations': return 'data.ingestion';
-    case 'organization': return 'organization';
-    case 'files': return 'projects.files';
-    case 'workspace-home': return 'projects.workspaces';
-    default: return undefined;
-  }
+// PlatformSidebar (Carbon UI Shell) reemplaza a ToolRail (2026-08-07). La
+// tabla de destinos NO vive aquí: la comparten las seis pantallas que montan
+// el sidebar (lib/workspace/platformNav.ts). Lo único que queda en este
+// fichero es enganchar cada vista interna con su `open*` de WorkspaceContext.
+//
+/** `null` = "controlado, nada activo" (ver el prop `activeId` del sidebar):
+ *  la vista actual del shell no tiene entrada en el menú, así que no debe
+ *  quedarse resaltada la anterior. */
+function mapViewTypeToPlatformNavId(type: TabType): string | null {
+  return platformNavIdForShellView(type);
 }
 
 export default function WorkspaceShell({ children }: { children?: ReactNode }) {
@@ -1356,6 +1371,8 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   const openJupyter      = useCallback(() => navigateTo({ id: 'jupyter', type: 'jupyter', label: 'Jupyter' }), [navigateTo]);
   const openDashboards   = useCallback(() => navigateTo({ id: 'dashboards', type: 'dashboards', label: 'Dashboard' }), [navigateTo]);
   const openSqlEditor    = useCallback(() => navigateTo({ id: 'sql-editor', type: 'sql-editor', label: 'SQL Editor' }), [navigateTo]);
+  const openQueryHistory = useCallback(() => navigateTo({ id: 'query-history', type: 'query-history', label: 'Query History' }), [navigateTo]);
+  const openLineageCarbon = useCallback(() => navigateTo({ id: 'lineage', type: 'lineage', label: 'Lineage' }), [navigateTo]);
   const openPages        = useCallback(() => navigateTo({ id: 'pages', type: 'pages', label: 'Notepad' }), [navigateTo]);
   const openDatasets     = useCallback(() => navigateTo({ id: 'datasets', type: 'datasets', label: 'Dataset' }), [navigateTo]);
   const openOrganization = useCallback(() => navigateTo({ id: 'organization', type: 'organization', label: 'Organization' }), [navigateTo]);
@@ -1363,6 +1380,7 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   const openMap          = useCallback(() => navigateTo({ id: 'map', type: 'map', label: 'Map' }), [navigateTo]);
   const openObjectExplorer = useCallback(() => navigateTo({ id: 'object-explorer', type: 'object-explorer', label: 'Object Explorer' }), [navigateTo]);
   const openOpenMetadata   = useCallback(() => navigateTo({ id: 'openmetadata', type: 'openmetadata', label: 'OpenMetadata' }), [navigateTo]);
+  const openObservability  = useCallback(() => navigateTo({ id: 'observability', type: 'observability', label: 'Observabilidad del dato' }), [navigateTo]);
   const openBI             = useCallback(() => navigateTo({ id: 'bi', type: 'bi', label: BI_LABEL }), [navigateTo]);
   const openVSCode         = useCallback(() => navigateTo({ id: 'vscode', type: 'code-file', label: 'VS Code' }), [navigateTo]);
   const openHome = useCallback(() => {
@@ -1372,6 +1390,36 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   try { window.history.pushState({ wsView: 'home', wsId: 'home' }, '', undefined); } catch {}
 }, []);
   const openSettings     = useCallback(() => navigateTo({ id: 'settings', type: 'settings', label: 'Settings' }), [navigateTo]);
+
+  // El único enganche entre el vocabulario del sidebar y el de este shell.
+  // Tipado como `Record<PlatformShellView, …>`: si la lib añade una vista y
+  // aquí no se abre, es un error de compilación, no un click muerto.
+  const shellViewOpeners = useMemo<Record<PlatformShellView, () => void>>(() => ({
+    'home': openHome,
+    'files': openFiles,
+    'workspace-home': openWorkspaceHome,
+    'sql-editor': openSqlEditor,
+    'query-history': openQueryHistory,
+    'lineage': openLineageCarbon,
+    'integrations': openIntegrations,
+    'organization': openOrganization,
+    'observability': openObservability,
+  }), [openHome, openFiles, openWorkspaceHome, openSqlEditor, openQueryHistory, openLineageCarbon, openIntegrations, openOrganization, openObservability]);
+
+  const openShellView = useCallback((view: string) => {
+    const open = shellViewOpeners[view as PlatformShellView];
+    if (open) open();
+  }, [shellViewOpeners]);
+
+  // Un id del sidebar → o una ruta de verdad, o una vista interna. Sin
+  // cadena de `else if`: la tabla es `lib/workspace/platformNav.ts` y la
+  // comparten las seis pantallas que montan el sidebar.
+  const handlePlatformNavigate = useCallback((id: string) => {
+    const target = platformNavTarget(id, slug);
+    if (!target) return;
+    if (target.kind === 'route') router.push(target.path);
+    else openShellView(target.view);
+  }, [slug, router, openShellView]);
 
   // Open app from Applications modal
   const handleOpenApp = useCallback((app: AppDefinition) => {
@@ -1392,17 +1440,23 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
   // effect never reruns. `searchParams` stays reactive across that reuse, so
   // this effect fires either way.
   useEffect(() => {
-    const wsView = searchParams.get('ws_view');
+    const wsView = searchParams.get(WS_VIEW_PARAM);
     if (!wsView) return;
     try {
       const u = new URL(window.location.href);
-      u.searchParams.delete('ws_view');
+      u.searchParams.delete(WS_VIEW_PARAM);
       window.history.replaceState({}, '', u.toString());
     } catch {}
-    if (wsView === 'workspace-home') openWorkspaceHome();
-    else if (wsView === 'integrations') openIntegrations();
-    else if (wsView === 'sql-editor') openSqlEditor();
-  }, [searchParams, openWorkspaceHome, openIntegrations, openSqlEditor]);
+    // `graph` = el LineageTab viejo (módulo `node-graph`), que no es una
+    // vista del sidebar y por eso no está en `shellViewOpeners`. Se mantiene
+    // como alias para los enlaces que ya existen. Ojo: `lineage` YA NO cae
+    // aquí — es el shell de Carbon nuevo, el mismo destino que la hoja
+    // Catalog › Lineage. Antes ambos valores abrían el tab viejo, así que la
+    // misma etiqueta llevaba a dos pantallas distintas según por dónde
+    // entraras.
+    if (wsView === 'graph') openGraph();
+    else openShellView(wsView);
+  }, [searchParams, openShellView, openGraph]);
 
   const openAskCiro = useCallback(() => { setActivePanel(prev => prev === 'ciro' ? null : 'ciro'); setShowRecents(false); }, []);
 
@@ -1455,30 +1509,23 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
     <WorkspaceContext.Provider value={value}>
       <style>{`@keyframes wsFadeIn{from{opacity:0}to{opacity:1}}@keyframes wsSlideIn{from{transform:translateX(16px);opacity:0}to{transform:translateX(0);opacity:1}}@keyframes wsRecentsIn{from{opacity:0;transform:translateX(-6px) scale(0.97)}to{opacity:1;transform:translateX(0) scale(1)}}`}</style>
       <div style={{ display: 'flex', height: '100vh', overflow: 'hidden', background: 'var(--ws-bg)', color: 'var(--ws-text)', fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", system-ui, sans-serif' }}>
-        {/* PlatformSidebar (Carbon UI Shell) sustituye a ToolRail — sólo cubre
-            Home, Catalog>Warehouse Explorer, SQL>SQL Editor y Data>Ingestion
-            (=Data Gateway/integrations). Decisión explícita: el resto de
-            ToolRail (búsqueda, notificaciones, Recents, Ciro, Applications,
-            cuenta, dark mode y los ~20 TabType restantes) deja de ser
-            alcanzable desde el nav. `ToolRail` y sus piezas (RecentsFlyout,
-            AppSidebarEntry, NotificationsPanel…) quedan sin usar en este
-            fichero — no se borraron por si se retoman más adelante. */}
+        {/* PlatformSidebar (Carbon UI Shell) sustituye a ToolRail. Qué
+            entradas navegan y a dónde lo dice lib/workspace/platformNav.ts,
+            la misma tabla para las seis pantallas que lo montan. Decisión
+            explícita: el resto de ToolRail (búsqueda, notificaciones,
+            Recents, Ciro, Applications, cuenta, dark mode y los ~20 TabType
+            restantes) deja de ser alcanzable desde el nav. `ToolRail` y sus
+            piezas (RecentsFlyout, AppSidebarEntry, NotificationsPanel…)
+            quedan sin usar en este fichero — no se borraron por si se
+            retoman más adelante. */}
         <PlatformSidebar
           activeId={mapViewTypeToPlatformNavId(currentView.type)}
           expanded={railExpanded}
           onExpandedChange={setRailExpanded}
-          onNavigate={(id) => {
-            if (id === 'home') openHome();
-            else if (id === 'catalog.warehouse-explorer') router.push(buildWorkspacePath(slug, '/warehouse'));
-            else if (id === 'sql.sql-editor') openSqlEditor();
-            else if (id === 'data.ingestion') openIntegrations();
-            else if (id === 'organization') openOrganization();
-            else if (id === 'projects.files') openFiles();
-            else if (id === 'projects.workspaces') openWorkspaceHome();
-          }}
+          onNavigate={handlePlatformNavigate}
         />
         <div style={{ marginLeft: railW, flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', height: '100vh', transition: `margin-left 0.25s ${EASE}, margin-right 0.25s ${EASE}`, marginRight: hasPanel ? panelW : 0 }}>
-          <div style={{ flex: 1, overflow: (currentView.type === 'graph' || currentView.type === 'twin' || currentView.type === 'pages' || currentView.type === 'datasets' || currentView.type === 'map' || currentView.type === 'object-explorer' || currentView.type === 'media-set' || currentView.type === 'code-file' || currentView.type === 'semantic-graph' || currentView.type === 'openmetadata' || currentView.type === 'observability') ? 'hidden' : 'auto', position: 'relative' }}>
+          <div style={{ flex: 1, overflow: (currentView.type === 'graph' || currentView.type === 'lineage' || currentView.type === 'twin' || currentView.type === 'pages' || currentView.type === 'datasets' || currentView.type === 'map' || currentView.type === 'object-explorer' || currentView.type === 'media-set' || currentView.type === 'code-file' || currentView.type === 'semantic-graph' || currentView.type === 'openmetadata' || currentView.type === 'observability') ? 'hidden' : 'auto', position: 'relative' }}>
             {currentView.type === 'home'         && <div style={{ height: '100%' }}>{children}</div>}
             {currentView.type === 'object'       && <ObjectTab tab={currentView} />}
             {currentView.type === 'explorer'     && <ExplorerTab tab={currentView} />}
@@ -1501,6 +1548,8 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
                 })}
               />
             )}
+            {currentView.type === 'query-history' && <QueryHistoryView />}
+            {currentView.type === 'lineage'       && <LineageShellView deepState={currentView.deepState} />}
             {currentView.type === 'pages'        && <PageTab />}
             {currentView.type === 'datasets'     && <DatasetTab deepState={currentView.deepState} />}
             {currentView.type === 'organization' && <OrganizationTab deepState={currentView.deepState} />}

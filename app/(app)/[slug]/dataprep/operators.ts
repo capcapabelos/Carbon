@@ -40,7 +40,7 @@ import {
   AiGenerate,
   DataTable,
 } from '@carbon/icons-react';
-import { SqlIcon, PythonIcon } from './operatorIcons';
+import { SqlIcon, PythonIcon, SparkIcon, RIcon } from './operatorIcons';
 import type { Operator, OperatorCategory } from './types';
 
 export const CATEGORY_LABEL: Record<OperatorCategory, string> = {
@@ -49,6 +49,7 @@ export const CATEGORY_LABEL: Record<OperatorCategory, string> = {
   join: 'Join',
   parse: 'Parse',
   transform: 'Transformation',
+  code: 'Code',
   dataset: 'Dataset',
 };
 
@@ -58,6 +59,7 @@ export const CATEGORY_COLOR: Record<OperatorCategory, string> = {
   join: '#ff832b',
   parse: '#0e6027', // Carbon green-70 — deep jungle green
   transform: '#8a3ffc',
+  code: '#007d79', // Carbon teal-60
   // The palette swatch only — an actual Dataset node on canvas overrides
   // this with its own real tier color (PrepCanvas reads node.tier), same
   // green lib/datasets/tier.ts's own comment uses for "untiered/normal."
@@ -109,9 +111,18 @@ export const OPERATORS: Operator[] = [
   { id: 'tx-arrange', category: 'transform', color: CATEGORY_COLOR.transform, icon: Arrange, title: 'Arrange', description: 'Manually pivot rows and columns' },
   { id: 'tx-make-columns', category: 'transform', color: CATEGORY_COLOR.transform, icon: Grid, title: 'Make columns', description: 'Arrange rows of data into multiple columns' },
   { id: 'tx-pivot', category: 'transform', color: CATEGORY_COLOR.transform, icon: Shuffle, title: 'Pivot', description: 'Rotate columns and rows' },
-  { id: 'tx-sql', category: 'transform', color: CATEGORY_COLOR.transform, icon: SqlIcon, plainIcon: true, title: 'SQL', description: 'Write custom SQL code' },
-  { id: 'tx-python', category: 'transform', color: CATEGORY_COLOR.transform, icon: PythonIcon, plainIcon: true, title: 'Python', description: 'Write custom Python code' },
   { id: 'tx-ai-function', category: 'transform', color: CATEGORY_COLOR.transform, icon: AiGenerate, title: 'AI Function', description: 'Analyze data with AI' },
+
+  // ── Code ─────────────────────────────────────────────────────────
+  // Unlike SQL/Python everywhere else in this file (see operatorIcons.tsx's
+  // FileGlyph-derived pair), these badges are NOT plainIcon — they get the
+  // same solid color-plate + circle treatment as Preparation, with the
+  // brand glyph forced to white so it reads on the fill (see SqlIcon/
+  // PythonIcon/SparkIcon's own white-forcing in operatorIcons.tsx).
+  { id: 'tx-python', category: 'code', color: CATEGORY_COLOR.code, icon: PythonIcon, title: 'Python', description: 'Write custom Python code' },
+  { id: 'tx-sql', category: 'code', color: CATEGORY_COLOR.code, icon: SqlIcon, title: 'SQL', description: 'Write custom SQL code' },
+  { id: 'code-pyspark', category: 'code', color: CATEGORY_COLOR.code, icon: SparkIcon, title: 'PySpark', description: 'Write custom PySpark code' },
+  { id: 'code-r', category: 'code', color: CATEGORY_COLOR.code, icon: RIcon, title: 'R', description: 'Write custom R code' },
 
   // ── Dataset ──────────────────────────────────────────────────────
   // The only operator whose canvas color isn't fixed by category — see
@@ -133,4 +144,4 @@ export const OPERATOR_BY_ID: Record<string, Operator> = Object.fromEntries(
 );
 
 // 'dataset' deliberately omitted — see its own OPERATORS entry above.
-export const CATEGORY_ORDER: OperatorCategory[] = ['source', 'prep', 'join', 'parse', 'transform'];
+export const CATEGORY_ORDER: OperatorCategory[] = ['source', 'prep', 'join', 'parse', 'transform', 'code'];

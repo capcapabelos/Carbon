@@ -1,16 +1,17 @@
 // lib/lakehouse/read-router.ts
 //
-// The Stage 0b read seam (doc 02 §4). Every dataset-row reader stops hand-rolling
-// `from('dataset_rows')` and instead resolves through resolveDatasetRowSource(),
-// which decides — per reader and per dataset — whether to serve from Postgres
-// (today) or Iceberg (via ml-runner), enforcing the freshness oracle and a
-// per-reader, DB-flippable mode with an always-warm Postgres fallback.
+// El seam de LECTURA: todo lector de filas resuelve por `resolveDatasetRowSource()`
+// en vez de componer su propia consulta.
 //
-// P0 scope: the seam, the corrected freshness gate, mode resolution, and the
-// run() helper with fallback semantics. The Iceberg executor itself (the call
-// to ml-runner POST /lakehouse/read) is wired by each reader in P1+; P0 readers
-// pass only a `postgres` closure, so the seam was inert-but-ready until a reader
-// got flipped. (D·4: ya no hay flip — sólo queda un substrato. Ver el 🪦 abajo.)
+// ⭐ Nació para ELEGIR entre dos substratos —Postgres o Iceberg— con oráculo de
+// frescura, modo por lector y respaldo siempre caliente. Ya no elige nada: el plano
+// de datos de Postgres se demolió (la tabla que sostenía se borró el 2026-07-31,
+// migración `20261262`), así que **queda un solo substrato y el seam es un punto
+// único, no un conmutador**.
+//
+// Se conserva por lo que sigue dando: un sitio donde el lector declara QUÉ lee, y
+// donde mañana entra la política de celda sin tocar a los N lectores. Lo que se fue
+// —el flip, el fallback, el oráculo como árbitro— está en los 🪦 de abajo.
 
 import {
   getReaderSpec,

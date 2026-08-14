@@ -107,7 +107,13 @@ const EXEMPT_BASELINE: Record<string, number> = {
   // NB (D·5): las tres `dataset-write-strategies` tampoco — su `apply()` se fue con
   // el plano y lo que queda es cómputo puro, sin mención de la tabla.
   'lib/workers/pipelines/model-node-materialiser.ts': 2,
-  'lib/workers/polling/dataset-writer.ts': 9,
+  // 🪦 dataset-writer.ts ya no aparece: 9 → 0 (2026-08-13). Se retiró el brazo PG
+  // entero —`PostgresBackend` (INSERT/UPSERT/COPY) y `writeDatasetRowsPg`, el
+  // control-plane que compartía con la puerta—. Era inalcanzable desde que el
+  // destino lo decide el `maxMode` del puerto y no un flag, y con él cae también
+  // el brazo `postgres` de `lib/compute/junction.ts`, que delegaba aquí.
+  // El del sync era el mayor conteo del fichero-a-fichero. Ver
+  // docs/architecture/ingesta-como-query-approach.md §T·5.
   'lib/workers/studio/digest-worker.ts': 2,
   'lib/workers/studio/training-pair-worker.ts': 2,
   'lib/workers/table-export/run-export.ts': 1,

@@ -75,12 +75,37 @@ const nextConfig: NextConfig = {
     experimental: {
         proxyClientMaxBodySize: "250mb",
 
-        // Caché de compilación de Turbopack en disco (.next/dev/cache). Sin
-        // esto cada `next dev` recompila el grafo entero desde cero: el route
-        // `/<slug>/dashboard` arrastra WorkspaceShell + sus 25 tabs dinámicos
-        // (monaco, plotly, deck.gl, three, maplibre, reactflow…), lo que deja
-        // el primer hit en minutos tras cada reinicio. (2026-07-28)
-        turbopackFileSystemCacheForDev: true,
+        // ⛔ APAGADA el 2026-08-13. Se puso el 2026-07-28 para que `next dev`
+        // no recompilara el grafo entero en cada arranque: el route
+        // `/<slug>/dashboard` arrastra WorkspaceShell + sus ~28 tabs dinámicos
+        // (monaco, plotly, deck.gl, three, maplibre, reactflow…) y el primer
+        // hit se iba a minutos.
+        //
+        // Dejó de ahorrar ese frío y encima tumbaba el dev server. La cadena,
+        // medida, son estos tres mensajes en orden:
+        //
+        //   Persisting failed: Unable to serialize operations
+        //     Caused by: "turbo_tasks::effect::EffectInstance" is not serializable
+        //   Persisting failed: Another write batch or compaction is already active
+        //
+        //   1. Turbopack persiste un lote del grafo que contiene un *effect*;
+        //      ese tipo no serializa y el lote ABORTA A MEDIAS.
+        //   2. El lote abortado deja el write batch de RocksDB abierto, y sólo
+        //      admite uno → a partir de ahí falla TODO persist posterior.
+        //   3. Como nada baja a disco, el grafo no se libera nunca: se queda
+        //      entero en RAM y crece. Medido: 4,1 GB de RSS a los pocos minutos
+        //      contra un techo de 8 GB (`--max-old-space-size` del script dev),
+        //      GC ahogado, y `compiling…`/`rendering…` que no terminan. El
+        //      proceso acababa muriéndose solo.
+        //
+        // En disco quedaba un store de 990 MB a medio escribir que se releía y
+        // recompactaba en cada arranque, así que cada reinicio iba peor.
+        //
+        // El coste de apagarla es real —vuelve el arranque en frío lento— pero
+        // es el que ya se estaba pagando: la caché no cuajaba. Antes de volver
+        // a activarla, comprobar que el bug de serialización de `EffectInstance`
+        // esté cerrado aguas arriba, y borrar `.next/dev/cache` al hacerlo.
+        // turbopackFileSystemCacheForDev: true,
     },
 
     serverExternalPackages: [
