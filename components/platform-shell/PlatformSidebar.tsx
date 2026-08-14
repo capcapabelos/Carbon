@@ -105,14 +105,36 @@ const SECTIONS: NavSection[] = [
       { id: 'data.ingestion', label: 'Ingestion' },
       { id: 'data.jobs', label: 'Jobs' },
     ],
+  },
+  {
+    id: 'governance',
+    label: 'Governance',
+    icon: Security,
+    // Antes un grupo dentro de "Data" ("Catalog"), ahora sección propia al
+    // mismo nivel. Los ids se quedan con el prefijo `catalog.governance.*`
+    // que ya tenían — igual que `data.ingestion`/`data.jobs` al moverse a
+    // "Data", platformNav.ts resuelve por id exacto, no por sección, así que
+    // renombrar el prefijo no aporta nada y sólo arriesga romper algo.
+    //
+    // Reparto Access/Auth: "Permissions & Policies" y "Tags" van a Access
+    // (ambos deciden o clasifican QUIÉN ve qué); "Data Quality" y
+    // "Properties" van a Auth (ambos describen QUÉ ES el dato — su estado
+    // verificado y sus atributos técnicos — más que quién entra). Ninguno de
+    // los cuatro es una encaja perfecta con "Auth" en el sentido de
+    // autenticación; si el reparto no es el que tenías en mente, se mueve un
+    // objeto de un array al otro y ya está.
     groups: [
       {
-        label: 'Governance',
+        label: 'Access',
         children: [
-          { id: 'catalog.lineage', label: 'Lineage' },
-          { id: 'catalog.governance.tags', label: 'Tags' },
-          { id: 'catalog.governance.data-quality', label: 'Data Quality' },
           { id: 'catalog.governance.permissions-policies', label: 'Permissions & Policies' },
+          { id: 'catalog.governance.tags', label: 'Tags' },
+        ],
+      },
+      {
+        label: 'Auth',
+        children: [
+          { id: 'catalog.governance.data-quality', label: 'Data Quality' },
           { id: 'catalog.governance.properties', label: 'Properties' },
         ],
       },
