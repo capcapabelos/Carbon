@@ -25,7 +25,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { authorizeCatalogRequest, resolveDatasetTarget, CATALOG_OPS } from '@/lib/governance/catalog-authz';
 import { principalFromRequest, workspaceFromNamespace } from '@/lib/governance/catalog-principal';
-import { endpointsPara, icebergError, requestsDelegation, routeCatalogRequest, splitTenantPrefix } from '@/lib/governance/catalog-route';
+import { endpointsPara, icebergError, requestsDelegation, routeCatalogRequest, scanPlanningEnabled, splitTenantPrefix } from '@/lib/governance/catalog-route';
 import { flushAccessEvents, recordAccessEvent } from '@/lib/governance/access-event';
 import { resolveDatasetSecurableChain } from '@/lib/governance/policy-queries';
 import { upstreamBase, upstreamPrefix, upstreamToken, upstreamUrl } from '@/lib/governance/catalog-upstream';
@@ -78,6 +78,22 @@ function config(req: NextRequest) {
   if (ws) {
     overrides.prefix = tenantPrefix(ws)!;
     overrides.warehouse = overrides.prefix;
+
+    // ⭐⭐⭐ S·2 · **ANUNCIAR EL ENDPOINT NO BASTA — hay que DECIRLE al cliente que delegue.**
+    //
+    // Medido: con los 13 endpoints publicados y el del plan entre ellos, Spark **siguió
+    // planificando en cliente** (el catálogo no registró ni un `Plan table scan`, ni
+    // siquiera con sesión recién creada tras reiniciar el bridge).
+    //
+    // La propiedad que lo activa es `scan-planning-mode`, y **no está en el
+    // `rest-catalog-open-api.yaml`** —por eso no aparecía consultando la spec—: vive en el
+    // CLIENTE. Se encontró abriendo su jar, junto a `rest-scan-planning.poll-timeout-ms`
+    // y `rest-scan-plan-id` (`RESTCatalogProperties`), con dos valores: `client` y `server`.
+    //
+    // ⚠️ Va en `overrides` y no en `defaults` a propósito: `defaults` lo puede pisar la
+    // configuración del motor, y aquí quien decide si se delega es **la puerta**, no quien
+    // la llama. Es la misma razón por la que `prefix` va aquí.
+    if (scanPlanningEnabled(ws)) overrides['scan-planning-mode'] = 'server';
   }
   return NextResponse.json({
     defaults: {},
