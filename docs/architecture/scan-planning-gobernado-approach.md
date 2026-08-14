@@ -182,9 +182,53 @@ La cara sirve su propio `/v1/config` con `endpoints: []`. Hay que publicar lo qu
 planificar en cliente. Es un cambio de comportamiento del motor, así que **canary por
 workspace**, nunca global de golpe.
 
-**Gate:** con el canary apagado, Spark planifica en cliente (como hoy) · encendido para UN
-workspace, el catálogo registra el `/scan` y la query devuelve **las mismas filas**.
+**Gate:** `s2-gate-delegacion.ts` — con el canary apagado, Spark planifica en cliente ·
+encendido, el catálogo registra el `/scan` y la query devuelve **las mismas filas**.
 ⭐ *Mismas filas* es el control: si cambian sin política, algo se rompió en la traducción.
+
+### ⛔⛔ S·2 · **BLOQUEADO POR EL CATÁLOGO** (medido 2026-08-14, y revertido)
+
+**Lo que SÍ quedó hecho y verificado en producción:**
+
+| | |
+|---|---|
+| 🏁 | La cara **acepta las dos rutas**: `/plan` (la de la spec, la que manda el motor) y `/scan` (la que Gravitino registra), y **traduce el sufijo al reenviar** |
+| 🏁 | El `/v1/config` **declara lo que sirve**: 13 endpoints, antes `[]`. Un test ata que **cada anuncio se enrute** — para no repetir el error de Gravitino |
+| 🏁 | El del plan se anuncia **sólo con canary de workspace**, y con la **ruta de la spec** |
+| 🏁 | ⭐ **`scan-planning-mode: server` hace que Spark delegue de verdad** — el contador de `Plan table scan` del catálogo pasó de **2 a 5** |
+
+⭐⭐ **Hallazgo: anunciar el endpoint NO basta.** Con los 13 endpoints publicados y el plan
+entre ellos, Spark **siguió planificando en cliente** —ni un `Plan table scan`, ni con sesión
+recién creada—. Lo que lo activa es `scan-planning-mode`, que **no está en el
+`rest-catalog-open-api.yaml`**: vive en el CLIENTE (`RESTCatalogProperties`, junto a
+`rest-scan-planning.poll-timeout-ms` y `rest-scan-plan-id`, con valores `client`/`server`).
+Se encontró **abriendo su jar**, no leyendo la spec.
+
+**⛔ Y ahí murió, en el paso siguiente:**
+
+```
+UnsupportedOperationException: Server does not support endpoint:
+  POST /v1/{prefix}/namespaces/{namespace}/tables/{table}/tasks
+```
+
+El scan planning de la spec son **dos llamadas**: `/plan` devuelve *tokens* (`plan-tasks`) y
+`/tasks` los materializa en `file-scan-tasks`. **Gravitino 1.2.0 sirve la primera y no la
+segunda** — sus únicos sufijos son `{table}`, `/metrics`, `/credentials` y `/scan`,
+comprobado en el jar. Devuelve tokens que nadie puede canjear.
+
+⚠️ **Con el canary encendido, las lecturas de ese workspace se rompen.** Pasó en producción
+y se revirtió con `vercel rollback` (4 s); lecturas verificadas de vuelta en 3 / 40 /
+112.650. La variable `SCAN_PLANNING_WORKSPACES` **se retiró de Vercel** para que un
+despliegue futuro no lo reactive; el código se queda, inerte y probado.
+
+⏭️ **Para desbloquear, por coste creciente:**
+1. **Comprobar Gravitino 1.3.0** — la doc de 1.3 ya describe la caché de planes; hay que ver
+   si además añadió `/tasks`. Es la vía barata y la primera que hay que mirar.
+2. Que el `/plan` devuelva **`file-scan-tasks` directamente** en vez de tokens (la spec lo
+   permite cuando `status=completed`). Si es configurable en Gravitino, no haría falta `/tasks`.
+3. Implementar `/tasks` en la cara **sintetizándolo**: los tokens que devuelve Gravitino ya
+   traen el `file-scan-task` serializado dentro (visto en `f0c`). ⚠️ Es acoplarse a un
+   formato interno suyo — último recurso.
 
 ---
 
