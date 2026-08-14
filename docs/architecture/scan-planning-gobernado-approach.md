@@ -313,13 +313,18 @@ control decorativo perfecto: existe en la base de datos, no en el camino, y no d
 residuo** (`tieneResidualPendiente`). Es lo que separa una política de una decoración.
 
 ⚠️ **La limitación, dicha sin maquillar:** la política de fila por esta vía **sólo protege si
-el filtro se resuelve por poda** — es decir, si la tabla está particionada u ordenada por esa
-columna. En el resto de casos la tabla **no se sirve** por el plan, y su lectura tendría que
-aplicar la política en el motor. No es un defecto nuestro: es lo que da de sí el mecanismo.
+el filtro queda RESUELTO**. En el resto de casos la tabla **no se sirve** por el plan, y su
+lectura tendría que aplicar la política en el motor. No es un defecto nuestro: es lo que da
+de sí el mecanismo.
 
-⏭️ De ahí sale el trabajo siguiente, y ya no es S·3: **particionar por la columna de
-política** al crear la tabla, o completar la salida A (aplicar en el motor) para las que no
-se puedan podar.
+> 🪤 **Esta frase decía antes «se resuelve por poda — es decir, si la tabla está particionada
+> u ordenada por esa columna», y era imprecisa en el punto que importa.** La fase **P** lo
+> midió: **podar no es lo que protege**. Una tabla sin particionar poda igual (3 tareas → 1)
+> y deja residuo; `bucket` poda igual (4 → 1) y deja residuo. Lo único que resuelve es una
+> partición que **determine el valor**: `identity`. Y «ordenada» no basta — el orden da
+> estadísticas, que podan, no deciden.
+
+⏭️ De ahí salió el trabajo siguiente, y ya no es S·3: la fase **P**.
 
 ---
 
@@ -364,6 +369,78 @@ hoy no existe ninguno. Esa mitad está cubierta por los **16 tests de `scan-poli
 **no por una medición en vivo** ⇒ **no se puede afirmar que la puerta esté cerrada contra un
 tercero**, sólo que la lógica lo dice. El gate lo imprime en vez de callarlo, y tiene que
 crecer el día que haya un motor de cliente.
+
+---
+
+### **P · Particionar por la columna de política** — el techo de S·3, convertido en requisito ⭐⭐⭐
+
+> **La pregunta:** S·3 dejó tablas que, con política, **dejan de leerse**. ¿Es eso un techo
+> del mecanismo, o un requisito que se puede cumplir y comprobar?
+
+### 🏁🏁 P · **MEDIDO EN PRODUCCIÓN** (2026-08-14)
+
+**P·0 — la premisa** (`p0-premisa-particion.ts`). Dos tablas con los mismos datos y una
+sola diferencia, medidas contra el catálogo con el filtro `cliente_id = 1`:
+
+| partición | tareas | ¿poda? | residual |
+|---|---|---|---|
+| (ninguna) | 3 → 1 | sí | ⛔ `{eq cliente_id 1}` — **pendiente** |
+| `bucket(4, cliente_id)` | 4 → 1 | sí | ⛔ **pendiente** |
+| `identity(cliente_id)` | 3 → 1 | sí | ✅ `true` — **resuelto** |
+
+⭐⭐⭐ **PODAR NO ES LO QUE PROTEGE.** Los tres podan. Lo que decide es si el residual queda
+resuelto, y eso sólo lo da una partición que **determine el valor**. Con `bucket` la
+partición no es inyectiva —varios ids caen en el mismo bucket—, así que saber la partición
+no decide el predicado y el residuo sobrevive (`p0b-que-transformacion-resuelve.ts`).
+
+⭐ Y se comprobó **primero** que el `PARTITIONED BY` sobrevive al camino del producto: la
+tabla nace en el catálogo con `identity(cliente_id)`. Sin eso, lo demás no significaría nada.
+
+**P·1 — el gate por el camino del producto** (`p1-gate-particion-gobernada.ts`): la **misma**
+política, dos tablas, distinto desenlace.
+
+```
+①  sin política, las dos tablas          3 filas / 3 filas   (parten iguales)
+②  sobre la PARTICIONADA                 1 fila    ⭐⭐⭐ se sirve, y filtrada
+③  sobre la PLANA                        DENEGADO  ⭐⭐ el caso de S·3, sin cambios
+④  retiradas                             3 / 3     ⭐ control simétrico
+```
+
+⇒ **La limitación de S·3 deja de ser un techo y pasa a ser un REQUISITO CONOCIDO.**
+
+**P·2 — que el sistema sepa decirlo.** Hasta aquí, la única forma de saber si una tabla con
+política se podía leer era **intentar leerla**. Tres piezas lo arreglan:
+
+| | |
+|---|---|
+| `lib/governance/partition-fit.ts` | puro, 16 tests. Cruza las columnas que la política restringe contra las que la partición **determina**. Exige `identity` — y resuelve por **`source-id`**, no por el nombre del campo de partición, que es libre |
+| el **403 nombra la columna** | antes decía «particiona la tabla por esa columna»; ahora dice cuál, y **desaconseja `bucket` por su nombre** — cumplir el consejo con `bucket` dejaba la tabla igual de muerta |
+| `p2-censo-servibilidad.ts` | censa el catálogo: cuántas tablas con política son **servibles** y cuántas están en el **limbo**. Verificado que distingue (1 y 1 sobre las tablas de P·0) |
+
+⚠️ **`partition-fit` NO es el punto de aplicación**, y está escrito en su cabecera: quien
+decide si un plan se sirve sigue siendo `tieneResidualPendiente` sobre el plan **real**. Esto
+es diagnóstico: avisar antes, explicar después, censar. Si discrepan, manda el plan.
+
+### 🪤 Y un falso negativo que habría dolido
+
+`residualResuelto` reconocía `true` pero **no** `{"type":"boolean","value":true}` — la forma
+que el `file-scan-task` de `f0c` trae medida. No abría agujero (el error caía del lado
+seguro), pero **denegaba una tabla que sí está gobernada**: un 403 diciéndole «particiona por
+esa columna» a quien ya la había particionado. Arreglado, con las dos formas fijadas en test.
+
+### ⏭️ Lo que P deja abierto
+
+1. ⭐⭐ **Nadie avisa al ADJUNTAR la política.** Hoy no hay API de `policy_attachments` —se
+   insertan en Postgres—, así que no hay punto donde colgar el aviso. `diagnosticarServibilidad`
+   ya está listo para ese enganche el día que exista: es una llamada.
+2. ⚠️ **Particionar una tabla que ya tiene datos** no está resuelto: Iceberg admite cambiar la
+   spec, pero **los ficheros viejos conservan la suya**, así que el residual seguiría
+   pendiente para ellos. Una tabla en el limbo con datos hay que **reescribirla**, no sólo
+   re-particionarla. No medido.
+3. ⚠️ **La partición se elige al crear, y la política se adjunta después** — el orden natural
+   está invertido. Mientras no exista ①, el censo es la red.
+4. ⏳ Y sigue en pie la salida A (aplicar el filtro **en el motor**) para las tablas que no se
+   puedan particionar. P no la sustituye: la vuelve **opcional** en vez de obligatoria.
 
 ---
 

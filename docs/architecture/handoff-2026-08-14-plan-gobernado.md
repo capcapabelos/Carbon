@@ -19,8 +19,9 @@
 1. 🏁 **El motor DELEGA la planificación** en el catálogo (`scan-planning-mode: server`).
    Medido: los planes del catálogo suben uno por consulta.
 2. 🏁 **La política de fila viaja en el PLAN** y cambia lo que el usuario ve: `3 → 0 filas`.
-3. ⚠️ **Pero sólo protege lo PODABLE.** Si el filtro deja **residual**, el motor no lo
-   aplica ⇒ la cara **deniega** en vez de enseñar de más.
+3. 🏁 **Y ya se sabe qué hace falta para que proteja: `PARTITIONED BY (columna)` de
+   identidad** (fase P). Si el filtro deja **residual**, el motor no lo aplica ⇒ la cara
+   **deniega** en vez de enseñar de más. ⭐ **Podar no basta** — `bucket` poda y deniega igual.
 4. ⛔ **La máscara de columna NO es aplicable en el plan** (el `select` no recorta el
    esquema, medido) ⇒ `column_mask` **deniega**.
 5. 🏁 **El vending está conmutado**: con política, sólo recibe llave quien **pasa por el
@@ -47,10 +48,11 @@
 | 🏁 **S·2·b** | la cara **completa el plan** (`plan-tasks` → `file-scan-tasks`) | 17 tests · `scan-plan.ts` |
 | 🏁 **S·3** | la política se **inyecta** en el plan; lo que no se sabe aplicar **deniega** | `s3-gate-politica-en-el-plan.ts` |
 | 🏁 **S·4** | el vending **conmutado**: no se vende a quien no pasa por el plan | `s4-gate-vending-conmutado.ts` |
+| 🏁 **P** | **particionar por la columna de política**: el techo de S·3 es un **requisito** — y hay censo | `p0-premisa-particion.ts` · `p0b-…` · `p1-gate-particion-gobernada.ts` · `p2-censo-servibilidad.ts` |
 | ⏳ **S·5** | robustez de escritura: **sin reintento OCC ni aislamiento declarado** | — |
 | ⏳ **S·6** | etiquetas (`object_tags` tiene 10 filas como germen) | — |
 
-**305 tests verdes** en `lib/governance` · `tsc` con **3 errores preexistentes** ajenos.
+**323 tests verdes** en `lib/governance` · `tsc` con **3 errores preexistentes** ajenos.
 
 ---
 
@@ -73,10 +75,7 @@
 
 ## 3 · ⏭️ LO SIGUIENTE
 
-### ⭐⭐⭐ ① Particionar por la columna de política
-Hoy la política **sólo protege lo podable**. Una tabla sin partición por esa columna
-**no se sirve** por el plan. Decidir: particionar al crear, o completar la salida A
-(aplicar en el motor) para las que no se puedan podar.
+### 🏁 ① Particionar por la columna de política — **HECHO** (ver §3·bis)
 
 ### ⭐⭐ ② S·5 · robustez de escritura
 **No hay un solo bucle de reintento** ante conflicto de commit, e Iceberg *asume* que el
@@ -92,6 +91,45 @@ S·4 está probado en frío. Hace falta un principal **que no sea de servicio** 
   de prueba `w8_plain_mstadayl`.
 - `INSERT … VALUES` sigue vetado con un motivo caducado (ver `escrituras-sustrato-debilidades.md` §4·bis).
 - Se **perdió el commit multi-tabla** al migrar: Gravitino no expone `/transactions/commit`.
+
+---
+
+---
+
+## 3·bis · 🏁 La fase P — el techo de S·3, convertido en requisito
+
+**Lo medido, en tres líneas:**
+
+```
+sin partición            3 → 1 tareas · poda SÍ · residual PENDIENTE  ⛔ deniega
+bucket(4, cliente_id)    4 → 1 tareas · poda SÍ · residual PENDIENTE  ⛔ deniega
+identity(cliente_id)     3 → 1 tareas · poda SÍ · residual `true`     ✅ SE SIRVE, filtrado
+```
+
+⭐⭐⭐ **Podar no es lo que protege** — los tres podan. Lo que decide es que el residual quede
+resuelto, y eso sólo lo da una partición que **determine el valor**. Por eso el consejo dice
+`identity` y **desaconseja `bucket` por su nombre**: cumplirlo con `bucket` dejaba la tabla
+igual de muerta, y encima con la sensación de haberlo hecho.
+
+**Gate P·1**, por el camino del producto: la **misma** política sobre dos tablas iguales →
+la particionada devuelve **1 fila de 3**, la plana **deniega**. Control simétrico verde.
+
+**Y ahora el sistema sabe decirlo antes de leer:** `lib/governance/partition-fit.ts` (puro,
+16 tests), el **403 nombra la columna** que falta, y `p2-censo-servibilidad.ts` dice cuántas
+tablas están en el limbo (verificado que distingue: 1 servible, 1 en limbo).
+
+🪤 **De paso, un falso negativo cazado:** `residualResuelto` no reconocía
+`{"type":"boolean","value":true}` —forma real, medida en `f0c`— y habría denegado una tabla
+correctamente particionada. Arreglado, con las dos formas en test.
+
+⏭️ **Lo que P deja abierto:** ① nadie avisa al **adjuntar** la política (no hay API de
+`policy_attachments`; el diagnóstico está listo para ese enganche); ② **particionar una tabla
+que ya tiene datos** no está resuelto —los ficheros viejos conservan su spec, así que habría
+que **reescribirla**, no sólo re-particionarla— y **no está medido**.
+
+⚠️ **El cambio del mensaje 403 está en el repo y NO desplegado.** No altera qué se sirve ni a
+quién —sólo el texto del motivo—, pero hasta que se despliegue el runtime sigue diciendo
+«particiona la tabla por esa columna» sin decir cuál.
 
 ---
 
@@ -120,6 +158,12 @@ npx dotenv -e .env.local -- npx tsx scripts/warehouse/s2-gate-delegacion.ts
 npx dotenv -e .env.local -- npx tsx scripts/warehouse/s3-gate-politica-en-el-plan.ts
 npx dotenv -e .env.local -- npx tsx scripts/warehouse/s4-gate-vending-conmutado.ts
 
+# la fase P — el requisito de partición (P·0 crea las tablas que P·1 necesita)
+npx dotenv -e .env.local -- npx tsx scripts/warehouse/p0-premisa-particion.ts
+npx dotenv -e .env.local -- npx tsx scripts/warehouse/p0b-que-transformacion-resuelve.ts
+npx dotenv -e .env.local -- npx tsx scripts/warehouse/p1-gate-particion-gobernada.ts
+npx dotenv -e .env.local -- npx tsx scripts/warehouse/p2-censo-servibilidad.ts   # sólo lee
+
 # ¿delega el motor de verdad? (el contador tiene que SUBIR)
 kubectl exec deploy/gravitino-server -n catalog -c gravitino-server -- \
   sh -c 'grep -c "Plan table scan" /root/gravitino/logs/gravitino-server.log'
@@ -141,5 +185,8 @@ cd C:/tmp/carbon-deploy && git checkout <commit> && npx vercel --prod --yes
   aplicar la política**.
 - Migración `20261280_policy_celda.sql` **APLICADA** a producción.
 - Worktree de despliegue en `C:/tmp/carbon-deploy` (se retira con `git worktree remove`).
+- ⚠️ La fase P dejó **tres tablas de prueba** en el inquilino (no hay `TABLE_DROP` en el
+  editor): `p0_part_clientes` (particionada), `p0_plain_clientes` y `p0_bucket_clientes`.
+  `p1-gate` las necesita, así que **no se barren sin sustituirlas**.
 - Spark (`carbon-connect` + 2 ejecutores + bridge) y el cluster, **encendidos**.
 - Commits de la sesión: `fc0b5c6` (cutover + S·1) → `8b35370` (S·4).
