@@ -80,12 +80,18 @@ export function routeCatalogRequest(method: string, segments: string[]): RoutedR
   // catálogo devuelve los ficheros que hay que leer. Es **la superficie donde la política
   // de fila deja de depender del motor**, así que se gobierna en vez de cerrarse.
   //
-  // 🪤 **La ruta es `/scan`, NO `/plan`.** El servidor ANUNCIA `…/tables/{table}/plan` en
-  // su `/v1/config` (la constante `V1_SUBMIT_TABLE_SCAN_PLAN` de la spec) y **registra
-  // `{table}/scan`** — medido el 2026-08-14 abriendo el jar, después de que ocho variantes
-  // de `/plan` dieran 404 y se concluyera por error que no lo servía. Si algún día el
-  // servidor honra su propio anuncio, aquí se añade `plan` como alias; hasta entonces,
-  // aceptar `/plan` sería enrutar hacia un 404.
+  // 🪤⭐ **SE ACEPTAN LAS DOS RUTAS, y no es laxitud: es que hay DOS vocabularios.**
+  //
+  //   · `/plan` es **la de la spec** (`rest-catalog-open-api.yaml`:
+  //     `POST /v1/{prefix}/namespaces/{ns}/tables/{table}/plan`) ⇒ **es la que manda un
+  //     cliente Iceberg 1.11 cuando delega la planificación**;
+  //   · `/scan` es **la que Gravitino REGISTRA de verdad** — medido abriendo el jar, tras
+  //     ocho variantes de `/plan` en 404. Su `/v1/config` anuncia una y sirve la otra.
+  //
+  // ⇒ La cara **habla spec hacia fuera y ruta real hacia dentro**, que es exactamente su
+  // oficio: ya traduce el nombre de tabla y el namespace. Aceptar sólo `/scan` dejaría al
+  // motor sin poder delegar nunca (pediría `/plan` y se comería un 404); aceptar sólo
+  // `/plan` rompería lo que ya funciona. La traducción del sufijo se hace al REENVIAR.
   //
   // ⚠️ El resto de sufijos siguen SIN servirse: `/metrics`, `/credentials`… Un `null` aquí
   // es un 404 gobernado, no un proxy a ciegas — reenviar lo que no entendemos sería abrir
@@ -93,7 +99,8 @@ export function routeCatalogRequest(method: string, segments: string[]): RoutedR
   if (rest.length > 0) {
     const esScan =
       m === 'POST' && head === 'namespaces' && kind === 'tables' &&
-      tableRaw !== undefined && rest.length === 1 && rest[0] === 'scan';
+      tableRaw !== undefined && rest.length === 1 &&
+      (rest[0] === 'scan' || rest[0] === 'plan');
     if (!esScan) return null;
     return {
       operation: 'planTableScan',
@@ -134,6 +141,74 @@ export function routeCatalogRequest(method: string, segments: string[]): RoutedR
   // vista se reemplaza creándola de nuevo.
   if (m === 'POST' && esTabla) return { operation: 'updateTable', namespace, table };
   return null;
+}
+
+// ── ⭐⭐⭐ S·2 · LO QUE LA CARA DECLARA SERVIR ──────────────────────
+//
+// La spec deja publicar en `/v1/config` la lista de endpoints soportados: es el
+// descubrimiento de capacidades, y **es como un cliente Iceberg 1.11 decide si puede
+// delegar la planificación**.
+//
+// ⚠️⚠️ **Y es exactamente donde Gravitino se equivocó con nosotros**: anuncia
+// `…/tables/{table}/plan` y registra `{table}/scan`, así que ocho variantes de la ruta
+// anunciada dieron 404. Un anuncio que no se cumple es peor que no anunciar — manda al
+// cliente a una ruta que no existe y el fallo parece suyo.
+//
+// ⇒ Por eso esta lista vive **pegada al enrutador** y la ata un test: cada entrada de aquí
+// tiene que enrutarse de verdad en `routeCatalogRequest`. Si alguien añade una línea sin
+// implementarla, el test cae.
+//
+// ⚠️ Se declara la lista COMPLETA, no sólo el plan: si sólo se anunciara el endpoint nuevo,
+// un cliente podría leerlo como «esto es TODO lo que soporta» y dejar de usar el resto.
+// Y `createNamespace` NO está: la cara no lo enruta (`POST /v1/namespaces` → null), así que
+// anunciarlo sería la mentira de Gravitino con otro nombre.
+export const ENDPOINTS_SERVIDOS: readonly string[] = [
+  'GET /v1/{prefix}/namespaces',
+  'GET /v1/{prefix}/namespaces/{namespace}',
+  'DELETE /v1/{prefix}/namespaces/{namespace}',
+  'GET /v1/{prefix}/namespaces/{namespace}/tables',
+  'POST /v1/{prefix}/namespaces/{namespace}/tables',
+  'GET /v1/{prefix}/namespaces/{namespace}/tables/{table}',
+  'POST /v1/{prefix}/namespaces/{namespace}/tables/{table}',
+  'DELETE /v1/{prefix}/namespaces/{namespace}/tables/{table}',
+  'GET /v1/{prefix}/namespaces/{namespace}/views',
+  'POST /v1/{prefix}/namespaces/{namespace}/views',
+  'GET /v1/{prefix}/namespaces/{namespace}/views/{view}',
+  'DELETE /v1/{prefix}/namespaces/{namespace}/views/{view}',
+];
+
+/** El del scan planning, aparte porque va **por canary** (S·2). Es la ruta de la SPEC. */
+export const ENDPOINT_SCAN_PLANNING = 'POST /v1/{prefix}/namespaces/{namespace}/tables/{table}/plan';
+
+/**
+ * ⭐ ¿Se le anuncia a ESTE inquilino que puede delegar la planificación?
+ *
+ * Canary **por workspace**, nunca global: anunciarlo cambia el comportamiento del motor
+ * —pasa a pedir el plan al servidor en vez de leer los manifiestos— y eso hay que
+ * estrenarlo en uno y mirar, no en todos y esperar.
+ *
+ * `SCAN_PLANNING_WORKSPACES` = lista separada por comas, o `*` para todos. Ausente = nadie,
+ * que es el estado de hoy y el que no cambia nada.
+ */
+export function scanPlanningEnabled(
+  workspaceId: string | null | undefined,
+  env: { SCAN_PLANNING_WORKSPACES?: string } = process.env,
+): boolean {
+  if (!workspaceId) return false;
+  const raw = (env.SCAN_PLANNING_WORKSPACES ?? '').trim();
+  if (!raw) return false;
+  if (raw === '*') return true;
+  return raw.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean).includes(workspaceId.toLowerCase());
+}
+
+/** Lo que se publica en `/v1/config` para un inquilino concreto. */
+export function endpointsPara(
+  workspaceId: string | null | undefined,
+  env: { SCAN_PLANNING_WORKSPACES?: string } = process.env,
+): string[] {
+  const base = [...ENDPOINTS_SERVIDOS];
+  if (scanPlanningEnabled(workspaceId, env)) base.push(ENDPOINT_SCAN_PLANNING);
+  return base;
 }
 
 /**

@@ -7,7 +7,10 @@
 // cierra el catálogo en un túnel hacia él.
 
 import { describe, it, expect } from 'vitest';
-import { routeCatalogRequest, requestsDelegation, decodeNamespace } from './catalog-route';
+import {
+  routeCatalogRequest, requestsDelegation, decodeNamespace,
+  ENDPOINTS_SERVIDOS, ENDPOINT_SCAN_PLANNING, scanPlanningEnabled, endpointsPara,
+} from './catalog-route';
 import { workspaceFromNamespace } from './catalog-principal';
 
 const r = (m: string, p: string) => routeCatalogRequest(m, p.split('/').filter(Boolean));
@@ -111,11 +114,14 @@ describe('⛔ S·1 · lo que abrir el scan NO abrió', () => {
     expect(r('DELETE', 'namespaces/main/tables/ventas/scan')).toBeNull();
   });
 
-  it('⭐ `/plan` NO se enruta — es la ruta que el servidor ANUNCIA y no sirve', () => {
-    // Medido el 2026-08-14: el `/v1/config` publica `…/{table}/plan` y el recurso
-    // registrado es `{table}/scan`. Enrutar `/plan` sería mandar a un 404 con la
-    // apariencia de estar soportado.
-    expect(r('POST', 'namespaces/main/tables/ventas/plan')).toBeNull();
+  it('⭐⭐ S·2 · `/plan` TAMBIÉN se enruta — es la ruta de la SPEC, la que manda el motor', () => {
+    // Hay dos vocabularios: `/plan` es lo que un cliente Iceberg 1.11 pide al delegar
+    // (`rest-catalog-open-api.yaml`), y `/scan` es lo que Gravitino registra. La cara
+    // acepta los dos y traduce al reenviar. Aceptar sólo `/scan` dejaría al motor sin
+    // poder delegar jamás.
+    expect(r('POST', 'namespaces/main/tables/ventas/plan')).toEqual({
+      operation: 'planTableScan', namespace: 'main', table: 'ventas',
+    });
   });
 
   it('los otros sufijos siguen cerrados', () => {
@@ -144,5 +150,80 @@ describe('⛔ S·1 · lo que abrir el scan NO abrió', () => {
     expect(r('POST', 'namespaces/main/tables/scan/scan')).toEqual({
       operation: 'planTableScan', namespace: 'main', table: 'scan',
     });
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════
+// ⭐⭐⭐ S·2 · EL ANUNCIO — y el test que impide repetir el error de Gravitino.
+//
+// Su `/v1/config` publica `…/tables/{table}/plan` y su servidor registra `{table}/scan`:
+// ocho variantes de la ruta anunciada dieron 404. Un anuncio que no se cumple manda al
+// cliente a una ruta que no existe y el fallo parece suyo.
+// ⇒ Aquí se ata: **todo lo que se anuncia, se enruta**.
+// ═══════════════════════════════════════════════════════════════════
+
+describe('S·2 · lo anunciado es lo servido', () => {
+  /** `GET /v1/{prefix}/namespaces/{namespace}/tables/{table}` → los segmentos tras `/v1`,
+   *  ya sin prefijo (que `splitTenantPrefix` retira antes de enrutar). */
+  const aSegmentos = (plantilla: string): [string, string[]] => {
+    const [metodo, ruta] = plantilla.split(' ') as [string, string];
+    const segs = ruta
+      .replace('/v1/{prefix}/', '')
+      .split('/')
+      .map((s) => s
+        .replace('{namespace}', 'main')
+        .replace('{table}', 'ventas')
+        .replace('{view}', 'v1'));
+    return [metodo, segs];
+  };
+
+  it('⭐⭐ CADA endpoint anunciado se enruta de verdad', () => {
+    for (const plantilla of ENDPOINTS_SERVIDOS) {
+      const [metodo, segs] = aSegmentos(plantilla);
+      expect(routeCatalogRequest(metodo, segs), `anunciado y NO servido: ${plantilla}`).not.toBeNull();
+    }
+  });
+
+  it('⭐⭐ y el del scan planning también — con la ruta de la SPEC', () => {
+    const [metodo, segs] = aSegmentos(ENDPOINT_SCAN_PLANNING);
+    expect(routeCatalogRequest(metodo, segs)).toMatchObject({ operation: 'planTableScan' });
+  });
+
+  it('⛔ no se anuncia lo que NO se sirve: `createNamespace` no está en la lista', () => {
+    // La cara no enruta `POST /v1/namespaces`, así que anunciarlo sería la mentira de
+    // Gravitino con otro nombre.
+    expect(routeCatalogRequest('POST', ['namespaces'])).toBeNull();
+    expect(ENDPOINTS_SERVIDOS.some((e) => e === 'POST /v1/{prefix}/namespaces')).toBe(false);
+  });
+});
+
+describe('S·2 · el canary del scan planning', () => {
+  const WS = '7b500f4d-cd7b-44be-8850-f44eaae192d7';
+
+  it('sin variable no se anuncia a nadie — el estado de hoy no cambia', () => {
+    expect(scanPlanningEnabled(WS, {})).toBe(false);
+    expect(endpointsPara(WS, {})).not.toContain(ENDPOINT_SCAN_PLANNING);
+  });
+
+  it('se enciende por workspace, no globalmente', () => {
+    const env = { SCAN_PLANNING_WORKSPACES: WS };
+    expect(scanPlanningEnabled(WS, env)).toBe(true);
+    expect(scanPlanningEnabled('otro-workspace', env)).toBe(false);
+  });
+
+  it('`*` los abre todos, y es explícito', () => {
+    expect(scanPlanningEnabled(WS, { SCAN_PLANNING_WORKSPACES: '*' })).toBe(true);
+  });
+
+  it('sin workspace NO se anuncia — fail-closed', () => {
+    expect(scanPlanningEnabled(null, { SCAN_PLANNING_WORKSPACES: '*' })).toBe(false);
+  });
+
+  it('⭐ encendido, el endpoint se AÑADE a la lista completa (no la sustituye)', () => {
+    const eps = endpointsPara(WS, { SCAN_PLANNING_WORKSPACES: WS });
+    expect(eps).toContain(ENDPOINT_SCAN_PLANNING);
+    // Si sólo se anunciara el nuevo, un cliente lo leería como «esto es TODO lo que hay».
+    expect(eps.length).toBe(ENDPOINTS_SERVIDOS.length + 1);
+    expect(eps).toContain('GET /v1/{prefix}/namespaces/{namespace}/tables/{table}');
   });
 });

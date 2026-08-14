@@ -25,7 +25,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { authorizeCatalogRequest, resolveDatasetTarget, CATALOG_OPS } from '@/lib/governance/catalog-authz';
 import { principalFromRequest, workspaceFromNamespace } from '@/lib/governance/catalog-principal';
-import { icebergError, requestsDelegation, routeCatalogRequest, splitTenantPrefix } from '@/lib/governance/catalog-route';
+import { endpointsPara, icebergError, requestsDelegation, routeCatalogRequest, splitTenantPrefix } from '@/lib/governance/catalog-route';
 import { flushAccessEvents, recordAccessEvent } from '@/lib/governance/access-event';
 import { resolveDatasetSecurableChain } from '@/lib/governance/policy-queries';
 import { upstreamBase, upstreamPrefix, upstreamToken, upstreamUrl } from '@/lib/governance/catalog-upstream';
@@ -82,7 +82,10 @@ function config(req: NextRequest) {
   return NextResponse.json({
     defaults: {},
     overrides,
-    endpoints: [],
+    // ⭐⭐ S·2 · Se declara lo que la cara SIRVE de verdad — antes iba `[]`, que dejaba al
+    // motor sin forma de saber que puede delegar la planificación. La lista vive junto al
+    // enrutador y un test ata que cada entrada se enrute. Ver `ENDPOINTS_SERVIDOS`.
+    endpoints: endpointsPara(ws),
     // Sin inquilino no se falla aquí —la spec no lo contempla— pero se dice, y
     // el 403 de la primera operación repetirá exactamente lo mismo.
     ...(ws ? {} : { 'index-catalog': 'declara el inquilino con `warehouse=w_<workspace sin guiones>`' }),
@@ -204,7 +207,8 @@ async function handle(req: NextRequest, path: string[]): Promise<NextResponse> {
       // era `length === 4` exacta— y el catálogo devolvería 404 sobre una tabla que
       // existe: el fallo se leería como «no está» cuando lo que pasa es que no se tradujo.
       const soloTabla = restFisico.length === 4;
-      const tablaConSufijo = restFisico.length === 5 && restFisico[4] === 'scan';
+      const tablaConSufijo = restFisico.length === 5
+        && (restFisico[4] === 'scan' || restFisico[4] === 'plan');
       if (restFisico[0] === 'namespaces' && (soloTabla || tablaConSufijo)) {
         restFisico = [
           restFisico[0]!, restFisico[1]!, restFisico[2]!, encodeURIComponent(fisico),
@@ -212,6 +216,21 @@ async function handle(req: NextRequest, path: string[]): Promise<NextResponse> {
         ];
       }
     }
+  }
+
+  // ⭐⭐ S·2 · **EL SUFIJO DEL PLAN TAMBIÉN SE TRADUCE — y va aparte a propósito.**
+  //
+  // El cliente Iceberg 1.11 manda `/plan` (la ruta de la spec) y Gravitino sólo registra
+  // `/scan`. La cara habla **spec hacia fuera y ruta real hacia dentro**; sin esto,
+  // delegar la planificación moriría en un 404 del catálogo y parecería que el motor pide
+  // algo que no existe.
+  //
+  // ⚠️ **Fuera del bloque de traducción de NOMBRE, y por eso importa**: ese bloque sólo
+  // entra si el nombre es lógico. Un motor que pida con nombre ya físico —`warehouse-writer`
+  // lo hace— se habría quedado sin traducir el sufijo, y el fallo sólo aparecería para ese
+  // llamante. Dos traducciones independientes porque son dos preguntas independientes.
+  if (restFisico.length === 5 && restFisico[0] === 'namespaces' && restFisico[4] === 'plan') {
+    restFisico = [...restFisico.slice(0, 4), 'scan'];
   }
 
   // ⭐ La tabla dice de quién es, y si contradice al prefijo se NIEGA. Sin esta
