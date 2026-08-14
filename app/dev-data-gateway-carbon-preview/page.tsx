@@ -6,12 +6,32 @@
 // "conectadas" son inventadas mientras que el catálogo de integraciones
 // (logos, nombres, protocolo) sale del registro real, que es estático.
 import { useState } from 'react';
+import dynamic from 'next/dynamic';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { IntegrationRegistry, type IntegrationDefinition } from '@/app/(app)/[slug]/integraciones/lib/registry';
 import ConnectionOverview, { type ConnectedSource } from '@/components/sources-carbon/ConnectionOverview';
 import SourcesList from '@/components/sources-carbon/SourcesList';
 import NewSourceSelector from '@/components/sources-carbon/NewSourceSelector';
-import SourceSetupWizard from '@/components/sources-carbon/newsource/SourceSetupWizard';
+// ⛔ ESTE IMPORT TUMBABA EL BUILD DE PRODUCCIÓN — y sólo allí.
+//
+// Al prerenderizar esta página, Vercel moría con `ReferenceError: Security is not
+// defined` (`ConnectionDetailsStep.tsx`, que cuelga del wizard, importa ese icono de
+// `@carbon/icons-react`). Tres deploys seguidos en Error por esto, y **el mensaje no
+// nombra esta página como culpable en ningún sitio salvo el log de build de Vercel**.
+//
+// ⚠️ Lo desconcertante, y por eso queda escrito: el icono **existe** en la versión
+// instalada (11.85.0, fijada en el lock), el fichero desplegado es idéntico al local, y
+// `npm run build` en local **pasa**. Así que la causa está en el bundle del servidor de
+// Vercel, no en el código — no está cerrada.
+//
+// ⇒ Se carga en cliente para que **no se prerenderice**. Es la vía equivalente a
+// `export const dynamic = 'force-dynamic'`, que aquí no vale: Next prohíbe exportar la
+// configuración de segmento desde un fichero `'use client'`. Para una ruta de QA visual
+// no se pierde nada: el wizard se sigue viendo igual al abrirla.
+const SourceSetupWizard = dynamic(
+  () => import('@/components/sources-carbon/newsource/SourceSetupWizard'),
+  { ssr: false },
+);
 import SourceDetailView from '@/components/sources-carbon/explore/SourceDetailView';
 import AppTopBar from '@/components/workspace-carbon/shared/AppTopBar';
 import { Button } from '@carbon/react';
