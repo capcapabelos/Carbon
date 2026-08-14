@@ -147,11 +147,29 @@ el catálogo».
 - Una **tabla llamada `scan`** no es un sufijo: `…/tables/scan` sigue siendo un commit sobre
   esa tabla. La diferencia la da la POSICIÓN, no el texto.
 
-⏭️ **Línea base medida contra producción**: la cara responde
-`404 operación no gobernada` ⇒ **falta desplegar** (vive en Vercel).
-⚠️ Y hasta entonces el control cruzado ④ **es NO CONCLUYENTE**: hoy pasaría por 404 de
-ruta, no por gobierno. El gate lo detecta y lo dice — un control que aprueba por el motivo
-equivocado no controla nada (regla 80).
+### 🏁🏁 S·1 · **VERDE EN PRODUCCIÓN** (2026-08-14, commit `fc0b5c6`)
+
+```
+✅ la cara lo enruta                      HTTP 200
+✅ devuelve un plan                       status=completed · tareas=1
+✅ acepta el nombre LÓGICO y lo traduce   bronze_clientes → ds_b8944d69…
+✅ CONTROL CRUZADO con inquilino REAL     w_cccc70a5… → 404 «la tabla no existe en este catálogo»
+✅ `/credentials` sigue cerrado           HTTP 404
+```
+
+⭐ El control cruzado se repitió **con un inquilino real**, no con el prefijo inventado del
+gate: con uno inventado, el 404 no distingue «no existe ese inquilino» de «no autorizado».
+Con uno real, el rechazo lo emite **la cara tras resolver por inquilino** — es aislamiento,
+no ausencia de ruta.
+⚠️ **Limitación honesta:** hoy sólo un inquilino tiene datos, así que no se puede probar
+«ver el plan de la tabla de OTRO que sí existe». Vuelve a mirarse cuando haya un segundo.
+
+### 🏁 Y G·1 quedó verificado EN VIVO con el mismo despliegue
+
+`w8-create-sin-ctas.ts` contra producción: **`CREATE TABLE` pasa**, la tabla queda en Index
+**y** en el catálogo (cero huérfanas) y **admite datos** (`MERGE` verde).
+⇒ ⭐ **Eso decide la salida del CTAS de S·0**: `CREATE` + relleno **funciona hoy**, sin tocar
+el catálogo ni esperar versión nueva. Lo que se pierde es la atomicidad, no la capacidad.
 
 ---
 
