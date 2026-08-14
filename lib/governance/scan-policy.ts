@@ -45,6 +45,72 @@ export interface PlanGobernado {
   procedencia: Procedencia[];
 }
 
+// ── ⭐⭐⭐ S·4 · LA CONMUTACIÓN DEL VENDING ─────────────────────────
+//
+// F·1 lo dejó escrito citando a Unity Catalog: *«tables with row filters or column masks
+// are NOT supported when using credential vending»*. La razón es evidente en cuanto se ve:
+// una credencial de almacenamiento acotada a la tabla deja **leer los Parquet enteros**, y
+// entonces da igual lo que filtre el plan.
+//
+// ⚠️ **Pero cortarlo sin más rompe la lectura**, y eso también se midió: Spark pide
+// `loadTable` **con credencial ANTES** de pedir el plan. Sin credencial no puede leer ni
+// siquiera los ficheros que la poda SÍ autorizó.
+//
+// ⇒ La regla precisa no es «no vender», es **no vender a quien no pasa por el plan**:
+//
+//   Con política de celda, sólo se vende credencial cuando
+//     ① quien pide es un MOTOR que planifica por la puerta, y
+//     ② el scan planning está ACTIVO para ese inquilino.
+//   En cualquier otro caso —un cliente con su propio Spark, o el canary apagado—, no.
+//
+// ⚠️ ② no es burocracia: **con el canary apagado nuestro propio motor planifica en cliente**
+// y no aplica ninguna política. Confiar en él entonces sería confiar en algo que hoy no
+// hace. La confianza se deriva de una condición medible, no de un nombre en una lista.
+
+/** ¿Esta tabla tiene política de CELDA (la que el vending podría esquivar)? */
+export function tienePoliticaDeCelda(politicas: readonly EffectivePolicy[]): boolean {
+  return effectivePoliciesOfType(politicas, 'row_filter').length > 0
+    || effectivePoliciesOfType(politicas, 'column_mask').length > 0;
+}
+
+export interface DecisionVending {
+  /** `false` = no se acuña credencial para esta tabla y este principal. */
+  permitir: boolean;
+  /** Por qué no, cuando no. Va al motor, así que dice qué hacer. */
+  motivo?: string;
+}
+
+/**
+ * ⭐ ¿Se puede vender credencial de esta tabla a este principal?
+ *
+ * Pura. `esMotorDePuerta` lo decide el llamante (la cara sabe quién pregunta) y
+ * `planActivo` sale de `scanPlanningEnabled` — las dos condiciones de arriba.
+ */
+export function decidirVending(
+  politicas: readonly EffectivePolicy[],
+  opts: { esMotorDePuerta: boolean; planActivo: boolean },
+): DecisionVending {
+  if (!tienePoliticaDeCelda(politicas)) return { permitir: true };
+
+  if (!opts.esMotorDePuerta) {
+    return {
+      permitir: false,
+      motivo:
+        'esta tabla tiene política de celda: no se entrega credencial de almacenamiento a un ' +
+        'cliente que leería los ficheros directamente. Su lectura debe pasar por el motor gobernado.',
+    };
+  }
+  if (!opts.planActivo) {
+    return {
+      permitir: false,
+      motivo:
+        'esta tabla tiene política de celda y la planificación por el catálogo no está activa ' +
+        'para este inquilino, así que el motor leería sin aplicarla.',
+    };
+  }
+  return { permitir: true };
+}
+
 /** `a AND b AND c` en el vocabulario de expresiones de la spec. */
 function conjuncion(exprs: Record<string, unknown>[]): Record<string, unknown> | null {
   if (exprs.length === 0) return null;

@@ -31,7 +31,7 @@ import { resolveDatasetSecurableChain } from '@/lib/governance/policy-queries';
 import { upstreamBase, upstreamPrefix, upstreamToken, upstreamUrl } from '@/lib/governance/catalog-upstream';
 import { parseLossless } from '@/lib/governance/lossless-json';
 import { completarPlan, tieneResidualPendiente } from '@/lib/governance/scan-plan';
-import { gobernarPlan } from '@/lib/governance/scan-policy';
+import { decidirVending, gobernarPlan } from '@/lib/governance/scan-policy';
 import { politicasEfectivasDe, rolesDelPrincipal } from '@/lib/governance/scan-policy-queries';
 import { tenantUpstreamPrefix } from '@/lib/storage/tenant-warehouse';
 import {
@@ -959,6 +959,45 @@ async function handle(req: NextRequest, path: string[]): Promise<NextResponse> {
       // vending acuña la credencial de esa tabla — que es la correcta, porque los
       // ficheros de metadata viven bajo la misma ubicación que sus datos.
       const dsId = resolveDatasetTarget(routed.table, routed.namespace)?.datasetId ?? null;
+
+      // ⭐⭐⭐ S·4 · LA CONMUTACIÓN DEL VENDING — la puerta de atrás de S·3.
+      //
+      // De nada sirve un plan filtrado si el motor puede pedir la llave y leerse los
+      // Parquet enteros. F·1 lo dejó escrito citando a UC: *«tables with row filters are
+      // NOT supported when using credential vending»*.
+      //
+      // ⚠️ Pero cortarlo sin más rompe la lectura, y está medido: **Spark pide `loadTable`
+      // con credencial ANTES del plan**, así que sin ella no leería ni los ficheros que la
+      // poda SÍ autorizó. Por eso la regla no es «no vender», sino **no vender a quien no
+      // pasa por el plan** — ver `decidirVending`.
+      if (dsId) {
+        try {
+          const politicas = await politicasEfectivasDe(dsId);
+          const decision = decidirVending(politicas, {
+            // Hoy el único motor que planifica por la puerta es el del editor. Cuando haya
+            // otro, se añade aquí — y su entrada tendrá que ganarse igual: planificar por
+            // la puerta, no llamarse de una forma concreta.
+            esMotorDePuerta: auth.principal.kind === 'service',
+            planActivo: scanPlanningEnabled(workspaceId),
+          });
+          if (!decision.permitir) {
+            console.warn(`[s4] vending DENEGADO · dataset ${dsId} · ${decision.motivo}`);
+            return NextResponse.json(
+              icebergError(403, 'NotAuthorized', decision.motivo ?? 'credencial no disponible'),
+              { status: 403 },
+            );
+          }
+        } catch (e) {
+          // No poder leer la política no es «no hay política»: en un punto de aplicación,
+          // no saber DENIEGA. Vender aquí sería entregar la llave por si acaso.
+          console.warn(`[s4] no se pudo resolver la política de ${dsId}: ${(e as Error).message}`);
+          return NextResponse.json(
+            icebergError(503, 'ServiceUnavailable', 'no se pudo resolver la política de esta tabla; no se entrega credencial'),
+            { status: 503 },
+          );
+        }
+      }
+
       const vend = dsId
         ? await vendCredential({
             principal: auth.principal,

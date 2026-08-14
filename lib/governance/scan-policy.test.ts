@@ -110,3 +110,54 @@ describe('⛔⛔ lo que no se sabe aplicar DENIEGA — nunca se sirve sin filtra
     expect(r.denegar).toBe(true);
   });
 });
+
+// ═══════════════════════════════════════════════════════════════════
+// ⭐⭐⭐ S·4 · LA CONMUTACIÓN DEL VENDING — la puerta de atrás de S·3.
+//
+// Un plan filtrado no sirve de nada si el motor puede pedir la llave y leerse los Parquet
+// enteros. Pero cortar el vending sin más rompe la lectura (Spark pide la credencial ANTES
+// del plan), así que la regla es **no vender a quien no pasa por el plan**.
+// ═══════════════════════════════════════════════════════════════════
+
+import { decidirVending, tienePoliticaDeCelda } from './scan-policy';
+
+const MOTOR = { esMotorDePuerta: true, planActivo: true };
+
+describe('S·4 · ¿se vende credencial?', () => {
+  it('sin política de celda se vende a todos — el 95 % del catálogo no cambia', () => {
+    expect(decidirVending([], MOTOR).permitir).toBe(true);
+    expect(decidirVending([], { esMotorDePuerta: false, planActivo: false }).permitir).toBe(true);
+    expect(decidirVending([ef('retention', { softDeleteDays: 7 })], { esMotorDePuerta: false, planActivo: false }).permitir).toBe(true);
+  });
+
+  it('⭐⭐ con `row_filter`, a un cliente que NO pasa por el plan NO se le vende', () => {
+    const r = decidirVending([ef('row_filter', { predicate: 'x', expression: ES })], { esMotorDePuerta: false, planActivo: true });
+    expect(r.permitir).toBe(false);
+    expect(r.motivo).toMatch(/directamente|motor gobernado/);
+  });
+
+  it('⭐⭐ y con `column_mask` tampoco — es la que ni siquiera se puede aplicar en el plan', () => {
+    expect(decidirVending([ef('column_mask', { column: 'dni', masking: 'null' })], { esMotorDePuerta: false, planActivo: true }).permitir).toBe(false);
+  });
+
+  it('al motor de la puerta SÍ se le vende: su lectura va por el plan gobernado', () => {
+    expect(decidirVending([ef('row_filter', { predicate: 'x', expression: ES })], MOTOR).permitir).toBe(true);
+  });
+
+  it('⭐⭐⭐ pero NO si el plan está apagado — entonces ese motor planifica en cliente', () => {
+    // La confianza sale de una condición MEDIBLE, no de un nombre en una lista: con el
+    // canary apagado, nuestro propio Spark no aplica ninguna política.
+    const r = decidirVending([ef('row_filter', { predicate: 'x', expression: ES })], { esMotorDePuerta: true, planActivo: false });
+    expect(r.permitir).toBe(false);
+    expect(r.motivo).toMatch(/no está activa/);
+  });
+});
+
+describe('S·4 · qué cuenta como política de celda', () => {
+  it('`row_filter` y `column_mask` sí; el ciclo de vida no', () => {
+    expect(tienePoliticaDeCelda([ef('row_filter', { predicate: 'x', expression: ES })])).toBe(true);
+    expect(tienePoliticaDeCelda([ef('column_mask', { column: 'd', masking: 'null' })])).toBe(true);
+    expect(tienePoliticaDeCelda([ef('retention', { softDeleteDays: 7 })])).toBe(false);
+    expect(tienePoliticaDeCelda([])).toBe(false);
+  });
+});

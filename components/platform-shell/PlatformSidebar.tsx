@@ -10,7 +10,7 @@
 import { useState, useEffect, type ComponentType, type MouseEvent, type ReactElement, type ReactNode } from 'react';
 import { useUser, useOrganization, UserButton } from '@clerk/nextjs';
 import { SideNav, SideNavItems, SideNavLink, SideNavMenu, SideNavMenuItem, IconButton } from '@carbon/react';
-import { Home, Folder, Db2Database, MachineLearningModel, Flow, Code, DataBase, Activity, SidePanelClose, SidePanelOpen, Enterprise, ChevronRight, Sun, Moon } from '@carbon/icons-react';
+import { Home, Folder, Db2Database, MachineLearningModel, Flow, Code, Activity, SidePanelClose, SidePanelOpen, Enterprise, ChevronRight, Sun, Moon } from '@carbon/icons-react';
 import IoMark from '@/components/brand/IoMark';
 import { BRAND_NAME, wordmarkFontPx, wordmarkGapPx } from '@/lib/brand/wordmark';
 import { useDarkMode } from '@/context/DarkModeContext';
@@ -92,12 +92,18 @@ const SECTIONS: NavSection[] = [
   },
   {
     id: 'catalog',
-    label: 'Catalog',
+    label: 'Data',
     icon: Db2Database,
     children: [
       { id: 'catalog.warehouse-explorer', label: 'Warehouse Manager' },
       { id: 'catalog.data-origins', label: 'Data Origins' },
       { id: 'catalog.share', label: 'Share' },
+      // Antes su propia sección ("Data"), suprimida — Ingestion y Jobs viven
+      // aquí ahora. Los ids se quedan como estaban (`data.ingestion`,
+      // `data.jobs`): platformNav.ts los busca por id exacto, no por el
+      // prefijo de la sección, así que moverlos de sitio no rompe su destino.
+      { id: 'data.ingestion', label: 'Ingestion' },
+      { id: 'data.jobs', label: 'Jobs' },
     ],
     groups: [
       {
@@ -167,15 +173,6 @@ const SECTIONS: NavSection[] = [
       { id: 'observability.overview', label: 'Overview' },
       { id: 'observability.alerts', label: 'Alerts' },
       { id: 'observability.quality-tests', label: 'Quality Tests' },
-    ],
-  },
-  {
-    id: 'data',
-    label: 'Data',
-    icon: DataBase,
-    children: [
-      { id: 'data.ingestion', label: 'Ingestion' },
-      { id: 'data.jobs', label: 'Jobs' },
     ],
   },
 ];
