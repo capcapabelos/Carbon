@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
+    "dev:paladio": "dotenv -e .env.paladio -e .env.local -- tsx scripts/dev-paladio-preflight.ts && dotenv -e .env.paladio -e .env.local -- cross-env NODE_OPTIONS=--max-old-space-size=8192 next dev --experimental-https --hostname local.paladio.io --port 443",
     "dev": "cross-env NODE_OPTIONS=--max-old-space-size=8192 next dev",
     "carbon:css": "sass --no-source-map --style=compressed --load-path=node_modules app/carbon.scss app/carbon.generated.css",
     "predev": "npm run carbon:css",
@@ -69,6 +70,7 @@
     "test:watch": "vitest",
     "test:ui": "vitest --ui",
     "check:sin-espejo": "tsx scripts/warehouse/check-sin-espejo.ts",
+    "check:workspaces": "dotenv -e .env.local -- tsx scripts/check-workspaces-alcanzables.ts",
     "check:tenencia-derivada": "tsx scripts/check-tenencia-derivada.ts"
   },
   "dependencies": {

@@ -54,6 +54,8 @@ import {
 //      físicas de todos los tenants.
 import { principalDeSesion } from '@/lib/warehouse/catalog-sql/principal';
 import { reconocerCatalogo } from '@/lib/warehouse/catalog-sql/grammar';
+import { esGobernanza } from '@/lib/governance/grant-sql';
+import { ejecutarGobernanza } from '@/lib/governance/grant-sql-executor';
 import { evaluarInfoSchema } from '@/lib/warehouse/catalog-sql/information-schema';
 import { quitarComentarios as stripSqlComments } from '@/lib/warehouse/catalog-sql/tokens';
 import {
@@ -208,6 +210,43 @@ export async function POST(request: NextRequest) {
     // comentario no se detecta como tabla. La versión con comentarios se usa
     // solo en el modo external (la BD del usuario los maneja).
     const internalQuery = stripSqlComments(trimmedQuery).trim();
+
+    // ── ⭐⭐⭐ G·6·4 · EL CARRIL DE GOBERNANZA — antes que nada ────────────────
+    //
+    // `GRANT`, `REVOKE`, `CREATE ROLE` y `SHOW ROLES` son operaciones de GOBIERNO, no de
+    // datos. Si llegaran al motor escribirían permisos en el catálogo — un segundo plano
+    // de autorización que Index no conoce, y la divergencia que este repositorio lleva
+    // evitando desde el primer día.
+    //
+    // Hoy se rechazan **por accidente**: el clasificador de enrutado ya lista `GRANT` y
+    // `REVOKE` como escritura y `SHOW` como lectura, así que van al motor por el carril
+    // equivocado y contestan `plan-failed`, `unresolved-table` (¡interpreta el rol como
+    // una tabla!) o `no-tables`. Mensajes que mandan a buscar una tabla que nunca existió.
+    //
+    // ⚠️ Va ANTES de la gramática de catálogo porque comparten prefijo (`SHOW`): si
+    // aquélla mirase primero, `SHOW ROLES` caería en su reconocedor de objetos.
+    //
+    // ⭐ Y la autorización es la MISMA que la de la API: `decideGrantAuthority` sobre la
+    // cadena del objeto, `assertGrantable` para el vocabulario, catalog_role dedicado como
+    // destino. **Escribirlo en SQL no lo hace más permitido** — si lo hiciera, el editor
+    // sería la forma de saltarse la puerta.
+    if (esGobernanza(internalQuery)) {
+      const r = await ejecutarGobernanza(internalQuery, {
+        principal: { kind: 'user', id: userId },
+        workspaceId: principal.workspaceId,
+      });
+      const execTime = Date.now() - start;
+      if (!r.ok) {
+        return NextResponse.json(
+          { success: false, error: r.error, executionTimeMs: execTime, mode: 'internal' },
+          { status: 400 },
+        );
+      }
+      return NextResponse.json({
+        success: true, data: r.filas, totalRows: r.filas.length,
+        executionTimeMs: execTime, mode: 'internal', ddl: r.sentencia,
+      });
+    }
 
     // ── LA GRAMÁTICA DE CATÁLOGO — UN solo reconocedor ────────────────────────
     //

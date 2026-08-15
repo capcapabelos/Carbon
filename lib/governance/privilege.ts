@@ -71,6 +71,9 @@ export type Privilege =
   | 'WORKSPACE_MANAGE_CONTENT'
   | 'WORKSPACE_READ_PROPERTIES'
   | 'WORKSPACE_WRITE_PROPERTIES'
+  // ── travesía (G·6) — el prerrequisito para llegar a lo de dentro
+  | 'CATALOG_USE'
+  | 'SCHEMA_USE'
   // ── catalog
   | 'CATALOG_MANAGE_ACCESS'
   | 'CATALOG_MANAGE_CONTENT'
@@ -132,7 +135,9 @@ export const PRIVILEGES: Record<Privilege, PrivilegeSpec> = {
   // copiarla: `*_FULL_METADATA` NO da acceso al DATO. Leer la metadata de una
   // tabla y leer sus filas son permisos distintos, y fundirlos es cómo se
   // filtran datos por accidente.
-  WORKSPACE_MANAGE_ACCESS: { grantableOn: ['workspace'] },
+  // Quien administra el acceso tiene que poder VER sobre qué concede: sin travesía
+  // estaría repartiendo permisos sobre objetos que él mismo no puede alcanzar.
+  WORKSPACE_MANAGE_ACCESS: { grantableOn: ['workspace'], implies: ['CATALOG_USE', 'SCHEMA_USE'] },
   WORKSPACE_MANAGE_CONTENT: {
     grantableOn: ['workspace'],
     implies: ['CATALOG_MANAGE_CONTENT', 'CATALOG_MANAGE_METADATA'],
@@ -140,10 +145,33 @@ export const PRIVILEGES: Record<Privilege, PrivilegeSpec> = {
   WORKSPACE_READ_PROPERTIES: { grantableOn: ['workspace'] },
   WORKSPACE_WRITE_PROPERTIES: { grantableOn: ['workspace'] },
 
+  // ═══════════════════════════════════════════════════════════════
+  // ⭐⭐⭐ G·6 · LA TRAVESÍA — el prerrequisito, no un permiso más
+  //
+  // `CATALOG_USE` y `SCHEMA_USE` no conceden nada por sí solos: son la condición para
+  // que un grant de más abajo llegue a ejercerse. Es el modelo de Databricks UC
+  // (`USE CATALOG` / `USE SCHEMA`) y de Snowflake (`USAGE`), y lo adoptamos por una
+  // razón operativa, no por parecernos a ellos:
+  //
+  //   ⇒ **un solo `REVOKE SCHEMA_USE` corta el acceso a todo lo que hay dentro.**
+  //     Sin travesía, retirar el acceso a un schema obliga a revocar tabla por tabla, y
+  //     la que se olvide sigue abierta sin que nadie lo note.
+  //
+  // ⚠️ Se conceden en el CONTENEDOR o por encima, nunca en el objeto: «atravesar una
+  //    tabla» no significa nada.
+  // ═══════════════════════════════════════════════════════════════
+  CATALOG_USE: { grantableOn: ['workspace', 'catalog'] },
+  SCHEMA_USE: { grantableOn: CONTAINERS },
+
   CATALOG_MANAGE_ACCESS: { grantableOn: ['workspace', 'catalog'] },
   CATALOG_MANAGE_CONTENT: {
     grantableOn: ['workspace', 'catalog'],
     implies: [
+      // ⭐ La travesía va DENTRO de los agregados, y eso es lo que hace que el cambio no
+      // retire acceso a nadie: quien ya gobierna el contenido de un catálogo no necesita
+      // permiso para entrar en él. Sin esto, los 224 grants de workspace medidos en
+      // producción dejarían de valer el día que se encendiera la regla.
+      'CATALOG_USE', 'SCHEMA_USE',
       'SCHEMA_CREATE', 'SCHEMA_DROP', 'SCHEMA_FULL_METADATA',
       'TABLE_CREATE', 'TABLE_DROP', 'TABLE_FULL_METADATA', 'TABLE_WRITE_DATA', 'TABLE_READ_DATA',
       'VIEW_CREATE', 'VIEW_DROP', 'VIEW_FULL_METADATA',
@@ -151,7 +179,7 @@ export const PRIVILEGES: Record<Privilege, PrivilegeSpec> = {
   },
   CATALOG_MANAGE_METADATA: {
     grantableOn: ['workspace', 'catalog'],
-    implies: ['SCHEMA_FULL_METADATA', 'TABLE_FULL_METADATA', 'VIEW_FULL_METADATA'],
+    implies: ['CATALOG_USE', 'SCHEMA_USE', 'SCHEMA_FULL_METADATA', 'TABLE_FULL_METADATA', 'VIEW_FULL_METADATA'],
   },
   CATALOG_READ_PROPERTIES: { grantableOn: ['workspace', 'catalog'] },
   CATALOG_WRITE_PROPERTIES: { grantableOn: ['workspace', 'catalog'] },
@@ -160,7 +188,15 @@ export const PRIVILEGES: Record<Privilege, PrivilegeSpec> = {
 
   SCHEMA_CREATE: { grantableOn: CONTAINERS },
   SCHEMA_DROP: { grantableOn: CONTAINERS },
-  SCHEMA_LIST: { grantableOn: CONTAINERS },
+  /**
+   * ⭐ Implica `SCHEMA_USE` por CONTINUIDAD, no por generosidad.
+   *
+   * `USAGE ON SCHEMA` del dialecto ya se traducía a `SCHEMA_LIST` (+ propiedades +
+   * `TABLE_LIST`), así que lo que este producto lleva llamando «usage» ES la travesía.
+   * No implicarla convertiría en denegación lo que ayer permitía, sin que nadie hubiera
+   * revocado nada — el fallo silencioso que G·6·0 midió para evitarlo.
+   */
+  SCHEMA_LIST: { grantableOn: CONTAINERS, implies: ['SCHEMA_USE'] },
   SCHEMA_READ_PROPERTIES: { grantableOn: CONTAINERS },
   SCHEMA_WRITE_PROPERTIES: { grantableOn: CONTAINERS },
   SCHEMA_FULL_METADATA: {
@@ -332,9 +368,28 @@ export interface PrivilegeDecision {
   grantedBy?: Grant;
   /** `true` si el grant estaba en un nivel por encima del objetivo. */
   inherited?: boolean;
+  /**
+   * ⭐ G·6 · Presente cuando el privilegio SÍ estaba concedido pero **faltaba la
+   * travesía** de un contenedor. Es una negativa de otra naturaleza —«no puedes llegar»,
+   * no «no puedes hacerlo»— y sin distinguirla, quien la reciba irá a conceder otra vez
+   * el permiso que ya tenía.
+   */
+  missingTraversal?: { privilege: Privilege; on: SecurableRef };
 }
 
 const key = (s: SecurableRef) => `${s.kind}:${s.id}`;
+
+/**
+ * ⭐⭐⭐ G·6 · La travesía que exige cada nivel de contenedor.
+ *
+ * El workspace no aparece: es la RAÍZ, y por encima de ella no hay nada que atravesar.
+ * Sin esa ausencia, los 224 grants de workspace medidos en producción quedarían
+ * bloqueados por un prerrequisito que nadie puede satisfacer.
+ */
+const TRAVESIA_DE: Partial<Record<SecurableKind, Privilege>> = {
+  catalog: 'CATALOG_USE',
+  schema: 'SCHEMA_USE',
+};
 
 /**
  * ⭐ **La decisión.** ¿Puede este conjunto de grants ejercer `privilege` sobre el
@@ -359,27 +414,63 @@ export function decidePrivilege(
 ): PrivilegeDecision {
   if (chain.length === 0) return { allowed: false };
   const target = chain[chain.length - 1]!;
+
+  const best = buscaGrant(chain, grants, privilege);
+  if (!best) return { allowed: false };
+
+  // ── ⭐⭐⭐ G·6 · LA TRAVESÍA ────────────────────────────────────
+  //
+  // Tener el privilegio no basta: hay que **poder llegar**. Se exige la travesía de cada
+  // contenedor ANTERIOR al objetivo — el catálogo y el schema de una tabla, el catálogo
+  // de un schema— y nunca la del propio objetivo ni la de la raíz.
+  //
+  // ⚠️ Cada travesía se busca sobre la sub-cadena **hasta ese contenedor**, no sobre la
+  // cadena entera. Si se buscara sobre la entera, un `SCHEMA_USE` concedido en el schema
+  // satisfaría la travesía del CATÁLOGO que está por encima — o sea, se podría entrar en
+  // un catálogo desde dentro. La herencia va hacia abajo, y sólo hacia abajo.
+  for (let i = 0; i < chain.length - 1; i++) {
+    const contenedor = chain[i]!;
+    const necesaria = TRAVESIA_DE[contenedor.kind];
+    if (!necesaria) continue;                                   // la raíz no se atraviesa
+    if (necesaria === privilege) continue;                      // no se exige a sí misma
+    if (!buscaGrant(chain.slice(0, i + 1), grants, necesaria)) {
+      return { allowed: false, missingTraversal: { privilege: necesaria, on: contenedor } };
+    }
+  }
+
+  return {
+    allowed: true,
+    grantedBy: best.grant,
+    inherited: key(best.grant.securable) !== key(target),
+  };
+}
+
+/**
+ * El emparejamiento puro: ¿algún grant de la cadena concede este privilegio?
+ *
+ * Separado de `decidePrivilege` porque la comprobación de travesía **lo usa también**, y
+ * hacerlo con `decidePrivilege` sería recursión infinita: la travesía exigiría travesía.
+ *
+ * Gana el grant MÁS ESPECÍFICO — no por precedencia (el modelo es aditivo y cualquiera
+ * bastaría) sino porque al explicar la decisión, el nivel más cercano al objeto es el que
+ * un humano espera ver.
+ */
+function buscaGrant(
+  chain: readonly SecurableRef[],
+  grants: readonly Grant[],
+  privilege: Privilege,
+): { grant: Grant; rank: number } | null {
   const inChain = new Map<string, number>();
   chain.forEach((s, i) => inChain.set(key(s), i));
 
-  // Gana el grant MÁS ESPECÍFICO que conceda — no por precedencia (el modelo es
-  // aditivo y cualquiera bastaría) sino porque al explicar la decisión, el nivel
-  // más cercano al objeto es el que un humano espera ver.
   let best: { grant: Grant; rank: number } | null = null;
-
   for (const g of grants) {
     const rank = inChain.get(key(g.securable));
     if (rank === undefined) continue;              // fuera de la cadena
     if (!expandPrivilege(g.privilege).has(privilege)) continue;
     if (!best || rank > best.rank) best = { grant: g, rank };
   }
-
-  if (!best) return { allowed: false };
-  return {
-    allowed: true,
-    grantedBy: best.grant,
-    inherited: key(best.grant.securable) !== key(target),
-  };
+  return best;
 }
 
 export interface GrantAuthorityDecision extends PrivilegeDecision {
@@ -468,6 +559,18 @@ export function effectivePrivileges(
   for (const g of grants) {
     if (!inChain.has(key(g.securable))) continue;
     for (const p of expandPrivilege(g.privilege)) out.add(p);
+  }
+
+  // ⭐ G·6 · Sin travesía no hay NADA efectivo.
+  //
+  // No es simetría estética con `decidePrivilege`: si esta función devolviera privilegios
+  // que la puerta va a denegar, la UI los pintaría como concedidos y alguien concluiría
+  // que el permiso ya está puesto. Una pantalla que promete lo que la puerta niega es
+  // peor que una pantalla vacía.
+  for (let i = 0; i < chain.length - 1; i++) {
+    const necesaria = TRAVESIA_DE[chain[i]!.kind];
+    if (!necesaria) continue;
+    if (!buscaGrant(chain.slice(0, i + 1), grants, necesaria)) return new Set();
   }
   return out;
 }

@@ -92,6 +92,12 @@ export const keys = {
     list: ['api-keys', 'list'] as const,
   },
 
+  // ── Organization members (Governance › Users) ─────────────────
+  members: {
+    all: ['org-members'] as const,
+    list: ['org-members', 'list'] as const,
+  },
+
   // ── Warehouse (catalog explorer) ───────────────────────────────
   warehouse: {
     all: ['warehouse'] as const,
@@ -100,6 +106,19 @@ export const keys = {
     sample: (datasetId: string, limit: number) =>
       ['warehouse', 'sample', datasetId, limit] as const,
     favorites: ['warehouse', 'favorites'] as const,
+  },
+
+  // ── Plano de permisos (Governance › Roles) ────────────────────
+  // Las cinco tablas de la cadena de Polaris se invalidan JUNTAS bajo `all`: atar un
+  // paquete cambia los privilegios efectivos de un rol y a quién arrastra, así que
+  // invalidar sólo la lista tocada dejaría la pantalla diciendo medias verdades.
+  governance: {
+    all: ['governance'] as const,
+    principalRoles: ['governance', 'principal-roles'] as const,
+    catalogRoles: ['governance', 'catalog-roles'] as const,
+    bindings: ['governance', 'catalog-role-bindings'] as const,
+    members: ['governance', 'principal-role-members'] as const,
+    grants: ['governance', 'grants'] as const,
   },
 
   // ── Future: datasets, ontology, libraries ─────────────────────
