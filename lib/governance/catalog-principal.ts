@@ -61,7 +61,45 @@ export interface AuthenticatedPrincipal {
   principal: PrincipalRef;
   /** El `client_id` tal cual, para poder explicar una negativa. */
   clientId: string;
+  /** ⭐ K·1 · El nombre con el que se presenta, para poder decir QUIÉN fue denegado. */
+  username?: string;
+  /** ⭐ K·1 · Los roles de realm del token (`ws-viewer`, …). Vacío para un servicio. */
+  roles: string[];
 }
+
+// ── ⭐⭐⭐ K·1 · DEJAR DE SUPONER QUE TODO TOKEN ES UN SERVICIO ─────
+//
+// Este módulo llevaba escrita su propia condición de retirada:
+//
+//   «Un token de client_credentials es SIEMPRE un servicio: no hay persona detrás.
+//    Cuando entren agentes con identidad propia, el discriminante saldrá de un CLAIM,
+//    no de una suposición.»
+//
+// Era cierta mientras el realm sólo tuviera clients. Ya no: el 2026-08-15 se midió la
+// primera PERSONA hablándole al catálogo, y el discriminante resultó existir y ser legible.
+//
+// ── EL DISCRIMINANTE, MEDIDO EN VIVO (`k2-gate-sujeto-humano.ts`) ───
+//
+//   persona   → preferred_username = `carbon-qa-humano`
+//               realm_access.roles = ["ws-viewer", …]      ⭐ el rol YA viaja
+//   servicio  → preferred_username = `service-account-lakekeeper-spark-editor`
+//
+// Keycloak nombra al usuario técnico de un client `service-account-<client_id>`. No es una
+// convención nuestra: es cómo los crea. Por eso se mira ESE claim y no la ausencia de otro
+// —«no trae email» habría clasificado como servicio a cualquier persona sin email—.
+//
+// ⚠️ **Y falla hacia SERVICIO, no hacia persona.** Si el claim no se puede leer, se sigue
+// tratando como servicio: es el comportamiento de hoy, y confundir un servicio con una
+// persona le daría los grants de alguien. Al revés sólo deniega de más.
+//
+// ⚠️ Lo que este cambio NO hace, y conviene no creerlo: **no conecta la identidad de
+// Keycloak con la de Clerk**. El `sub` de aquí es un uuid del realm, y los miembros de
+// workspace son `user_…` de Clerk. Hasta que exista ese puente, una persona autenticada
+// aquí es alguien REAL y sin grants — que es exactamente lo que hace falta para medir la
+// puerta contra un tercero, y todavía no para que vea sus tablas.
+
+/** Keycloak llama así al usuario técnico de un client. */
+const SERVICE_ACCOUNT = /^service-account-/i;
 
 /**
  * Valida el `Authorization: Bearer` y devuelve el principal, o `null`.
@@ -82,12 +120,29 @@ export async function principalFromRequest(
     const clientId =
       (payload.azp as string) || (payload.client_id as string) || (payload.sub as string) || '';
     if (!clientId) return null;
+
+    const username = typeof payload.preferred_username === 'string' ? payload.preferred_username : undefined;
+    const sub = typeof payload.sub === 'string' ? payload.sub : '';
+    // Fallar hacia SERVICIO: sin `preferred_username` legible, el comportamiento es el de
+    // antes. Tratar un servicio como persona le daría los grants de alguien.
+    const esPersona = Boolean(username) && !SERVICE_ACCOUNT.test(username!) && Boolean(sub);
+
+    // Los roles de realm sólo cuentan para personas: un servicio autoriza por sus grants,
+    // no por roles de usuario.
+    const crudos = (payload.realm_access as { roles?: unknown } | undefined)?.roles;
+    const roles = esPersona && Array.isArray(crudos)
+      ? crudos.filter((r): r is string => typeof r === 'string')
+      : [];
+
     return {
       clientId,
-      // Un token de `client_credentials` es SIEMPRE un servicio: no hay persona
-      // detrás. Cuando entren agentes con identidad propia, el discriminante
-      // saldrá de un claim, no de una suposición.
-      principal: { kind: 'service', id: clientId },
+      username,
+      roles,
+      // ⭐ El sujeto de una persona es su `sub`, no el client por el que pidió el token:
+      // `carbon-app` es POR DÓNDE entró, no QUIÉN es. Antes se autorizaba al client, y por
+      // eso el primer 403 medido decía «carbon-app no puede loadTable» en vez de nombrar a
+      // la persona.
+      principal: esPersona ? { kind: 'user', id: sub } : { kind: 'service', id: clientId },
     };
   } catch {
     // Firma inválida, expirado, emisor que no toca: todo es «no autenticado».
