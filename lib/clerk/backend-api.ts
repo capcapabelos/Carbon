@@ -175,10 +175,99 @@ export interface ClerkUser {
   id: string;
   primary_email_address_id: string | null;
   email_addresses: ClerkUserEmail[];
+  first_name?: string | null;
+  last_name?: string | null;
+  image_url?: string | null;
+  /** Epoch ms of the last successful sign-in, or `null` if the user has
+   *  never signed in (e.g. still-pending invitee). */
+  last_sign_in_at?: number | null;
 }
 
 export async function getUser(userId: string): Promise<ClerkUser> {
   return clerkFetch<ClerkUser>(`/users/${encodeURIComponent(userId)}`);
+}
+
+/**
+ * Create a user directly (no invitation email, no self-service sign-up) —
+ * the "Create user" path on the Users & Roles screen, distinct from
+ * "Invite user" (organization.inviteMember, browser SDK, email-first).
+ * The caller supplies the password (this module's callers generate one
+ * randomly and show it once, same show-once discipline as API tokens).
+ */
+export async function createUser(input: {
+  emailAddress: string;
+  password: string;
+  firstName?: string;
+  lastName?: string;
+}): Promise<ClerkUser> {
+  return clerkFetch<ClerkUser>('/users', {
+    method: 'POST',
+    body: JSON.stringify({
+      email_address: [input.emailAddress],
+      password: input.password,
+      first_name: input.firstName || undefined,
+      last_name: input.lastName || undefined,
+      skip_password_checks: true,
+    }),
+  });
+}
+
+/**
+ * Add an existing user to an organization directly — active membership
+ * immediately, no invitation/acceptance step. Used right after `createUser`
+ * so a directly-created user lands in the workspace with a role in one flow.
+ */
+export async function createOrganizationMembership(
+  organizationId: string,
+  userId: string,
+  role: string,
+): Promise<ClerkOrganizationMembership> {
+  return clerkFetch<ClerkOrganizationMembership>(
+    `/organizations/${encodeURIComponent(organizationId)}/memberships`,
+    { method: 'POST', body: JSON.stringify({ user_id: userId, role }) },
+  );
+}
+
+/**
+ * Bulk-fetch users by id — one request instead of N. Clerk's `GET /users`
+ * takes the id filter as a repeated `user_id` param and returns a bare array
+ * (not the `{ data, total_count }` envelope the other list endpoints use).
+ * Chunked at 100 ids/call, the Backend API's own cap for this endpoint.
+ *
+ * ⛔⛔ It used to send `user_id[]=`. Clerk does not recognise that name, and an
+ * unrecognised filter is not an error there — it is IGNORED. The endpoint then
+ * behaves as a plain "list users" call bounded by `limit`, so the function
+ * returned an arbitrary page of the instance's users. Measured 2026-08-15:
+ * 3 ids requested, 3 users returned, **none of them the ones asked for**.
+ *
+ * That is the dangerous shape of wrong: a 200, a well-formed array of real
+ * ClerkUser objects, and the right length. Nothing downstream could tell.
+ * `/api/organization/members` only ever did `.get(id)` on the result, so a
+ * miss degraded to the membership's own fields — which is why this survived
+ * unnoticed. A caller that iterates the array instead of looking ids up gets
+ * strangers' identities, and that is how the wrong person gets provisioned.
+ *
+ * ⇒ The post-filter below is not belt-and-braces: it is the assertion that this
+ * function returns what was asked for. If Clerk ever ignores the filter again,
+ * the result is empty — which fails loudly — instead of plausible and wrong.
+ */
+export async function getUsersByIds(userIds: string[]): Promise<ClerkUser[]> {
+  const ids = [...new Set(userIds)];
+  if (ids.length === 0) return [];
+
+  const CHUNK = 100;
+  const chunks: string[][] = [];
+  for (let i = 0; i < ids.length; i += CHUNK) chunks.push(ids.slice(i, i + CHUNK));
+
+  const results = await Promise.all(
+    chunks.map((chunk) => {
+      const query = chunk.map((id) => `user_id=${encodeURIComponent(id)}`).join('&');
+      return clerkFetch<ClerkUser[]>(`/users?limit=${chunk.length}&${query}`);
+    }),
+  );
+
+  const asked = new Set(ids);
+  return results.flat().filter((u) => asked.has(u.id));
 }
 
 /** Convenience: the user's verified primary email (lowercased). */
@@ -202,7 +291,13 @@ export async function revokeOrganizationMembership(
 export interface ClerkOrganizationMembership {
   id: string;
   role: string;
-  public_user_data: { user_id: string };
+  public_user_data: {
+    user_id: string;
+    identifier?: string | null;
+    first_name?: string | null;
+    last_name?: string | null;
+    image_url?: string | null;
+  };
   organization: { id: string };
   created_at: number;
   updated_at: number;
@@ -223,6 +318,22 @@ export async function updateOrganizationMembership(
     `/organizations/${encodeURIComponent(organizationId)}/memberships/${encodeURIComponent(userId)}`,
     { method: 'PATCH', body: JSON.stringify(input) },
   );
+}
+
+/**
+ * List every membership (role + `public_user_data`) for an organization.
+ * `public_user_data` already carries identifier/name/avatar, so the Users
+ * screen doesn't need a per-member follow-up call for those fields — only
+ * `last_sign_in_at` requires the bulk `getUsersByIds` below (memberships
+ * don't carry it).
+ */
+export async function listOrganizationMemberships(
+  organizationId: string,
+): Promise<ClerkOrganizationMembership[]> {
+  const res = await clerkFetch<Paginated<ClerkOrganizationMembership>>(
+    `/organizations/${encodeURIComponent(organizationId)}/memberships?limit=100`,
+  );
+  return res.data ?? [];
 }
 
 // ── Organization mutation ───────────────────────────────────────────

@@ -112,7 +112,9 @@ export type Privilege =
   | 'POLICY_WRITE'
   | 'POLICY_LIST'
   | 'POLICY_DROP'
-  | 'POLICY_FULL_METADATA';
+  | 'POLICY_FULL_METADATA'
+  // ── ⭐ propiedad (G·5) — ver el bloque largo sobre `OWNERSHIP` más abajo
+  | 'OWNERSHIP';
 
 interface PrivilegeSpec {
   /** Dónde tiene sentido CONCEDERLO. Un grant fuera de esta lista se rechaza. */
@@ -202,9 +204,69 @@ export const PRIVILEGES: Record<Privilege, PrivilegeSpec> = {
     grantableOn: ANY,
     implies: ['POLICY_LIST', 'POLICY_READ', 'POLICY_WRITE'],
   },
+
+  // ═══════════════════════════════════════════════════════════════
+  // ⭐⭐⭐ OWNERSHIP — la respuesta a «¿quién tiene derecho a hacer este GRANT?»
+  //
+  // Es el privilegio de Snowflake, y entra por la misma puerta que los demás: una
+  // fila de `privilege_grants` a un catalog_role sobre un securable. Eso lo hace
+  // visible en la vista `principal_grants`, resoluble por `decidePrivilege`,
+  // escribible por la API de gestión y auditable — sin plano nuevo ni columna
+  // paralela. `datasets.created_by` NO sirve de fuente: significa «quién lo
+  // tecleó» (medido: 109 filas de una persona, 19 de dos servicios).
+  //
+  // ── ⛔⛔ POR QUÉ NO IMPLICA NINGÚN `*_MANAGE_ACCESS` ────────────────
+  // **`implies` es CIEGO AL NIVEL.** `expandPrivilege` expande el privilegio sin
+  // saber sobre qué securable se concedió, y `decidePrivilege` sólo comprueba que
+  // ese securable esté en la cadena. ⇒ si `OWNERSHIP` implicase
+  // `WORKSPACE_MANAGE_ACCESS`, **ser dueño de UNA TABLA daría administración del
+  // WORKSPACE ENTERO** en cualquier consulta cuya cadena contenga las dos —
+  // exactamente `canOnDataset(…, 'WORKSPACE_MANAGE_ACCESS')`, que hoy es
+  // `[workspace, catalog, schema, dataset]`.
+  //
+  // Por eso el dueño manda sobre el CONTENIDO y sobre la POLÍTICA de lo suyo, y
+  // **nunca** sobre el acceso por implicación. Que el dueño pueda conceder sobre
+  // su objeto no se resuelve implicando un privilegio: se resuelve preguntando por
+  // `OWNERSHIP` explícitamente — eso es `decideGrantAuthority`, aquí abajo.
+  // Es el mismo corte que Polaris hace entre `*_MANAGE_ACCESS` y `*_MANAGE_CONTENT`.
+  //
+  // ── EXCLUSIVO ──────────────────────────────────────────────────────
+  // Un securable tiene como mucho UN dueño (`EXCLUSIVE_PRIVILEGES`). Lo garantiza
+  // un índice único parcial en la base; aquí se declara para que la puerta pueda
+  // rechazar antes de llegar a ella y dar un motivo legible.
+  // ═══════════════════════════════════════════════════════════════
+  OWNERSHIP: {
+    grantableOn: ANY,
+    implies: [
+      // Contenido y metadata de lo que se posee, a cualquier nivel: los agregados
+      // ya existentes: no se reescribe la lista, se presta.
+      'CATALOG_MANAGE_CONTENT',
+      'CATALOG_MANAGE_METADATA',
+      // Adjuntar y retirar política sobre lo propio es acto de dueño (es lo que
+      // hace un owner de Snowflake con una masking policy), y no es dar acceso.
+      'SCHEMA_ATTACH_POLICY', 'SCHEMA_DETACH_POLICY',
+      'TABLE_ATTACH_POLICY', 'TABLE_DETACH_POLICY',
+      'POLICY_FULL_METADATA',
+    ],
+  },
 };
 
 export const ALL_PRIVILEGES = Object.keys(PRIVILEGES) as Privilege[];
+
+/**
+ * ⭐ El patrón del `CHECK` de `privilege_grants.privilege`, copiado aquí **para
+ * poder comprobar que sigue de acuerdo con esta lista**.
+ *
+ * 🪤 La migración de C3 escribió *«un test comprueba que ambos siguen de acuerdo»*
+ * y ese test **no existía**. Cuando `OWNERSHIP` entró en el vocabulario, el CHECK
+ * —`^(WORKSPACE|CATALOG|SCHEMA|TABLE|VIEW|POLICY)_…`— lo habría rechazado con un
+ * `23514` después de que TypeScript, `assertGrantable` y la API lo dieran por
+ * bueno. **Un comentario que promete un test no es un test.**
+ *
+ * Fuente de verdad: `supabase/migrations/20261281_ownership.sql`.
+ */
+export const PRIVILEGE_NAME_PATTERN =
+  /^((WORKSPACE|CATALOG|SCHEMA|TABLE|VIEW|POLICY)_[A-Z_]+|OWNERSHIP)$/;
 
 export function isPrivilege(v: unknown): v is Privilege {
   return typeof v === 'string' && Object.prototype.hasOwnProperty.call(PRIVILEGES, v);
@@ -214,6 +276,26 @@ export function isPrivilege(v: unknown): v is Privilege {
 export function isGrantableOn(p: Privilege, kind: SecurableKind): boolean {
   return PRIVILEGES[p].grantableOn.includes(kind);
 }
+
+/**
+ * ⭐ Privilegios de los que un securable admite **como mucho uno**.
+ *
+ * Hoy sólo `OWNERSHIP`: dos dueños de la misma tabla no es un permiso más ancho,
+ * es una pregunta sin respuesta —«¿a quién le pido permiso?»—. Lo aplica de verdad
+ * un índice único parcial en `privilege_grants`; esta lista existe para que la
+ * puerta pueda rechazar ANTES y explicar por qué, en vez de traducir un `23505`.
+ */
+export const EXCLUSIVE_PRIVILEGES: readonly Privilege[] = ['OWNERSHIP'] as const;
+
+export function isExclusive(p: Privilege): boolean {
+  return EXCLUSIVE_PRIVILEGES.includes(p);
+}
+
+/** El `*_MANAGE_ACCESS` que gobierna las concesiones en cada nivel. */
+const MANAGE_ACCESS_AT: Partial<Record<SecurableKind, Privilege>> = {
+  workspace: 'WORKSPACE_MANAGE_ACCESS',
+  catalog: 'CATALOG_MANAGE_ACCESS',
+};
 
 /**
  * Cierre transitivo de las implicaciones de un privilegio (incluido él mismo).
@@ -297,6 +379,81 @@ export function decidePrivilege(
     allowed: true,
     grantedBy: best.grant,
     inherited: key(best.grant.securable) !== key(target),
+  };
+}
+
+export interface GrantAuthorityDecision extends PrivilegeDecision {
+  /** Por qué NO, en un motivo que se pueda enseñar. Sólo cuando `allowed` es falso. */
+  reason?: string;
+}
+
+/**
+ * ⭐⭐ **¿Tiene este principal derecho a CONCEDER `privilege` sobre el objetivo?**
+ *
+ * Es la pregunta que bloqueaba la API de grants, y es distinta de «¿puede
+ * ejercerlo?»: quien lee una tabla no por eso puede dársela a otro.
+ *
+ * Dos vías, y una asimetría deliberada:
+ *
+ *  · **Conceder algo normal** → basta `OWNERSHIP` en la cadena **o** el
+ *    `*_MANAGE_ACCESS` de un nivel de la cadena. Son las dos formas legítimas de
+ *    tener autoridad: ser el dueño, o administrar el contenedor.
+ *
+ *  · ⛔ **Conceder algo EXCLUSIVO (`OWNERSHIP`) exige `OWNERSHIP`.** Un
+ *    `WORKSPACE_MANAGE_ACCESS` NO sirve para repartir la propiedad. Si sirviera,
+ *    «administrar accesos» y «cambiar de dueño» serían el mismo permiso, y la
+ *    transferencia de propiedad —el acto más irreversible del plano— quedaría al
+ *    alcance de cualquiera que administre. En Snowflake la propiedad la transfiere
+ *    el dueño (o quien lo posee por herencia), no el administrador.
+ *
+ * 🌱 **El arranque es explícito, no automático.** Al principio nadie tiene
+ * `OWNERSHIP` de nada, así que nadie puede conceder el primero: la primera fila la
+ * siembra un script contra el workspace, y de ahí baja por herencia. Que el
+ * bootstrap sea un acto deliberado y auditado —y no un caso especial escondido en
+ * esta función— es la diferencia entre sembrar y tener una puerta trasera.
+ *
+ * Módulo puro: no comprueba exclusividad contra la base ni existencia del
+ * securable. Eso es de la puerta.
+ */
+export function decideGrantAuthority(
+  chain: readonly SecurableRef[],
+  grants: readonly Grant[],
+  privilege: Privilege,
+): GrantAuthorityDecision {
+  if (chain.length === 0) return { allowed: false, reason: 'cadena de securables vacía' };
+
+  // ⚠️ Se pregunta por `OWNERSHIP` LITERAL, no por su expansión: `decidePrivilege`
+  // devolvería `true` para cualquier privilegio que OWNERSHIP implique, pero aquí
+  // lo que importa es tener la propiedad misma. Como nada implica `OWNERSHIP`,
+  // preguntar por él es preguntar por él.
+  const dueno = decidePrivilege(chain, grants, 'OWNERSHIP');
+  if (dueno.allowed) return dueno;
+
+  if (isExclusive(privilege)) {
+    return {
+      allowed: false,
+      reason:
+        `'${privilege}' es exclusivo: sólo lo concede quien ya tiene OWNERSHIP sobre ` +
+        `${chain[chain.length - 1]!.kind} o sobre algo que lo contenga — ` +
+        `administrar accesos NO basta para repartir la propiedad`,
+    };
+  }
+
+  // La otra vía: administrar el acceso de un nivel de la cadena. Se recorre de lo
+  // más específico a lo más general para que el «por qué» que se devuelve sea el
+  // nivel más cercano al objeto, igual que hace `decidePrivilege`.
+  for (let i = chain.length - 1; i >= 0; i--) {
+    const manage = MANAGE_ACCESS_AT[chain[i]!.kind];
+    if (!manage) continue;
+    const d = decidePrivilege(chain.slice(0, i + 1), grants, manage);
+    if (d.allowed) return { ...d, inherited: i !== chain.length - 1 };
+  }
+
+  return {
+    allowed: false,
+    reason:
+      `sin autoridad para conceder sobre ${chain[chain.length - 1]!.kind}: ` +
+      `hace falta OWNERSHIP en la cadena, o WORKSPACE_MANAGE_ACCESS / CATALOG_MANAGE_ACCESS`,
   };
 }
 

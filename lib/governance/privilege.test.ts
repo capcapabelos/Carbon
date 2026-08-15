@@ -12,13 +12,17 @@
 
 import { describe, it, expect } from 'vitest';
 import {
+  decideGrantAuthority,
   decidePrivilege,
   effectivePrivileges,
   expandPrivilege,
+  isExclusive,
   isGrantableOn,
   isPrivilege,
   ALL_PRIVILEGES,
+  EXCLUSIVE_PRIVILEGES,
   PRIVILEGES,
+  PRIVILEGE_NAME_PATTERN,
   type Grant,
 } from './privilege';
 import type { SecurableRef } from './policy';
@@ -43,6 +47,19 @@ describe('el vocabulario', () => {
       // Toda implicación tiene que ser un privilegio real: un nombre mal escrito
       // en la tabla se traduciría en un permiso que nunca se concede.
       for (const i of PRIVILEGES[p].implies ?? []) expect(isPrivilege(i)).toBe(true);
+    }
+  });
+
+  it('⭐⭐ TODO privilegio pasa el CHECK de la base — el test que la migración prometía', () => {
+    // 🪤 `20261269_privilege_chain.sql` afirmaba que este test existía. No existía.
+    // `OWNERSHIP` habría entrado en TypeScript, pasado `assertGrantable`, devuelto
+    // 201 desde la API… y muerto con un 23514 al tocar Postgres.
+    for (const p of ALL_PRIVILEGES) {
+      expect(PRIVILEGE_NAME_PATTERN.test(p), `el CHECK rechazaría '${p}'`).toBe(true);
+    }
+    // Y que sigue discriminando: un patrón que acepta todo no vigila nada.
+    for (const basura of ['ownership', 'OWNERSHIP_X', 'DROP TABLE', 'TABLE-READ', '']) {
+      expect(PRIVILEGE_NAME_PATTERN.test(basura), `el CHECK aceptaría '${basura}'`).toBe(false);
     }
   });
 
@@ -164,5 +181,106 @@ describe('effectivePrivileges', () => {
   it('no cuela nada de fuera de la cadena', () => {
     const e = effectivePrivileges(CHAIN, [g({ kind: 'dataset', id: 'otro' }, 'TABLE_READ_DATA')]);
     expect(e.size).toBe(0);
+  });
+});
+
+// ── ⭐⭐⭐ G·5 · la PROPIEDAD ────────────────────────────────────────
+//
+// Dos propiedades sostienen todo lo que se construye encima, y las dos son
+// negativas — lo que OWNERSHIP **no** hace:
+//   · no da administración de acceso por implicación (si la diera, ser dueño de
+//     una tabla administraría el workspace, porque `implies` es ciego al nivel);
+//   · no se reparte desde `*_MANAGE_ACCESS` (administrar ≠ cambiar de dueño).
+
+describe('OWNERSHIP · el vocabulario', () => {
+  it('existe, es concedible en los cuatro niveles y es exclusivo', () => {
+    expect(isPrivilege('OWNERSHIP')).toBe(true);
+    for (const k of ['workspace', 'catalog', 'schema', 'dataset'] as const) {
+      expect(isGrantableOn('OWNERSHIP', k)).toBe(true);
+    }
+    expect(isExclusive('OWNERSHIP')).toBe(true);
+    expect(EXCLUSIVE_PRIVILEGES).toEqual(['OWNERSHIP']);
+  });
+
+  it('⭐⭐⭐ NO implica NINGÚN `*_MANAGE_ACCESS`', () => {
+    const exp = expandPrivilege('OWNERSHIP');
+    for (const p of exp) expect(p.endsWith('_MANAGE_ACCESS')).toBe(false);
+  });
+
+  it('⛔⛔ ser dueño de UNA TABLA no administra el WORKSPACE', () => {
+    // La escalada exacta que `implies` habría producido: la cadena contiene el
+    // workspace, así que un OWNERSHIP que lo implicase habría concedido aquí.
+    const d = decidePrivilege(CHAIN, [g(DS, 'OWNERSHIP')], 'WORKSPACE_MANAGE_ACCESS');
+    expect(d.allowed).toBe(false);
+    expect(decidePrivilege(CHAIN, [g(DS, 'OWNERSHIP')], 'CATALOG_MANAGE_ACCESS').allowed).toBe(false);
+  });
+
+  it('sí da CONTENIDO y política de lo que posee', () => {
+    const grants = [g(DS, 'OWNERSHIP')];
+    for (const p of ['TABLE_READ_DATA', 'TABLE_WRITE_DATA', 'TABLE_DROP',
+                     'TABLE_FULL_METADATA', 'TABLE_ATTACH_POLICY'] as const) {
+      expect(decidePrivilege(CHAIN, grants, p).allowed).toBe(true);
+    }
+  });
+
+  it('el dueño de un SCHEMA manda sobre sus tablas, por herencia', () => {
+    const d = decidePrivilege(CHAIN, [g(SCH, 'OWNERSHIP')], 'TABLE_WRITE_DATA');
+    expect(d.allowed).toBe(true);
+    expect(d.inherited).toBe(true);
+  });
+
+  it('nada más implica OWNERSHIP — ni los agregados más anchos', () => {
+    for (const p of ALL_PRIVILEGES) {
+      if (p === 'OWNERSHIP') continue;
+      expect(expandPrivilege(p).has('OWNERSHIP')).toBe(false);
+    }
+  });
+});
+
+describe('decideGrantAuthority · quién tiene derecho a conceder', () => {
+  it('el dueño concede sobre lo suyo', () => {
+    const d = decideGrantAuthority(CHAIN, [g(DS, 'OWNERSHIP')], 'TABLE_READ_DATA');
+    expect(d.allowed).toBe(true);
+    expect(d.grantedBy?.privilege).toBe('OWNERSHIP');
+  });
+
+  it('quien administra el acceso del workspace también concede — y consta que es HEREDADO', () => {
+    const d = decideGrantAuthority(CHAIN, [g(WS, 'WORKSPACE_MANAGE_ACCESS')], 'TABLE_READ_DATA');
+    expect(d.allowed).toBe(true);
+    expect(d.inherited).toBe(true);
+  });
+
+  it('⛔⛔ administrar el acceso NO reparte la PROPIEDAD', () => {
+    const d = decideGrantAuthority(CHAIN, [g(WS, 'WORKSPACE_MANAGE_ACCESS')], 'OWNERSHIP');
+    expect(d.allowed).toBe(false);
+    expect(d.reason).toMatch(/exclusivo/);
+  });
+
+  it('el dueño SÍ transfiere la propiedad', () => {
+    expect(decideGrantAuthority(CHAIN, [g(SCH, 'OWNERSHIP')], 'OWNERSHIP').allowed).toBe(true);
+  });
+
+  it('⭐ poder LEER una tabla no da derecho a dársela a otro', () => {
+    const d = decideGrantAuthority(CHAIN, [g(DS, 'TABLE_READ_DATA')], 'TABLE_READ_DATA');
+    expect(d.allowed).toBe(false);
+    expect(d.reason).toMatch(/OWNERSHIP/);
+  });
+
+  it('⭐ `WORKSPACE_MANAGE_CONTENT` no concede: gobierna el DATO, no el acceso', () => {
+    expect(decideGrantAuthority(CHAIN, [g(WS, 'WORKSPACE_MANAGE_CONTENT')], 'TABLE_READ_DATA').allowed).toBe(false);
+  });
+
+  it('un OWNERSHIP de otro objeto no sirve', () => {
+    const otro: SecurableRef = { kind: 'dataset', id: 'ds-AJENO' };
+    expect(decideGrantAuthority(CHAIN, [g(otro, 'OWNERSHIP')], 'TABLE_READ_DATA').allowed).toBe(false);
+  });
+
+  it('🌱 sin ningún grant nadie concede — el primero se SIEMBRA', () => {
+    const d = decideGrantAuthority(CHAIN, [], 'OWNERSHIP');
+    expect(d.allowed).toBe(false);
+  });
+
+  it('una cadena vacía no autoriza', () => {
+    expect(decideGrantAuthority([], [g(DS, 'OWNERSHIP')], 'TABLE_READ_DATA').allowed).toBe(false);
   });
 });

@@ -50,6 +50,55 @@ export async function resolveDatasetSecurableChain(datasetId: string): Promise<S
   return chain;
 }
 
+/**
+ * ⭐ La cadena de gobierno de **cualquier** securable, no sólo de un dataset.
+ *
+ * La necesita todo lo que autoriza sobre un objeto que no es una tabla: conceder
+ * sobre un schema, sobre un catálogo o sobre el propio workspace. Sin esto, cada
+ * llamante se armaría la cadena a mano y la herencia dependería de que todos
+ * recordaran el mismo orden — y una cadena mal montada **no da un error: da una
+ * decisión distinta**, que es mucho peor.
+ *
+ * ⚠️ Se RESUELVE contra la BD, igual que la de dataset: nada se deriva de nombres.
+ * Un securable que no existe lanza, y no devuelve una cadena de un elemento — que
+ * autorizaría contra un objeto imaginario.
+ */
+export async function resolveSecurableChain(
+  kind: SecurableRef['kind'],
+  id: string,
+): Promise<SecurableRef[]> {
+  if (kind === 'dataset') return resolveDatasetSecurableChain(id);
+
+  if (kind === 'workspace') {
+    const { data, error } = await supabaseAdmin
+      .from('workspaces').select('id').eq('id', id).maybeSingle();
+    if (error) throw new Error(`securable chain: workspaces ${id}: ${error.message}`);
+    if (!data) throw new Error(`securable chain: el workspace ${id} no existe`);
+    return [{ kind: 'workspace', id }];
+  }
+
+  if (kind === 'catalog') {
+    const { data, error } = await supabaseAdmin
+      .from('catalogs').select('id, workspace_id').eq('id', id).maybeSingle();
+    if (error) throw new Error(`securable chain: catalogs ${id}: ${error.message}`);
+    if (!data) throw new Error(`securable chain: el catálogo ${id} no existe`);
+    return [
+      { kind: 'workspace', id: data.workspace_id as string },
+      { kind: 'catalog', id },
+    ];
+  }
+
+  // schema
+  const { data, error } = await supabaseAdmin
+    .from('schemas').select('id, workspace_id, catalog_id').eq('id', id).maybeSingle();
+  if (error) throw new Error(`securable chain: schemas ${id}: ${error.message}`);
+  if (!data) throw new Error(`securable chain: el schema ${id} no existe`);
+  const chain: SecurableRef[] = [{ kind: 'workspace', id: data.workspace_id as string }];
+  if (data.catalog_id) chain.push({ kind: 'catalog', id: data.catalog_id as string });
+  chain.push({ kind: 'schema', id });
+  return chain;
+}
+
 /** Los adjuntos que caen en una cadena, con su política ya hidratada. */
 export async function loadAttachedPolicies(chain: readonly SecurableRef[]): Promise<AttachedPolicy[]> {
   if (chain.length === 0) return [];
