@@ -37,7 +37,7 @@
 | 🏁 | El **vending está conmutado**: sólo recibe llave quien pasa por el plan | `s4-gate-vending-conmutado.ts` |
 | 🏁 | **El requisito de partición es conocido y comprobable**, y hay censo | `p0`/`p0b`/`p1`/`p2` |
 | ⛔ | La **máscara de columna NO es aplicable en el plan** ⇒ deniega | medido: el `select` no recorta el esquema |
-| ⚠️ | La puerta **contra un TERCERO no está medida** — no existe un principal que no sea de servicio | 16 tests en frío, cero en vivo |
+| 🏁 | La puerta **contra un tercero, CERRADA en vivo**: con política, una persona no recibe credencial y el motor sí | `k3-gate-s4-en-vivo.ts` |
 
 **Lo que falta en la lectura, por orden de daño:**
 
@@ -46,6 +46,9 @@
    aplicación, y la única salida es aplicarla **en el motor** (la «salida A»).
 2. ⭐ **Un segundo inquilino con datos.** Todo el aislamiento está probado con uno solo: el
    control cruzado sólo puede decir «no existe ahí», no «existe y no lo ves».
+3. ⭐⭐ **La identidad de Keycloak no está unida a la de Clerk**: el `sub` del realm no es el
+   `user_…` de los miembros de workspace. Una persona autenticada es alguien REAL y sin
+   grants — sirve para medir la puerta, todavía no para que vea sus tablas.
 
 ---
 
@@ -110,17 +113,28 @@ buscas una diferencia entre dos árboles es quitarte la respuesta de delante.
 ## 4 · ⏭️ El orden que se deduce AHORA
 
 ```
-①  arreglar el BUILD                    ← nada de lo hecho sirve hasta que se pueda desplegar
-②  alcance de OBJETO en los grants      ← lo que abarata todo lo demás; medido: hoy no existe
+🏁 arreglar el BUILD                    ← hecho (e656679)
+🏁 el SUJETO humano existe              ← hecho: Keycloak respalda, la cara distingue persona
+                                          de servicio, y S·4 quedó cerrado en vivo
+①  FEDERAR Keycloak ↔ Clerk            ← sin esto, una persona autenticada no es NADIE conocido
+②  alcance de OBJETO en los grants      ← depende de ①: hoy no discriminaría a nadie (G·0)
 ③  la máscara de columna, en el motor   ← la mitad de la política de celda que no tiene camino
 ④  S·5·③: reintento tras 500 sin duplicar
 ⑤  la sesión compartida del bridge      ← un fallo suyo se lleva TODAS las escrituras en vuelo
 ⑥  Action atómica                       ← ya no es «estrenar» una capacidad: hay que reconstruirla
 ```
 
-⚠️ **② no es «más gobernanza»**: mientras la autorización sea de workspace, cada verbo nuevo
-que se abra se abre **para todo el mundo a la vez**. Es la condición que convierte cada
-decisión de permiso en una decisión de plataforma.
+⚠️ **② dejó de ser el primero, y por una medición.** `G·0` midió que el ámbito de objeto **no
+discriminaría a nadie hoy**: los grants se derivan de `workspace_members` (12 sujetos de
+Clerk) y el único creador humano es el `owner`, que ya lo recibe todo. Sigue siendo la
+condición que abarata el futuro —mientras la autorización sea de workspace, cada verbo que se
+abra se abre **para todo el mundo a la vez**—, pero **primero hace falta ①**, o se construye
+una retícula sin nadie dentro.
+
+⭐ **Y ① no es fontanería de identidad: es lo que convierte a una persona en sujeto de
+gobierno.** Hoy el `sub` de Keycloak es alguien real y sin grants; el `user_…` de Clerk tiene
+membresía y no puede hablarle al catálogo. Unirlos es lo que hace que todo lo construido
+—política en el plan, vending conmutado, partición por columna— **le aplique a una persona**.
 
 ⚠️ **⑥ cambió de naturaleza con el cutover.** Cuando el inventario lo listó, la capacidad
 estaba «comprada y sin estrenar» (Lakekeeper exponía `/transactions/commit`). Gravitino no la

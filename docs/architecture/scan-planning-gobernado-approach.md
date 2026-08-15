@@ -363,12 +363,31 @@ hace. La confianza sale de una **condición medible**, no de un nombre en una li
 ③ S·3 sigue verde tras S·4 — sin regresión
 ```
 
-⚠️⚠️ **LO QUE NO SE PUDO MEDIR, Y NO SE DA POR BUENO:** el caso «cliente externo con su
-propio Spark» necesita un principal que **no** sea de servicio hablando con el catálogo, y
-hoy no existe ninguno. Esa mitad está cubierta por los **16 tests de `scan-policy.test.ts`**,
-**no por una medición en vivo** ⇒ **no se puede afirmar que la puerta esté cerrada contra un
-tercero**, sólo que la lógica lo dice. El gate lo imprime en vez de callarlo, y tiene que
-crecer el día que haya un motor de cliente.
+### 🏁🏁🏁 S·4 · **CERRADO EN VIVO** (2026-08-15) — la deuda, pagada
+
+> La versión anterior de este apartado decía: *«no se puede afirmar que la puerta esté
+> cerrada contra un tercero, sólo que la lógica lo dice»*. Ya se puede afirmar, y está
+> medido.
+
+Faltaba un principal que **no** fuera de servicio, y no existía ninguno: el realm tenía 16
+clients y ni una persona que pidiera un token. K·1 lo creó y K·1·claim hizo que la cara
+dejara de suponer que todo token es un servicio. Gate `k3-gate-s4-en-vivo.ts`:
+
+```
+①  la persona entra en `ws-viewer`      5 privilegios   ⇒ prueba que el claim SIRVE:
+                                                           los grants van por `sub`
+②  sin política                         200 + credencial   (el 95 % no cambia)
+③  ⭐⭐⭐ CON política de celda           403, SIN credencial
+④  el MOTOR, misma tabla y política     sí recibe          ⇒ discrimina de verdad
+```
+
+⭐ **Por qué ① no es un preliminar sino parte del control:** sin grants, la persona recibe
+un 403 **de autorización** y nunca llega al vending. Un gate que se conformara con ese 403
+diría «cerrado» porque no puede ni leer — mediría la puerta de antes, no la conmutación.
+Por eso primero se le concede lectura y **entonces** se comprueba que no recibe llave.
+
+⭐⭐ Y ④ es el que separa «la conmutación discrimina» de «la tabla está apagada para
+todos»: mismo objeto, misma política, dos principales, distinto resultado.
 
 ---
 
