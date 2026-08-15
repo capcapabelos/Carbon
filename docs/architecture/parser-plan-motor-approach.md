@@ -13,6 +13,40 @@
 >
 > **Regla de siempre: lo medido lleva su comando; lo demás va marcado como propuesta.**
 
+
+> ## ⭐⭐ ESTADO — remedido el 2026-08-15. **Leer esto antes que el resto del documento.**
+>
+> La **tesis sigue vigente**: el plano de control no parsea SQL, le pide el plan al motor.
+> Lo que había caducado eran los NÚMEROS y el ESTADO — y con ellos, la idea de cuánto
+> faltaba. El censo del cuerpo (08-11) decía *«los 9 exports siguen en uso»* con 40 · 24 ·
+> 21 · 16. Medido hoy, sin tests y sin el propio `sql-parse.ts`:
+>
+> | export | decía (08-11) | **hoy** |
+> |---|---|---|
+> | `scanTableRefs` | 40 | **5** |
+> | `extractDmlTarget` | 24 | **3** |
+> | `rewriteDottedFromRefs` | 21 | **8** |
+> | `splitCtas` | 16 | **1** |
+> | `locateDmlCommand` | 3 | **1** |
+>
+> ⇒ **El parser de texto ya está desplazado en el camino de datos**, no pendiente de
+> desplazar. `PLAN_MANDA` está **encendido en producción** y desde el 08-15 el destino de
+> escritura lo da el plan **y sólo el plan** (P·4 · ver
+> [`parser-al-motor-spec.md`](parser-al-motor-spec.md) §7·ter).
+>
+> ⭐⭐ **Y P·7 («retirar lo que sobre de `sql-parse.ts`») está mal enunciado**, por la misma
+> razón que lo estaba P·4: `locateDmlCommand` tiene **dos consumidores** y sólo uno era
+> legacy — `extractDmlTarget` **descubría** (eso lo hace ya el plan), pero
+> `qualifyWriteTarget` **reescribe** el nombre por su FQN física, y saber DÓNDE está el
+> nombre en la cadena es manipulación de texto que ningún plan te da.
+>
+> ⇒ Lo que queda de `sql-parse.ts` **no es deuda**: es la parte de texto que sigue siendo
+> texto. Retirarla del todo exigiría que `PLAN_MANDA` no se pueda apagar, y eso es otra
+> decisión.
+>
+> ⚠️ Y la cabecera dice *«manda `sustrato-04.md`»*: el vigente es **`sustrato-07.md`**.
+
+
 ---
 
 ## 0 · El problema, en una frase
