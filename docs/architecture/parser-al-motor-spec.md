@@ -231,13 +231,59 @@ Cada una con su gate. Ninguna se declara hecha sin él.
 | **P·1** | **El inventario de operaciones**: qué verbos queremos, y para cada uno *privilegio · objeto · grano · reconciliación en Index*. ⭐ Más barato de lo previsto: **el motor ya emite el privilegio de escritura por relación**, así que P·1 es sobre todo *traducir* su vocabulario al nuestro (`TABLE_WRITE_DATA`…), no inventarlo | el documento, revisado · y una sonda que compare lo que el plan dice exigir contra lo que `CATALOG_OPS` exige hoy |
 | **P·2** | ⭐ **Los GRANTS DE USUARIO** — no un autorizador nuevo, y tampoco OpenFGA todavía. El mapa (`CATALOG_OPS`) y el decisor (`decidePrivilege`) ya existen; lo que no existe es un solo grant de usuario, así que la retícula no se puede encender | `principal_grants` con filas `principal_kind='user'` · y el control negativo: un usuario SIN grant recibe una denegación de verdad, no un `allow` por omisión |
 | **P·3** | **El plan del motor pasa a MANDAR** en el descubrimiento de objetos (hoy sólo audita, incluso en `enforce`) | ⚠️ **el criterio se corrigió** — ver §7·bis. No es «0 discrepancias»: es **0 sin veredicto**, más el privilegio completo y el coste medido |
-| **P·4** | **Retirar `locateDmlCommand` y la lista de 5 verbos.** Y con ella el desacuerdo con `classifyForRouting` | la lista no existe en el repo · trinquete |
+| 🏁 **P·4** | **El plan deja de ser SUPLENTE** — 2026-08-15. Ver §7·ter: el enunciado original («retirar `locateDmlCommand`») resultó estar mal planteado | `dmlTarget` sólo se calcula con `PLAN_MANDA` apagado |
 | **P·5** | **Los verbos nuevos**, uno a uno, cada uno con su reconciliación de Index. `ALTER TABLE … ADD COLUMN` es el primero | por verbo: e2e que escribe Y comprueba que Index no quedó rancio |
 
 ⚠️ **P·3 antes que P·4, y no al revés.** Retirar el escáner viejo antes de fiarse del
 lector del plan es cambiar un mecanismo medido por uno sin medir. Hoy el diferencial
 dice **7 discrepancias**: cada una es una decisión pendiente sobre cuál de los dos
 miente, y hasta que sean cero no se puede retirar al perdedor.
+
+---
+
+## 7·ter · ⭐⭐ P·4 — el enunciado estaba mal, y el estado del documento también (2026-08-15)
+
+> Este apartado se escribe porque **el documento llevaba tres días diciendo algo que ya no
+> era verdad**, y eso mandó a mirar al sitio equivocado. La disciplina de la casa aplicada
+> a sus propios papeles: lo primero es medir el estado, no leerlo.
+
+### Lo que el documento decía pendiente y estaba HECHO
+
+| fase | decía | medido el 08-15 |
+|---|---|---|
+| **P·2** grants de usuario | pendiente | 🏁 `ws-admin` con **4 personas**, `USER_AUTHZ=enforce`, y el control negativo medido en `f2-gate-federacion.ts` |
+| **P·3** el plan manda | pendiente | 🏁 **`planManda: true` en producción** (`/api/diag/motor`) |
+| **P·5** verbos nuevos | pendiente | 🏁 el `ALTER … ADD COLUMN` ya se decide por la familia del PLAN, no por la palabra |
+
+### ⭐⭐⭐ Y por qué el enunciado de P·4 estaba mal
+
+Decía *«retirar `locateDmlCommand` y la lista de 5 verbos»*. **No se puede, y no se debe** —
+porque esa pieza tiene **dos consumidores con necesidades distintas**, y sólo uno era legacy:
+
+| consumidor | qué hace | ¿legacy? |
+|---|---|---|
+| `extractDmlTarget` | **DESCUBRE** el destino en el texto | **sí** — desde P·3 lo da el plan |
+| `qualifyWriteTarget` | **REESCRIBE** el nombre por su FQN física | **no** — hay que saber DÓNDE está el nombre en la cadena, y ningún plan te lo dice |
+
+⇒ P·4 no es borrar una función: es **quitarle la decisión al texto**, dejándole la
+manipulación de texto, que es irreducible.
+
+### Lo que sí estaba sin hacer, y es lo que se hizo
+
+El destino se sacaba **siempre** con la regex, y el plan sólo entraba **si la regex
+fallaba** (`writeTarget: dmlTarget ?? undefined`). Es decir: el mecanismo nuevo estaba
+construido, medido y encendido en producción… y **cedía el paso al viejo cada vez que el
+viejo acertaba**.
+
+⭐ **Un paradigma que sólo actúa cuando el otro falla no está asentado: está de guardia.**
+
+⇒ Con `PLAN_MANDA` encendido, `dmlTarget` ya **no se calcula**: el destino lo da el plan y
+sólo el plan. La regex queda como camino de los despliegues con la bandera apagada.
+
+⚠️ **Lo que esto NO hace:** retirar la regex del repo. Eso exige que la bandera no se pueda
+apagar, y es otra decisión.
+⚠️ **Y falta su medición en vivo**: una escritura por el SQL Editor contra producción, con
+el destino saliendo del plan. Los 263 tests de `lib/compute` pasan, pero eso es en frío.
 
 ---
 

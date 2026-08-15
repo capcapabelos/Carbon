@@ -349,7 +349,31 @@ export async function POST(request: NextRequest) {
     // clasifica para enrutar es `classifyForRouting`, que mira a profundidad de
     // paréntesis 0 y por eso ve el `WITH … INSERT`.
     const esEscritura = classifyForRouting(internalQuery) === 'write';
-    const dmlTarget = esEscritura ? extractDmlTarget(stripSqlComments(internalQuery)) : null;
+
+    // ⭐⭐⭐ P·4 · EL PLAN DEJA DE SER SUPLENTE Y PASA A SER LA FUENTE.
+    //
+    // Aquí el destino se sacaba SIEMPRE con `extractDmlTarget` y sólo si la regex fallaba
+    // entraba el plan (`dmlTarget ?? undefined` más abajo). Es decir: el mecanismo nuevo
+    // existía, estaba medido y encendido en producción (`planManda: true`)… y **cedía el
+    // paso al viejo cada vez que el viejo acertaba**. Un paradigma que sólo actúa cuando
+    // el otro falla no está asentado: está de guardia.
+    //
+    // ⇒ Con `PLAN_MANDA` encendido, el destino lo da el PLAN y sólo el plan. La lista de
+    // cinco verbos no vuelve a decidir nada — y con ella se van sus dos lagunas medidas:
+    // `ALTER TABLE … ADD COLUMN` y `INSERT OVERWRITE` (que ni siquiera es DDL: no lleva
+    // la palabra `INTO`).
+    //
+    // ⚠️ La regex **no se borra**: sigue siendo el camino cuando `PLAN_MANDA` está
+    // apagado, que es el estado de los despliegues locales. Retirarla del todo es otra
+    // decisión, y exige que la bandera no se pueda apagar.
+    //
+    // ⚠️ Y esto NO retira `locateDmlCommand`: `qualifyWriteTarget` la sigue necesitando
+    // para REESCRIBIR el nombre por su FQN física — saber DÓNDE está el nombre en la
+    // cadena es manipulación de texto por naturaleza, y ningún plan te lo dice. Son dos
+    // usos distintos de la misma pieza, y sólo uno era legacy.
+    const dmlTarget = esEscritura && !planManda()
+      ? extractDmlTarget(stripSqlComments(internalQuery))
+      : null;
 
     // ⭐⭐⭐ P·4 · EL DESTINO YA NO TIENE QUE SALIR DEL TEXTO.
     //
@@ -395,6 +419,11 @@ export async function POST(request: NextRequest) {
       const usaIdem = isValidIdempotencyKey(idemKey) && Boolean(principal.workspaceId);
       // La huella cubre el SQL **y** el destino: la misma clave con otra sentencia es
       // un error del llamante, no un reintento, y el contrato lo distingue con 409.
+      //
+      // ⚠️ Con `PLAN_MANDA` el destino ya no se conoce AQUÍ —lo resuelve el plan dentro de
+      // Junction—, así que la huella queda sobre el SQL. No pierde nada: el destino de un
+      // DML **sale de la propia sentencia**, así que dos SQL idénticos tienen el mismo
+      // destino. Lo que se va es un campo redundante, no una garantía.
       const idemFp = usaIdem ? fingerprintJsonBody({ sql: internalQuery, target: dmlTarget }) : '';
 
       if (usaIdem) {
