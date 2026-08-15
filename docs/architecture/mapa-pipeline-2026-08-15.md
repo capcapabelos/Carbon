@@ -13,35 +13,10 @@
 
 ## 0 · Lo que hay que saber primero
 
-1. ⛔⛔ **NO SE PUEDE DESPLEGAR: el build de producción está roto**, y **no es por el código
-   de este frente**. Tres deployments en `Error` seguidos —dos *Preview* y uno *Production*—
-   y el último `Ready` es de **hace 2 horas**. La causa, del log real de Vercel:
-
-   ```
-   Error occurred prerendering page "/dev-data-gateway-carbon-preview"
-   ReferenceError: Security is not defined
-   Export encountered an error on /dev-data-gateway-carbon-preview/page, exiting the build
-   ```
-
-   `Security` es un icono de `@carbon/icons-react` que **`ConnectionDetailsStep.tsx`
-   importa** (línea 34) y usa (497). Y aquí está lo que no cuadra, dicho tal cual:
-
-   | | |
-   |---|---|
-   | ✅ | el icono **existe** en la versión instalada (11.85.0), y el lock la fija |
-   | ✅ | el fichero desplegado es **idéntico** al local (`git diff` vacío; el «difieren» de un `diff` byte a byte era CRLF) |
-   | ✅ | **`npm run build` en local PASA**, y prerenderiza esa misma página como estática |
-   | ⛔ | y aun así Vercel falla ahí, en tres deploys seguidos |
-
-   ⚠️ **Hipótesis sin cerrar**, por orden: ① el build local reutilizó `.next` cacheado y no
-   volvió a prerenderizar de verdad esa página (se descarta con un build limpio, ~10 min);
-   ② el bundle del servidor pierde el binding en Vercel y no en local. **No se ha
-   comprobado ninguna**, así que no se da ninguna por buena.
-
-   ⭐ La ruta que rompe se declara a sí misma desechable: *«RUTA DESECHABLE de QA visual —
-   no forma parte de la app, bórrala al terminar»*. Tiene tres salidas —arreglar el icono,
-   sacarla del prerender (`export const dynamic = 'force-dynamic'`) o borrarla—, y **es
-   código de otro frente en curso**, así que la elección no es de este documento.
+1. 🏁 **El build de producción, arreglado** (`e656679`): faltaba importar `Security` en
+   `PlatformSidebar.tsx`. Una línea, cuatro deploys en `Error` y un diagnóstico largo — la
+   lección de método, en §3. ⚠️ Producción sólo sirve lo nuevo cuando hay un deploy **de
+   Production** en verde: un `Ready` de *Preview* no cuenta.
 2. 🏁 **La lectura está gobernada de punta a punta**: el motor delega el plan en el catálogo,
    la política viaja dentro, y la credencial ya no la esquiva.
 3. 🏁 **La escritura resultó estar más entera de lo que decía su inventario**: el reintento
@@ -112,6 +87,23 @@ casualidad: **es el coste de arrastrar approaches escritos antes de poder medir.
 | ⭐⭐⭐ | *«No hay ningún bucle de reintento ⇒ una de dos escrituras concurrentes se la come el usuario»* | **El reintento existe**, heredado del cliente Iceberg, y la cara pasa el 409 íntegro. Se estuvo a punto de construir uno al lado |
 | ⭐⭐ | *«La política sólo protege si el filtro se resuelve por poda — tabla particionada u ordenada»* | **Podar no es lo que protege.** Sin partición se poda igual y queda residuo; `bucket` también. Sólo `identity` resuelve |
 | ✅ | *«Se perdió el commit multi-tabla»* | **Cierto** — verificado contra el servidor, no contra la lista de endpoints, que ya mintió una vez con `/scan` |
+
+### 🪤 Y una cuarta, de método, que costó cuatro deploys
+
+El build de producción moría con `ReferenceError: Security is not defined` mientras
+**`npm run build` en local PASABA**. Se persiguió durante cuatro intentos —se descartó la
+versión del paquete, el lock, ficheros que faltaran, la caché de webpack, el prerender— y la
+causa era **un import que faltaba en `PlatformSidebar.tsx`**. Una línea.
+
+⭐⭐ **El build local mentía porque el árbol local tenía trabajo SIN COMMITEAR que ya lo
+arreglaba**, y el deploy sale de git. «En local pasa y en Vercel no», con el árbol sucio,
+no es una paradoja: es que **no se estaba construyendo lo mismo**.
+
+🪤 Y lo que lo alargó: se miró `git status | grep -v "^ M components"` para quitar ruido, y
+ese filtro **escondió justo el fichero culpable**. Filtrar la lista de cambios mientras
+buscas una diferencia entre dos árboles es quitarte la respuesta de delante.
+
+⇒ **Regla:** ante «en local funciona y en el deploy no», lo primero es `git status`, entero.
 
 ---
 

@@ -31,20 +31,7 @@ import {
   FileUploaderItem,
 } from '@carbon/react';
 import {
-  // ⛔ `Security` estaba aquí y TUMBABA EL BUILD DE PRODUCCIÓN, sólo en Vercel:
-  // `ReferenceError: Security is not defined` al prerenderizar la única página que monta
-  // este wizard. Cuatro deploys seguidos en Error por un icono.
-  //
-  // ⚠️ El mecanismo NO está explicado, y conviene decirlo en vez de fingir que sí: el
-  // símbolo existe en la versión instalada (11.85.0, fijada en el lock) **y en las dos
-  // builds del paquete** (`lib/` y `es/Security.js`), el fichero desplegado es idéntico al
-  // local, no falta ningún fichero en el árbol de deploy, y `npm run build` en local PASA.
-  // Los otros seis símbolos de este mismo import nunca fallaron.
-  //
-  // ⇒ Se sustituye por `GroupSecurity`, que dice lo mismo (aislamiento entre inquilinos) y
-  // no arrastra el fallo. Si `Security` vuelve a aparecer en algún import, esperar el mismo
-  // problema.
-  Information, Locked, Certificate, GroupSecurity, ListChecked, Launch, Copy,
+  Information, Locked, Certificate, Security, ListChecked, Launch, Copy,
   TrashCan, ChevronDown, ChevronUp, CheckmarkFilled, Add,
 } from '@carbon/icons-react';
 import { IntegrationRegistry } from '@/app/(app)/[slug]/integraciones/lib/registry';
@@ -507,7 +494,7 @@ export default function ConnectionDetailsStep({
           <CheckmarkFilled size={16} className={styles.dpItemStatus} />
         </div>
         <div className={styles.dpItem}>
-          <GroupSecurity size={18} className={styles.dpItemIcon} />
+          <Security size={18} className={styles.dpItemIcon} />
           <div className={styles.dpItemContent}>
             <span className={styles.dpItemTitle}>Aislamiento de datos</span>
             <span className={styles.dpItemDesc}>Cada workspace opera con Row Level Security. Tus datos son invisibles para otros usuarios.</span>
