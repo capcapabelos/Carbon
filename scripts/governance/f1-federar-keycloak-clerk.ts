@@ -182,6 +182,48 @@ async function main(): Promise<void> {
     console.log('   + crearía el mapper `clerk-user-id` (sub → atributo clerk_user_id)');
   }
 
+  // ── ③·b ⛔⛔ DECLARAR EL ATRIBUTO EN EL USER PROFILE — o no se guarda ──────
+  //
+  // Keycloak moderno trae **User Profile declarativo**, y su `unmanagedAttributePolicy`
+  // por defecto es DISABLED: **descarta los atributos que no estén declarados**… y el
+  // `PUT` del usuario devuelve **204, como si hubiera funcionado**. Medido: se escribió
+  // `clerk_user_id`, la API dijo 204, y al releer el usuario `attributes` estaba `{}`.
+  //
+  // ⭐ Es un fallo silencioso de los peores: sin este paso, la federación queda montada,
+  // el login funciona, y el `clerk_user_id` simplemente **nunca llega** — nadie recibe un
+  // error, la persona sigue sin ser nadie, y el síntoma aparece muy lejos de la causa.
+  const perfil = (await (await fetch(`${api}/users/profile`, { headers: H })).json()) as {
+    attributes?: Array<{ name: string }>;
+    unmanagedAttributePolicy?: string;
+  };
+  const yaDeclarado = (perfil.attributes ?? []).some((a) => a.name === 'clerk_user_id');
+  if (yaDeclarado) {
+    console.log('   ↺ `clerk_user_id` ya está declarado en el User Profile');
+  } else if (!APLICAR) {
+    console.log('   + declararía `clerk_user_id` en el User Profile (si no, se descarta EN SILENCIO)');
+  } else {
+    // ⚠️ Este PUT también REEMPLAZA: se lee el perfil entero y se añade.
+    const r = await fetch(`${api}/users/profile`, {
+      method: 'PUT', headers: H,
+      body: JSON.stringify({
+        ...perfil,
+        attributes: [
+          ...(perfil.attributes ?? []),
+          {
+            name: 'clerk_user_id',
+            displayName: 'Clerk user id',
+            // Sólo el admin lo ve y lo escribe: es identidad de gobierno, no un dato de
+            // perfil que su dueño pueda cambiar. Si el usuario pudiera editarlo, podría
+            // declararse otro miembro.
+            permissions: { view: ['admin'], edit: ['admin'] },
+            multivalued: false,
+          },
+        ],
+      }),
+    });
+    console.log(`   ${r.ok ? '✅ declarado' : `⛔ HTTP ${r.status} · ${(await r.text()).slice(0, 160)}`} \`clerk_user_id\` en el User Profile`);
+  }
+
   // ── ④ ⭐⭐ el protocol mapper: que el atributo VIAJE en el token ───────────
   const clients = (await (await fetch(`${api}/clients?clientId=${CLIENT_APP}`, { headers: H })).json()) as Array<{ id: string }>;
   const idCliente = clients[0]?.id;
