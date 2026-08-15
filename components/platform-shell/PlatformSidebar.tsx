@@ -10,7 +10,7 @@
 import { useState, useEffect, type ComponentType, type MouseEvent, type ReactElement, type ReactNode } from 'react';
 import { useUser, useOrganization, UserButton } from '@clerk/nextjs';
 import { SideNav, SideNavItems, SideNavLink, SideNavMenu, SideNavMenuItem, IconButton } from '@carbon/react';
-import { Home, Folder, Db2Database, MachineLearningModel, Flow, Code, Activity, SidePanelClose, SidePanelOpen, Enterprise, ChevronRight, Sun, Moon } from '@carbon/icons-react';
+import { Home, Folder, Db2Database, Security, MachineLearningModel, Flow, Code, Activity, SidePanelClose, SidePanelOpen, Enterprise, ChevronRight, Sun, Moon } from '@carbon/icons-react';
 import IoMark from '@/components/brand/IoMark';
 import { BRAND_NAME, wordmarkFontPx, wordmarkGapPx } from '@/lib/brand/wordmark';
 import { useDarkMode } from '@/context/DarkModeContext';
