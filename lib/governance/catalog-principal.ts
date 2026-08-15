@@ -65,6 +65,8 @@ export interface AuthenticatedPrincipal {
   username?: string;
   /** ⭐ K·1 · Los roles de realm del token (`ws-viewer`, …). Vacío para un servicio. */
   roles: string[];
+  /** ⭐ F·1 · `true` si la identidad vino FEDERADA de Clerk (y por tanto es gobernable). */
+  federado?: boolean;
 }
 
 // ── ⭐⭐⭐ K·1 · DEJAR DE SUPONER QUE TODO TOKEN ES UN SERVICIO ─────
@@ -122,7 +124,24 @@ export async function principalFromRequest(
     if (!clientId) return null;
 
     const username = typeof payload.preferred_username === 'string' ? payload.preferred_username : undefined;
-    const sub = typeof payload.sub === 'string' ? payload.sub : '';
+    const subRealm = typeof payload.sub === 'string' ? payload.sub : '';
+
+    // ── ⭐⭐⭐ F·1 · LA IDENTIDAD FEDERADA MANDA SOBRE LA DEL REALM ────
+    //
+    // Una persona tiene DOS ids: el `sub` de Keycloak (uuid del realm, quien emitió el
+    // token) y el `user_…` de Clerk (quien es miembro del workspace). Los grants se derivan
+    // de `workspace_members`, así que **el que gobierna es el de Clerk**: autorizar por el
+    // `sub` del realm sería preguntar por alguien que no está en ninguna membresía — que es
+    // exactamente lo que medía K·3, una persona real y sin grants.
+    //
+    // El claim lo pone el protocol mapper de `carbon-app`, alimentado por el mapper del IdP
+    // (`sub` de Clerk → atributo `clerk_user_id`). Ver `f1-federar-keycloak-clerk.ts`.
+    //
+    // ⚠️ Sin el claim se sigue usando el `sub` del realm: una persona **no federada** no
+    // deja de ser una persona, simplemente no es nadie conocido — y no tener grants es el
+    // resultado correcto, no un error.
+    const clerkId = typeof payload.clerk_user_id === 'string' ? payload.clerk_user_id.trim() : '';
+    const sub = clerkId || subRealm;
     // Fallar hacia SERVICIO: sin `preferred_username` legible, el comportamiento es el de
     // antes. Tratar un servicio como persona le daría los grants de alguien.
     const esPersona = Boolean(username) && !SERVICE_ACCOUNT.test(username!) && Boolean(sub);
@@ -138,6 +157,7 @@ export async function principalFromRequest(
       clientId,
       username,
       roles,
+      federado: esPersona && Boolean(clerkId),
       // ⭐ El sujeto de una persona es su `sub`, no el client por el que pidió el token:
       // `carbon-app` es POR DÓNDE entró, no QUIÉN es. Antes se autorizaba al client, y por
       // eso el primer 403 medido decía «carbon-app no puede loadTable» en vez de nombrar a

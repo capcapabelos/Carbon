@@ -82,6 +82,42 @@ describe('⭐⭐⭐ persona vs servicio', () => {
   });
 });
 
+describe('⭐⭐⭐ F·1 · la identidad FEDERADA manda sobre la del realm', () => {
+  // Una persona tiene dos ids: el `sub` del realm (quien emitió el token) y el `user_…` de
+  // Clerk (quien es miembro del workspace). Los grants se derivan de la membresía, así que
+  // autorizar por el del realm es preguntar por alguien que no está en ninguna.
+  const FEDERADA = { ...PERSONA, clerk_user_id: 'user_3AaI8oSNZdw66cAiJlCyyAximhe' };
+
+  it('el principal es el `user_…` de Clerk, NO el uuid del realm', async () => {
+    const r = await conClaims(FEDERADA);
+    expect(r?.principal.id).toBe('user_3AaI8oSNZdw66cAiJlCyyAximhe');
+    expect(r?.principal.id).not.toBe(PERSONA.sub);
+    expect(r?.federado).toBe(true);
+  });
+
+  it('⚠️ sin el claim sigue valiendo el `sub` del realm — y eso NO es un error', async () => {
+    // Una persona no federada sigue siendo una persona; simplemente no es nadie conocido,
+    // y no tener grants es el resultado correcto.
+    const r = await conClaims(PERSONA);
+    expect(r?.principal.id).toBe(PERSONA.sub);
+    expect(r?.federado).toBe(false);
+  });
+
+  it('un claim vacío o en blanco no asciende a federado', async () => {
+    expect((await conClaims({ ...PERSONA, clerk_user_id: '   ' }))?.federado).toBe(false);
+    expect((await conClaims({ ...PERSONA, clerk_user_id: 42 }))?.federado).toBe(false);
+  });
+
+  it('⭐ un SERVICIO con ese claim no se convierte en persona', async () => {
+    // Si un service account trajera el claim, seguiría siendo un servicio: el
+    // discriminante es `preferred_username`, y el orden importa.
+    const r = await conClaims({ ...SERVICIO, clerk_user_id: 'user_algo' });
+    expect(r?.principal.kind).toBe('service');
+    expect(r?.principal.id).toBe('lakekeeper-spark-editor');
+    expect(r?.federado).toBe(false);
+  });
+});
+
 describe('⚠️ los casos dudosos fallan hacia SERVICIO', () => {
   it('sin `preferred_username` no se asciende a persona', async () => {
     const r = await conClaims({ sub: 'abc', azp: 'algun-client' });
