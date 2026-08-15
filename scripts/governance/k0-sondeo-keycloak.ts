@@ -76,3 +76,7 @@ async function main(): Promise<void> {
 }
 
 main().catch((e) => { console.error('⛔', (e as Error).message); process.exit(1); });
+
+// Módulo, no script global: sin un `export` estas constantes serían globales y
+// colisionarían con las de cualquier otro script suelto (`Cannot redeclare`).
+export {};

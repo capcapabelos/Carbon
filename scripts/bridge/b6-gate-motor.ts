@@ -143,3 +143,8 @@ main().catch((e) => {
   console.error(`⛔ el gate no pudo ejecutarse: ${(e as Error).message}`);
   process.exit(70);
 });
+
+// Módulo, no script global: sin un `export`, sus `const`/`function` de nivel superior
+// son GLOBALES y chocan con las de cualquier otro script suelto (`Cannot redeclare` /
+// `Duplicate function implementation`), que es un error que aparece en un fichero ajeno.
+export {};
