@@ -106,7 +106,19 @@ function main(): void {
     const suyos = ficheros(dir, (p) => (p.endsWith('.tsx') || p.endsWith('.ts')) && !p.endsWith('.test.tsx') && !p.endsWith('.test.ts'));
     const texto = suyos.map((f) => { try { return readFileSync(f, 'utf8'); } catch { return ''; } }).join('\n');
 
-    const llamadas = [...texto.matchAll(/['"`](\/api\/[a-zA-Z0-9_\-/[\]]+)['"`]/g)].map((m) => m[1]!);
+    // ⚠️ LOS COMENTARIOS NO SON LLAMADAS, Y CONTARLOS INVENTA FALLOS.
+    //
+    // La primera versión marcó 3 huérfanas y **2 eran menciones en comentarios** — una
+    // decía literalmente *«when `/api/bi/reports` lands, this is the only place that
+    // changes»*, o sea, una nota de que la API **todavía no existe**, leída como si la
+    // pantalla la llamara. ⇒ el censo acusaba a quien había hecho lo correcto.
+    //
+    // Se quitan comentarios de línea y de bloque antes de buscar. Un censo que grita donde
+    // no hay nada se deja de leer, y entonces no sirve para lo que sí encuentra.
+    const codigo = texto
+      .replace(/\/\*[\s\S]*?\*\//g, ' ')
+      .replace(/^[ \t]*\/\/[^\n]*$/gm, ' ');
+    const llamadas = [...codigo.matchAll(/['"`](\/api\/[a-zA-Z0-9_\-/[\]]+)['"`]/g)].map((m) => m[1]!);
     const unicas = [...new Set(llamadas)];
     // ⚠️ Una llamada a un PREFIJO (`/api/iceberg`) que el código completa después no es
     // huérfana: la ruta real es `/api/iceberg/v1/[...path]`. Sin esto el censo inventaba
@@ -159,6 +171,26 @@ function main(): void {
   console.log(`   ⚪ estáticas ${por('estática').length}`);
   console.log('\n⚠️ «Viva» sólo dice que habla con una API — no que muestre lo correcto.');
   console.log('   Eso lo dice un gate, no un grep.\n');
+
+  // ── ⭐ EL TRINQUETE (`--trinquete`) ────────────────────────────────────────
+  //
+  // Una huérfana es una pantalla que **parece viva y falla en producción**. Se cerraron
+  // las que había; esto impide que vuelvan sin que nadie se entere.
+  //
+  // ⚠️ Sólo vigila las huérfanas. Las maquetas NO fallan el trinquete: son una fase
+  // legítima, y convertirlas en error empujaría a disimularlas — que es justo lo contrario
+  // de lo que este censo persigue.
+  if (process.argv.includes('--trinquete')) {
+    const h = por('huérfana');
+    if (h.length === 0) {
+      console.log('🔒 trinquete de superficie: VERDE (0 huérfanas)\n');
+      return;
+    }
+    console.error(`🔒 trinquete de superficie: ROJO — ${h.length} pantalla(s) llaman a una API que no existe:`);
+    for (const p of h) console.error(`   · ${p.ruta} → ${p.huerfanas.join(', ')}`);
+    console.error('\n   Crea la ruta (aunque sea un 501 que lo diga) o retira la llamada.\n');
+    process.exit(1);
+  }
 }
 
 main();

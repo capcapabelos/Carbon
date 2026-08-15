@@ -175,7 +175,11 @@ export default function AutoDetectWizard({ onClose, onComplete, userId }: AutoDe
           const poll = async () => {
             try {
               const statusRes = await fetch(
-                `/api/model/auto-detect?jobId=${encodeURIComponent(jobId)})}`
+                // ⚠️ Aquí había `…${encodeURIComponent(jobId)})}` — dos caracteres de más
+                // pegados al final de la query. El `jobId` viajaba con `)}` detrás, así que
+                // el sondeo habría preguntado por un trabajo que no existe **aunque el
+                // backend existiera**. Un fallo que sólo se ve leyendo la cadena.
+                `/api/model/auto-detect?jobId=${encodeURIComponent(jobId)}`
               );
               const statusData = await statusRes.json();
 
