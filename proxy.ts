@@ -78,6 +78,18 @@ const isPublicRoute = createRouteMatcher([
   // responde 401 y el plano de control 403. Ver docs/runbooks/index-catalog-rest-face.md
   '/api/iceberg(.*)',
   '/api/management(.*)',
+  // ⭐ C·5 · El vending de credenciales de CONEXIÓN. Quien llama es un executor de
+  // Spark dentro del clúster —el `CarbonJdbcConnectionProvider`—, sin sesión de
+  // navegador: lleva el JWT del PUENTE y la ruta lo verifica con el mismo secreto.
+  //
+  // ⚠️ La MISMA trampa que las dos de arriba, por tercera vez: sin esta línea
+  // `auth.protect()` responde 404 y el motor lo lee como «no existe ese endpoint»,
+  // mandando el diagnóstico a la configuración del proveedor en vez de a Clerk.
+  //
+  // Que sea pública para Clerk no la abre: sin un JWT del puente válido y vigente
+  // responde 401, y aun con él la credencial sólo sale si la PERSONA tiene
+  // `CONNECTION_USE` sobre esa conexión.
+  '/api/connections/credential',
   // P4-bis · la máquina de acuñar credenciales de almacenamiento. Mismo caso:
   // la llama `warehouse-writer` con su token de Keycloak, no un navegador.
   '/api/storage/credential',
@@ -123,6 +135,14 @@ const isPublicRoute = createRouteMatcher([
   // ⚠️ TEMPORAL — QA visual del Home de Workspaces (Carbon). Se retira junto
   // con `app/dev-workspace-home-preview/` en cuanto estén hechas las capturas.
   '/dev-workspace-home-preview',
+  // ⚠️ TEMPORAL — QA visual de Governance › API Tokens (Carbon). Vive bajo
+  // [slug] para que useWorkspaceSlug() resuelva, mismo caso que
+  // dev-source-detail-carbon-preview. Sin sesión real la página cae en su
+  // estado vacío (el fetch a /api/api-keys, que NO es público, devuelve
+  // 401/403) — sólo sirve para comprobar layout/chrome, no datos reales. Se
+  // retira junto con `app/dev-api-tokens-preview/` en cuanto estén hechas
+  // las capturas.
+  '/dev-api-tokens-preview(.*)',
 ]);
 
 // ── Host classification ──────────────────────────────────────────────

@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  ═══════════════════════════════════════════════════════════════════
+  ⭐⭐ C·5 · EL PROVEEDOR DE CONEXIONES JDBC DE CARBON.
+
+  Un plugin de Spark que implementa `JdbcConnectionProvider` (SPARK-32001, API de
+  desarrollador desde Spark 3.1) para que **la contraseña del origen no exista en
+  ninguna configuración de Spark**: el proveedor la pide a la CARA en el momento de
+  abrir la conexión, y la cara la autoriza y la audita.
+
+  ── POR QUÉ ESTO Y NO `spark.sql.catalog.pg.password` ───────────────
+  Poner la contraseña en la config de sesión funciona, y es lo que hace casi todo el
+  mundo. Pero entonces vive en el `SparkConf` de driver y executors, sale en `SET -v`,
+  y sólo la salva `spark.redaction.regex` — una defensa por lista de nombres.
+
+  Con este proveedor lo que viaja en la sesión es un **token de la cara**: de corta
+  vida, revocable y auditable. La credencial del origen no está en ninguna parte hasta
+  el instante en que el driver JDBC la necesita, y nunca se persiste.
+
+  ⚠️ Se compila contra la MISMA versión que corre el clúster
+  (`4.1.2-stackable26.7.0`, Scala 2.13) y todo lo de Spark va `provided`: empaquetar
+  Spark dentro del plugin es cómo se acaba con dos versiones de la misma clase.
+  ═══════════════════════════════════════════════════════════════════
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <groupId>io.paladio.spark</groupId>
+  <artifactId>carbon-jdbc-provider</artifactId>
+  <version>1.0.0</version>
+  <packaging>jar</packaging>
+
+  <properties>
+    <maven.compiler.source>17</maven.compiler.source>
+    <maven.compiler.target>17</maven.compiler.target>
+    <scala.binary.version>2.13</scala.binary.version>
+    <scala.version>2.13.16</scala.version>
+    <spark.version>4.1.2</spark.version>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+  </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>org.scala-lang</groupId>
+      <artifactId>scala-library</artifactId>
+      <version>${scala.version}</version>
+      <scope>provided</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.spark</groupId>
+      <artifactId>spark-sql_${scala.binary.version}</artifactId>
+      <version>${spark.version}</version>
+      <scope>provided</scope>
+    </dependency>
+    <!-- Jackson ya viaja en Spark: se usa provided para no duplicarlo. -->
+    <dependency>
+      <groupId>com.fasterxml.jackson.core</groupId>
+      <artifactId>jackson-databind</artifactId>
+      <version>2.18.2</version>
+      <scope>provided</scope>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <sourceDirectory>src/main/scala</sourceDirectory>
+    <plugins>
+      <plugin>
+        <groupId>net.alchim31.maven</groupId>
+        <artifactId>scala-maven-plugin</artifactId>
+        <version>4.9.2</version>
+        <executions>
+          <execution>
+            <goals><goal>compile</goal></goals>
+          </execution>
+        </executions>
+        <configuration>
+          <scalaVersion>${scala.version}</scalaVersion>
+          <args><arg>-deprecation</arg><arg>-feature</arg></args>
+        </configuration>
+      </plugin>
+    </plugins>
+  </build>
+</project>
