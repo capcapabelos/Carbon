@@ -511,6 +511,47 @@ niega por delante.
 ⭐ El gate lo mide **corriendo la copia dos veces y contando**: tras dos pasadas el destino
 sigue teniendo 250 filas. Leer el código no habría bastado — el fallo era silencioso.
 
+### ⭐⭐ LOTES Y PARALELISMO — y el que casi nadie ve
+
+**`fetchsize` no es una optimización: es el techo de RAM.** pgjdbc, por defecto,
+**materializa el resultado entero** antes de devolver la primera fila. Sin él no hay
+«streaming por lotes» — hay un `OutOfMemory` esperando a la primera tabla grande, y **no
+falla en las pruebas porque las tablas de prueba son pequeñas**. Era la otra capacidad que
+el censo de C·0 daba por cubierta en C·5.
+
+**El fan-out** (`partitionColumn` + `lowerBound`/`upperBound` + `numPartitions`) abre N
+lectores por rangos. ⭐⭐ Los extremos se le piden **al ORIGEN**, no a Spark: un
+`SELECT min/max` sobre la vista podría resolverse escaneando la tabla entera —justo lo que
+se evita—, mientras que mandarlo como `dbtable` lo ejecuta **PostgreSQL**, que para eso
+tiene el índice.
+
+⚠️ Y la corrección **no depende de que la columna sea única**: los rangos parten FILAS, no
+claves. Una columna repetida da particiones desiguales, no resultados malos.
+
+⭐ Si los extremos no se pueden averiguar, **se degrada a un lector** en vez de abortar: el
+fan-out es una optimización, y cambiar «más lento» por «no funciona» sería un mal negocio.
+
+⛔⛔ **Y el umbral es configurable A PROPÓSITO** (`C5_FANOUT_MIN_RANGO`, 100 000 por
+defecto). Un umbral fijo alto haría que **ningún gate ejercitara nunca el camino
+particionado** — y un camino que no se ejercita no está probado, está escrito. El gate lo
+baja a 1 y comprueba que con 4 lectores las 250 filas y la suma siguen exactas.
+
+### ⭐⭐ `CREATE TABLE … LIKE <conexión>.…` — metadata-only
+
+```sql
+CREATE TABLE local LIKE pg_ventas.public.ventas   -- estructura, CERO filas
+```
+
+Sale casi gratis: el esquema ya se obtiene del motor **antes** de crear nada, así que esto
+es **quitarle el paso de carga**. ⭐ Y no necesita el catálogo federado temporal que el
+flujo canónico de Databricks crea y borra después — aquí la conexión ya es un securable.
+
+⚠️ Misma ambigüedad y misma regla: `CREATE TABLE x LIKE main.default.t` es una forma
+legítima del warehouse, así que la desambiguación vuelve a ser **de existencia**.
+
+⭐ El gate mide las dos mitades: **cero filas** *y* **cuatro columnas** — una tabla vacía
+sin columnas también daría cero, y aprobaría por el motivo equivocado.
+
 ### La compensación, y por qué el caso que vale es el que falla
 
 `compensateIfPhantom` ya existía y es exactamente la primitiva: **la duda no borra**. No

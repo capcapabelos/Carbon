@@ -104,6 +104,27 @@ async function fontaneria(sql: string, workspaceId: string, userId: string): Pro
   return (c.result?.rows ?? []) as Array<unknown[]>;
 }
 
+/**
+ * ⭐⭐ LOTES Y PARALELISMO — la capacidad que el censo de C·0 daba por cubierta en C·5.
+ *
+ * `LOTE_FILAS` (`fetchsize`) es el **techo de RAM** y no es opcional: pgjdbc, por
+ * defecto, materializa el resultado entero antes de devolver la primera fila.
+ *
+ * `PARTICIONES` es el fan-out: Spark abre N conexiones y cada una lee un rango. Es la
+ * «fan-out por rangos de PK» del tubo viejo.
+ *
+ * ⚠️ `RANGO_MINIMO` existe para no abrir cuatro conexiones contra una tabla de 250 filas
+ * —el tubo viejo tenía su `SYNC_FANOUT_MIN_ROWS` por lo mismo—. Y es **configurable a
+ * propósito**: un umbral fijo alto haría que ningún gate ejercitara nunca el camino
+ * particionado, y un camino que no se ejercita no está probado, está escrito.
+ */
+const LOTE_FILAS = Number(process.env.C5_LOTE_FILAS ?? 10_000);
+const PARTICIONES = Number(process.env.C5_PARTICIONES ?? 4);
+const RANGO_MINIMO = Number(process.env.C5_FANOUT_MIN_RANGO ?? 100_000);
+
+/** Los tipos de Spark sobre los que Spark sabe particionar por rangos. */
+const PARTICIONABLE = /^(tinyint|smallint|int|integer|bigint|date|timestamp)$/i;
+
 /** Un identificador para el SQL del motor. */
 const q = (s: string) => `\`${s.replace(/`/g, '')}\``;
 /** Un literal para las OPTIONS. ⚠️ Nunca recibe un secreto — ver la cabecera. */
@@ -169,29 +190,45 @@ export async function ejecutarCopia(
   // ⚠️ C·4 (`SHOW TABLES IN <conn>`) sigue conectándose desde la puerta, y ahí es
   // correcto: eso es NAVEGAR metadata sin motor. Son dos necesidades distintas.
   const vista = `c5_src_${Math.random().toString(36).slice(2, 10)}`;
+  // ⚠️ `let`: si el fan-out procede, la lectura pasa a una vista PARTICIONADA distinta.
+  let vistaLectura = vista;
   const dbtable = c.donde
     // ⭐ EL SITIO DEL INCREMENTAL: la condición viaja al ORIGEN (se filtra allí, no
     // aquí), que es lo que mañana permite `WHERE cursor > …` sin rehacer nada.
     ? `(SELECT * FROM ${c.esquemaOrigen}.${c.tablaOrigen} WHERE ${c.donde}) AS src`
     : `${c.esquemaOrigen}.${c.tablaOrigen}`;
 
-  const crearVista =
-    // ⛔ `CREATE TEMPORARY VIEW`, **sin `OR REPLACE`** — y no es estilo. Medido: el
-    // guardián del editor bloquea `CREATE OR REPLACE` para que nadie reemplace una
-    // tabla del Warehouse con datos dentro, y lo decide **por el TEXTO**, así que
-    // también mata una vista TEMPORAL, que no es una tabla ni tiene datos que perder.
-    // El nombre de la vista ya lleva un sufijo aleatorio, así que no hay nada que
-    // reemplazar: quitar `OR REPLACE` es correcto además de suficiente.
-    `CREATE TEMPORARY VIEW ${q(vista)} USING jdbc OPTIONS (` +
-    `url ${lit(`jdbc:postgresql://${cred.destino.host}:${cred.destino.port}/${cred.destino.database}`)}, ` +
-    `dbtable ${lit(dbtable)}, ` +
+  const urlJdbc = `jdbc:postgresql://${cred.destino.host}:${cred.destino.port}/${cred.destino.database}`;
+
+  /**
+   * Una vista JDBC sobre el origen. `extra` añade el particionado cuando procede.
+   *
+   * ⛔ `CREATE TEMPORARY VIEW`, **sin `OR REPLACE`** — y no es estilo. Medido: el
+   * guardián del editor bloquea `CREATE OR REPLACE` para que nadie reemplace una tabla
+   * del Warehouse con datos dentro, y lo decide **por el TEXTO**, así que también mata
+   * una vista TEMPORAL, que no es una tabla ni tiene datos que perder. El nombre lleva
+   * sufijo aleatorio, así que no hay nada que reemplazar.
+   */
+  const vistaJdbc = (nombre: string, tabla: string, extra = ''): string =>
+    `CREATE TEMPORARY VIEW ${q(nombre)} USING jdbc OPTIONS (` +
+    `url ${lit(urlJdbc)}, ` +
+    `dbtable ${lit(tabla)}, ` +
     `driver 'org.postgresql.Driver', ` +
+    // ⛔⛔⛔ EL TECHO DE RAM, y es lo menos evidente de todo este fichero: **pgjdbc, por
+    // defecto, se trae el resultado ENTERO a memoria** antes de devolver la primera
+    // fila. Sin `fetchsize` no hay «streaming por lotes» que valga — hay un `OutOfMemory`
+    // esperando a la primera tabla grande, y no falla en las pruebas porque las tablas
+    // de prueba son pequeñas. Es la capacidad que el censo de C·0 llamó «streaming por
+    // lotes con techo de RAM» y daba por cubierta.
+    `fetchsize ${lit(String(LOTE_FILAS))}, ` +
     // ⛔⛔ Obligatorio: sin esto Spark ve DOS proveedores y aborta. Ver la cabecera.
     `connectionProvider 'carbon', ` +
     `\`carbon.connection\` ${lit(c.conexion)}, ` +
     `\`carbon.face.url\` ${lit(ctx.faceUrl)}, ` +
     `\`carbon.workspace\` ${lit(ctx.workspaceId)}, ` +
-    `\`carbon.face.token\` ${lit(ctx.token)})`;
+    `\`carbon.face.token\` ${lit(ctx.token)}${extra})`;
+
+  const crearVista = vistaJdbc(vista, dbtable);
 
   let columnas: Array<{ nombre: string; tipo: string }>;
   try {
@@ -213,6 +250,72 @@ export async function ejecutarCopia(
       `\`SHOW TABLES IN ${c.conexion}.${c.esquemaOrigen}\` lista las que hay.`);
   }
   const traducidas = columnas.map((col) => `${q(col.nombre)} ${col.tipo}`);
+
+  // ── ②·bis EL FAN-OUT — N lectores en paralelo por rangos ────────────────
+  //
+  // Spark particiona una fuente JDBC dándole `partitionColumn` + `lowerBound` +
+  // `upperBound` + `numPartitions`: abre N conexiones y cada una se lleva un rango. Es
+  // la «fan-out por rangos de PK» del tubo viejo, y sin ella una tabla grande la lee
+  // **un solo hilo** por muchos ejecutores que haya.
+  //
+  // ⭐⭐ Los extremos se le piden AL ORIGEN, no a Spark. `SELECT min(c), max(c)` sobre la
+  // vista ya creada podría resolverse escaneando la tabla entera —justo lo que se
+  // intenta evitar—; mandarlo como `dbtable` lo convierte en una consulta que ejecuta
+  // **PostgreSQL**, que para eso tiene el índice.
+  //
+  // ⚠️ Y la corrección no depende de que la columna sea única: los rangos parten FILAS,
+  // no claves. Una columna repetida da particiones desiguales, no resultados malos.
+  let particionado = '';
+  let comoSeLeyo = `1 lector · lotes de ${LOTE_FILAS}`;
+  const colPart = columnas.find((x) => PARTICIONABLE.test(x.tipo.trim()));
+  // ⚠️ Con `LIKE` no se lee ni una fila, así que averiguar los extremos sería una
+  // consulta al origen del cliente para no usarla.
+  if (!c.soloEstructura && colPart && PARTICIONES > 1) {
+    const filtro = c.donde ? ` WHERE ${c.donde}` : '';
+    const vistaB = `${vista}_b`;
+    try {
+      await fontaneria(
+        vistaJdbc(vistaB,
+          `(SELECT min(${colPart.nombre}) AS lo, max(${colPart.nombre}) AS hi ` +
+          `FROM ${c.esquemaOrigen}.${c.tablaOrigen}${filtro}) AS b`),
+        ctx.workspaceId, ctx.principal.id);
+      const b = (await fontaneria(`SELECT lo, hi FROM ${q(vistaB)}`, ctx.workspaceId, ctx.principal.id))[0];
+      const lo = b?.[0];
+      const hi = b?.[1];
+      // ⚠️ Tabla vacía (`null`) o rango pequeño ⇒ un solo lector. Abrir cuatro
+      // conexiones contra 250 filas cuesta más de lo que ahorra.
+      if (lo !== null && hi !== null && lo !== undefined && hi !== undefined) {
+        const rango = Number(hi) - Number(lo);
+        if (Number.isFinite(rango) && rango >= RANGO_MINIMO) {
+          particionado =
+            `, partitionColumn ${lit(colPart.nombre)}` +
+            `, lowerBound ${lit(String(lo))}` +
+            `, upperBound ${lit(String(hi))}` +
+            `, numPartitions ${lit(String(PARTICIONES))}`;
+          comoSeLeyo = `${PARTICIONES} lectores por «${colPart.nombre}» [${lo}..${hi}] · lotes de ${LOTE_FILAS}`;
+        }
+      }
+    } catch {
+      // ⭐ Si los extremos no se pueden averiguar, se lee sin particionar. El fan-out es
+      // una OPTIMIZACIÓN: degradar a un lector da el mismo resultado más despacio, y
+      // abortar la copia por no poder acelerarla sería cambiar un problema por otro.
+    }
+  }
+
+  // La vista definitiva. Si hay particionado hay que rehacerla: `numPartitions` se
+  // decide al crear la relación, no al leerla.
+  if (!c.soloEstructura && particionado) {
+    const vistaP = `${vista}_p`;
+    try {
+      await fontaneria(vistaJdbc(vistaP, dbtable, particionado), ctx.workspaceId, ctx.principal.id);
+      vistaLectura = vistaP;
+    } catch {
+      // Igual que arriba: se sigue con la vista sin particionar.
+      particionado = '';
+      comoSeLeyo = `1 lector · lotes de ${LOTE_FILAS}`;
+    }
+  }
+
 
   // ── ③ CREAR EL DESTINO ──────────────────────────────────────────────────
   //
@@ -301,8 +404,27 @@ export async function ejecutarCopia(
   // Con `ON false` todas las filas caen en `NOT MATCHED`, así que hoy es un append puro;
   // el día del incremental sólo cambia la condición, no el camino.
   const cargar =
-    `MERGE INTO ${q(c.destino)} AS dst USING ${q(vista)} AS src ON false` +
+    `MERGE INTO ${q(c.destino)} AS dst USING ${q(vistaLectura)} AS src ON false` +
     ' WHEN NOT MATCHED THEN INSERT *';
+
+  // ── ⭐⭐ `LIKE` · SÓLO LA ESTRUCTURA ────────────────────────────────────
+  //
+  // La tabla ya nació con el esquema del origen. Aquí se para **a propósito**: es el
+  // caso «metadata-only», y decir cuántas filas se copiaron (cero) importa tanto como
+  // crearla — un `ok` mudo se leería como que la copia se hizo.
+  if (c.soloEstructura) {
+    return {
+      ok: true,
+      filas: [{
+        table: c.destino,
+        source: `${c.conexion}.${c.esquemaOrigen}.${c.tablaOrigen}`,
+        rows_copied: 0,
+        columns: columnas.length,
+        structure_only: 'LIKE: la tabla nace con el esquema del origen y sin datos',
+      }],
+      sentencia: 'copy-from-connection',
+    };
+  }
 
   let errorDeCarga: string | null = null;
   try {
@@ -310,7 +432,7 @@ export async function ejecutarCopia(
       // ⭐ La vista se DECLARA como relación de la sesión del motor. Sin esto el plan
       // la marca como tabla inexistente —y tiene razón: no está en el catálogo—, así
       // que la copia no podría escribir lo que acaba de leer.
-      { workspaceId: ctx.workspaceId, writeTarget: c.destino, fuentesDeMotor: [vista] });
+      { workspaceId: ctx.workspaceId, writeTarget: c.destino, fuentesDeMotor: [vistaLectura] });
   } catch (e) {
     errorDeCarga = (e as Error).message;
   }
@@ -349,7 +471,14 @@ export async function ejecutarCopia(
 
   return {
     ok: true,
-    filas: [{ table: c.destino, source: `${c.conexion}.${c.esquemaOrigen}.${c.tablaOrigen}`, rows_copied: filas }],
+    filas: [{
+      table: c.destino,
+      source: `${c.conexion}.${c.esquemaOrigen}.${c.tablaOrigen}`,
+      rows_copied: filas,
+      // ⭐ Se DICE cómo se leyó. Un fan-out que no se nota es indistinguible de uno que
+      // no se aplicó, y eso convierte el gate en decorativo.
+      read_as: comoSeLeyo,
+    }],
     sentencia: 'copy-from-connection',
   };
 }

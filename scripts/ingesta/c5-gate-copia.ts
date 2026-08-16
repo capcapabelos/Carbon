@@ -171,6 +171,15 @@ async function main(): Promise<void> {
       // recuento solo aprueba una copia que trajo basura del tamaño correcto.
       comprueba(Math.abs(s - SUMA_ESPERADA) < 0.01, '⭐⭐ …y la SUMA cuadra con el origen',
         `${s} vs ${SUMA_ESPERADA}`);
+
+      // ⭐⭐⭐ ¿SE EJERCIÓ EL FAN-OUT? Sin esto el camino particionado está escrito, no
+      // probado — y un camino no probado falla la primera vez contra una tabla grande,
+      // que es justo cuando más caro sale. El gate baja el umbral a propósito
+      // (`C5_FANOUT_MIN_RANGO=1`) porque 250 filas nunca lo dispararían solas.
+      const leidoComo = String(((r as { filas?: Array<Record<string, unknown>> }).filas?.[0]?.read_as) ?? '');
+      const conFanout = /lectores por/.test(leidoComo);
+      comprueba(conFanout, '⭐⭐⭐ la lectura se PARTICIONÓ (y la copia sigue exacta)', leidoComo);
+      comprueba(/lotes de/.test(leidoComo), '⭐ …y con techo de RAM por lote (`fetchsize`)', leidoComo);
     }
 
     // ── ⑥ ⭐⭐⭐ LA IDEMPOTENCIA — el censo de C·0 la daba por cubierta, y no lo estaba
@@ -199,6 +208,29 @@ async function main(): Promise<void> {
     comprueba(n2 === FILAS_ESPERADAS,
       '⭐⭐⭐ tras DOS pasadas el destino sigue teniendo ' + FILAS_ESPERADAS + ' filas',
       `medido: ${n2}`);
+
+    // ── ⑦ ⭐⭐ `LIKE` · SÓLO LA ESTRUCTURA (metadata-only) ─────────────
+    console.log('\n── ⑦ ⭐⭐ `CREATE TABLE … LIKE` · sólo la estructura');
+    const SOLO_ESTRUCTURA = `c5_like_${marca}`;
+    const like = await ejecutarCopia(
+      `CREATE TABLE ${SOLO_ESTRUCTURA} LIKE ${NOMBRE_CONN}.public.ventas`, ctx);
+    const likeOk = !!like && !('noEsConexion' in like) && like.ok;
+    comprueba(likeOk, 'la tabla nace con el esquema del origen',
+      likeOk ? JSON.stringify((like as { filas?: unknown[] }).filas?.[0]).slice(0, 120)
+             : ((like as { error?: string } | null)?.error ?? '').slice(0, 140));
+
+    if (likeOk) {
+      // ⭐⭐⭐ Lo que de verdad se mide: que NO haya traído datos. Un `LIKE` que copiara
+      // filas sería peor que uno que fallara — el usuario pidió estructura y recibiría
+      // una copia completa de datos que quizá no puede mover.
+      const rl = await runQuery(`SELECT count(*) AS n FROM \`${SOLO_ESTRUCTURA}\``,
+        { userId: PRINCIPAL.id, workspaceId: WS }, { workspaceId: WS });
+      const nl = Number(Object.values((rl.rows?.[0] ?? {}) as Record<string, unknown>)[0]);
+      comprueba(nl === 0, '⭐⭐⭐ …y NO trae ni una fila', `medido: ${nl}`);
+      // Y tiene las columnas del origen: una tabla vacía sin columnas también daría 0.
+      const cols = Number((((like as { filas?: Array<Record<string, unknown>> }).filas?.[0]?.columns) ?? 0));
+      comprueba(cols === 4, '⭐ …con las 4 columnas del origen (0 filas ≠ 0 columnas)', `columnas: ${cols}`);
+    }
 
     // ── ④ ⛔ EL SECRETO NO APARECE ────────────────────────────────────
     console.log('\n── ④ el invariante de C·3, sobre lo que viajó al motor');

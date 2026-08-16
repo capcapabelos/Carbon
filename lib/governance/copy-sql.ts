@@ -65,6 +65,18 @@ export interface CopiaDeConexion {
    * Es la misma regla que hace que este carril no pueda `return` en el caso negativo.
    */
   proyeccion: string;
+  /**
+   * ⭐⭐ `CREATE TABLE … LIKE <conexión>.<esquema>.<tabla>` — **sólo la estructura**.
+   *
+   * Es el caso «metadata-only»: la tabla nace con el esquema del origen y **no se copia
+   * ni una fila**. Sale casi gratis del diseño de C·5, porque el esquema ya se obtiene
+   * del motor **antes** de crear nada: esto es quitarle el paso de carga.
+   *
+   * ⭐ Y no necesita un catálogo federado temporal que crear y borrar después —el flujo
+   * canónico de Databricks—: aquí la conexión ya es un securable, así que el origen se
+   * nombra directamente.
+   */
+  soloEstructura: boolean;
 }
 
 export interface ErrorDeCopia {
@@ -94,18 +106,42 @@ export function puedeSerCopia(sql: string): CopiaDeConexion | null {
       `SELECT\\s+(.+?)\\s+FROM\\s+(${IDENT})\\.(${IDENT})\\.(${IDENT})\\s*(?:WHERE\\s+(.+))?$`,
     'i',
   ).exec(limpio);
-  if (!m) return null;
+  if (m) {
+    const donde = m[7]?.trim();
+    return {
+      tipo: 'copy-from-connection',
+      destino: desnudar(m[2]!),
+      siNoExiste: Boolean(m[1]),
+      conexion: desnudar(m[4]!),
+      esquemaOrigen: desnudar(m[5]!),
+      tablaOrigen: desnudar(m[6]!),
+      proyeccion: m[3]!.trim(),
+      soloEstructura: false,
+      ...(donde ? { donde } : {}),
+    };
+  }
 
-  const donde = m[7]?.trim();
+  // ── `CREATE TABLE … LIKE <conexión>.<esquema>.<tabla>` — SÓLO la estructura ──
+  //
+  // ⚠️ MISMA AMBIGÜEDAD, MISMA REGLA: `CREATE TABLE x LIKE main.default.t` es una forma
+  // legítima del warehouse. Aquí sólo se extrae la forma; decide el ejecutor mirando si
+  // existe una conexión con ese nombre.
+  const l = new RegExp(
+    `^CREATE\\s+TABLE\\s+(?:(IF\\s+NOT\\s+EXISTS)\\s+)?(${IDENT})\\s+LIKE\\s+` +
+      `(${IDENT})\\.(${IDENT})\\.(${IDENT})$`,
+    'i',
+  ).exec(limpio);
+  if (!l) return null;
   return {
     tipo: 'copy-from-connection',
-    destino: desnudar(m[2]!),
-    siNoExiste: Boolean(m[1]),
-    conexion: desnudar(m[4]!),
-    esquemaOrigen: desnudar(m[5]!),
-    tablaOrigen: desnudar(m[6]!),
-    proyeccion: m[3]!.trim(),
-    ...(donde ? { donde } : {}),
+    destino: desnudar(l[2]!),
+    siNoExiste: Boolean(l[1]),
+    conexion: desnudar(l[3]!),
+    esquemaOrigen: desnudar(l[4]!),
+    tablaOrigen: desnudar(l[5]!),
+    // No hay proyección que juzgar: `LIKE` no lleva `SELECT`.
+    proyeccion: '*',
+    soloEstructura: true,
   };
 }
 
@@ -127,4 +163,4 @@ export function motivoDeProyeccion(proyeccion: string): string | null {
 }
 
 /** Lo que el autocompletado ofrece de esta gramática. */
-export const FORMAS_DE_COPIA: string[] = ['CREATE TABLE', 'AS SELECT', 'FROM', 'WHERE'];
+export const FORMAS_DE_COPIA: string[] = ['CREATE TABLE', 'AS SELECT', 'LIKE', 'FROM', 'WHERE'];

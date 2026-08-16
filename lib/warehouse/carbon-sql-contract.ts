@@ -99,6 +99,12 @@ export const VERBOS_DENTRO: Verbo[] = [
   // que hay verbos nuevos que no hay.
   { verbo: 'CREATE TABLE … AS SELECT * FROM <conexión>.<esquema>.<tabla>', desde: 'v1',
     nota: 'la puerta la DESCOMPONE en CREATE + carga con MERGE, y compensa si la carga falla' },
+  // ⭐⭐ METADATA-ONLY: la estructura sin los datos. Sale del mismo mecanismo —el
+  // esquema ya se obtiene del motor antes de crear nada— y **no necesita** el
+  // catálogo federado temporal que el flujo canónico de Databricks crea y borra:
+  // aquí la conexión ya es un securable, así que el origen se nombra directamente.
+  { verbo: 'CREATE TABLE … LIKE <conexión>.<esquema>.<tabla>', desde: 'v1',
+    nota: 'sólo la estructura: nace con el esquema del origen y CERO filas' },
 ];
 
 /** ⭐ Cada exclusión con su MOTIVO MEDIDO. Nunca «pendiente de re-mirar». */

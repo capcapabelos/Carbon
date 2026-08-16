@@ -101,6 +101,35 @@ describe("⛔ la proyección se juzga DESPUÉS, no en el parser", () => {
   });
 });
 
+describe('⭐⭐ `LIKE` · sólo la estructura (metadata-only)', () => {
+  it('reconoce la forma y la marca', () => {
+    const c = copia('CREATE TABLE local LIKE pg_ventas.public.ventas');
+    expect(c.soloEstructura).toBe(true);
+    expect(c.destino).toBe('local');
+    expect(c.conexion).toBe('pg_ventas');
+    expect(c.tablaOrigen).toBe('ventas');
+  });
+
+  it('admite `IF NOT EXISTS`', () => {
+    expect(copia('CREATE TABLE IF NOT EXISTS t LIKE c.s.o').siNoExiste).toBe(true);
+  });
+
+  it('la copia normal NO se marca como sólo estructura', () => {
+    expect(copia('CREATE TABLE t AS SELECT * FROM c.s.o').soloEstructura).toBe(false);
+  });
+
+  it('⭐⭐ un `LIKE` del warehouse TAMBIÉN tiene la forma — sólo la existencia lo salva', () => {
+    // `CREATE TABLE x LIKE main.default.t` es una forma legítima del warehouse. Si
+    // esto devolviera `null`, se la habríamos quitado.
+    expect(copia('CREATE TABLE x LIKE main.default.ventas').conexion).toBe('main');
+  });
+
+  it('con menos de tres segmentos no tiene ni la forma', () => {
+    expect(puedeSerCopia('CREATE TABLE x LIKE default.ventas')).toBeNull();
+    expect(puedeSerCopia('CREATE TABLE x LIKE ventas')).toBeNull();
+  });
+});
+
 describe('lo que ni se mira', () => {
   it.each([
     'SELECT * FROM pg.public.ventas',
