@@ -280,6 +280,57 @@ Medido aquí el 08-16: una tabla de prueba quedó exactamente así.
 > destino**, más **una copia que falla a propósito en el `INSERT`**: no puede quedar ni
 > una tabla huérfana ni una fila fantasma. El segundo caso es el que vale.
 
+### ⛔⛔ C·5 · BLOQUEADO (2026-08-16) — y la bifurcación que teníamos era FALSA
+
+Se intentó descomponer el CTAS en la puerta. **No queda limpio, y el motivo no es el
+CTAS.** Medido:
+
+```
+CREATE TEMPORARY VIEW … USING jdbc OPTIONS (…, driver 'org.postgresql.Driver')
+  → FAILED: java.lang.ClassNotFoundException: org.postgresql.Driver
+```
+
+**Spark no tiene el driver de PostgreSQL.** El CR `carbon-connect` (namespace `spark`)
+declara exactamente dos paquetes:
+
+```
+--packages org.apache.iceberg:iceberg-spark-runtime-4.1_2.13:1.11.0,
+           com.dremio.iceberg.authmgr:authmgr-oauth2-runtime:1.1.1
+```
+
+⭐⭐ **Y esto deshace la bifurcación «descomponer vs pivotar a 1.3.0»: ninguna de las dos
+desbloquea C·5.** Son problemas independientes y hacían falta los dos medidos para verlo:
+
+| | qué arregla | ¿desbloquea C·5? |
+|---|---|---|
+| **1.3.0** | el `stage-create` ⇒ CTAS **entre tablas Iceberg** | ⛔ no — el problema es LEER de Postgres |
+| **Descomponer en la puerta** | evita necesitar el CTAS del catálogo | ⛔ no — el `INSERT` necesita que Spark hable JDBC |
+| **El driver en el clúster** | que Spark pueda leer del origen | ✅ **es el que falta** |
+
+⇒ El bloqueo de C·5 **nunca fue el CTAS**: es que **el motor no puede hablar con
+PostgreSQL**. Se ve al medir, no al razonar.
+
+### ⚠️ Y hay un segundo bloqueo, de DISEÑO, que el driver no resuelve
+
+La vía natural de descomposición —`CREATE TEMPORARY VIEW … USING jdbc OPTIONS (…,
+password '…')`— metería **el secreto en el TEXTO del SQL** que viaja al bridge y al motor.
+Eso **viola el invariante de C·3** (el secreto no aparece en el SQL, ni en el plan, ni en
+los logs), que es justo lo que se acaba de cerrar con un gate.
+
+⇒ Antes de C·5 hay que decidir **cómo llega la credencial a Spark sin ir en la sentencia**:
+propiedades fuera del texto en el protocolo del bridge, o que el bridge resuelva la
+conexión por nombre y pida él la credencial a la cara (que además la auditaría).
+
+### ⏭️ Lo que C·5 necesita, en orden
+
+1. **`org.postgresql:postgresql` en el CR `carbon-connect`** — una línea, pero toca el
+   clúster.
+2. **Decidir el transporte de la credencial** hacia el motor sin ponerla en el SQL.
+3. Sólo entonces: la descomposición `CREATE TABLE` + carga, con su compensación.
+
+⚠️ Y 1.3.0 pasa a ser **ortogonal**: mejora el camino Iceberg↔Iceberg y sigue mereciendo
+la pena por eso, pero **no es prerrequisito de la ingesta**.
+
 ---
 
 ### 🧹 C·6 · SUPRIMIR el tubo
