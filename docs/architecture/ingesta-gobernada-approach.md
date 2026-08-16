@@ -342,7 +342,8 @@ conexión por nombre y pida él la credencial a la cara (que además la auditar�
    sino en una **imagen custom**. Verificado cargando, con control negativo.
 2. 🏁 **El transporte de la credencial.** Resuelto por `CarbonJdbcConnectionProvider`
    (§ abajo).
-3. ⏭️ **La descomposición** `CREATE TABLE` + carga, con su compensación.
+3. 🟡 **La descomposición** `CREATE TABLE` + carga, con su compensación. La **gramática ya
+   está** (`copy-sql.ts`, 16 tests); falta el ejecutor y el gate.
 
 ⚠️ Y 1.3.0 pasa a ser **ortogonal**: mejora el camino Iceberg↔Iceberg y sigue mereciendo
 la pena por eso, pero **no es prerrequisito de la ingesta**.
@@ -371,6 +372,69 @@ una lista de nombres. Un token que además hay que canjear deja el secreto del c
 del alcance de un `SET -v`.
 
 ⇒ **El invariante de C·3 se mantiene en C·5**, y no por disciplina: por construcción.
+
+### 🏁 Y el cableado está MEDIDO (C·5·1) — sin necesitar ningún Postgres
+
+`scripts/ingesta/c5-1-probe-spi.ts`, **VERDE en las cuatro sondas**. Entre «el jar está en
+el classpath» (C·5·0) y «Spark instancia el proveedor **y le pasa mis opciones**» hay dos
+cosas que fallan en silencio: que el servicio no se registre, y que Spark filtre las
+opciones que no conoce. Si cualquiera fallara, la credencial tendría que volver al texto
+del SQL y C·5 habría que replantearlo entero.
+
+⭐⭐ **El truco de medición**: el proveedor exige `carbon.face.token` y **lanza antes de
+conectar**. Así que se le manda una sentencia con `carbon.connection` y **sin** token,
+contra una `url` deliberadamente muerta. Si vuelve *nuestro* mensaje, el cableado existe;
+si vuelve un error de red, Spark usó el suyo. ⇒ **separa el fallo del CABLEADO del fallo
+de la CONEXIÓN**, que es justo la distinción que un gate de punta a punta no sabe hacer —
+y evita tener que exponer un Postgres al clúster para saber si el enchufe está puesto.
+
+### ⛔⛔ El hallazgo: que `canHandle` sea selectivo NO BASTA
+
+```
+IllegalArgumentException: JDBC connection initiated but more than one connection
+provider was found. Use 'connectionProvider' option to select a specific provider.
+```
+
+El proveedor **básico** de Spark responde a todo. Así que en cuanto el nuestro dice que sí
+hay **DOS**, y Spark **no elige: aborta**. ⇒ toda sentencia de copia tiene que llevar
+`connectionProvider 'carbon'`.
+
+⭐ Y lo que parecía el fallo **es la prueba**: si Spark no hubiera descubierto nuestro
+proveedor sólo habría uno y no habría empate. El gate lo mide **a propósito** (sonda ②·a)
+para que nadie vuelva a leer ese error como «el plugin no está».
+
+⚠️ El control negativo (③) sigue siendo imprescindible y por el motivo de siempre: el SPI
+es **global al proceso**, así que un `canHandle` que respondiera a todo secuestraría
+cualquier conexión JDBC ajena del clúster. Sin la marca, el empate no se produce.
+
+⏭️ **Lo que queda de alcance**: esto es el cableado. Que la cara **entregue** la credencial
+y que la copia **escriba filas** es el gate de C·5 — y ése sí necesita un Postgres
+alcanzable **desde el clúster** (el de C·4 es un Docker local, que GKE no ve).
+
+### 📝 La GRAMÁTICA de la copia — `copy-sql.ts` (16 tests)
+
+```sql
+CREATE TABLE [IF NOT EXISTS] <destino> AS SELECT * FROM <conexión>.<esquema>.<tabla> [WHERE …]
+```
+
+⚠️⚠️ **Es la misma ambigüedad de C·4, y la misma solución.** `CREATE TABLE dst AS SELECT *
+FROM main.default.t` es un **CTAS del warehouse**, y es legítimo. Interceptar por sintaxis
+se lo quitaría, y el fallo aparecería lejos —en una pantalla que dejó de copiar tablas
+internas—, no en el fichero que lo causó. ⇒ **la desambiguación es de EXISTENCIA**: se
+extrae la forma y decide el ejecutor mirando si hay una conexión con ese nombre. Hay un
+test que fija que el CTAS interno **también tiene la forma**, para que quede escrito que
+lo único que se lo devuelve al warehouse es esa comprobación.
+
+⭐ **El filtro barato**: se exigen **tres segmentos** en el origen. Con dos
+(`esquema.tabla`) sería indistinguible de un CTAS interno, así que ni se consulta la base.
+
+⛔ **`SELECT *` y nada más**: una lista de columnas **se rechaza con motivo**, no se
+ignora. Aceptarla y copiarlo todo dejaría al usuario creyendo que proyectó en el origen —
+la misma clase de fallo que aceptar un `password` desconocido en C·2.
+
+⭐ **El `WHERE` se parsea y se conserva** aunque hoy la copia siempre sea completa. No es
+código muerto: es la primera de las tres reservas del §7, y es la diferencia entre añadir
+CDC y reescribir la copia.
 
 ---
 

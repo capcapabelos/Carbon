@@ -82,7 +82,9 @@ lectura JDBC real con `carbon.connection` — y eso es el gate de C·5.
 | 🏁 **C·3** el vending de la credencial | gate VERDE en vivo | `c3-gate-vending.ts` |
 | 🏁 **C·4** la introspección del origen | VERDE contra un Postgres real | `c4-gate-introspeccion.ts` |
 | 🏁 **C·5·0** el proveedor JDBC, **desplegado y cargando** | el motor ya habla JDBC | `c5-0-probe-motor.ts` |
-| 🟡 **C·5** la copia | falta descomposición + compensación | §4 |
+| 🏁 **C·5·1** el cableado del SPI | Spark **instancia** el proveedor y le pasa `carbon.*` | `c5-1-probe-spi.ts` |
+| 🏁 **C·5·②** la gramática de la copia | 16 tests, con el test de la ambigüedad | `copy-sql.test.ts` |
+| 🟡 **C·5·③** la copia | falta el ejecutor + su gate | §4 |
 
 **Commits**: `e453987` · `fa95a6d` · `76144c5` · `00a722b` · `45e1b3c` · `aaa3efb` · `71482c2`
 
@@ -134,6 +136,7 @@ escritas · un alta `active` sin miembros · un trinquete verde sobre un alta ro
 | ⛔⛔ | **Un binding de IAM a la SA equivocada responde «Updated IAM policy»** — y no arregla nada. La identidad de los nodos se le pregunta al **node-pool**, no se supone (§0) |
 | ⛔ | **El puente RECORTA EL CENTRO de la traza** (`…[N caracteres omitidos]…`): la causa raíz de un `SparkException` cae justo ahí. Un gate que busque `ClassNotFoundException` da NO_MEDIDO **con el motor sano** — el recorte del transporte leído como fallo del motor |
 | ⚠️ | El puente topa **`wait_timeout_s` en 50** y responde **422**, que tampoco es un fallo del motor |
+| ⛔⛔ | **Un `JdbcConnectionProvider` selectivo NO basta**: el básico de Spark responde a todo, así que en cuanto el tuyo dice que sí hay **DOS** y Spark **aborta** en vez de elegir ⇒ hace falta `connectionProvider 'carbon'` en cada sentencia. ⭐ Y ese error **es la prueba** de que Spark sí descubrió el plugin, no de que falte |
 
 ---
 
@@ -154,7 +157,15 @@ escritas · un alta `active` sin miembros · un trinquete verde sobre un alta ro
 |---|---|---|
 | ① el driver en el clúster | 🏁 | `c5-0-probe-motor.ts` VERDE |
 | ② el transporte de la credencial sin ponerla en el SQL | 🏁 | lo resuelve `CarbonJdbcConnectionProvider`: por las opciones viaja `carbon.face.token` (corto, revocable, auditable), **no la contraseña** |
-| ③ la descomposición `CREATE TABLE` + carga **con compensación** | ⏭️ | lo único que queda |
+| ③ la descomposición `CREATE TABLE` + carga **con compensación** | 🟡 | la **gramática está** (`copy-sql.ts`, 16 tests); falta el ejecutor y el gate |
+
+⭐ Y el cableado del SPI está **medido sin necesitar un Postgres** (`c5-1-probe-spi.ts`):
+al proveedor se le manda `carbon.connection` **sin token** contra una `url` muerta, y
+lanza su propio mensaje antes de conectar. Eso **separa el fallo del cableado del fallo de
+la conexión**, que es la distinción que un gate de punta a punta no sabe hacer.
+
+⚠️ **El gate de C·5 sí necesita un Postgres alcanzable DESDE EL CLÚSTER.** El de C·4 es un
+Docker en local, y GKE no lo ve. Es el primer paso del siguiente tramo.
 
 ⛔ Y el modo de fallo de ③ sigue igual de vivo: la issue de Gravitino documenta que un
 `INSERT` fallido tras un `CREATE` deja una tabla **que ni se puede borrar**. La regla es la
@@ -188,9 +199,10 @@ ENABLE_ACCESS_EVENTS=true npx dotenv -e .env.local -- npx tsx scripts/ingesta/c3
 docker run -d --name pg-c4 -e POSTGRES_PASSWORD=c4secret -e POSTGRES_DB=ventas -p 55433:5432 postgres:16
 npx dotenv -e .env.local -- npx tsx scripts/ingesta/c4-gate-introspeccion.ts
 
-# ⭐ ¿el motor habla JDBC? (necesita el port-forward de abajo)
+# ⭐ C·5 · el motor y el cableado (los dos necesitan el port-forward)
 kubectl port-forward -n spark svc/spark-bridge 18080:80
-npx dotenv -e .env.local -- npx tsx scripts/ingesta/c5-0-probe-motor.ts
+npx dotenv -e .env.local -- npx tsx scripts/ingesta/c5-0-probe-motor.ts   # ¿carga el driver?
+npx dotenv -e .env.local -- npx tsx scripts/ingesta/c5-1-probe-spi.ts     # ¿lo USA Spark?
 
 # el catálogo, por la CARA (nunca por el upstream: da vacío sin un solo error)
 E3_TABLA=p0_bucket_clientes npx dotenv -e .env.local -- npx tsx scripts/warehouse/e3-canary-editor-gravitino.ts
