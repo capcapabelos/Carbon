@@ -166,6 +166,52 @@ secreto **por petición**, con TTL corto y scope derivado de *conexión × princ
 > **Gate `c3`** · un test que **busca el secreto** en plan, ledger, logs y respuesta, y
 > falla si aparece. Más control negativo: principal sin `USE CONNECTION` → sin credencial.
 
+### 🏁 C·3 · CERRADO (2026-08-16)
+
+`connection-credential.test.ts` (10 en frío) · `c3-gate-vending.ts` (**VERDE en vivo**) ·
+489 tests · `tsc` limpio.
+
+### ⚠️ Lo que NO se pudo hacer, dicho sin adornos
+
+El vending de storage acuña credenciales **derivadas y de corta vida** porque S3/R2 tienen
+STS. **PostgreSQL no**: no hay forma estándar de emitir una contraseña temporal para un
+Postgres cualquiera. Aquí no se acuña nada — se **resuelve** el secreto que ya existe.
+
+Fingir lo contrario habría sido el peor resultado: un TTL decorativo hace creer que hay
+una protección que no está. Lo que sí es real:
+
+- **la autorización se comprueba en cada petición**, no una vez al configurar;
+- **el material entregado caduca** (`revelar()` lanza pasado el TTL), así que un trabajo
+  largo tiene que **re-autorizar** — y si le revocaron `CONNECTION_USE` a mitad, falla;
+- **queda registrado quién la pidió**, permitido y denegado.
+
+### ⭐⭐ El invariante no se pide: se hace imposible
+
+`SecretoDeConexion` **no se serializa**: `JSON.stringify` → `"[secreto de conexión]"`,
+`` `${s}` `` → `[secreto de conexión]`, `console.log`/`util.inspect` → igual. El campo es
+privado (`#valor`), así que ni el spread ni `Object.keys` lo alcanzan. Sólo `.revelar()`
+lo entrega — **y eso se encuentra con un grep**.
+
+⇒ El gate persigue un valor concreto por **todas las vías por las que un secreto se
+escapa de verdad**: respuesta HTTP, interpolación, logs (capturando `console.log`),
+spread y el ledger de accesos. Un invariante que depende de la disciplina de quien
+programa no es un invariante.
+
+### ⭐ El CUARTO eslabón, y por qué casi no aparece
+
+C·1 encontró tres sitios que hay que tocar al añadir un securable. **Hay un cuarto**: el
+CHECK de `access_events`… **y está particionado por mes**. Dos matices que costaron:
+
+- las constraints de las particiones son **heredadas**: tocarlas una a una da *«cannot
+  drop inherited constraint»*. Se opera **sólo sobre la tabla padre** y Postgres propaga;
+- ⚠️ **sólo se ve con `ENABLE_ACCESS_EVENTS=true`**. Con el interruptor apagado el evento
+  ni se intenta, el gate cuenta 0 y **no distingue «apagado» de «roto»** — que es
+  exactamente cómo un gate aprueba sin significar nada. El gate ahora lo distingue y dice
+  cuál es el comando para medirlo de verdad.
+
+⇒ **Añadir un securable toca CUATRO sitios en la base**, y el cuarto vive detrás de un
+interruptor apagado por defecto.
+
 ---
 
 ### 👁️ C·4 · `SHOW SCHEMAS/TABLES IN <conexión>`

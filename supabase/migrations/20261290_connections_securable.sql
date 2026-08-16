@@ -151,3 +151,26 @@ $$;
 ALTER TABLE public.privilege_grants DROP CONSTRAINT IF EXISTS privilege_grants_securable_kind_check;
 ALTER TABLE public.privilege_grants ADD CONSTRAINT privilege_grants_securable_kind_check
   CHECK (securable_kind = ANY (ARRAY['workspace','catalog','schema','dataset','connection']));
+
+-- ═══════════════════════════════════════════════════════════════════
+-- ⭐⭐ EL CUARTO ESLABÓN: el CHECK de `access_events` — y sus PARTICIONES.
+--
+-- Lo destapó el gate `c3`, y sólo **con la auditoría encendida**
+-- (`ENABLE_ACCESS_EVENTS=true`): con el interruptor apagado el evento ni se intentaba,
+-- así que el gate contaba 0 y no distinguía «apagado» de «roto».
+--
+-- ⚠️ La tabla está PARTICIONADA por mes: el CHECK vive en la padre **y en cada
+-- partición**, incluida `access_events_default`. Arreglar sólo la padre deja el fallo
+-- vivo en las particiones que ya existen — y el síntoma sería «la auditoría se pierde
+-- para las conexiones», que es justo lo que no se puede permitir en un registro de
+-- seguridad.
+--
+-- ⇒ Con esto son CUATRO los sitios que hay que tocar al añadir un securable. El
+-- inventario completo está en el approach (C·1) y ahora en este fichero.
+-- ═══════════════════════════════════════════════════════════════════
+-- ⚠️ Y las constraints de las particiones son HEREDADAS: intentar tocarlas una a una da
+-- «cannot drop inherited constraint». Se opera SÓLO sobre la tabla padre y Postgres las
+-- propaga — medido al intentarlo al revés.
+ALTER TABLE public.access_events DROP CONSTRAINT IF EXISTS access_events_securable_kind_check;
+ALTER TABLE public.access_events ADD CONSTRAINT access_events_securable_kind_check
+  CHECK (securable_kind = ANY (ARRAY['workspace','catalog','schema','dataset','connection']));
