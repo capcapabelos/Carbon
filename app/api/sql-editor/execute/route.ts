@@ -55,6 +55,7 @@ import {
 import { principalDeSesion } from '@/lib/warehouse/catalog-sql/principal';
 import { reconocerCatalogo } from '@/lib/warehouse/catalog-sql/grammar';
 import { esGobernanza } from '@/lib/governance/grant-sql';
+import { sujetoDeSesion } from '@/lib/governance/sujeto';
 import { ejecutarGobernanza } from '@/lib/governance/grant-sql-executor';
 import { evaluarInfoSchema } from '@/lib/warehouse/catalog-sql/information-schema';
 import { quitarComentarios as stripSqlComments } from '@/lib/warehouse/catalog-sql/tokens';
@@ -232,7 +233,10 @@ export async function POST(request: NextRequest) {
     // sería la forma de saltarse la puerta.
     if (esGobernanza(internalQuery)) {
       const r = await ejecutarGobernanza(internalQuery, {
-        principal: { kind: 'user', id: userId },
+        // ⭐ El sujeto sale del MISMO sitio que en `/api/governance` desde el 08-16.
+        // Antes eran dos caminos que llegaban al mismo string por rutas distintas; que
+        // coincidieran era una casualidad que nadie vigilaba.
+        principal: sujetoDeSesion(userId),
         workspaceId: principal.workspaceId,
       });
       const execTime = Date.now() - start;

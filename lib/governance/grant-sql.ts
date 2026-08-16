@@ -136,12 +136,67 @@ const SOBRE: Record<string, SecurableKind> = {
   CATALOG: 'catalog',
 };
 
+// ── ⭐⭐⭐ EL VOCABULARIO, EXPORTADO — porque la CARA también lo necesita ──────
+//
+// El 08-15 se contaron SEIS sitios que conocen los verbos (`sql-parse`,
+// `DML_VERBS_PERMITIDOS`, la clasificación del ledger, `WRITE_VERB`, `compensate`,
+// `contract`) y se concluyó que la propagación era el síntoma de tratar el SQL como
+// TEXTO. Faltaba un SÉPTIMO, y es **el único que el usuario ve**: el RESALTADO del
+// editor. Medido: Monaco conoce `GRANT` y `REVOKE`, pero **no** `ROLE`, `ROLES`,
+// `GRANTS`, `SHOW` ni `MODIFY` — por eso en `CREATE ROLE` sólo se coloreaba `CREATE`.
+// Un verbo que la puerta ejecuta pero el editor no colorea *parece* no existir.
+//
+// ⭐ La cura no es acordarse de tocar el séptimo sitio: es que **el séptimo no tenga
+// lista**. Todo lo de aquí abajo se DERIVA de la gramática de este fichero, así que el
+// octavo verbo llega al resaltado el mismo día que llega al parser, sin que nadie se
+// acuerde. `grant-sql-resaltado.test.ts` rompe si alguien vuelve a copiarla.
+
+/** Las sentencias que `esGobernanza` intercepta. La FUENTE, no una copia de su regex. */
+export const SENTENCIAS_DE_GOBERNANZA = [
+  'GRANT', 'REVOKE', 'CREATE ROLE', 'DROP ROLE',
+  'SHOW ROLES', 'SHOW GRANTS', 'SHOW CURRENT ROLES',
+] as const;
+
+// El regex se CONSTRUYE desde la lista, para que no puedan discrepar. Un espacio en la
+// forma vale por cualquier blanco, igual que en el parser.
+const RE_GOBERNANZA = new RegExp(
+  `^\\s*(${SENTENCIAS_DE_GOBERNANZA.map((s) => s.split(' ').join('\\s+')).join('|')})\\b`,
+  'i',
+);
+
+/**
+ * ⭐ Las FORMAS que se le ofrecen al usuario en el autocompletado.
+ *
+ * La lista es una **promesa**: sugerir algo que la puerta rechaza invita a escribir lo
+ * que va a fallar. Por eso sale de `MAPEO` y `SOBRE` —lo que el parser admite de
+ * verdad— y no de un catálogo de SQL ajeno.
+ */
+export const FORMAS_DE_GOBERNANZA: string[] = [
+  ...SENTENCIAS_DE_GOBERNANZA,
+  // La MEMBRESÍA es su propia forma: `GRANT ROLE … TO 'persona'`. Ver la regla ② arriba.
+  'GRANT ROLE', 'REVOKE ROLE',
+  ...Object.keys(SOBRE).map((s) => `ON ${s}`),
+  'TO ROLE', 'FROM ROLE',
+  ...Object.keys(MAPEO),
+];
+
+/**
+ * Las palabras sueltas que el RESALTADO tiene que reconocer. Derivadas de las formas,
+ * más las de unión que la gramática usa pero no encabezan ninguna sentencia.
+ */
+export const LEXICO_DE_GOBERNANZA: string[] = [
+  ...new Set(
+    [...FORMAS_DE_GOBERNANZA, 'ROLE', 'ROLES', 'GRANTS', 'CURRENT', 'IF', 'NOT', 'EXISTS', 'TO', 'FROM', 'ON']
+      .flatMap((f) => f.split(' ')),
+  ),
+].sort();
+
 const desnudar = (s: string): string => s.trim().replace(/^[`'"]|[`'"]$/g, '');
 const esPersona = (s: string): boolean => /@/.test(s) || /^user_/.test(s);
 
 /** ¿Es esta sentencia de gobernanza? Barato, para decidir si interceptarla. */
 export function esGobernanza(sql: string): boolean {
-  return /^\s*(GRANT|REVOKE|CREATE\s+ROLE|DROP\s+ROLE|SHOW\s+(ROLES|GRANTS|CURRENT\s+ROLES))\b/i.test(sql);
+  return RE_GOBERNANZA.test(sql);
 }
 
 /**

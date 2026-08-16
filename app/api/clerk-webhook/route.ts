@@ -40,6 +40,7 @@ import {
   revokeOrganizationMembership,
 } from '@/lib/clerk/backend-api';
 import { slugify, isReservedSlug } from '@/lib/workspace/slug';
+import { resolveAppRole } from '@/lib/workspace/rol-de-clerk';
 // ⭐ F·2·0 · los grants de usuario DERIVAN de `workspace_members`, y este handler
 // es quien la mueve. Ver `lib/governance/membership-grants.ts`.
 import { derivarGrantsDeMembresia } from '@/lib/governance/membership-grants-queries';
@@ -72,41 +73,9 @@ interface ClerkEvent {
 }
 
 // ── Role mapping: Clerk ↔ our app roles ───────────────────────────
-
-/**
- * Map Clerk's role string → our role enum.
- *
- *   1. If the membership is for the workspace creator → 'owner' (always
- *      wins, regardless of what Clerk stores).
- *   2. Strip the `org:` prefix and match against our enum directly.
- *      Since the admin created custom Clerk roles with the same keys as
- *      our enum (editor, viewer, guest), this is a clean 1:1 mapping.
- *   3. Clerk's built-in `member` role is legacy — we treat it as `viewer`.
- *   4. Any unknown custom role defaults to `viewer` (least privilege).
- */
-const VALID_ROLES = ['owner', 'admin', 'editor', 'viewer', 'guest'] as const;
-type AppRole = (typeof VALID_ROLES)[number];
-
-function resolveAppRole(
-  userId: string,
-  clerkRole: string,
-  ownerUserId: string,
-): AppRole {
-  if (userId === ownerUserId) return 'owner';
-
-  const bare = (clerkRole || '').startsWith('org:')
-    ? clerkRole.slice(4)
-    : clerkRole;
-
-  switch (bare) {
-    case 'admin':  return 'admin';
-    case 'editor': return 'editor';
-    case 'viewer': return 'viewer';
-    case 'guest':  return 'guest';
-    case 'member': return 'viewer'; // legacy Clerk default
-    default:       return 'viewer'; // unknown custom role → least privilege
-  }
-}
+// ⭐ Vive en `lib/workspace/rol-de-clerk.ts` desde el 08-16, porque la REPARACIÓN de
+// membresías perdidas tiene que resolver el rol con la misma regla que este handler.
+// Dos copias produciría un estado que el siguiente evento deshace.
 
 // ── Handlers ───────────────────────────────────────────────────────
 
@@ -328,10 +297,30 @@ async function handleMembershipCreated(data: ClerkMembershipData) {
     .maybeSingle();
 
   if (wsErr || !ws) {
-    // Workspace may not exist yet if organization.created is still in flight.
-    // Clerk retries; we just 2xx and let the next delivery retry.
-    apiLogger.warn({ clerkOrgId: data.organization.id }, '[clerk-webhook] workspace not found, skipping membership');
-    return;
+    // ⛔⛔ AQUÍ SE PERDÍAN LOS CREADORES DE ORGANIZACIÓN (corregido 2026-08-16).
+    //
+    // El comentario que había decía «Clerk retries; we just 2xx and let the next delivery
+    // retry» — y decía **lo contrario de lo que pasaba**: Clerk reintenta con **no-2xx**.
+    // Al contestar 200 el evento quedaba entregado y no volvía nunca.
+    //
+    // La carrera es normal, no excepcional: `organizationMembership.created` del creador
+    // puede llegar antes que `organization.created`. Cuando ocurría, esa persona **no
+    // quedaba registrada jamás** en su propio workspace.
+    //
+    // Medido el 08-16: **5 de 8 workspaces con 0 miembros** — exactamente aquellos cuyo
+    // único miembro habría sido su creador. Los que sí tienen miembros los recibieron por
+    // invitaciones POSTERIORES, cuando el workspace ya existía.
+    //
+    // ⇒ Se lanza, para que la ruta conteste 500 y Clerk reintente de verdad. Un evento
+    // reintentado es barato; un dueño que no consta en su workspace es un alta rota que
+    // nadie ve, porque todo lo demás dice `active`.
+    apiLogger.error(
+      { clerkOrgId: data.organization.id, userId: data.public_user_data?.user_id },
+      '[clerk-webhook] workspace aún no existe — se pide REINTENTO (antes se perdía la membresía)',
+    );
+    throw new Error(
+      `workspace para la organización ${data.organization.id} todavía no existe: se pide reintento`,
+    );
   }
 
   const userId = data.public_user_data.user_id;

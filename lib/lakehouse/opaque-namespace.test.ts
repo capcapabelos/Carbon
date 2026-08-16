@@ -22,9 +22,9 @@ const WS = '38b26211-ad93-416d-a1ea-f66aa519b3c5';
 const WS_SEG = 'w_38b26211ad93416da1eaf66aa519b3c5';
 const ON = { LAKEHOUSE_ENV: 'prod', LAKEHOUSE_OPAQUE_NS_WORKSPACES: WS } as NamespaceEnv;
 
-describe('la forma: {env}.w_{workspace}', () => {
+describe('la forma: {env}_w_{workspace} — UN SOLO NIVEL', () => {
   it('acuña el namespace del tenant', () => {
-    expect(opaqueNamespaceFor(WS, ON)).toBe(`prod.${WS_SEG}`);
+    expect(opaqueNamespaceFor(WS, ON)).toBe(`prod_${WS_SEG}`);
   });
 
   it('normaliza el uuid (sin guiones, minúsculas) para que sea un identificador válido', () => {
@@ -32,12 +32,30 @@ describe('la forma: {env}.w_{workspace}', () => {
     expect(workspaceSegment(WS)).toBe(WS_SEG);
   });
 
-  it('la forma es exactamente `{env}.w_<32 hex>` — la misma que afirma el gate en vivo', () => {
-    expect(opaqueNamespaceFor(WS, ON)).toMatch(/^[a-z][a-z0-9_]*\.w_[0-9a-f]{32}$/);
+  it('⛔⛔ NO contiene un punto — un namespace multinivel impide NACER', () => {
+    // Éste es el test que importa, y su motivo está MEDIDO (2026-08-16):
+    //
+    // El hook `createTable` → `importTable` → `loadTable` de Gravitino **aplana** el
+    // namespace multinivel: crea en `prod.w_<hex>.t` y relee en `prod.t`. No se
+    // encuentra a sí mismo y devuelve **500 con la tabla ya creada**. Verificado en
+    // las dos direcciones: existe en el namespace real (200), no en el aplanado (404).
+    //
+    // ⭐ Y el 504 de 30 s del editor era el mismo fallo: un 5xx es reintentable para el
+    // cliente Iceberg de Spark, que reintentaba hasta que el proxy cortaba.
+    //
+    // Con un solo nivel, `createTable` responde 200 en 0,8 s. Si alguien devuelve el
+    // punto, vuelve a romperse NACER — y el síntoma aparecerá lejos de aquí.
+    expect(opaqueNamespaceFor(WS, ON)).not.toContain('.');
   });
 
-  it('separa entornos — es lo que hoy hace la convención main.test / main.default', () => {
-    expect(opaqueNamespaceFor(WS, { ...ON, LAKEHOUSE_ENV: 'test' })).toBe(`test.${WS_SEG}`);
+  it('la forma es exactamente `{env}_w_<32 hex>` — la misma que afirma el gate en vivo', () => {
+    expect(opaqueNamespaceFor(WS, ON)).toMatch(/^[a-z][a-z0-9_]*_w_[0-9a-f]{32}$/);
+  });
+
+  it('sigue separando entornos — lo único que se le pedía al prefijo', () => {
+    // ⚠️ `{env}` deja de ser un nodo PADRE en el catálogo (ya no agrupa), pero sigue
+    // siendo un prefijo del identificador: `prod_…` no puede colisionar con `test_…`.
+    expect(opaqueNamespaceFor(WS, { ...ON, LAKEHOUSE_ENV: 'test' })).toBe(`test_${WS_SEG}`);
     expect(opaqueNamespaceFor(WS, ON)).not.toBe(opaqueNamespaceFor(WS, { ...ON, LAKEHOUSE_ENV: 'test' }));
   });
 });

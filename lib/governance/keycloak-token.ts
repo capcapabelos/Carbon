@@ -3,6 +3,21 @@
 //
 // ⭐⭐⭐ H1 · EL CANJE, en el servidor — de la sesión de Clerk al token del realm.
 //
+// ── ⚠️⚠️ ESTADO: INERTE desde el 2026-08-16. NO lo llama ningún camino vivo ──
+//
+// Su único consumidor era `/api/governance`, que dejó de canjear. El motivo no fue que
+// el canje estuviera mal —funciona, y está probado en vivo (K·9)—, sino que **no
+// cambiaba ninguna decisión**: el principal que producía era el mismo `user_…` de Clerk
+// que la sesión ya tenía, y `realm_access.roles` no lo lee ningún decisor. Ver
+// `lib/governance/sujeto.ts`.
+//
+// ⭐ Se conserva entero, y no «por si acaso»: es la pieza que hace falta el día que la
+// membresía de rol viva de verdad en Keycloak (H3). Ese día, el sitio que vuelve a
+// llamarla es `sujeto.ts`, que es uno.
+//
+// ⛔ Lo que NO hay que hacer es tratarlo como código muerto y borrarlo: eso convertiría
+// H3 en volver a montar el circuito de identidad entero, que costó una sesión completa.
+//
 // La aplicación autentica a la persona con Clerk. El catálogo autoriza con Keycloak. Esta
 // es la pieza que las une, y lo hace **por el estándar**: JWT Authorization Grant
 // (RFC 7523), `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`.

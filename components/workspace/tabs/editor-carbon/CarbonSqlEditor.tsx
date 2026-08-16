@@ -57,6 +57,12 @@ import {
   Column,
   Document,
 } from '@carbon/icons-react';
+// ⭐ El léxico de gobernanza NO se escribe aquí: se DERIVA de la gramática que lo
+// ejecuta (`lib/governance/grant-sql.ts`). Es el séptimo sitio de la lista de verbos, y
+// el único que el usuario ve. Importarlo en vez de copiarlo es lo que evita que el
+// próximo verbo llegue a la puerta y no al resaltado. Módulo puro: los `import type`
+// que arrastra se borran al compilar, así que no entra nada de servidor en el bundle.
+import { FORMAS_DE_GOBERNANZA, LEXICO_DE_GOBERNANZA } from '@/lib/governance/grant-sql';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { WorkspaceContext } from '@/components/workspace/WorkspaceShell';
 import TypeBadge from '@/components/workspace/shared/TypeBadge';
@@ -195,8 +201,78 @@ interface SchemaGroup {
 // publicada). Se anota en vez de fingir que queda cerrado.
 const CARBON_SQL_MONACO_LANGUAGE = 'sql';
 
+/**
+ * El dialecto PROPIO: el `sql` de serie más los verbos de gobernanza. Ver
+ * `promoverADialectoDeCarbon`.
+ */
+const CARBON_SQL_DIALECTO = 'carbon-sql';
+
+/**
+ * ⭐⭐ EL RESALTADO CONOCE LOS VERBOS DE GOBERNANZA — el séptimo sitio, cerrado.
+ *
+ * Medido: el `sql` de Monaco 0.55.1 trae `GRANT`, `REVOKE`, `USAGE` y `CATALOG`, pero
+ * **no** `ROLE`, `ROLES`, `GRANTS`, `SHOW` ni `MODIFY`. De ahí el síntoma exacto del
+ * 08-15: `SHOW ROLES` sin color, y `CREATE ROLE` con sólo `CREATE` pintado.
+ *
+ * ── ⛔⛔ POR QUÉ NO SE EXTIENDE EL `sql` DE SERIE, QUE ERA LO OBVIO ───────────
+ *
+ * Se intentó, y **pasaba todos los tests sin funcionar en pantalla**. Los lenguajes de
+ * serie se cargan PEREZOSAMENTE, y el cargador registra su propio tokenizer al resolver:
+ * llame uno donde llame —`beforeMount` o `onMount`—, Monaco pisa después lo que se le
+ * puso antes. Medido en el navegador con `monaco.editor.tokenize`: tras extender `sql`,
+ * `ROLE` seguía saliendo `identifier.sql`.
+ *
+ * ⇒ Se registra un lenguaje **propio**, que nadie más va a pisar porque nadie más lo
+ * conoce. Hereda la definición del `sql` de serie —incluido su `tokenPostfix: '.sql'`,
+ * así que los scopes no cambian y el tema de Carbon sigue valiendo sin tocarlo.
+ *
+ * ⭐ Y la degradación es la buena: el modelo nace en `sql` y sólo se PROMUEVE cuando el
+ * dialecto está listo de verdad. Si `loader` —que no es API pública— desaparece, el peor
+ * caso es exactamente el editor de hoy, no un editor sin colorear.
+ *
+ * ⚠️ Esto NO es el Monarch propio de Spark SQL que pide C4 (la comilla doble sigue sin
+ * modelarse, ver la nota de C1 arriba). Es su primer trozo, y deja el sitio hecho.
+ */
+function registrarDialectoDeCarbon(monaco: Monaco): void {
+  // Síncrono y aparte del resto: los proveedores (autocompletado) se cuelgan del id, y
+  // el id tiene que existir antes de que nadie se cuelgue de él.
+  if (!monaco.languages.getLanguages().some((l: { id: string }) => l.id === CARBON_SQL_DIALECTO)) {
+    monaco.languages.register({ id: CARBON_SQL_DIALECTO });
+  }
+}
+
+async function promoverADialectoDeCarbon(
+  monaco: Monaco,
+  editor: MonacoEditor.IStandaloneCodeEditor,
+): Promise<void> {
+  try {
+    const def = (monaco.languages.getLanguages() as any[]).find((l) => l.id === CARBON_SQL_MONACO_LANGUAGE);
+    if (typeof def?.loader !== 'function') return;
+    const { language, conf } = (await def.loader()) ?? {};
+    if (!Array.isArray(language?.keywords)) return;
+
+    // El monarch de `sql` declara `ignoreCase: true`, así que basta con las mayúsculas.
+    const faltan = LEXICO_DE_GOBERNANZA.filter((k) => !language.keywords.includes(k));
+
+    if (conf) monaco.languages.setLanguageConfiguration(CARBON_SQL_DIALECTO, conf as any);
+    monaco.languages.setMonarchTokensProvider(CARBON_SQL_DIALECTO, {
+      ...language,
+      keywords: [...language.keywords, ...faltan],
+    });
+
+    const model = editor.getModel();
+    if (model) monaco.editor.setModelLanguage(model, CARBON_SQL_DIALECTO);
+  } catch {
+    // Ver arriba: el modelo se queda en `sql` y el editor es el de siempre.
+  }
+}
+
 function registerCompletionProvider(monaco: Monaco, catalogRef: React.MutableRefObject<SchemaGroup[]>) {
-  return monaco.languages.registerCompletionItemProvider(CARBON_SQL_MONACO_LANGUAGE, {
+  // ⚠️ En los DOS lenguajes: el modelo nace en `sql` y se promueve a `carbon-sql` cuando
+  // el dialecto está listo. Colgarlo de uno solo dejaría el autocompletado muerto en la
+  // mitad de los casos, y en la mitad silenciosa.
+  const registrados = [CARBON_SQL_MONACO_LANGUAGE, CARBON_SQL_DIALECTO].map((id) =>
+    monaco.languages.registerCompletionItemProvider(id, {
     triggerCharacters: ['.', '`', ' '],
     provideCompletionItems: (model: MonacoEditor.ITextModel, position: { lineNumber: number; column: number }) => {
       const word = model.getWordUntilPosition(position);
@@ -248,12 +324,17 @@ function registerCompletionProvider(monaco: Monaco, catalogRef: React.MutableRef
         'UPDATE', 'SET', 'DELETE FROM', 'MERGE INTO', 'USING', 'WHEN MATCHED', 'WHEN NOT MATCHED',
         'CREATE TABLE', 'CREATE VIEW', 'DROP VIEW', 'ALTER TABLE', 'RENAME TO',
       ];
-      for (const kw of sqlKeywords) {
+      // ── GOBERNANZA (G·6) — importadas, no escritas ──────────────────────────
+      // La misma promesa que la lista de arriba, pero sin poder envejecer: sale de
+      // `MAPEO`/`SOBRE`, o sea de lo que el parser admite hoy. Se deduplica porque
+      // `SELECT` y `CREATE` son a la vez verbos de datos y privilegios.
+      for (const kw of [...new Set([...sqlKeywords, ...FORMAS_DE_GOBERNANZA])]) {
         suggestions.push({ label: kw, kind: monaco.languages.CompletionItemKind.Keyword, insertText: kw, range });
       }
       return { suggestions };
     },
-  });
+  }));
+  return { dispose: () => registrados.forEach((d) => d.dispose()) };
 }
 
 // ============================================================================
@@ -454,7 +535,9 @@ export default function CarbonSqlEditor({ onMountTrackRecent }: CarbonSqlEditorP
     monacoRef.current = monaco;
     defineThemes(monaco);
     monaco.editor.setTheme(darkMode ? 'carbon-dark' : 'carbon-light');
+    registrarDialectoDeCarbon(monaco);
     completionDisposableRef.current = registerCompletionProvider(monaco, catalogRef);
+    void promoverADialectoDeCarbon(monaco, editor);
 
     editor.addAction({
       id: 'run-query',

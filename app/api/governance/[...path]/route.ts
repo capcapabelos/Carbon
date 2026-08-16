@@ -20,20 +20,26 @@
 // vocabulario (`assertGrantable`) y el evento. Lo único suyo es de dónde saca el
 // principal. Si mañana se añade un recurso al registro, aparece en las dos.
 //
-// ── ⭐⭐⭐ EL PRINCIPAL SALE DEL REALM, NO DE CLERK ─────────────────
+// ── ⭐⭐⭐ EL PRINCIPAL SALE DE LA SESIÓN (revisado el 2026-08-16) ───
 //
-// La identidad con la que se autoriza **no es la sesión de Clerk**: es un token de
-// Keycloak acuñado para esa persona por el canje RFC 7523 (`keycloak-token.ts`, H1), y
-// leído por el MISMO `principalFromRequest` que usa la cara Iceberg.
+// Aquí hubo un canje RFC 7523 contra Keycloak, con el argumento de que «la identidad no
+// es la sesión de Clerk». **Medirlo lo desmontó**: el principal que producía era
+// `{ kind:'user', id: <el user_… de Clerk> }` — el mismo que la sesión ya tenía —, y de
+// los tres beneficios que se le atribuían sólo quedaba uno de verdad:
 //
-// Tres cosas se ganan, y las tres importan:
-//   · **una sola identidad** — la puerta y la cara clasifican al mismo sujeto con el
-//     mismo código; el día que discrepen no habrá dos respuestas posibles;
-//   · **los roles del realm llegan** en `realm_access.roles`, ya expandidos por los
-//     composites — que es el plano al que se está mudando la membresía de rol (H3);
-//   · **estar en Clerk deja de bastar**: si la persona no está aprovisionada y vinculada
-//     en el realm, el canje falla y la puerta deniega. Es más estrecho que antes, y es
-//     lo que se quiere: el plano de roles es Keycloak.
+//   · «una sola identidad»       → la había YA: los dos caminos daban el mismo string;
+//   · «llegan los roles del realm» → ⛔ **nadie los consume**. Los roles que deciden los
+//                                    da `rolesDelPrincipal(id, workspaceId)`, de la BASE;
+//   · «estar en Clerk no basta»   → cierto, pero era un efecto COLATERAL del canje, no
+//                                    un control escrito en ninguna parte.
+//
+// ⇒ El sujeto sale de `lib/governance/sujeto.ts`, que es **el único sitio** donde se
+// decide, y donde está anotado qué habría que cambiar el día que los roles vivan de
+// verdad en Keycloak (H3).
+//
+// ⚠️ Esto NO toca la identidad de las MÁQUINAS: la cara Iceberg y `/api/management/v1`
+// siguen con `principalFromRequest` sobre un bearer real, porque no tienen sesión de
+// navegador. No son un camino duplicado: son otro tipo de sujeto.
 //
 // ── ⛔ LO QUE CLERK SIGUE DECIDIENDO, Y SÓLO ESO ───────────────────
 // `requireWorkspace()` responde **en qué inquilino estás**. Tenencia, no autorización.
@@ -43,11 +49,9 @@
 // ═══════════════════════════════════════════════════════════════════
 
 import { NextRequest, NextResponse } from 'next/server';
-import { auth } from '@clerk/nextjs/server';
 import supabaseAdmin from '@/lib/db/client';
 import { requireWorkspace } from '@/lib/graphs/auth';
-import { principalFromRequest } from '@/lib/governance/catalog-principal';
-import { canjearAsercion, CLERK_JWT_TEMPLATE } from '@/lib/governance/keycloak-token';
+import { sujetoDeSesion } from '@/lib/governance/sujeto';
 import { findResource, pickWritable, verbFor } from '@/lib/governance/management-api';
 import {
   decideGrantAuthority,
@@ -90,47 +94,24 @@ async function handle(req: NextRequest, path: string[]): Promise<NextResponse> {
   const required = verb ? spec.requires[verb] : undefined;
   if (!verb || !required) return err(405, `${req.method} no soportado en ${spec.path}`);
 
-  // ── ⭐⭐⭐ La identidad, acuñada en el REALM ─────────────────────
+  // ── ⭐⭐⭐ La identidad, de la SESIÓN — y por qué ya no del realm ──
   //
-  // El recorrido completo: sesión de Clerk → aserción con la plantilla `keycloak` →
-  // canje RFC 7523 → token del realm → `principalFromRequest`, que **verifica la firma**
-  // contra el JWKS y distingue persona de servicio.
+  // Hasta el 08-16 aquí había un tramo entero: sesión → aserción con la plantilla
+  // `keycloak` → canje RFC 7523 → token del realm → `principalFromRequest`. Producía
+  // un principal y ese principal era **exactamente** `{ kind:'user', id: <el user_… de
+  // Clerk> }` — el mismo que la sesión ya tenía, después de dos saltos de red.
   //
-  // ⚠️ Cada fallo de este tramo se devuelve con su motivo y con un código distinto de
-  // 403. Un problema de aprovisionamiento —persona sin vincular, canje mal configurado—
-  // que se contestara «no tienes permiso» mandaría a revisar la retícula de grants, que
-  // es donde no está.
-  const { getToken } = await auth();
-  let asercion: string | null = null;
-  try {
-    asercion = await getToken({ template: CLERK_JWT_TEMPLATE });
-  } catch (e) {
-    return err(500, `no se pudo acuñar la aserción (plantilla '${CLERK_JWT_TEMPLATE}'): ${(e as Error).message}`);
-  }
-  if (!asercion) {
-    return err(500, `Clerk no emitió la aserción: revisa que exista la plantilla JWT '${CLERK_JWT_TEMPLATE}'`);
-  }
-
-  let delRealm: Awaited<ReturnType<typeof principalFromRequest>> = null;
-  try {
-    const { accessToken } = await canjearAsercion(asercion, userId);
-    delRealm = await principalFromRequest(`Bearer ${accessToken}`);
-  } catch (e) {
-    return err(502, `el canje con el realm falló: ${(e as Error).message}`);
-  }
-  if (!delRealm) {
-    // El token se acuñó pero no valida: es un problema del realm o del JWKS, no del
-    // usuario. Decirle «no autorizado» sería culpar a quien no fue.
-    return err(502, 'el token del realm no se pudo validar contra el JWKS');
-  }
-  if (delRealm.principal.kind !== 'user') {
-    // Sólo puede pasar si el canje devolviera una cuenta de servicio. No debería, y por
-    // eso se corta: un servicio entrando por la puerta de una persona es lo que K·1 vino
-    // a impedir.
-    return err(502, `el canje devolvió un principal de tipo '${delRealm.principal.kind}', no una persona`);
-  }
-
-  const principal: PrincipalRef = delRealm.principal;
+  // ⭐ Lo que lo decidió fue medirlo: **nadie consume `realm_access.roles`**. Los roles
+  // que deciden los da `rolesDelPrincipal(id, workspaceId)`, que lee la BASE. Del token
+  // del realm sólo se leía un campo, `clerk_user_id`, para reconstruir lo que ya se
+  // sabía. Un rodeo que no cambia ninguna decisión es complejidad, no defensa — y ésta
+  // costaba tres modos de fallo propios y la gobernanza rota en local.
+  //
+  // ⚠️ Se pierde una cosa, y conviene no fingir lo contrario: el canje comprobaba **de
+  // rebote** que la persona estuviera aprovisionada en el realm. Era un efecto
+  // colateral, no un control escrito. Ver `lib/governance/sujeto.ts`, que es el único
+  // sitio que habría que tocar el día que los roles vivan de verdad en Keycloak (H3).
+  const principal: PrincipalRef = sujetoDeSesion(userId);
 
   // ── La autorización, del catálogo — no de Clerk ─────────────────
   const grants = await loadGrantsForPrincipal(principal, workspaceId);

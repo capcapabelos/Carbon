@@ -136,5 +136,27 @@ export function opaqueNamespaceFor(
   if (!opaqueNamespaceEnabled(workspaceId, env)) return null;
   const token = environmentToken(env);
   if (!token) return null; // canary encendido pero sin entorno declarado → no se acuña
-  return `${token}.${workspaceSegment(workspaceId)}`;
+  // ⭐⭐⭐ UN SOLO NIVEL (2026-08-16) · `{env}_{tenant}`, no `{env}.{tenant}`.
+  //
+  // ⛔⛔ El punto hacía el namespace MULTINIVEL, y eso es lo que impedía NACER: el hook
+  // `createTable` → `importTable` → `loadTable` de Gravitino **aplana** el namespace —
+  // crea en `prod.w_<hex>.t` y relee en `prod.t`—, no se encuentra a sí mismo y
+  // devuelve **500 con la tabla ya creada**. Medido en las dos direcciones el 08-16:
+  // la tabla existe en el namespace real (200) y no en el aplanado (404).
+  //
+  // ⭐ Y el 504 de 30 s del editor era el MISMO fallo: un 5xx es reintentable para el
+  // cliente Iceberg de Spark, que reintentaba con backoff hasta que el proxy cortaba.
+  // Una causa, dos síntomas —el `CREATE` roto y la sesión envenenada—.
+  //
+  // Medido: con un solo nivel, `createTable` devuelve **200 en 0,8 s**.
+  //
+  // ⚠️ Lo que se pierde: `{env}` deja de ser un nodo PADRE en el catálogo, así que ya
+  // no agrupa visualmente. Sigue separando entornos —es un prefijo del identificador,
+  // y `prod_…` nunca colisiona con `test_…`—, que es lo único que se le pedía.
+  //
+  // ⚠️ NO hay migración, y no hace falta: el namespace se PINEA por tabla en
+  // `datasets.iceberg_namespace`. Las que nacieron con punto siguen leyéndose donde
+  // están; sólo las nuevas nacen sanas. Es el mismo mecanismo por el que se pasó del
+  // espejo al opaco sin mover un byte.
+  return `${token}_${workspaceSegment(workspaceId)}`;
 }
