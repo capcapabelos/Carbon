@@ -55,6 +55,8 @@ import {
 import { principalDeSesion } from '@/lib/warehouse/catalog-sql/principal';
 import { reconocerCatalogo } from '@/lib/warehouse/catalog-sql/grammar';
 import { esGobernanza } from '@/lib/governance/grant-sql';
+import { esGramaticaDeConexion } from '@/lib/governance/connection-sql';
+import { ejecutarConexion } from '@/lib/governance/connection-sql-executor';
 import { sujetoDeSesion } from '@/lib/governance/sujeto';
 import { ejecutarGobernanza } from '@/lib/governance/grant-sql-executor';
 import { evaluarInfoSchema } from '@/lib/warehouse/catalog-sql/information-schema';
@@ -248,6 +250,38 @@ export async function POST(request: NextRequest) {
       }
       return NextResponse.json({
         success: true, data: r.filas, totalRows: r.filas.length,
+        executionTimeMs: execTime, mode: 'internal', ddl: r.sentencia,
+      });
+    }
+
+    // ── ⭐⭐ C·2 · LA GRAMÁTICA DE CONEXIONES ─────────────────────────────────
+    //
+    // `CREATE CONNECTION` / `DROP CONNECTION` / `SHOW CONNECTIONS`. Declarar de dónde
+    // vienen los datos es un acto del CATÁLOGO, no de los datos: no necesita plan, ni
+    // ledger, ni compensación. La contesta Index.
+    //
+    // ⚠️ EL ORDEN ES UN REQUISITO, no un detalle de estilo — es la lección de G·6·5:
+    // esta gramática comparte el prefijo `SHOW` con la de catálogo, así que si aquélla
+    // mirase primero, `SHOW CONNECTIONS` caería en su reconocedor de objetos y el
+    // usuario vería un error sobre una tabla que nunca escribió.
+    // `connection-sql.test.ts` rompe si alguien reordena estos bloques.
+    //
+    // ⭐ Y autoriza con `decidePrivilege` sobre la cadena real, igual que todo lo demás:
+    // una gramática nueva con criterio propio sería un segundo plano de permisos.
+    if (esGramaticaDeConexion(internalQuery)) {
+      const r = await ejecutarConexion(internalQuery, {
+        principal: sujetoDeSesion(userId),
+        workspaceId: principal.workspaceId,
+      });
+      const execTime = Date.now() - start;
+      if (!r.ok) {
+        return NextResponse.json(
+          { success: false, error: r.error, executionTimeMs: execTime, mode: 'internal' },
+          { status: 400 },
+        );
+      }
+      return NextResponse.json({
+        success: true, data: r.filas ?? [], totalRows: (r.filas ?? []).length,
         executionTimeMs: execTime, mode: 'internal', ddl: r.sentencia,
       });
     }

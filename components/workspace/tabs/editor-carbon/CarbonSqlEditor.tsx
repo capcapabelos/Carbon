@@ -57,12 +57,15 @@ import {
   Column,
   Document,
 } from '@carbon/icons-react';
-// ⭐ El léxico de gobernanza NO se escribe aquí: se DERIVA de la gramática que lo
-// ejecuta (`lib/governance/grant-sql.ts`). Es el séptimo sitio de la lista de verbos, y
-// el único que el usuario ve. Importarlo en vez de copiarlo es lo que evita que el
-// próximo verbo llegue a la puerta y no al resaltado. Módulo puro: los `import type`
-// que arrastra se borran al compilar, así que no entra nada de servidor en el bundle.
-import { FORMAS_DE_GOBERNANZA, LEXICO_DE_GOBERNANZA } from '@/lib/governance/grant-sql';
+// ⭐ El léxico NO se escribe aquí: se DERIVA de las gramáticas que la puerta ejecuta.
+// Es el séptimo sitio de la lista de verbos, y el único que el usuario ve. Importarlo en
+// vez de copiarlo es lo que evita que el próximo verbo llegue a la puerta y no al
+// resaltado.
+//
+// ⚠️ Y apunta a `sql-lexico`, que UNE todas las gramáticas — no a una concreta: con la
+// segunda (conexiones) la salida fácil habría sido importar de dos sitios, y de tres con
+// la siguiente. Módulo puro: los `import type` que arrastra se borran al compilar.
+import { FORMAS_DE_LA_PUERTA, LEXICO_DE_LA_PUERTA } from '@/lib/governance/sql-lexico';
 import { useDarkMode } from '@/context/DarkModeContext';
 import { WorkspaceContext } from '@/components/workspace/WorkspaceShell';
 import TypeBadge from '@/components/workspace/shared/TypeBadge';
@@ -252,7 +255,7 @@ async function promoverADialectoDeCarbon(
     if (!Array.isArray(language?.keywords)) return;
 
     // El monarch de `sql` declara `ignoreCase: true`, así que basta con las mayúsculas.
-    const faltan = LEXICO_DE_GOBERNANZA.filter((k) => !language.keywords.includes(k));
+    const faltan = LEXICO_DE_LA_PUERTA.filter((k) => !language.keywords.includes(k));
 
     if (conf) monaco.languages.setLanguageConfiguration(CARBON_SQL_DIALECTO, conf as any);
     monaco.languages.setMonarchTokensProvider(CARBON_SQL_DIALECTO, {
@@ -324,11 +327,11 @@ function registerCompletionProvider(monaco: Monaco, catalogRef: React.MutableRef
         'UPDATE', 'SET', 'DELETE FROM', 'MERGE INTO', 'USING', 'WHEN MATCHED', 'WHEN NOT MATCHED',
         'CREATE TABLE', 'CREATE VIEW', 'DROP VIEW', 'ALTER TABLE', 'RENAME TO',
       ];
-      // ── GOBERNANZA (G·6) — importadas, no escritas ──────────────────────────
-      // La misma promesa que la lista de arriba, pero sin poder envejecer: sale de
-      // `MAPEO`/`SOBRE`, o sea de lo que el parser admite hoy. Se deduplica porque
-      // `SELECT` y `CREATE` son a la vez verbos de datos y privilegios.
-      for (const kw of [...new Set([...sqlKeywords, ...FORMAS_DE_GOBERNANZA])]) {
+      // ── LO QUE CONTESTA LA PUERTA — importado, no escrito ────────────────────
+      // La misma promesa que la lista de arriba, pero sin poder envejecer: sale de las
+      // gramáticas que la puerta admite hoy (gobernanza + conexiones). Se deduplica
+      // porque `SELECT` y `CREATE` son a la vez verbos de datos y de esas gramáticas.
+      for (const kw of [...new Set([...sqlKeywords, ...FORMAS_DE_LA_PUERTA])]) {
         suggestions.push({ label: kw, kind: monaco.languages.CompletionItemKind.Keyword, insertText: kw, range });
       }
       return { suggestions };

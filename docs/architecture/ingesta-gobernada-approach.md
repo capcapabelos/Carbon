@@ -109,6 +109,46 @@ enseñó lo que cuesta olvidarse de uno.
 > motivo**; el test de orden del carril; y el trinquete del léxico
 > (`grant-sql-resaltado.test.ts` como plantilla) verde para los verbos nuevos.
 
+### 🏁 C·2 · CERRADO (2026-08-16)
+
+`connection-sql.test.ts` (22) · 479 tests en `lib/governance` · `tsc` limpio.
+
+```sql
+CREATE CONNECTION pg_ventas TYPE POSTGRESQL
+  OPTIONS (host 'db.example', port '5432', database 'ventas', credential 'ventas-ro')
+DROP CONNECTION [IF EXISTS] pg_ventas
+SHOW CONNECTIONS
+```
+
+**⛔⛔ La regla que define la gramática: el secreto NO cabe en la sentencia.**
+`password`, `secret`, `token`, `pwd`, `api_key`… **se rechazan con un motivo que dice qué
+hacer** — no se ignoran. Un parser que ignora una opción desconocida acepta la sentencia y
+deja al usuario creyendo que su contraseña se guardó. `credential` es una referencia a
+`user_credentials`, que ya cifra. Y el léxico **no contiene ningún nombre de secreto**:
+sugerirlo sería enseñar la forma que el parser rechaza.
+
+### ⭐⭐ La integración limpia: `sql-lexico.ts`
+
+El editor derivaba su léxico de **una** gramática (`grant-sql`). Con la segunda, la salida
+fácil era importar de dos sitios — y de tres con la siguiente: reintroducir el problema del
+séptimo sitio con más pasos.
+
+⇒ **`lib/governance/sql-lexico.ts` es el único sitio que el editor conoce.** Añadir una
+gramática es añadir una línea allí; el resaltado y el autocompletado la heredan sin
+tocarse. Cada entrada lleva **su reconocedor junto a su léxico**, y un test comprueba que
+**toda gramática registrada tiene quien la conteste** — si alguien aportara palabras al
+resaltado sin registrar el reconocedor, el editor colorearía verbos que la puerta no
+entiende.
+
+### Y el ejecutor, que no se dejó para después
+
+Una gramática que se reconoce y no hace nada es SQL que aparenta funcionar — la misma
+regla que ya rige para los privilegios. `connection-sql-executor.ts` autoriza con
+`decidePrivilege` sobre la cadena real (no con criterio propio), lista **sólo lo que se
+puede usar** (un listado que enseña lo que no se puede tocar filtra la topología del
+cliente), y hace **soft-delete**: una conexión retirada sigue explicando de dónde vino lo
+que ya se copió. ⛔ Y no lee `encrypted_data` — hay un test que lo comprueba.
+
 ---
 
 ### 🔐 C·3 · El VENDING de la credencial

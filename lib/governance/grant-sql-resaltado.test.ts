@@ -18,12 +18,15 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { esGobernanza, SENTENCIAS_DE_GOBERNANZA } from './grant-sql';
+// ⭐ C·2 · el trinquete pasa a vigilar TODAS las gramáticas de la puerta, no sólo la de
+// gobernanza: al llegar la segunda, un test atado a una sola habría dejado entrar una
+// lista propia por la puerta de al lado.
 import {
-  esGobernanza,
-  FORMAS_DE_GOBERNANZA,
-  LEXICO_DE_GOBERNANZA,
-  SENTENCIAS_DE_GOBERNANZA,
-} from './grant-sql';
+  FORMAS_DE_LA_PUERTA as FORMAS_DE_GOBERNANZA,
+  LEXICO_DE_LA_PUERTA as LEXICO_DE_GOBERNANZA,
+  GRAMATICAS_DE_LA_PUERTA,
+} from './sql-lexico';
 
 const EDITOR = 'components/workspace/tabs/editor-carbon/CarbonSqlEditor.tsx';
 const fuenteDelEditor = () => readFileSync(resolve(process.cwd(), EDITOR), 'utf8');
@@ -150,9 +153,9 @@ describe('el PINTADO cambia — medido con el tokenizador real de Monaco', () =>
 describe('el editor no tiene lista PROPIA', () => {
   it('importa el léxico de la gramática', () => {
     const src = sinComentarios(fuenteDelEditor());
-    expect(src).toMatch(/from\s+'@\/lib\/governance\/grant-sql'/);
-    expect(src).toContain('LEXICO_DE_GOBERNANZA');
-    expect(src).toContain('FORMAS_DE_GOBERNANZA');
+    expect(src).toMatch(/from\s+'@\/lib\/governance\/sql-lexico'/);
+    expect(src).toContain('LEXICO_DE_LA_PUERTA');
+    expect(src).toContain('FORMAS_DE_LA_PUERTA');
   });
 
   it('no copia ni una sola forma EXCLUSIVA de gobernanza', () => {
