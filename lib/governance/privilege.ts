@@ -398,10 +398,17 @@ const TRAVESIA_DE: Partial<Record<SecurableKind, Privilege>> = {
  * @param chain del MENOS específico al MÁS específico, terminando en el objetivo.
  *              La misma forma que consume el resolvedor de políticas de C1.
  *
- * Modelo **aditivo, sin deny** — igual que Polaris. Un `forbid` explícito es
+ * Modelo **aditivo dentro de cada nivel, y sin deny**. Un `forbid` explícito es
  * competencia de Cedar, que es quien lo sabe expresar; meterlo aquí sería tener
  * dos motores de política otra vez, que es exactamente lo que la decisión del
  * owner descartó.
+ *
+ * ⚠️ **«Aditivo» ya no significa «un grant basta».** Desde G·6 hay PRERREQUISITO: además
+ * del privilegio hace falta poder ATRAVESAR cada contenedor de la cadena. Sumar sigue
+ * siendo la única forma de conceder —nada resta—, pero un grant suelto sobre una tabla no
+ * alcanza si no se puede llegar a ella. Es el modelo de Databricks UC y Snowflake, y es lo
+ * que hace que un solo `REVOKE` en el contenedor corte todo lo de dentro.
+ * ⇒ Ver `TRAVESIA_DE` y el bloque de la travesía, más abajo.
  *
  * Devuelve el grant que concedió, no un booleano a secas: sin el «por qué», una
  * autorización no se puede auditar — y es el `policy_id` de C2 aplicado a los

@@ -1,5 +1,25 @@
 # HANDOFF · 2026-08-15 — el sujeto humano, el plan que manda, y la cara medida
 
+> # ⛔ SUPERSEDED por [`handoff-2026-08-15b-gobernanza-en-sql.md`](handoff-2026-08-15b-gobernanza-en-sql.md)
+>
+> Este documento se conserva como la foto de su momento. **Cinco de sus afirmaciones son
+> hoy falsas**, y se listan aquí para que nadie las herede leyendo sólo esta página:
+>
+> | § | lo que dice | lo que se midió después |
+> |---|---|---|
+> | 3·2 | *«Ninguna API de gobernanza»* | ⛔ **Falso ya entonces**: `/api/management/v1` (C4) existía completa —8 recursos, authz, auditoría—, sólo que **inerte** tras `ENABLE_INDEX_MANAGEMENT_API`. Hoy además hay `/api/governance`, autenticada por el token del realm |
+> | 3·3 | *«No existe OWNERSHIP»* | 🏁 Existe, es exclusivo por índice, y `decideGrantAuthority` responde «quién puede conceder» |
+> | 3·1 | *«conceder hoy escalaría privilegios»* | 🏁 Resuelto por el catalog_role dedicado, con gate de control negativo |
+> | 3·2 | *«0 grants de objeto»* | Sigue siendo cierto en número, pero **ya hay camino**: API, SQL y UI |
+> | 1 | *«F·1/F·2 · federación 🏁»* | ⚠️ La **fontanería** lo estaba; el **dato** no: ninguna persona llevaba `clerk_user_id`, así que el puente estaba montado y vacío |
+>
+> Y un número suyo salió de un instrumento roto: los *«109 del owner + 18 de servicios»* de
+> `datasets.created_by` venían de una sonda que clasificaba por forma UUID, cuando los
+> sujetos de Clerk son `user_…` (texto). El reparto real está en `g5-0-fuente-del-dueno.ts`.
+>
+> **Lo que de este documento SIGUE VALIENDO**: las trampas del §5, el orden acordado del §4
+> (que se ha completado entero) y las decisiones tomadas, que no han cambiado.
+
 > **Para qué es esto.** La foto autosuficiente para retomar. La sesión cerró el frente del
 > sujeto (Keycloak), asentó el paradigma nuevo del parser, y **midió por primera vez la
 > superficie**. Lo que queda tiene orden acordado y está al final.

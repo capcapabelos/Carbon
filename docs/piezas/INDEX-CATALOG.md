@@ -174,6 +174,26 @@ exactamente lo que bloquea *«que el cliente defina sus roles»* — la superfic
 cliente no es un desarrollo pendiente: **es un interruptor apagado sobre una API que
 ya está escrita**.
 
+> ## ⏭️ ACTUALIZACIÓN · 2026-08-15 (tarde) — el interruptor sigue apagado, y ya no bloquea
+>
+> C4 **continúa inerte a propósito**, pero dejó de ser el cuello: se añadieron dos
+> superficies que administran Index sin encenderla.
+>
+> · **`/api/governance/[...path]`** — los mismos recursos y la misma lógica (comparte
+>   `MANAGEMENT_RESOURCES`, `decidePrivilege`, `assertGrantable` y el evento de acceso),
+>   pero autenticada por el **token del realm** de la persona en vez de por un bearer de
+>   servicio. Encender C4 y llamarla con un token de servicio habría costado menos código
+>   y habría roto lo más caro de arreglar: **el evento de acceso diría que quien concedió
+>   fue `carbon-app`, no la persona.**
+>
+> · **El SQL Editor** — `CREATE ROLE`, `GRANT … ON … TO ROLE`, `GRANT ROLE … TO 'persona'`,
+>   `SHOW ROLES`. Interceptado antes del motor y contestado por Index.
+>   Ver [`g6-gobernanza-sql-approach.md`](../architecture/g6-gobernanza-sql-approach.md).
+>
+> ⇒ *«Que el cliente defina sus roles»* ya no espera a un interruptor: espera a un
+> **deploy**. Y C4 se queda apagada porque su público es máquina-a-máquina, que es otro
+> frente y otro perfil de riesgo.
+
 ---
 
 ## Los siete módulos que faltaban por estudiar

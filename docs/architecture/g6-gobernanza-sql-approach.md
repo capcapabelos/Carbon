@@ -9,7 +9,8 @@
 
 ## 0 · Dónde estamos
 
-El orden acordado el 2026-08-15 tenía cinco pasos. Cuatro están cerrados:
+El orden acordado el 2026-08-15 tenía cinco pasos. **Los cinco están cerrados**, y el
+quinto es este documento.
 
 | | | gate |
 |---|---|---|
@@ -17,10 +18,14 @@ El orden acordado el 2026-08-15 tenía cinco pasos. Cuatro están cerrados:
 | 🏁 ② | **Roles en Keycloak con composites** — `ws-owner ⊃ … ⊃ ws-guest`, verificado por expansión | `k6` · `k9` |
 | 🏁 ③ | **Aplicador con catalog_role dedicado** — con control negativo | `g5-2` |
 | 🏁 ④ | **Grants por objeto** — `POST /api/governance/grants` | pestaña Permissions |
-| ⏸ ⑤ | **`USE SCHEMA` / `MANAGE GRANTS`** | *este documento* |
+| 🏁 ⑤ | **`USE SCHEMA` — la travesía** | `g6-2` · `g6-5` en vivo |
 
 ⑤ estaba marcado como *«el cerrojo, cuando ya haya puerta»*, con una condición: **se decide
-antes del primer grant de objeto**. Ese momento es ahora.
+antes del primer grant de objeto**. Se decidió ahí, y se cerró.
+
+⏭️ Lo que queda de ⑤ es `MANAGE GRANTS` como privilegio propio: hoy la autoridad para
+conceder la da `decideGrantAuthority` (OWNERSHIP o `*_MANAGE_ACCESS`), que es suficiente y
+está probado, pero no es un privilegio que se pueda delegar por separado.
 
 ---
 
@@ -33,12 +38,12 @@ es justamente el que hay que decidir.
 |---|---|---|---|---|
 | Destinatario de un grant | rol | grupo/principal | catalog role | **principal role** |
 | Herencia hacia abajo | sí | sí | sí | **sí** |
-| ¿Hace falta atravesar el contenedor? | **sí** (`USAGE`) | **sí** (`USE CATALOG`/`USE SCHEMA`) | **no**, aditivo | **no**, aditivo |
+| ¿Hace falta atravesar el contenedor? | **sí** (`USAGE`) | **sí** (`USE CATALOG`/`USE SCHEMA`) | **no**, aditivo | **sí** 🏁 (`CATALOG_USE`/`SCHEMA_USE`) |
 | Propiedad | `OWNERSHIP`, un rol | owner, un principal | — | **`OWNERSHIP`, un rol** 🏁 |
 | Quién reparte permisos | `MANAGE GRANTS` | owner / metastore admin | `*_MANAGE_ACCESS` | **`decideGrantAuthority`** 🏁 |
 
-En todo lo demás estamos en el estándar. En la travesía, no: somos Polaris, y el SQL que
-se quiere escribir es dialecto Databricks.
+En todo lo demás ya estábamos en el estándar. En la travesía no: éramos Polaris, y el SQL
+que se quería escribir es dialecto Databricks. **Ese es el hueco que cierra G·6.**
 
 ```sql
 GRANT USE CATALOG ON CATALOG workspace        TO ROLE data_analyst_role;
@@ -76,25 +81,65 @@ sujetos con acceso a datos: 15
    ⛔ lo perderían     : 1  →  service:lakekeeper-trino
 ```
 
+> ## ⛔⛔ ESTA ESTIMACIÓN ERA FALSA — y por poco cuesta un incidente
+>
+> `g6-2-travesia-en-vivo.ts` volvió a preguntar, pero a **`decidePrivilege`** y sobre la
+> **cadena real de un dataset real**. El veredicto: **5 perdían, no 1**. Y entre ellos
+> `lakekeeper-spark-editor` — el único actor vivo, 5.514 eventos, el último el mismo día.
+> **Desplegar con el número de arriba habría roto el SQL Editor en producción.**
+>
+> Dos causas, y las dos del instrumento:
+> · la consulta sólo traía seis privilegios, y se dejaba fuera `SCHEMA_LIST`, que sí implica travesía;
+> · las implicaciones estaban **reescritas a mano** en el script en vez de preguntarle al motor.
+>
+> 🪤 **Un instrumento que reimplementa lo que mide, mide su propia reimplementación.**
+> Ya había pasado con los reconocedores privados de la route (M3·F0), y volvió a pasar.
+>
+> ⇒ `g6-0` se conserva porque su lectura estructural (§ siguiente) sigue siendo correcta y
+> es la que justificó la decisión. Para el **radio de daño**, la fuente es `g6-2`.
+> Un test fija ahora esa lista contra `expandPrivilege`, para que no puedan divergir otra vez.
+
 Tres cosas se leen de ahí, y las tres mandan sobre el diseño:
 
 1. ⭐ **Hay 0 grants de `dataset`.** El modelo aditivo **nunca se ha ejercido sobre un
    objeto**. El cambio se hace antes de que exista nada que romper — la mejor ventana que
    va a haber.
-2. **El radio de daño es uno, y tiene nombre.** No es una persona: es el profiler.
+2. **El radio de daño es acotado y tiene nombres** — cinco servicios, ninguna persona
+   (ver el recuadro de arriba: el número correcto es 5, no 1).
 3. **La travesía se IMPLICA, no se concede.** 10 catálogos × 16 schemas × 15 sujetos son
    **390 filas** si se sembrara una a una. Quien tiene `CATALOG_MANAGE_CONTENT` sobre el
    workspace no necesita permiso para entrar en su propia casa.
 
-### El único sujeto en riesgo
+### Los sujetos en riesgo — cinco, y uno vivo
 
-`lakekeeper-trino` tiene `TABLE_READ_DATA` sin ningún privilegio que implique travesía.
-Medido en `access_events`: **256 accesos, el último el 2026-08-08** — el día antes de que
-se decidiera el reparto de motores («Spark cómputo, StarRocks serving, Trino fuera»).
+Veredicto del motor (`g6-2`):
 
-⇒ Está **dormido, no muerto**. Se le siembra su travesía igualmente (§4, G·6·2): apagar un
-motor por omisión, mientras se cambia otra cosa, mezcla dos decisiones — y la de retirar
-un principal se toma mirándolo, no de refilón.
+```
+conservan acceso a datos : 8
+⛔ pierden por travesía  : 5
+   lakekeeper-spark-editor      ← ⚠️ VIVO: 5.514 eventos, el último hoy
+   lakekeeper-spark-maintenance
+   lakekeeper-spark
+   lakekeeper-duck-server
+   lakekeeper-trino
+```
+
+A los cinco les faltaba **`CATALOG_USE`**, y a ninguno `SCHEMA_USE`. Tiene sentido: `USAGE
+ON SCHEMA` ya se traducía a `SCHEMA_LIST`, que lo implica —la decisión de continuidad
+funcionó—, mientras que **atravesar un catálogo no era un concepto que existiera**, así que
+nada podía implicarlo.
+
+Sembrado `CATALOG_USE` en los cuatro paquetes afectados (`reader`, `reader-default-schema`,
+`maintenance`, `dml-writer`) y re-medido con el motor: **0 sin travesía**.
+
+⚠️ Se sembró en paquetes **compartidos**, y aquí es correcto aunque en cualquier otro caso
+sería el arrastre de §3·1: **la travesía no concede nada por sí sola** —hay test que lo
+fija, `expandPrivilege('CATALOG_USE').size === 1`—. Un permiso de datos no se comparte; un
+permiso de paso, sí.
+
+⚠️ Y `lakekeeper-trino` sigue **dormido, no muerto**: 256 accesos, el último el 2026-08-08,
+el día antes de que se decidiera «Trino fuera». Se le siembra la travesía igualmente —
+apagar un motor por omisión, mientras se cambia otra cosa, mezcla dos decisiones.
 
 ---
 
@@ -117,7 +162,7 @@ servicio detrás es una credencial sin dueño.
 
 Cada paso deja un gate. Ninguno depende de que el siguiente salga bien.
 
-### G·6·1 · El vocabulario y el motor
+### 🏁 G·6·1 · El vocabulario y el motor
 
 Dos privilegios nuevos, `CATALOG_USE` y `SCHEMA_USE`, y una regla en `decidePrivilege`:
 para ejercer un privilegio sobre un objetivo hay que **poder atravesar cada contenedor de
@@ -134,11 +179,12 @@ atravesar. Sin esa excepción, los 224 grants de workspace dejarían de valer.
 que el 15º es exactamente el conocido. Un test que sólo comprobara «con USE se puede» no
 distinguiría el modelo nuevo del viejo.
 
-### G·6·2 · Sembrar la travesía del sujeto en riesgo
+### 🏁 G·6·2 · Sembrar la travesía — y MEDIR con el motor, no con una copia
 
-Antes de encender la regla, no después. Con dry-run y verificación por relectura.
+Antes de encender la regla, no después. Y preguntando a `decidePrivilege` sobre la cadena
+real: es el paso que destapó que la estimación se quedaba corta por cuatro.
 
-### G·6·3 · El parser crece
+### 🏁 G·6·3 · El parser crece
 
 [`grant-sql.ts`](../../lib/governance/grant-sql.ts) ya parsea
 `GRANT/REVOKE … ON TABLE|SCHEMA … TO/FROM rol`, con 17 tests. Le faltan:
@@ -159,7 +205,7 @@ pidió. `SELECT` seguirá concediendo **dos** privilegios (`TABLE_READ_DATA` +
 `TABLE_READ_PROPERTIES`), porque el primer 403 medido contra el catálogo fue *«falta
 TABLE_READ_PROPERTIES»*: sin él no se carga ni la tabla.
 
-### G·6·4 · La intercepción, antes del motor
+### 🏁 G·6·4 · La intercepción, antes del motor
 
 El editor desvía la sentencia de gobernanza a Index sin que llegue a Spark.
 
@@ -174,7 +220,7 @@ interpreta el rol como una tabla, `SHOW GRANTS` da `no-tables`.
 La autorización de la propia sentencia es la que ya existe: `decideGrantAuthority` sobre
 la cadena del objeto. **Escribir el `GRANT` en SQL no lo hace más permitido.**
 
-### G·6·5 · El gate en vivo — el que de verdad importa
+### 🏁 G·6·5 · El gate en vivo — el que de verdad importa
 
 Con una persona real y una tabla real:
 
