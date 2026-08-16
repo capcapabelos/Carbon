@@ -438,6 +438,63 @@ CDC y reescribir la copia.
 
 ---
 
+### 🏁 C·5 · CERRADO (2026-08-16) — `c5-gate-copia.ts` VERDE en vivo
+
+250 filas copiadas desde un PostgreSQL real (Cloud SQL, IP privada) al warehouse, **con
+la suma verificada en el destino**, la copia fallida sin dejar rastro, y el reintento
+posible. Comando en §6 del handoff.
+
+⭐ **El recuento no bastaba: se comprueba la SUMA.** «Llegaron 250 filas» y «llegaron las
+250 buenas» son afirmaciones distintas, y sólo la segunda dice que la copia sirve.
+
+### ⭐⭐⭐ Los cuatro hallazgos, y ninguno se vio razonando
+
+**① La puerta y el motor NO tienen la misma red.** La primera versión leía el esquema
+conectándose al origen **desde la puerta** (como C·4). Falló con `timeout expired` contra
+un Cloud SQL de IP privada que **el clúster sí alcanza**. Y no era del entorno de
+pruebas: en producción la puerta corre en Vercel.
+
+⇒ **El esquema se le pide a quien va a mover los datos**: se crea la vista JDBC, se le
+hace `DESCRIBE`, y de ahí sale el `CREATE TABLE`. Tres consecuencias, y ninguna cosmética:
+un solo camino de red hacia el origen (si la vista se crea, la carga puede ocurrir) · los
+tipos llegan **ya en Spark SQL**, así que **desapareció un mapa de tipos hecho a mano** —
+una lista que siempre está incompleta y cuyo modo de fallo natural es un `default: STRING`
+que copia mal y no lo dice · y el fallo llega **antes de crear nada**, que es lo que evita
+la huérfana.
+
+⚠️ C·4 sigue conectándose desde la puerta, y ahí es correcto: navegar metadata sin motor
+es otra necesidad.
+
+**② El guardián del editor mata `CREATE OR REPLACE` por el TEXTO.** Protege tablas del
+Warehouse con datos dentro — y una vista **temporal** no es ninguna de las dos cosas. El
+nombre de la vista ya lleva sufijo aleatorio, así que se quitó el `OR REPLACE`.
+
+**③ ⭐⭐ Una relación de la SESIÓN DEL MOTOR hay que DECLARARLA.** El plan resuelve todo
+nombre contra el catálogo, así que marcaba la vista temporal como tabla inexistente — y
+tenía razón: no está. ⇒ `RunQueryOpts.fuentesDeMotor`, **mismo patrón que `writeTarget`**:
+un hecho que el plan no puede deducir del texto y que por eso se declara. No abre nada —
+esos nombres no se resuelven ni se reescriben, y los objetos del Warehouse siguen pasando
+por la regla de siempre.
+
+**④ ⭐⭐ Se carga con `MERGE`, no con `INSERT`, y no es un rodeo.** La puerta **no admite
+`INSERT`** («Admitidos: DELETE · MERGE · UPDATE»), y no por descuido:
+`carbon-sql-contract.ts` lo tiene como **decisión pendiente**. Ampliar la superficie de
+escritura de la plataforma para que quepa una copia habría sido decidir eso de refilón.
+
+⭐ Y `MERGE` no es el sustituto pobre: es **la segunda reserva del §7**. Con `ON false`
+todas las filas caen en `NOT MATCHED`, así que hoy es un append puro; el día del
+incremental **sólo cambia la condición**, no el camino.
+
+### La compensación, y por qué el caso que vale es el que falla
+
+`compensateIfPhantom` ya existía y es exactamente la primitiva: **la duda no borra**. No
+se infiere del control-flow que la tabla no exista —un fallo puede ser un permiso, un
+conflicto o un corte de red—, se le **pregunta al catálogo**, y sólo un **404 explícito**
+autoriza a retirar el registro. El gate mide las dos mitades: que no quede fila fantasma,
+y que **el nombre se pueda reintentar** — una huérfana lo bloquearía para siempre.
+
+---
+
 ### 🧹 C·6 · SUPRIMIR el tubo
 
 Retirar el worker de polling y el `warehouse-writer` del camino de ingesta. **Suprimir, no

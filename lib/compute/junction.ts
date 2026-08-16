@@ -1765,6 +1765,9 @@ const runQueryInner: RunQuery = async (rawSql, principal, opts) => {
   const planResult = buildDuckReadPlan(sql, catalog, {
     dialect: dialecto,
     sessionNamespace: nsLectura,
+    // ⭐ C·5 · las relaciones que viven en la SESIÓN DEL MOTOR las DECLARA el
+    // llamante: el plan no puede deducirlas del texto, igual que `writeTarget`.
+    fuentesDeMotor: opts?.fuentesDeMotor,
   });
   if (!planResult.ok) {
     // ⭐ M5 · N3 — «lo ves y no puedes leerlo» es un tercer motivo, y colapsarlo en

@@ -167,10 +167,27 @@ export function buildDuckReadPlan(
      *  que vivan ahí no necesitan CTE: su nombre pelado ya resuelve. Ausente = no se
      *  salta ninguno (el comportamiento de siempre). */
     sessionNamespace?: string;
+    /**
+     * ⭐⭐ C·5 · Relaciones que viven en la SESIÓN DEL MOTOR y no en el Warehouse
+     * —hoy sólo la vista JDBC temporal de una copia—, **declaradas fuera de banda**
+     * por quien ya las creó y ya las autorizó.
+     *
+     * ⚠️ Es el mismo patrón que `writeTarget`: un hecho que el plan no puede deducir
+     * del texto y que por tanto se DECLARA en vez de adivinarse. Sin esto el plan
+     * marca la vista como `missingToken` —y tiene razón, no está en el catálogo—, así
+     * que la copia no podría escribir lo que acaba de leer.
+     *
+     * ⛔ Y no abre nada: estos nombres **no se resuelven ni se reescriben**, se dejan
+     * pasar tal cual para que los resuelva el motor. Uno que no exista en la sesión
+     * falla en Spark, no aquí. Los objetos del Warehouse siguen pasando por la misma
+     * regla de siempre.
+     */
+    fuentesDeMotor?: readonly string[];
   },
 ): DuckPlanResult {
   const dialect: PlanDialect = opts?.dialect ?? 'duckdb';
   const sessionNamespace = opts?.sessionNamespace?.trim() || '';
+  const fuentesDeMotor = new Set((opts?.fuentesDeMotor ?? []).map((f: string) => f.toLowerCase()));
   const ctes: string[] = [];               // CTEs de vista, orden topológico
   const emitted = new Set<string>();        // vistas ya convertidas en CTE
   const overlay: SchemaColumn[] = [];
@@ -255,6 +272,15 @@ export function buildDuckReadPlan(
             'Su dueño la creó sobre un objeto que tú no ves.',
           missingToken: token,
         };
+      }
+      if (!entry && fuentesDeMotor.has(token.toLowerCase())) {
+        // ⭐ C·5 · declarada como relación de la SESIÓN DEL MOTOR: se deja INTACTA.
+        // No se cualifica ni se envuelve en CTE — el motor ya sabe qué es.
+        //
+        // ⚠️ `continue`, no `return`: esto va DENTRO del bucle de tokens, y devolver
+        // aquí abortaría la cualificación de toda la sentencia — incluido el destino
+        // del `INSERT`, que sí hay que resolver.
+        continue;
       }
       if (!entry) {
         return { error: `Table or view "${token}" not found in your Warehouse.`, missingToken: token };

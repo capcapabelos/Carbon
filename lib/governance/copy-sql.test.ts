@@ -9,13 +9,12 @@
 // la desambiguación es sintáctica, que es exactamente el error que costó C·4.
 
 import { describe, it, expect } from 'vitest';
-import { puedeSerCopia, esErrorDeCopia, type CopiaDeConexion } from './copy-sql';
+import { puedeSerCopia, motivoDeProyeccion, type CopiaDeConexion } from './copy-sql';
 
 const copia = (sql: string): CopiaDeConexion => {
   const r = puedeSerCopia(sql);
   expect(r, `«${sql}» no dio la forma de copia`).not.toBeNull();
-  expect(esErrorDeCopia(r!), `«${sql}» dio error: ${(r as { motivo?: string }).motivo}`).toBe(false);
-  return r as CopiaDeConexion;
+  return r!;
 };
 
 describe('la forma que se admite', () => {
@@ -75,19 +74,30 @@ describe('⚠️ la AMBIGÜEDAD, que es de lo que va este carril', () => {
   });
 });
 
-describe('lo que se rechaza, y con qué motivo', () => {
-  it('⛔ una lista de columnas se rechaza — no se ignora', () => {
-    const r = puedeSerCopia('CREATE TABLE t AS SELECT id, nombre FROM c.s.o');
-    expect(r).not.toBeNull();
-    expect(esErrorDeCopia(r!)).toBe(true);
-    // El motivo tiene que decir QUÉ HACER, no sólo que no se pudo.
-    expect((r as { motivo: string }).motivo).toMatch(/SELECT \*/);
-    expect((r as { motivo: string }).motivo).toMatch(/proyecta/i);
+describe("⛔ la proyección se juzga DESPUÉS, no en el parser", () => {
+  // ⚠️ Esto lo cazó el ejecutor, no un test: si el parser rechazara aquí una lista de
+  // columnas, `CREATE TABLE t AS SELECT id FROM main.default.x` —un CTAS legítimo del
+  // warehouse con exactamente esta forma— moriría antes de que nadie comprobara si
+  // «main» es una conexión. El parser entrega la proyección; el ejecutor la juzga
+  // cuando YA sabe que la conexión existe.
+  it('una lista de columnas SIGUE teniendo la forma (no se rechaza aquí)', () => {
+    const c = copia('CREATE TABLE t AS SELECT id, nombre FROM c.s.o');
+    expect(c.proyeccion).toBe('id, nombre');
   });
 
-  it('⛔ y un `SELECT` con función tampoco cuela por parecerse a `*`', () => {
-    const r = puedeSerCopia('CREATE TABLE t AS SELECT count(*) FROM c.s.o');
-    expect(esErrorDeCopia(r!)).toBe(true);
+  it('`SELECT *` queda marcado como tal', () => {
+    expect(copia('CREATE TABLE t AS SELECT * FROM c.s.o').proyeccion).toBe('*');
+  });
+
+  it('⭐ y el veredicto vive aparte, con motivo que dice QUÉ HACER', () => {
+    expect(motivoDeProyeccion('*')).toBeNull();
+    const m = motivoDeProyeccion('id, nombre');
+    expect(m).toMatch(/SELECT \*/);
+    expect(m).toMatch(/proyecta/i);
+  });
+
+  it('una función tampoco cuela por parecerse a `*`', () => {
+    expect(motivoDeProyeccion('count(*)')).not.toBeNull();
   });
 });
 

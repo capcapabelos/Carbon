@@ -57,6 +57,8 @@ import { reconocerCatalogo } from '@/lib/warehouse/catalog-sql/grammar';
 import { esGobernanza } from '@/lib/governance/grant-sql';
 import { esGramaticaDeConexion } from '@/lib/governance/connection-sql';
 import { ejecutarConexion, ejecutarIntrospeccion } from '@/lib/governance/connection-sql-executor';
+import { ejecutarCopia } from '@/lib/governance/copy-sql-executor';
+import { firmarToken } from '@/lib/compute/engines/spark';
 import { sujetoDeSesion } from '@/lib/governance/sujeto';
 import { ejecutarGobernanza } from '@/lib/governance/grant-sql-executor';
 import { evaluarInfoSchema } from '@/lib/warehouse/catalog-sql/information-schema';
@@ -312,6 +314,39 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({
         success: true, data: introspeccion.filas ?? [], totalRows: (introspeccion.filas ?? []).length,
         executionTimeMs: execTime, mode: 'internal', ddl: introspeccion.sentencia,
+      });
+    }
+
+    // ── ⭐⭐⭐ C·5 · LA COPIA desde una conexión ────────────────────────────────
+    //
+    // `CREATE TABLE dst AS SELECT * FROM <conexión>.<esquema>.<tabla>`.
+    //
+    // ⚠️⚠️ MISMA AMBIGÜEDAD QUE C·4, y por eso va aquí y no antes: esa forma es
+    // también un **CTAS legítimo del warehouse** (`… FROM main.default.ventas`). La
+    // desambiguación es **de EXISTENCIA** — si no hay conexión con ese nombre,
+    // `ejecutarCopia` devuelve `noEsConexion` y el flujo SIGUE hasta la gramática de
+    // catálogo, que era su dueña. ⇒ este bloque tampoco puede `return` en el negativo.
+    //
+    // ⭐ El token que se le pasa es el MISMO que firma el puente: viaja en las opciones
+    // de la vista JDBC para que el proveedor de Spark canjee la credencial contra la
+    // cara **en el instante de conectar**. La contraseña del origen no entra aquí.
+    const copia = await ejecutarCopia(internalQuery, {
+      principal: sujetoDeSesion(userId),
+      workspaceId: principal.workspaceId,
+      token: firmarToken(principal.workspaceId, userId, process.env.SPARK_BRIDGE_JWT_SECRET ?? ''),
+      faceUrl: process.env.CARBON_FACE_URL ?? new URL(request.url).origin,
+    });
+    if (copia && !('noEsConexion' in copia)) {
+      const execTime = Date.now() - start;
+      if (!copia.ok) {
+        return NextResponse.json(
+          { success: false, error: copia.error, executionTimeMs: execTime, mode: 'internal' },
+          { status: 400 },
+        );
+      }
+      return NextResponse.json({
+        success: true, data: copia.filas ?? [], totalRows: (copia.filas ?? []).length,
+        executionTimeMs: execTime, mode: 'internal', ddl: copia.sentencia,
       });
     }
 

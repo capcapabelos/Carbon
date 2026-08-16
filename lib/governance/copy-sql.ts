@@ -54,6 +54,17 @@ export interface CopiaDeConexion {
    * y esto casi nunca viene; se conserva porque es el sitio del incremental (§7).
    */
   donde?: string;
+  /**
+   * ⛔⛔ La proyección, **sin validar todavía**, y ése es el punto.
+   *
+   * La copia sólo admite `SELECT *`. Pero rechazar aquí una lista de columnas le quitaría
+   * `CREATE TABLE t AS SELECT id FROM main.default.x` al warehouse, que es un CTAS
+   * legítimo con exactamente esta forma. ⇒ el parser **no juzga la proyección**: la
+   * entrega, y el ejecutor la valida **DESPUÉS** de confirmar que la conexión existe.
+   *
+   * Es la misma regla que hace que este carril no pueda `return` en el caso negativo.
+   */
+  proyeccion: string;
 }
 
 export interface ErrorDeCopia {
@@ -75,7 +86,7 @@ export function esErrorDeCopia(r: CopiaDeConexion | ErrorDeCopia): r is ErrorDeC
  * indistinguible de un CTAS interno, y con uno tampoco tiene forma. Ése es el filtro que
  * hace barata la desambiguación: sin tres segmentos ni se consulta la base.
  */
-export function puedeSerCopia(sql: string): CopiaDeConexion | ErrorDeCopia | null {
+export function puedeSerCopia(sql: string): CopiaDeConexion | null {
   const limpio = sql.trim().replace(/;\s*$/, '').replace(/\s+/g, ' ');
 
   const m = new RegExp(
@@ -85,19 +96,6 @@ export function puedeSerCopia(sql: string): CopiaDeConexion | ErrorDeCopia | nul
   ).exec(limpio);
   if (!m) return null;
 
-  // ⛔ Sólo `SELECT *`, y la lista de columnas se RECHAZA CON MOTIVO en vez de ignorarse.
-  // Aceptarla y copiar todo dejaría al usuario creyendo que proyectó; ignorarla en
-  // silencio es la misma clase de fallo que aceptar un `password` desconocido en C·2.
-  const proyeccion = m[3]!.trim();
-  if (proyeccion !== '*') {
-    return {
-      motivo:
-        `la copia sólo admite \`SELECT *\` por ahora, y «${proyeccion.slice(0, 60)}» no lo es. ` +
-        'Copia la tabla entera y proyecta después sobre el destino: aceptar una lista de ' +
-        'columnas y copiarlas todas te dejaría creyendo que se proyectó en el origen.',
-    };
-  }
-
   const donde = m[7]?.trim();
   return {
     tipo: 'copy-from-connection',
@@ -106,8 +104,26 @@ export function puedeSerCopia(sql: string): CopiaDeConexion | ErrorDeCopia | nul
     conexion: desnudar(m[4]!),
     esquemaOrigen: desnudar(m[5]!),
     tablaOrigen: desnudar(m[6]!),
+    proyeccion: m[3]!.trim(),
     ...(donde ? { donde } : {}),
   };
+}
+
+/**
+ * ⛔ La proyección, validada — **la llama el EJECUTOR**, ya sabiendo que la conexión
+ * existe. Devuelve el motivo, o `null` si es admisible.
+ *
+ * Una lista de columnas se rechaza **con motivo** en vez de ignorarse: aceptarla y
+ * copiarlo todo dejaría al usuario creyendo que proyectó en el origen — la misma clase de
+ * fallo que aceptar un `password` desconocido en C·2.
+ */
+export function motivoDeProyeccion(proyeccion: string): string | null {
+  if (proyeccion === '*') return null;
+  return (
+    `la copia sólo admite \`SELECT *\` por ahora, y «${proyeccion.slice(0, 60)}» no lo es. ` +
+    'Copia la tabla entera y proyecta después sobre el destino: aceptar una lista de ' +
+    'columnas y copiarlas todas te dejaría creyendo que se proyectó en el origen.'
+  );
 }
 
 /** Lo que el autocompletado ofrece de esta gramática. */

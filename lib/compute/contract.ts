@@ -479,6 +479,14 @@ export interface RunQueryOpts {
   maxRows?: number;
   /** Destino autorizado fuera-de-banda (writes). */
   writeTarget?: string;
+  /**
+   * ⭐⭐ C·5 · Relaciones que viven en la SESIÓN DEL MOTOR, no en el Warehouse (hoy:
+   * la vista JDBC temporal de una copia). Mismo patrón que `writeTarget` — un hecho
+   * que el plan no puede deducir del texto, así que se DECLARA. No concede acceso a
+   * nada gobernable: sólo evita que el plan trate un nombre de sesión como una tabla
+   * que falta.
+   */
+  fuentesDeMotor?: readonly string[];
   signal?: AbortSignal;
 }
 

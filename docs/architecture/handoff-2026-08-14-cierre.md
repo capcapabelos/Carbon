@@ -36,7 +36,8 @@
    el catálogo nuevo, **firmados** (`carbon.operation-id` en el summary) y con el CAS
    intacto. ⛔ `INSERT` está vetado **por diseño** en Junction, no por el catálogo.
 9. ⚠️ **Otros motores siguen en Lakekeeper**: Trino, duck-server, warehouse-writer.
-10. ⏸️ **Nada está suspendido**: cluster y Spark encendidos, y eso **cuesta**.
+10. ⏸️ **TODO SUSPENDIDO al cerrar** (catálogo incluido) ⇒ **el SQL Editor NO funciona hasta
+    levantarlo**: `catalog.paladio.io` da **503**. Los comandos, en §6.
 
 ---
 
@@ -54,16 +55,25 @@ metalake:   `carbon`, dueño `carbon-catalog-face`
 catálogos:  9 · todos con `credential-providers = r2-token` y `catalog-backend-name` propio
 ```
 
-### 1·2 · Spark (⚠️ ENCENDIDO)
+### 1·2 · ⏸️ TODO SUSPENDIDO al cerrar la sesión
 
 ```
-carbon-connect-server-0        1/1   + 2 ejecutores
-spark-bridge                   1/1
-nodo: 233m CPU (5%) · 5.748Mi (43%)
+gravitino-server (ns catalog)   0/0     ⇐ el catálogo, con el IRC dentro
+spark-bridge     (ns spark)     0/0
+carbon-connect                  clusterOperation.stopped = true
+nodo: 221m CPU (5%) · 3.129Mi (23%)   ⇐ sólo operadores de Stackable y kube-system
 ```
 
-⚠️ **Se encendió en esta sesión** porque el camino de lectura estaba apagado y el editor no
-habría funcionado con ningún catálogo. **Si no se va a usar, apagarlo** (§6).
+⚠️⚠️ **ESTO ROMPE EL SQL EDITOR, y ahora de dos maneras.** Antes bastaba con que Spark
+estuviera apagado; desde el cutover, **el catálogo también está en el camino de
+producción**: con `gravitino-server` a 0, `catalog.paladio.io` devuelve **503** y la cara no
+tiene a quién delegar. **Levantar los dos** (§6) antes de tocar el editor.
+
+⚠️ **Suspender NO ahorra dinero**: el nodo se paga igual. Libera CPU y memoria.
+
+🪤 Al medir justo después de suspender, el nodo marcaba **56 %** de memoria — *más* que
+encendido. Era caché sin liberar: 20 s después, 23 %. **Una métrica tomada en el instante
+del cambio mide el cambio, no el estado.**
 
 ### 1·3 · Credenciales nuevas
 
@@ -328,13 +338,61 @@ curl -s -o /dev/null -w '%{http_code}\n' \
 npx dotenv -e .env.local -- npx tsx scripts/warehouse/c3-censo-lakekeeper.ts
 npx dotenv -e .env.local -- npx tsx scripts/warehouse/c3c-dueno-en-index.ts
 
-# ⚠️ APAGAR Spark si no se va a usar (se encendió en esta sesión)
+# ⏸️→▶️ LEVANTAR lo suspendido — LOS DOS, o el editor no funciona
+kubectl scale deploy/gravitino-server -n catalog --replicas=1     # el catálogo (503 sin esto)
+kubectl scale deploy/spark-bridge -n spark --replicas=1
+kubectl patch sparkconnectserver carbon-connect -n spark --type=merge \
+  -p '{"spec":{"clusterOperation":{"stopped":false}}}'
+# y comprobar ANTES de dar nada por bueno (401 = vivo y pidiendo credencial):
+curl -s -o /dev/null -w '%{http_code}\n' \
+  'https://catalog.paladio.io/iceberg/v1/config?warehouse=lakehouse'
+
+# ▶️→⏸️ SUSPENDER (así quedó al cerrar la sesión)
+kubectl scale deploy/gravitino-server -n catalog --replicas=0
 kubectl scale deploy/spark-bridge -n spark --replicas=0
 kubectl patch sparkconnectserver carbon-connect -n spark --type=merge \
   -p '{"spec":{"clusterOperation":{"stopped":true}}}'
 ```
 
-⚠️ **Suspender NO ahorra dinero**: el nodo se paga igual. Libera CPU/memoria.
+⚠️ **El orden importa al levantar**: el catálogo primero — Spark sin catálogo no resuelve
+nada y los errores apuntan al motor.
+
+### 💰 Para AHORRAR de verdad: el pool a 0 (no basta con suspender)
+
+⚠️⚠️ **Suspender workloads NO ahorra un céntimo**: el nodo se paga igual. Y **escalar los
+operadores a 0 tampoco sirve** — medido: `kube-system` tiene **8 Deployments** propios de
+GKE (`kube-dns`, `konnectivity-agent`, `metrics-server`, `l7-default-backend`…) que anclan
+el nodo igualmente, y `gmp-operator` **vuelve solo** porque es un addon del cluster.
+
+⇒ **El único mecanismo es forzar el pool. Y hay que quitar el autoscaling ANTES**, o el
+autoscaler ve los pods `Pending` y vuelve a levantar un nodo — deshaciendo el ahorro sin
+avisar:
+
+```bash
+# APAGAR (≈150-160 $/mes del nodo)
+gcloud container clusters update trino-compute-clone --no-enable-autoscaling \
+  --node-pool main-pool-4 --region europe-west1 --project trino-k8s
+gcloud container clusters resize trino-compute-clone --node-pool main-pool-4 \
+  --num-nodes 0 --region europe-west1 --project trino-k8s --quiet
+
+# ENCENDER — los workloads siguen a 1, así que arrancan solos al haber nodo
+gcloud container clusters resize trino-compute-clone --node-pool main-pool-4 \
+  --num-nodes 1 --region europe-west1 --project trino-k8s --quiet
+gcloud container clusters update trino-compute-clone --enable-autoscaling \
+  --node-pool main-pool-4 --min-nodes 0 --max-nodes 3 --region europe-west1 --project trino-k8s
+```
+
+⚠️ `currentNodeCount` del cluster **va con retraso**: para saber si de verdad está a 0,
+mirar `kubectl get nodes` o las instancias de Compute.
+
+**Lo que NO se ahorra** (sigue facturando con el nodo a 0): la cuota de gestión del cluster
+GKE (regional ⇒ ~73 $/mes), el load balancer + IP estática `carbon-bridge-lb`, el Cloud NAT
+`carbon-nat`, y **Cloud SQL `carbon-catalog`** — donde vive el catálogo, que por eso
+sobrevive al apagado. ⇒ Se va **algo más de la mitad**, no toda.
+
+⏭️ **Si molesta que el editor caiga con el cómputo**: dos pools — uno pequeño siempre
+encendido (`e2-small`) para catálogo y sistema, y el `n2-standard-4` a 0 para Spark. Hoy es
+todo-o-nada porque **hay un solo pool**.
 
 ---
 
