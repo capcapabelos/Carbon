@@ -77,6 +77,20 @@ export async function resolveSecurableChain(
     return [{ kind: 'workspace', id }];
   }
 
+  // ⭐ C·1 · La conexión cuelga del WORKSPACE y de nada más: su cadena tiene dos
+  // eslabones, como la de un catálogo. No pasa por catálogo ni por schema — no está
+  // «dentro» de ellos—, y por eso `TRAVESIA_DE` no la menciona: no hay nada que atravesar.
+  if (kind === 'connection') {
+    const { data, error } = await supabaseAdmin
+      .from('connections').select('id, workspace_id').eq('id', id).maybeSingle();
+    if (error) throw new Error(`securable chain: connections ${id}: ${error.message}`);
+    if (!data) throw new Error(`securable chain: la conexión ${id} no existe`);
+    return [
+      { kind: 'workspace', id: data.workspace_id as string },
+      { kind: 'connection', id },
+    ];
+  }
+
   if (kind === 'catalog') {
     const { data, error } = await supabaseAdmin
       .from('catalogs').select('id, workspace_id').eq('id', id).maybeSingle();

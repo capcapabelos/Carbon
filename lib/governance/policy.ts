@@ -26,17 +26,50 @@ import { TIER_ORDER, type DatasetTier } from '@/lib/datasets/tier';
 
 /** Los cuatro niveles a los que se puede adjuntar una política, del MENOS
  *  específico al MÁS específico. El orden de este array ES la jerarquía. */
+/**
+ * La cadena de DATOS. Es lineal y ordenada: cada nivel contiene al siguiente, y la
+ * herencia de grants va hacia abajo por ella.
+ */
 export const SECURABLE_HIERARCHY = ['workspace', 'catalog', 'schema', 'dataset'] as const;
-export type SecurableKind = (typeof SECURABLE_HIERARCHY)[number];
+
+/**
+ * ⭐ C·1 · Securables que cuelgan del WORKSPACE **sin estar en la cadena de datos**.
+ *
+ * Una CONEXIÓN a un sistema externo no vive bajo un catálogo ni bajo un schema: es
+ * hermana del catálogo, no descendiente. Meterla en `SECURABLE_HIERARCHY` habría dicho
+ * que está *debajo de dataset*, que es falso y habría contaminado la única cosa que ese
+ * array significa: **el orden de contención**.
+ *
+ * Su cadena es siempre `[workspace, connection]`, y eso basta: `buscaGrant` empareja por
+ * POSICIÓN EN LA CADENA —no por profundidad—, así que hereda del workspace igual que un
+ * catálogo, y `TRAVESIA_DE` no la menciona porque **una hoja no se atraviesa**.
+ *
+ * ⚠️ Que esta lista exista no la abre a cualquier cosa: un securable lateral sólo tiene
+ * sentido si de verdad cuelga del inquilino y de nada más.
+ */
+export const SECURABLES_LATERALES = ['connection'] as const;
+
+/** Todo el vocabulario de securables — lo que se puede nombrar en un grant. */
+export const SECURABLE_KINDS = [...SECURABLE_HIERARCHY, ...SECURABLES_LATERALES] as const;
+
+export type SecurableKind = (typeof SECURABLE_KINDS)[number];
 
 export interface SecurableRef {
   kind: SecurableKind;
   id: string;
 }
 
-/** Profundidad de un nivel (0 = workspace, 3 = dataset). Mayor = más específico. */
+/**
+ * Profundidad de un nivel (0 = workspace, 3 = dataset). Mayor = más específico.
+ *
+ * ⚠️ Un securable LATERAL devuelve la profundidad de su contenedor + 1 (o sea, la del
+ * catálogo): cuelga del workspace, igual que él. No es comparable con la cadena de datos
+ * —una conexión no es «más o menos profunda» que un schema—, y por eso esta función casi
+ * no se usa: la decisión de privilegio va por posición en la cadena, no por este número.
+ */
 export function securableDepth(kind: SecurableKind): number {
-  return SECURABLE_HIERARCHY.indexOf(kind);
+  const i = (SECURABLE_HIERARCHY as readonly string[]).indexOf(kind);
+  return i >= 0 ? i : 1;
 }
 
 // ── Tipos de política ──────────────────────────────────────────────

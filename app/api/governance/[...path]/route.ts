@@ -63,7 +63,7 @@ import { loadGrantsForPrincipal, assertGrantable } from '@/lib/governance/privil
 import { resolveSecurableChain } from '@/lib/governance/policy-queries';
 import { ensureDedicatedCatalogRole } from '@/lib/governance/dedicated-role-queries';
 import { recordAccessEvent, flushAccessEvents } from '@/lib/governance/access-event';
-import { SECURABLE_HIERARCHY, type SecurableKind, type SecurableRef } from '@/lib/governance/policy';
+import { SECURABLE_KINDS, type SecurableKind, type SecurableRef } from '@/lib/governance/policy';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -72,7 +72,7 @@ const err = (status: number, message: string, extra: Record<string, unknown> = {
   NextResponse.json({ error: { message, code: status, ...extra } }, { status });
 
 const esSecurable = (v: unknown): v is SecurableKind =>
-  typeof v === 'string' && (SECURABLE_HIERARCHY as readonly string[]).includes(v);
+  typeof v === 'string' && (SECURABLE_KINDS as readonly string[]).includes(v);
 
 interface CuerpoDeGrant {
   /** ⭐ El destinatario es un ROL, nunca una persona. */
@@ -239,7 +239,7 @@ async function crearGrant(
       `principal_role, mete a la persona dentro, y concede al rol`);
   }
   if (!esSecurable(securableKind)) {
-    return err(400, `\`securableKind\` debe ser uno de ${SECURABLE_HIERARCHY.join(', ')}`);
+    return err(400, `\`securableKind\` debe ser uno de ${SECURABLE_KINDS.join(', ')}`);
   }
   if (typeof securableId !== 'string' || !securableId) {
     return err(400, 'falta `securableId`');

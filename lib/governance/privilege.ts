@@ -34,7 +34,7 @@
 // Módulo PURO: sin I/O. La carga vive en `privilege-queries.ts`.
 // ═══════════════════════════════════════════════════════════════════
 
-import { SECURABLE_HIERARCHY, type SecurableKind, type SecurableRef } from './policy';
+import { SECURABLE_HIERARCHY, SECURABLE_KINDS, type SecurableKind, type SecurableRef } from './policy';
 
 // ── El principal ───────────────────────────────────────────────────
 
@@ -74,6 +74,14 @@ export type Privilege =
   // ── travesía (G·6) — el prerrequisito para llegar a lo de dentro
   | 'CATALOG_USE'
   | 'SCHEMA_USE'
+
+  // ── C·1 · LA CONEXIÓN a un sistema externo ────────────────────────
+  // Tres, y se queda corto a propósito: cada entrada es una decisión sobre qué puede
+  // hacer alguien. Es el mismo recorte que Databricks (`USE CONNECTION` /
+  // `CREATE CONNECTION`) más el de administrar su acceso, que aquí ya existe como eje.
+  | 'CONNECTION_USE'
+  | 'CONNECTION_CREATE'
+  | 'CONNECTION_MANAGE_ACCESS'
   // ── catalog
   | 'CATALOG_MANAGE_ACCESS'
   | 'CATALOG_MANAGE_CONTENT'
@@ -126,7 +134,14 @@ interface PrivilegeSpec {
   implies?: readonly Privilege[];
 }
 
-/** Los cuatro niveles como conjunto, para los privilegios concedibles en cualquiera. */
+/**
+ * Los cuatro niveles de la cadena de DATOS, para los privilegios concedibles en
+ * cualquiera de ellos.
+ *
+ * ⚠️ C·1 · **No incluye los securables laterales**, y es a propósito: `TABLE_READ_DATA`
+ * sobre una conexión no significa nada. Sólo `OWNERSHIP` se concede sobre todo el
+ * vocabulario — ver su entrada.
+ */
 const ANY = SECURABLE_HIERARCHY;
 const CONTAINERS = ['workspace', 'catalog', 'schema'] as const;
 
@@ -140,7 +155,15 @@ export const PRIVILEGES: Record<Privilege, PrivilegeSpec> = {
   WORKSPACE_MANAGE_ACCESS: { grantableOn: ['workspace'], implies: ['CATALOG_USE', 'SCHEMA_USE'] },
   WORKSPACE_MANAGE_CONTENT: {
     grantableOn: ['workspace'],
-    implies: ['CATALOG_MANAGE_CONTENT', 'CATALOG_MANAGE_METADATA'],
+    // ⭐ C·1 · incluye `CONNECTION_USE`: quien gobierna el contenido del inquilino puede
+    // usar sus conexiones. Es seguro pese a que `implies` sea ciego al nivel, porque
+    // `WORKSPACE_MANAGE_CONTENT` **sólo se concede sobre el workspace** y la cadena de una
+    // conexión es `[workspace, connection]` — un grant sobre un catálogo nunca aparece ahí.
+    //
+    // ⚠️ Y NO implica `CONNECTION_CREATE` ni `CONNECTION_MANAGE_ACCESS`: crear una conexión
+    // es traer un sistema externo al inquilino, y repartir su acceso es repartir una
+    // credencial. Administrar contenido no debería dar ninguna de las dos por herencia.
+    implies: ['CATALOG_MANAGE_CONTENT', 'CATALOG_MANAGE_METADATA', 'CONNECTION_USE'],
   },
   WORKSPACE_READ_PROPERTIES: { grantableOn: ['workspace'] },
   WORKSPACE_WRITE_PROPERTIES: { grantableOn: ['workspace'] },
@@ -161,6 +184,24 @@ export const PRIVILEGES: Record<Privilege, PrivilegeSpec> = {
   //    tabla» no significa nada.
   // ═══════════════════════════════════════════════════════════════
   CATALOG_USE: { grantableOn: ['workspace', 'catalog'] },
+
+  // ═══════════════════════════════════════════════════════════════
+  // ⭐⭐ C·1 · LA CONEXIÓN — un securable, no una cadena en un DDL
+  //
+  // `CREATE TABLE … USING JDBC OPTIONS (password '…')` mete el secreto en el TEXTO de una
+  // sentencia: no se puede revocar, ni auditar, ni conceder a un rol. Por eso Databricks
+  // lo sustituyó por objetos con privilegios propios, y por eso aquí la conexión entra en
+  // el mismo plano que todo lo demás.
+  //
+  // ⚠️ `CONNECTION_USE` **no entrega la credencial**: habilita a pedirla. Quien la emite,
+  // con TTL y ámbito, es la cara (C·3). Un privilegio que devolviera un secreto sería un
+  // secreto con la vida del grant.
+  // ═══════════════════════════════════════════════════════════════
+  CONNECTION_USE: { grantableOn: ['workspace', 'connection'] },
+  // Se concede sobre el WORKSPACE y sólo ahí: crear una conexión es un acto del inquilino,
+  // no de una conexión concreta — no existe «crear dentro de una conexión».
+  CONNECTION_CREATE: { grantableOn: ['workspace'] },
+  CONNECTION_MANAGE_ACCESS: { grantableOn: ['workspace', 'connection'] },
   SCHEMA_USE: { grantableOn: CONTAINERS },
 
   CATALOG_MANAGE_ACCESS: { grantableOn: ['workspace', 'catalog'] },
@@ -272,7 +313,10 @@ export const PRIVILEGES: Record<Privilege, PrivilegeSpec> = {
   // rechazar antes de llegar a ella y dar un motivo legible.
   // ═══════════════════════════════════════════════════════════════
   OWNERSHIP: {
-    grantableOn: ANY,
+    // ⭐ C·1 · el vocabulario ENTERO, laterales incluidos: se puede ser dueño de una
+    // conexión igual que de una tabla. Sin esto, quien la crea no podría concederla —
+    // `decideGrantAuthority` pregunta por `OWNERSHIP` literal.
+    grantableOn: SECURABLE_KINDS,
     implies: [
       // Contenido y metadata de lo que se posee, a cualquier nivel: los agregados
       // ya existentes: no se reescribe la lista, se presta.
@@ -299,10 +343,15 @@ export const ALL_PRIVILEGES = Object.keys(PRIVILEGES) as Privilege[];
  * `23514` después de que TypeScript, `assertGrantable` y la API lo dieran por
  * bueno. **Un comentario que promete un test no es un test.**
  *
- * Fuente de verdad: `supabase/migrations/20261281_ownership.sql`.
+ * Fuente de verdad: `supabase/migrations/20261290_connections_securable.sql` (que amplió
+ * el de `20261281_ownership.sql` con `CONNECTION`).
+ *
+ * ⭐ C·1 · El trinquete funcionó: al añadir `CONNECTION_USE` al vocabulario, el test de
+ * arriba falló ANTES de que nadie tocara la base — que es exactamente lo que aquella
+ * migración prometía y no cumplía.
  */
 export const PRIVILEGE_NAME_PATTERN =
-  /^((WORKSPACE|CATALOG|SCHEMA|TABLE|VIEW|POLICY)_[A-Z_]+|OWNERSHIP)$/;
+  /^((WORKSPACE|CATALOG|SCHEMA|TABLE|VIEW|POLICY|CONNECTION)_[A-Z_]+|OWNERSHIP)$/;
 
 export function isPrivilege(v: unknown): v is Privilege {
   return typeof v === 'string' && Object.prototype.hasOwnProperty.call(PRIVILEGES, v);
@@ -331,6 +380,10 @@ export function isExclusive(p: Privilege): boolean {
 const MANAGE_ACCESS_AT: Partial<Record<SecurableKind, Privilege>> = {
   workspace: 'WORKSPACE_MANAGE_ACCESS',
   catalog: 'CATALOG_MANAGE_ACCESS',
+  // ⭐ C·1 · una conexión reparte acceso a un sistema EXTERNO, así que tiene su propio
+  // eje de administración en vez de heredar el del catálogo — que ni siquiera está en su
+  // cadena. Sin esta entrada, sólo el dueño podría conceder sobre ella.
+  connection: 'CONNECTION_MANAGE_ACCESS',
 };
 
 /**

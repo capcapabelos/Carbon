@@ -1,0 +1,249 @@
+# ⭐⭐ INGESTA GOBERNADA · APPROACH — de tubo a escritura
+
+> **Suelo obligatorio**: [`ingesta-gobernada-fundamentos.md`](ingesta-gobernada-fundamentos.md).
+> Los pilares ①-⑤ y el mapa de infraestructura se dan por leídos; aquí no se repiten.
+>
+> **Qué entrega**: que ingerir desde Postgres sea **una escritura más** — misma puerta,
+> misma política, mismo motor, mismo catálogo — disparable desde el SQL Editor, desde una
+> celda de notebook o por un planificador.
+>
+> **Qué NO entrega, y se dice ahora**: el **incremental/CDC**. Es terreno reconocido como
+> pantanoso, y diseñarlo antes de tener una copia funcionando es adivinar. Va en un
+> approach aparte, y §7 dice qué hay que preservar para no cerrarse la puerta.
+
+---
+
+## 1 · El principio que ordena todas las fases
+
+> **Nada nuevo debajo de la puerta.**
+> Cada capacidad entra por `runQuery`, se decide con `decidePrivilege` y se ejecuta con el
+> motor que ya hay. Si una fase necesita un camino propio, la fase está mal planteada.
+
+De ahí salen tres consecuencias que valen como criterio de rechazo:
+
+- **Un verbo nuevo no trae un ejecutor nuevo.** El carril de gobernanza (G·6) ya demostró
+  que interceptar antes del motor es barato.
+- **Un secreto nuevo no trae un almacén nuevo.** El vending de la cara ya existe.
+- **Un disparador nuevo no trae un motor nuevo.** Manual y programado ejecutan lo mismo.
+
+---
+
+## 2 · Las fases
+
+### 🔍 C·0 · El CENSO DEL TUBO — antes de suprimir, saber qué se pierde
+
+El worker actual sabe cosas que no están escritas en ningún sitio: estrategias por tabla
+(`sequence`, `timestamp`), watermark y reanudación por checkpoint, fan-out por rangos de
+PK, mapeo de tipos, descubrimiento de FKs, streaming por lotes con techo de RAM.
+
+**Suprimir sin censar es perder capacidades y descubrirlo en producción.**
+
+> **Gate `c0`** · un documento **generado** (no escrito a mano) que liste, por capacidad,
+> si el camino nuevo la cubre, la pospone o la abandona **a propósito**. Ninguna entrada
+> puede decir «pendiente de mirar».
+
+---
+
+### 🧱 C·1 · La CONEXIÓN, un securable
+
+Entidad en Index con dueño, tenencia y privilegios propios (`USE CONNECTION`,
+`CREATE CONNECTION`, `MANAGE CONNECTION`), integrada en la cadena que ya recorre
+`decidePrivilege`. El secreto **por referencia** al almacén de credenciales que ya existe;
+nunca un valor literal en la fila.
+
+⚠️ El vocabulario se queda **corto a propósito** — la misma regla que `MAPEO` en
+`grant-sql.ts`: cada entrada nueva es una decisión sobre qué puede hacer alguien.
+
+> **Gate `c1`** · `decidePrivilege` concede y **deniega** sobre una conexión, con **control
+> negativo**: un rol sin `USE CONNECTION` no la ve, y un principal de otro inquilino
+> tampoco. Sin el negativo el gate no distingue nada.
+
+### 🏁 C·1 · CERRADO (2026-08-16)
+
+`connection-securable.test.ts` (16 en frío) · `c1-gate-conexion-securable.ts` (**VERDE en
+vivo**) · 458 tests en `lib/governance` · `tsc` limpio · migración `20261290` aplicada.
+
+**El modelo**: la conexión es un securable **LATERAL** — cuelga del workspace y **no** de
+la cadena de datos. Meterla en `SECURABLE_HIERARCHY` habría dicho que está *debajo de
+dataset*, que es falso; su cadena es `[workspace, connection]` y `buscaGrant` empareja por
+**posición**, no por profundidad, así que hereda del inquilino sin tocar el orden de
+contención. Y no aparece en `TRAVESIA_DE`: **una hoja no se atraviesa**.
+
+⭐ **Vocabulario de tres**, y `WORKSPACE_MANAGE_CONTENT` implica `CONNECTION_USE` pero
+**no** `CONNECTION_CREATE` ni `CONNECTION_MANAGE_ACCESS`: traer un sistema externo al
+inquilino y repartir su credencial no caen de administrar contenido.
+
+### ⭐⭐ Lo que enseñó el gate: un securable nuevo toca TRES sitios en la base
+
+Y **ninguno avisa del otro**. El gate los encontró de uno en uno, una corrida por eslabón:
+
+| | qué | cómo falla si se olvida |
+|---|---|---|
+| ① | CHECK del **nombre del privilegio** | `23514` — TypeScript, `assertGrantable` y la API dan 201, Postgres mata |
+| ② | El `CASE` del **trigger de tenencia** | `case not found` — y, peor, el securable queda **fuera de la comprobación de cruce entre inquilinos** |
+| ③ | CHECK de **`securable_kind`** | rechazo del CHECK, ya con todo lo demás bien |
+
+⇒ El `CASE` del trigger ahora lleva **`ELSE` explícito**: el próximo securable lateral
+fallará con un motivo legible en vez de con `case not found`.
+
+⭐ La asimetría fue lo que señaló al culpable: `CONNECTION_CREATE` sobre `workspace`
+pasaba y `CONNECTION_USE` sobre `connection` no. **Un gate que sólo dijera «falla» no
+habría distinguido el trigger del CHECK.**
+
+---
+
+### 📝 C·2 · La GRAMÁTICA
+
+`CREATE CONNECTION` · `DROP CONNECTION` · `SHOW CONNECTIONS`, interceptadas en la puerta
+**antes** del motor, exactamente como el carril de gobernanza.
+
+⚠️ **El orden del carril en la ruta es un requisito, no un detalle** (lección de G·6·5): la
+gramática de catálogo reclama las tres formas de `SHOW`. Va con test que rompe si alguien
+reordena los `if`.
+
+⭐ Y el vocabulario **se deriva, no se copia**: el resaltado del editor y el autocompletado
+salen de la misma constante que el parser — el séptimo sitio de la lista de verbos ya
+enseñó lo que cuesta olvidarse de uno.
+
+> **Gate `c2`** · tests del parser con las formas admitidas **y las rechazadas con su
+> motivo**; el test de orden del carril; y el trinquete del léxico
+> (`grant-sql-resaltado.test.ts` como plantilla) verde para los verbos nuevos.
+
+---
+
+### 🔐 C·3 · El VENDING de la credencial
+
+Extender el mecanismo de `app/api/storage/credential` a conexiones: la cara resuelve el
+secreto **por petición**, con TTL corto y scope derivado de *conexión × principal*.
+
+**Invariantes, y son de rechazo:**
+- el secreto **no aparece** en el texto del SQL, ni en el plan, ni en el ledger, ni en un
+  log, ni en la config del clúster;
+- la credencial **caduca sola**; si el trabajo dura más, se renueva, no se alarga;
+- quien no puede usar la conexión **no obtiene credencial**, y el motivo lo da el plano de
+  permisos, no el driver.
+
+> **Gate `c3`** · un test que **busca el secreto** en plan, ledger, logs y respuesta, y
+> falla si aparece. Más control negativo: principal sin `USE CONNECTION` → sin credencial.
+
+---
+
+### 👁️ C·4 · `SHOW SCHEMAS/TABLES IN <conexión>`
+
+La introspección la contesta **la puerta**, no el catálogo — la cara habla Iceberg REST y
+no tiene el concepto de tabla JDBC (fundamentos §3). Es metadata, no datos: mirar antes de
+copiar.
+
+> **Gate `c4`** · devuelve el censo real de un Postgres de prueba **y** deniega sin
+> `USE CONNECTION`. Que devuelva algo no basta: tiene que negarse cuando toca.
+
+---
+
+### 📦 C·5 · La COPIA — un solo paso para el usuario, dos para el catálogo
+
+El usuario escribe una sentencia. **La puerta la descompone** en `createTable` (sano desde
+el 08-16) + `INSERT` por lotes, porque el CTAS no existe en Gravitino
+(`apache/gravitino#10750`).
+
+⛔⛔ **El modo de fallo está documentado en esa misma issue y hay que diseñarlo desde el
+principio**: si el `CREATE` va bien y el `INSERT` falla, la tabla queda registrada
+apuntando a metadata que nunca se escribió — y **después ni siquiera se puede borrar**.
+Medido aquí el 08-16: una tabla de prueba quedó exactamente así.
+
+⇒ La descomposición **obliga** a compensación. La cara ya tiene el precedente
+(`compensateMaterialise` y el bloque G·1 de `createTable`), y la regla también:
+**la duda no borra** — sólo se compensa cuando el catálogo *confirma* que no hay nada.
+
+> **Gate `c5`** · una copia real de punta a punta con recuento de filas **verificado en el
+> destino**, más **una copia que falla a propósito en el `INSERT`**: no puede quedar ni
+> una tabla huérfana ni una fila fantasma. El segundo caso es el que vale.
+
+---
+
+### 🧹 C·6 · SUPRIMIR el tubo
+
+Retirar el worker de polling y el `warehouse-writer` del camino de ingesta. **Suprimir, no
+apilar**: nada de fallback que parpadea.
+
+⚠️ El tubo está roto desde ~08-11 (el writer pide a Lakekeeper un warehouse por inquilino
+que ya no existe). **No se arregla**: se sustituye. Arreglarlo para luego borrarlo es
+trabajo que se tira.
+
+> **Gate `c6`** · un trinquete en CI que falle si alguien vuelve a llamar al writer desde
+> el camino de ingesta, y el censo de C·0 con **todas** sus filas resueltas.
+
+---
+
+## 3 · ✅ LA DEFINICIÓN DE LISTO
+
+Una fase está **LISTA** cuando cumple **las siete**. No hay listo parcial.
+
+| | criterio | por qué está aquí |
+|---|---|---|
+| **1** | **Verde en frío**: tests unitarios y `tsc` limpio | el suelo, no el techo |
+| **2** | **Verde EN VIVO**, contra el sustrato real, con su comando en el doc | «funciona en tests» no es funciona |
+| **3** | **Todo gate lleva CONTROL NEGATIVO** | un gate de concurrencia sin conflicto aprueba siempre; un control que falla demasiado pronto no distingue nada |
+| **4** | **Se mide por la CARA, no por el upstream** | preguntar a Gravitino directamente devuelve vacío sin un solo error |
+| **5** | **Ningún fallo silencioso**: si no se escribió, el estado **no** dice éxito | medido tres veces el 08-16 — un job con `✅ 100 filas` y cero escritas, un alta `active` sin miembros, un trinquete verde sobre un alta rota |
+| **6** | **Un trinquete que impida la regresión**, y que rompa por el motivo correcto | un principio en un comentario no es un gate |
+| **7** | **Documento y memoria al día en la misma iteración** | lo rancio es la primera fuente de confusión |
+
+**Y dos criterios de rechazo, que anulan lo anterior:**
+
+- ⛔ **Un secreto que aparezca en cualquier texto persistido** invalida la fase, aunque
+  todo lo demás esté verde.
+- ⛔ **Una capacidad del tubo que desaparezca sin figurar en el censo de C·0** como
+  *abandonada a propósito*.
+
+---
+
+## 4 · El orden, y por qué es ése
+
+```
+C·0 censo ──► C·1 securable ──► C·2 gramática ──► C·3 vending ──► C·4 SHOW ──► C·5 copia ──► C·6 suprimir
+              └────────── verificable en pantalla sin tocar datos ──────────┘
+```
+
+C·1-C·4 se pueden demostrar **sin mover un byte**, lo cual permite enseñar el camino antes
+de arriesgar nada. C·5 es el único que escribe. C·6 va al final por una razón concreta: el
+tubo, aunque roto, **es la única documentación viva de lo que la ingesta sabe hacer**.
+
+---
+
+## 5 · 🪤 Riesgos conocidos, con su mitigación
+
+| | riesgo | mitigación |
+|---|---|---|
+| ⛔ | El `INSERT` falla y deja una tabla que **no se puede borrar** | compensación desde C·5, con el caso de fallo en el gate |
+| ⛔ | La credencial acaba en el clúster o en un log | invariantes de C·3 + test que la busca |
+| ⚠️ | La API de gestión de Gravitino **no está expuesta** (404) | ninguna fase depende de ella; el namespace se crea por IRC (`POST /v1/namespaces`, verificado) |
+| ⚠️ | Una operación colgada **envenena la sesión** de Spark | medir siempre en sesión limpia; nunca encadenar medidas tras un fallo |
+| ⚠️ | El destino nace en `{env}_w_{tenant}` (un nivel) | **no volver al punto**: el multinivel es lo que impedía nacer |
+| ⚠️ | Suprimir el tubo antes de cubrir sus capacidades | C·0 es prerrequisito, no papeleo |
+
+---
+
+## 6 · Lo que este approach NO decide
+
+Heredado de fundamentos §6, y sigue abierto:
+
+1. **¿La conexión se puede CONSULTAR o sólo copiar?** — si algún día se permite `SELECT`
+   directo, eso es federación y cambia la tesis del producto, no sólo el código.
+2. **¿El destino puede ser cualquier catálogo/esquema** o siempre el namespace opaco?
+3. **La forma del incremental.**
+
+---
+
+## 7 · Para no cerrarle la puerta al incremental
+
+Sin diseñarlo, **tres cosas que C·5 debe dejar preparadas** —y que cuestan poco ahora y
+mucho después—:
+
+- que la lectura de origen admita **una condición** (`WHERE cursor > …`), aunque hoy no se
+  use;
+- que la escritura pueda ser **`MERGE`** y no sólo `INSERT`, aunque hoy siempre sea append;
+- que la ejecución deje **rastro reanudable** (qué se leyó hasta dónde), aunque hoy nadie
+  lo lea.
+
+⚠️ Ninguna de las tres se implementa en C·5. Se **deja el sitio**, que es distinto — y es
+la diferencia entre añadir CDC y reescribir la copia.
