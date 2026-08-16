@@ -70,6 +70,7 @@
     "test:watch": "vitest",
     "test:ui": "vitest --ui",
     "check:sin-espejo": "tsx scripts/warehouse/check-sin-espejo.ts",
+    "check:regimen-namespace": "dotenv -e .env.local -- tsx scripts/warehouse/check-regimen-namespace.ts",
     "check:workspaces": "dotenv -e .env.local -- tsx scripts/check-workspaces-alcanzables.ts",
     "check:tenencia-derivada": "tsx scripts/check-tenencia-derivada.ts"
   },

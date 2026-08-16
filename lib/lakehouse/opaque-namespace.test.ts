@@ -1,12 +1,13 @@
 // lib/lakehouse/opaque-namespace.test.ts
 //
-// N·1 · romper el espejo de nombres.
+// N·1 · romper el espejo de nombres · N·4 · sacar al inquilino del namespace.
 //
-// Lo que se fija aquí no es «la función devuelve una cadena»: es que el namespace
-// físico deje de depender de la TAXONOMÍA (editable) y pase a depender del TENANT
-// (inmutable). De ahí salen las dos propiedades que de verdad importan y que están
-// abajo con nombre propio: renombrar no mueve datos, y hacen falta DOS interruptores
-// para acuñar algo que se pinea para siempre.
+// Lo que se fija aquí no es «la función devuelve una cadena». Son tres propiedades,
+// y cada una costó una medición:
+//
+//   ① el namespace no depende de la TAXONOMÍA (editable) — renombrar no mueve datos;
+//   ② es de UN SOLO NIVEL — el multinivel impedía NACER;
+//   ③ NO lleva al inquilino — el inquilino es el WAREHOUSE, un nivel más arriba.
 
 import { describe, it, expect } from 'vitest';
 import {
@@ -22,59 +23,75 @@ const WS = '38b26211-ad93-416d-a1ea-f66aa519b3c5';
 const WS_SEG = 'w_38b26211ad93416da1eaf66aa519b3c5';
 const ON = { LAKEHOUSE_ENV: 'prod', LAKEHOUSE_OPAQUE_NS_WORKSPACES: WS } as NamespaceEnv;
 
-describe('la forma: {env}_w_{workspace} — UN SOLO NIVEL', () => {
-  it('acuña el namespace del tenant', () => {
-    expect(opaqueNamespaceFor(WS, ON)).toBe(`prod_${WS_SEG}`);
+describe('la forma: {env} — el inquilino vive en el WAREHOUSE, no aquí', () => {
+  it('⭐⭐⭐ el namespace es SÓLO el entorno', () => {
+    // N·4 · medido: **2 de 2** workspaces tienen warehouse propio upstream
+    // (`w_<hex>`), que es el `prefix` de Iceberg REST — el mecanismo de
+    // multi-tenencia del estándar. Repetirlo aquí escribía el inquilino dos veces.
+    expect(opaqueNamespaceFor(WS, ON)).toBe('prod');
   });
 
-  it('normaliza el uuid (sin guiones, minúsculas) para que sea un identificador válido', () => {
+  it('⛔ y NO contiene al inquilino — si vuelve, vuelve la redundancia', () => {
+    expect(opaqueNamespaceFor(WS, ON)).not.toContain('w_');
+    expect(opaqueNamespaceFor(WS, ON)).not.toContain(WS.replace(/-/g, ''));
+  });
+
+  it('sigue normalizando el uuid — el warehouse se deriva de él', () => {
     expect(workspaceSegment(WS.toUpperCase())).toBe(WS_SEG);
     expect(workspaceSegment(WS)).toBe(WS_SEG);
   });
 
   it('⛔⛔ NO contiene un punto — un namespace multinivel impide NACER', () => {
-    // Éste es el test que importa, y su motivo está MEDIDO (2026-08-16):
+    // Su motivo está MEDIDO (2026-08-16): el hook `createTable` → `importTable` →
+    // `loadTable` de Gravitino **aplana** el namespace multinivel —crea en
+    // `prod.w_<hex>.t` y relee en `prod.t`—, no se encuentra a sí mismo y devuelve
+    // **500 con la tabla ya creada**. Verificado en las dos direcciones.
     //
-    // El hook `createTable` → `importTable` → `loadTable` de Gravitino **aplana** el
-    // namespace multinivel: crea en `prod.w_<hex>.t` y relee en `prod.t`. No se
-    // encuentra a sí mismo y devuelve **500 con la tabla ya creada**. Verificado en
-    // las dos direcciones: existe en el namespace real (200), no en el aplanado (404).
-    //
-    // ⭐ Y el 504 de 30 s del editor era el mismo fallo: un 5xx es reintentable para el
-    // cliente Iceberg de Spark, que reintentaba hasta que el proxy cortaba.
+    // ⭐ Y el 504 de 30 s del editor era el mismo fallo: un 5xx es reintentable para
+    // el cliente Iceberg de Spark, que reintentaba hasta que el proxy cortaba.
     //
     // Con un solo nivel, `createTable` responde 200 en 0,8 s. Si alguien devuelve el
     // punto, vuelve a romperse NACER — y el síntoma aparecerá lejos de aquí.
     expect(opaqueNamespaceFor(WS, ON)).not.toContain('.');
   });
 
-  it('la forma es exactamente `{env}_w_<32 hex>` — la misma que afirma el gate en vivo', () => {
-    expect(opaqueNamespaceFor(WS, ON)).toMatch(/^[a-z][a-z0-9_]*_w_[0-9a-f]{32}$/);
+  it('la forma es exactamente un token de entorno — la misma que exige el trinquete', () => {
+    expect(opaqueNamespaceFor(WS, ON)).toMatch(/^[a-z][a-z0-9_]*$/);
   });
 
-  it('sigue separando entornos — lo único que se le pedía al prefijo', () => {
-    // ⚠️ `{env}` deja de ser un nodo PADRE en el catálogo (ya no agrupa), pero sigue
-    // siendo un prefijo del identificador: `prod_…` no puede colisionar con `test_…`.
-    expect(opaqueNamespaceFor(WS, { ...ON, LAKEHOUSE_ENV: 'test' })).toBe(`test_${WS_SEG}`);
-    expect(opaqueNamespaceFor(WS, ON)).not.toBe(opaqueNamespaceFor(WS, { ...ON, LAKEHOUSE_ENV: 'test' }));
+  it('sigue separando entornos — que es lo ÚNICO que ya no puede subir de nivel', () => {
+    // ⚠️ Lo suyo sería un warehouse por entorno, pero la API de gestión de Gravitino
+    // da **404** y no hay forma de crear uno. `test` y `prod` comparten warehouse, y
+    // el namespace es lo único que los separa: quitarlo los haría colisionar.
+    expect(opaqueNamespaceFor(WS, { ...ON, LAKEHOUSE_ENV: 'test' })).toBe('test');
+    expect(opaqueNamespaceFor(WS, ON))
+      .not.toBe(opaqueNamespaceFor(WS, { ...ON, LAKEHOUSE_ENV: 'test' }));
   });
 });
 
 describe('⭐ la propiedad que justifica N·1', () => {
   it('el namespace NO depende de catalog ni de schema — renombrar deja de mover datos', () => {
-    // El régimen viejo era `{catalog.slug}.{schema.slug}`: cambiar cualquiera de
-    // los dos cambiaba dónde viven los bytes. Aquí la única entrada es el tenant.
+    // El régimen viejo era `{catalog.slug}.{schema.slug}`: cambiar cualquiera de los
+    // dos cambiaba dónde viven los bytes. Aquí ni siquiera son entradas.
     const antes = opaqueNamespaceFor(WS, ON);
-    // Da igual lo que pase con la taxonomía: la entrada ni siquiera existe.
     const despues = opaqueNamespaceFor(WS, ON);
     expect(despues).toBe(antes);
     expect(antes).not.toMatch(/main|default|ventas|catalog|schema/);
   });
 
-  it('dos workspaces nunca colisionan', () => {
+  it('⭐⭐ dos workspaces comparten namespace A PROPÓSITO — el aislamiento subió de nivel', () => {
+    // ⚠️ Este test DECÍA lo contrario («dos workspaces nunca colisionan»), y darle la
+    // vuelta es la esencia de N·4: la separación entre inquilinos no la hace la cadena
+    // del namespace, la hace el **warehouse** (`w_<hex>`, el `prefix` de Iceberg REST).
+    // Dos inquilinos con namespace `prod` viven en warehouses distintos y no se ven.
+    //
+    // ⭐ Y aunque cayeran los dos en el warehouse compartido tampoco colisionarían: la
+    // tabla se llama `ds_<uuid>`, que es único, y la cara NIEGA cuando la tabla
+    // contradice el prefijo del inquilino declarado. El namespace nunca fue lo que
+    // aislaba — sólo lo parecía.
     const otro = '00000000-1111-2222-3333-444444444444';
     expect(opaqueNamespaceFor(otro, { ...ON, LAKEHOUSE_OPAQUE_NS_WORKSPACES: otro }))
-      .not.toBe(opaqueNamespaceFor(WS, ON));
+      .toBe(opaqueNamespaceFor(WS, ON));
   });
 });
 
@@ -130,15 +147,16 @@ describe('falla RUIDOSO, nunca a un default', () => {
     },
   );
 
-  it('rechaza un workspaceId que no es un uuid', () => {
+  it('⭐ sigue rechazando un workspaceId que no es un uuid, aunque ya no se escriba', () => {
+    // El workspace se VALIDA aunque no aparezca en el resultado: el canary es por
+    // workspace y el warehouse se deriva de él, así que un id irreconocible tiene que
+    // fallar aquí y no más adelante, cuando ya se haya pineado algo.
     const env = { ...ON, LAKEHOUSE_OPAQUE_NS_WORKSPACES: 'no-soy-un-uuid' } as NamespaceEnv;
     expect(() => opaqueNamespaceFor('no-soy-un-uuid', env)).toThrow(OpaqueNamespaceError);
   });
 
   it('«ausente» y «mal configurado» son estados DISTINTOS', () => {
-    // Ausente → null, y el llamante cae al espejo de siempre (estado normal).
     expect(environmentToken({})).toBeNull();
-    // Mal configurado → lanza (hay que verlo, no absorberlo).
     expect(() => environmentToken({ LAKEHOUSE_ENV: 'Prod!' })).toThrow(OpaqueNamespaceError);
   });
 });

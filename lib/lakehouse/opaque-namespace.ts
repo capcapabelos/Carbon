@@ -136,27 +136,36 @@ export function opaqueNamespaceFor(
   if (!opaqueNamespaceEnabled(workspaceId, env)) return null;
   const token = environmentToken(env);
   if (!token) return null; // canary encendido pero sin entorno declarado → no se acuña
-  // ⭐⭐⭐ UN SOLO NIVEL (2026-08-16) · `{env}_{tenant}`, no `{env}.{tenant}`.
+  // ⭐⭐⭐ N·4 (2026-08-16) · EL INQUILINO SALE DEL NAMESPACE — porque ya está ARRIBA.
   //
-  // ⛔⛔ El punto hacía el namespace MULTINIVEL, y eso es lo que impedía NACER: el hook
-  // `createTable` → `importTable` → `loadTable` de Gravitino **aplana** el namespace —
-  // crea en `prod.w_<hex>.t` y relee en `prod.t`—, no se encuentra a sí mismo y
-  // devuelve **500 con la tabla ya creada**. Medido en las dos direcciones el 08-16:
-  // la tabla existe en el namespace real (200) y no en el aplanado (404).
+  // Medido: **2 de 2 workspaces tienen warehouse PROPIO upstream** (`w_<hex>`), que es
+  // el `prefix` de Iceberg REST. Ese prefijo **es** el mecanismo de multi-tenencia del
+  // estándar, y es donde lo ponen Polaris (un catálogo por inquilino), Unity Catalog
+  // (metastore/catálogo) y Lakekeeper (project→warehouse).
   //
-  // ⭐ Y el 504 de 30 s del editor era el MISMO fallo: un 5xx es reintentable para el
-  // cliente Iceberg de Spark, que reintentaba con backoff hasta que el proxy cortaba.
-  // Una causa, dos síntomas —el `CREATE` roto y la sesión envenenada—.
+  // ⇒ Escribir `w_<tenant>` TAMBIÉN dentro del namespace decía el inquilino **dos
+  // veces**. Eso es lo que hacían los regímenes `prod.w_<hex>` y `prod_w_<hex>`, y es
+  // exactamente la redundancia que el estándar evita.
   //
-  // Medido: con un solo nivel, `createTable` devuelve **200 en 0,8 s**.
+  //     warehouse `w_<tenant>`  ›  namespace `{env}`  ›  tabla `ds_<hex>`
+  //       el inquilino, una vez     el entorno, una vez    la identidad física
   //
-  // ⚠️ Lo que se pierde: `{env}` deja de ser un nodo PADRE en el catálogo, así que ya
-  // no agrupa visualmente. Sigue separando entornos —es un prefijo del identificador,
-  // y `prod_…` nunca colisiona con `test_…`—, que es lo único que se le pedía.
+  // ── ⚠️ POR QUÉ EL ENTORNO SE QUEDA AQUÍ Y NO SUBE TAMBIÉN ─────────────
   //
-  // ⚠️ NO hay migración, y no hace falta: el namespace se PINEA por tabla en
-  // `datasets.iceberg_namespace`. Las que nacieron con punto siguen leyéndose donde
-  // están; sólo las nuevas nacen sanas. Es el mismo mecanismo por el que se pasó del
-  // espejo al opaco sin mover un byte.
-  return `${token}_${workspaceSegment(workspaceId)}`;
+  // Lo suyo sería un warehouse por entorno. **No se puede**: la API de gestión de
+  // Gravitino responde **404** (medido: `/api/metalakes` y
+  // `/api/metalakes/carbon/catalogs`), así que no hay forma de crear un warehouse
+  // nuevo. `test` y `prod` comparten warehouse, y el namespace es lo único que los
+  // separa. Quitar el entorno de aquí los haría colisionar.
+  //
+  // ⛔⛔ Y SIGUE SIENDO UN SOLO NIVEL. El punto hacía el namespace multinivel, que es
+  // lo que impedía NACER: el hook `createTable` → `importTable` → `loadTable` de
+  // Gravitino lo **aplana** —crea en `prod.w_<hex>.t` y relee en `prod.t`—, no se
+  // encuentra y devuelve **500 con la tabla ya creada**. Con un nivel: 200 en 0,8 s.
+  //
+  // ⚠️ El workspace se sigue VALIDANDO aunque ya no se escriba: el canary es por
+  // workspace y el warehouse se deriva de él, así que un id que no se reconoce tiene
+  // que fallar ruidoso aquí y no más adelante, cuando ya se haya pineado algo.
+  workspaceSegment(workspaceId);
+  return token;
 }
