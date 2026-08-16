@@ -173,6 +173,33 @@ async function main(): Promise<void> {
         `${s} vs ${SUMA_ESPERADA}`);
     }
 
+    // ── ⑥ ⭐⭐⭐ LA IDEMPOTENCIA — el censo de C·0 la daba por cubierta, y no lo estaba
+    //
+    // Repetir la copia es un acto NORMAL (un reintento, un planificador, un doble clic).
+    // Si duplica, lo hace **en silencio**: ningún error, ningún log, y un total que no
+    // cuadra semanas después. Por eso esto no se comprueba leyendo el código: se corre
+    // dos veces y se cuenta.
+    console.log('\n── ⑥ ⭐⭐ la copia, REPETIDA');
+    const otraVez = await ejecutarCopia(
+      `CREATE TABLE ${DESTINO} AS SELECT * FROM ${NOMBRE_CONN}.public.ventas`, ctx);
+    const rechaza = !!otraVez && !('noEsConexion' in otraVez) && !otraVez.ok;
+    comprueba(rechaza, '⛔ sin IF NOT EXISTS, la copia NO reemplaza y lo dice',
+      rechaza ? ((otraVez as { error?: string }).error ?? '').slice(0, 80) : '');
+
+    const conIfNotExists = await ejecutarCopia(
+      `CREATE TABLE IF NOT EXISTS ${DESTINO} AS SELECT * FROM ${NOMBRE_CONN}.public.ventas`, ctx);
+    const saltada = !!conIfNotExists && !('noEsConexion' in conIfNotExists) && conIfNotExists.ok;
+    comprueba(saltada, '⭐ con IF NOT EXISTS, no hace nada (y lo dice)',
+      saltada ? JSON.stringify((conIfNotExists as { filas?: unknown[] }).filas?.[0]).slice(0, 110) : '');
+
+    // ⭐⭐⭐ LO QUE DE VERDAD SE MIDE: que el destino NO haya crecido.
+    const rc2 = await runQuery(`SELECT count(*) AS n FROM \`${DESTINO}\``,
+      { userId: PRINCIPAL.id, workspaceId: WS }, { workspaceId: WS });
+    const n2 = Number(Object.values((rc2.rows?.[0] ?? {}) as Record<string, unknown>)[0]);
+    comprueba(n2 === FILAS_ESPERADAS,
+      '⭐⭐⭐ tras DOS pasadas el destino sigue teniendo ' + FILAS_ESPERADAS + ' filas',
+      `medido: ${n2}`);
+
     // ── ④ ⛔ EL SECRETO NO APARECE ────────────────────────────────────
     console.log('\n── ④ el invariante de C·3, sobre lo que viajó al motor');
     const textos = JSON.stringify(r ?? {});

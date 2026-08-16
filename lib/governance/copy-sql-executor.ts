@@ -219,8 +219,55 @@ export async function ejecutarCopia(
   // Por `runQuery`, que es la MISMA puerta que todo lo demás: resuelve coordenada,
   // materializa en Index, firma y deja ledger. Un camino propio aquí sería una segunda
   // forma de nacer, y ya sabemos lo que cuesta tener dos.
+  // ── ⛔⛔ LA IDEMPOTENCIA — antes de crear nada ───────────────────────────
+  //
+  // `CREATE TABLE IF NOT EXISTS t AS SELECT …` en SQL estándar, si la tabla existe,
+  // **no hace nada**. La primera versión de esto creaba (no-op) y **cargaba igual**,
+  // así que la segunda corrida DUPLICABA las filas — en silencio y sin un solo error.
+  //
+  // Es justo lo que el censo de C·0 llamó «modo REPLACE / idempotencia» y dio por
+  // cubierto en C·5. No lo estaba. Y duplicar datos no es una carencia estética: es la
+  // clase de fallo que se descubre semanas después, mirando un total que no cuadra.
+  //
+  // ⚠️ La existencia se comprueba en INDEX, no en el catálogo, y a propósito: Index es
+  // quien decide si un nombre está ocupado en este inquilino —es lo que hace fallar al
+  // `CREATE`— así que preguntarle a él es preguntar por lo mismo que va a decidir.
+  const { data: yaExiste } = await supabaseAdmin
+    .from('datasets').select('id')
+    .eq('workspace_id', ctx.workspaceId).eq('name', c.destino).maybeSingle();
+
+  if (yaExiste) {
+    if (c.siNoExiste) {
+      // ⭐ La semántica de `IF NOT EXISTS`: si está, no se toca. Se dice cuántas filas
+      // se copiaron (cero) en vez de callar, para que el usuario no lo lea como que la
+      // copia se rehízo.
+      return {
+        ok: true,
+        filas: [{
+          table: c.destino,
+          source: `${c.conexion}.${c.esquemaOrigen}.${c.tablaOrigen}`,
+          rows_copied: 0,
+          skipped: 'la tabla ya existe y se pidió IF NOT EXISTS: no se ha copiado nada',
+        }],
+        sentencia: 'copy-from-connection',
+      };
+    }
+    // ⛔ Sin `IF NOT EXISTS` la copia NO reemplaza, y el motivo dice qué hacer. Un
+    // REPLACE implícito sobre una tabla con datos es destructivo, y el editor tampoco
+    // tiene `TABLE_DROP` — así que ofrecerlo aquí sería abrir por la puerta de atrás
+    // algo que la puerta principal niega.
+    return falla(
+      `ya existe una tabla «${c.destino}» en tu Warehouse, y la copia no reemplaza. ` +
+      'Usa `CREATE TABLE IF NOT EXISTS …` si quieres que no haga nada cuando ya está, ' +
+      'o copia a otro nombre. Reemplazar el contenido de una tabla con datos es una ' +
+      'operación destructiva y tiene que pedirse aparte.');
+  }
+
   const crear =
-    `CREATE TABLE ${c.siNoExiste ? 'IF NOT EXISTS ' : ''}${q(c.destino)} (${traducidas.join(', ')})`;
+    // Sin `IF NOT EXISTS`: si el flujo llega aquí, se acaba de comprobar que NO existe.
+    // Dejarlo puesto escondería una carrera detrás de un no-op silencioso; así, si dos
+    // copias del mismo nombre corren a la vez, la segunda falla y se entera.
+    `CREATE TABLE ${q(c.destino)} (${traducidas.join(', ')})`;
   // ⚠️ `runQuery` LANZA (`QueryRejectedError`), no devuelve un `{error}`. Tratarlo como
   // valor de retorno haría que un rechazo de la puerta pasara por éxito — el fallo
   // silencioso que la definición de listo prohíbe.

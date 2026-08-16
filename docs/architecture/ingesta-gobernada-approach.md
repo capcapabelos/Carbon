@@ -485,6 +485,32 @@ escritura de la plataforma para que quepa una copia habría sido decidir eso de 
 todas las filas caen en `NOT MATCHED`, así que hoy es un append puro; el día del
 incremental **sólo cambia la condición**, no el camino.
 
+### ⛔⛔ La IDEMPOTENCIA — el censo la daba por cubierta, y no lo estaba
+
+`CREATE TABLE IF NOT EXISTS t AS SELECT …` en SQL estándar, si la tabla existe, **no hace
+nada**. La primera implementación creaba (no-op) y **cargaba igual**, así que la segunda
+corrida **duplicaba las filas** — sin un solo error.
+
+Es exactamente lo que el censo de C·0 llamó «modo REPLACE / idempotencia» y dio por
+cubierto en C·5. **No lo estaba**, y sólo apareció al releer el censo contra lo entregado.
+⇒ La lección de método: **un censo que dice «lo cubre la fase X» hay que releerlo cuando X
+se cierra**, o se convierte en una promesa que nadie comprueba.
+
+Hoy:
+
+| caso | qué hace |
+|---|---|
+| la tabla existe **y** hay `IF NOT EXISTS` | no toca nada, y **lo dice** (`rows_copied: 0`, con motivo) |
+| la tabla existe **sin** `IF NOT EXISTS` | falla con motivo: **la copia no reemplaza** |
+| no existe | copia |
+
+⛔ Y no se ofrece un REPLACE implícito: sobre una tabla con datos es destructivo, y el
+editor tampoco tiene `TABLE_DROP` — darlo aquí sería abrir por detrás lo que la puerta
+niega por delante.
+
+⭐ El gate lo mide **corriendo la copia dos veces y contando**: tras dos pasadas el destino
+sigue teniendo 250 filas. Leer el código no habría bastado — el fallo era silencioso.
+
 ### La compensación, y por qué el caso que vale es el que falla
 
 `compensateIfPhantom` ya existía y es exactamente la primitiva: **la duda no borra**. No
