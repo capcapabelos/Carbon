@@ -88,6 +88,17 @@ export const VERBOS_DENTRO: Verbo[] = [
   { verbo: 'MERGE INTO', desde: 'v1' },
   { verbo: 'CREATE TABLE', desde: 'v1', nota: 'el destino se materializa en Index por la cara' },
   { verbo: 'CREATE TABLE … AS SELECT', desde: 'v1' },
+  // ⭐⭐⭐ C·5 · la COPIA desde un origen externo. Es la MISMA forma que el CTAS de
+  // arriba, y lo que las separa no es la sintaxis sino **si el primer segmento
+  // del origen es una conexión declarada** — la desambiguación es de EXISTENCIA.
+  //
+  // ⛔ Y NO aporta vocabulario nuevo: por eso no está en `sql-lexico.ts`, que es
+  // sólo para gramáticas con palabras propias. Aquí la puerta intercepta una
+  // forma que ya existe y le da otro destino; el resaltado no tiene nada que
+  // aprender. Registrarla allí habría coloreado lo que ya se colorea y sugerido
+  // que hay verbos nuevos que no hay.
+  { verbo: 'CREATE TABLE … AS SELECT * FROM <conexión>.<esquema>.<tabla>', desde: 'v1',
+    nota: 'la puerta la DESCOMPONE en CREATE + carga con MERGE, y compensa si la carga falla' },
 ];
 
 /** ⭐ Cada exclusión con su MOTIVO MEDIDO. Nunca «pendiente de re-mirar». */
