@@ -56,7 +56,7 @@ import { principalDeSesion } from '@/lib/warehouse/catalog-sql/principal';
 import { reconocerCatalogo } from '@/lib/warehouse/catalog-sql/grammar';
 import { esGobernanza } from '@/lib/governance/grant-sql';
 import { esGramaticaDeConexion } from '@/lib/governance/connection-sql';
-import { ejecutarConexion } from '@/lib/governance/connection-sql-executor';
+import { ejecutarConexion, ejecutarIntrospeccion } from '@/lib/governance/connection-sql-executor';
 import { sujetoDeSesion } from '@/lib/governance/sujeto';
 import { ejecutarGobernanza } from '@/lib/governance/grant-sql-executor';
 import { evaluarInfoSchema } from '@/lib/warehouse/catalog-sql/information-schema';
@@ -283,6 +283,35 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({
         success: true, data: r.filas ?? [], totalRows: (r.filas ?? []).length,
         executionTimeMs: execTime, mode: 'internal', ddl: r.sentencia,
+      });
+    }
+
+    // ── ⭐⭐ C·4 · LA INTROSPECCIÓN de un origen externo ───────────────────────
+    //
+    // `SHOW SCHEMAS IN <conexión>` · `SHOW TABLES IN <conexión>.<schema>`.
+    //
+    // ⚠️⚠️ ESTAS FORMAS SON AMBIGUAS: la gramática de catálogo ya reclama `SHOW TABLES
+    // IN <schema>` para el warehouse. La desambiguación **no es sintáctica, es de
+    // EXISTENCIA** — si no hay una conexión con ese nombre, `ejecutarIntrospeccion`
+    // devuelve `noEsConexion` y el flujo SIGUE hasta el catálogo, que era su dueño.
+    //
+    // ⇒ Por eso este bloque no puede `return` en el caso negativo: hacerlo le quitaría
+    // `SHOW TABLES IN main` al warehouse. Hay test que lo fija.
+    const introspeccion = await ejecutarIntrospeccion(internalQuery, {
+      principal: sujetoDeSesion(userId),
+      workspaceId: principal.workspaceId,
+    });
+    if (introspeccion && !('noEsConexion' in introspeccion)) {
+      const execTime = Date.now() - start;
+      if (!introspeccion.ok) {
+        return NextResponse.json(
+          { success: false, error: introspeccion.error, executionTimeMs: execTime, mode: 'internal' },
+          { status: 400 },
+        );
+      }
+      return NextResponse.json({
+        success: true, data: introspeccion.filas ?? [], totalRows: (introspeccion.filas ?? []).length,
+        executionTimeMs: execTime, mode: 'internal', ddl: introspeccion.sentencia,
       });
     }
 

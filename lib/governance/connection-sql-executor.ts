@@ -145,3 +145,101 @@ export async function ejecutarConexion(
     }
   }
 }
+
+// ═══════════════════════════════════════════════════════════════════
+// ⭐⭐ C·4 · LA INTROSPECCIÓN — mirar el origen antes de copiar.
+//
+// ── POR QUÉ LA CONTESTA LA PUERTA Y NO EL CATÁLOGO ──────────────────
+// La cara habla **Iceberg REST**, que no tiene el concepto de tabla JDBC. Exponer el
+// origen como catálogo de Gravitino haría que Spark lo viera **saltándose la cara**, y
+// con ella el punto de aplicación. Así que la contesta la puerta, que es donde ya está
+// la autoridad.
+//
+// ⚠️ Esto es METADATA, no datos. Es la mitad «federada» del diseño —mirar antes de
+// copiar— y no contradice la decisión del 08-11 de copiar en vez de federar: lo que no
+// se hace es CONSULTAR los datos en origen.
+//
+// ── ⭐ Y NO TOCA EL SECRETO ─────────────────────────────────────────
+// La credencial la resuelve C·3 y llega envuelta: se usa `.revelar()` en el único punto
+// donde el driver la necesita, y nunca se guarda ni se interpola en un mensaje.
+// ═══════════════════════════════════════════════════════════════════
+
+import { Client } from 'pg';
+import { puedeSerIntrospeccion, type IntrospeccionDeConexion } from './connection-sql';
+import { vendConnectionCredential } from './connection-credential';
+
+/** `null` = ni siquiera tiene la forma · `noEsConexion` = la tiene, pero no hay tal conexión. */
+export type ResultadoIntrospeccion =
+  | { noEsConexion: true }
+  | ResultadoConexion;
+
+/** Cuánto se espera al ORIGEN. Corto: un origen que no responde no puede colgar la puerta. */
+const TIMEOUT_ORIGEN_MS = Number(process.env.CONNECTION_PROBE_TIMEOUT_MS ?? 10_000);
+
+export async function ejecutarIntrospeccion(
+  sql: string,
+  ctx: { principal: PrincipalRef; workspaceId: string },
+): Promise<ResultadoIntrospeccion | null> {
+  const q: IntrospeccionDeConexion | null = puedeSerIntrospeccion(sql);
+  if (!q) return null;
+
+  // ⭐ La desambiguación: si no hay conexión con ese nombre, esto NO es nuestro y la
+  // ruta debe seguir hasta la gramática de catálogo. Devolver un error aquí le quitaría
+  // `SHOW TABLES IN main` al warehouse.
+  const { data: existe } = await supabaseAdmin
+    .from('connections').select('id')
+    .eq('workspace_id', ctx.workspaceId).eq('name', q.conexion).is('deleted_at', null).maybeSingle();
+  if (!existe) return { noEsConexion: true };
+
+  // A partir de aquí SÍ es nuestro: autoriza y falla con motivo si no puede.
+  const cred = await vendConnectionCredential(q.conexion, { ...ctx, surface: 'sql-editor.introspeccion' });
+  if (!cred.ok) return falla(cred.motivo);
+
+  // ⚠️ `sslmode=prefer`, que es el default de `psql`: se INTENTA cifrado y se cae a claro
+  // si el servidor no lo soporta. Forzar SSL rompía contra cualquier Postgres sin TLS
+  // —medido con el de pruebas— y forzar claro sería peor: mandaría la credencial en
+  // abierto contra uno que sí lo soporta.
+  const base = {
+    host: cred.destino.host,
+    port: cred.destino.port,
+    database: cred.destino.database,
+    user: cred.usuario,
+    connectionTimeoutMillis: TIMEOUT_ORIGEN_MS,
+    statement_timeout: TIMEOUT_ORIGEN_MS,
+  };
+  // ⭐ El ÚNICO punto donde el secreto se revela: el driver lo necesita para conectar.
+  const password = cred.secreto.revelar();
+
+  let client = new Client({ ...base, password, ssl: { rejectUnauthorized: false } });
+  try {
+    try {
+      await client.connect();
+    } catch (e) {
+      if (!/does not support SSL/i.test((e as Error).message)) throw e;
+      await client.end().catch(() => {});
+      client = new Client({ ...base, password, ssl: false });
+      await client.connect();
+    }
+    if (q.tipo === 'show-schemas-in') {
+      // Se excluyen los del sistema: lo que interesa es lo que el cliente puso, no las
+      // tripas de Postgres.
+      const { rows } = await client.query(
+        `select nspname as schema from pg_namespace
+          where nspname not in ('pg_catalog','information_schema','pg_toast')
+            and nspname not like 'pg_temp_%' and nspname not like 'pg_toast_temp_%'
+          order by 1`);
+      return { ok: true, filas: rows, sentencia: q.tipo };
+    }
+    const { rows } = await client.query(
+      `select table_name as table, table_type as type
+         from information_schema.tables where table_schema = $1 order by 1`, [q.schema]);
+    return { ok: true, filas: rows, sentencia: q.tipo };
+  } catch (e) {
+    // ⚠️ El error del ORIGEN se pasa tal cual, acotado: es del sistema del cliente y
+    // decir «no se pudo» a secas obligaría a adivinar si es red, credencial o permiso.
+    // ⭐ No puede filtrar el secreto: nunca estuvo en el texto de la consulta.
+    return falla(`el origen «${q.conexion}» no respondió: ${(e as Error).message.slice(0, 160)}`);
+  } finally {
+    await client.end().catch(() => {});
+  }
+}

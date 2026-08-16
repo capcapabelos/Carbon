@@ -223,6 +223,42 @@ copiar.
 > **Gate `c4`** · devuelve el censo real de un Postgres de prueba **y** deniega sin
 > `USE CONNECTION`. Que devuelva algo no basta: tiene que negarse cuando toca.
 
+### 🏁 C·4 · CERRADO (2026-08-16)
+
+`c4-gate-introspeccion.ts` **VERDE contra un Postgres real** (Docker): lista los esquemas
+y tablas de verdad, deniega sin `CONNECTION_USE` con motivo del plano de permisos, y no
+filtra la contraseña del origen.
+
+### ⭐⭐ La decisión que ordena esta fase: la desambiguación es de EXISTENCIA
+
+`SHOW SCHEMAS IN x` y `SHOW TABLES IN x.y` **ya son de la gramática de catálogo** (M3),
+donde `x` es un catálogo o schema del warehouse. Interceptarlas por sintaxis le habría
+quitado `SHOW TABLES IN main.default` al warehouse, y el fallo habría aparecido lejos —en
+una pantalla que dejó de listar tablas—, no aquí.
+
+⇒ Se extrae el nombre y **decide el ejecutor mirando si existe una conexión que se llame
+así**. Si no la hay devuelve `noEsConexion` y **el flujo sigue** hasta el catálogo. Por eso
+este carril es el único que **no puede `return` en el caso negativo**.
+
+El gate fija las dos formas que el catálogo conserva, y fallan distinto:
+
+| | |
+|---|---|
+| `SHOW TABLES IN main` | un solo segmento: **ni siquiera tiene la forma** (`null`) |
+| `SHOW TABLES IN main.default` | **sí** tiene la forma — sólo la existencia lo salva |
+
+El segundo es el que prueba la desambiguación de verdad; el primero solo habría dado una
+sensación falsa de cobertura.
+
+### Dos detalles que costaron una corrida
+
+- **SSL**: se conecta con `sslmode=prefer` (el default de `psql`) — intenta cifrado y cae
+  a claro sólo si el servidor **no lo soporta**. Forzar SSL rompía contra cualquier
+  Postgres sin TLS; forzar claro sería peor, mandaría la credencial en abierto contra uno
+  que sí lo admite.
+- El censo **excluye los esquemas del sistema** (`pg_*`, `information_schema`): lo que
+  interesa es lo que puso el cliente, no las tripas de Postgres.
+
 ---
 
 ### 📦 C·5 · La COPIA — un solo paso para el usuario, dos para el catálogo

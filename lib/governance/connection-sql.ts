@@ -243,3 +243,46 @@ export function parseConexion(sql: string): SentenciaDeConexion | ErrorDeConexio
     credential: opciones.credential!,
   };
 }
+
+// ── C·4 · La INTROSPECCIÓN de un origen externo ──────────────────────
+//
+// ⚠️⚠️ ESTAS FORMAS SON AMBIGUAS, y por eso van aparte de `SENTENCIAS_DE_CONEXION`.
+//
+//   SHOW SCHEMAS IN pg_ventas          ← ¿una conexión… o un catálogo del warehouse?
+//   SHOW TABLES IN pg_ventas.public    ← ¿una conexión… o un schema del warehouse?
+//
+// La gramática de catálogo (M3) ya reclama esas formas. Si el reconocedor de conexiones
+// las interceptara por sintaxis, `SHOW TABLES IN main` —del warehouse— dejaría de
+// funcionar. Y al revés: exigir una palabra extra (`IN CONNECTION x`) haría que la
+// introspección se escribiera distinto que en cualquier otro dialecto.
+//
+// ⇒ La desambiguación NO es sintáctica, es **de existencia**: se extrae el nombre, y
+// decide el EJECUTOR mirando si hay una conexión que se llame así. Si no la hay,
+// devuelve «no es una conexión» y la ruta sigue su camino hasta el catálogo. Es la
+// única forma de añadir estas formas sin quitárselas a nadie.
+
+export interface IntrospeccionDeConexion {
+  tipo: 'show-schemas-in' | 'show-tables-in';
+  /** El nombre que PODRÍA ser una conexión. Comprobarlo es I/O. */
+  conexion: string;
+  /** Sólo en `show-tables-in`. */
+  schema?: string;
+}
+
+/**
+ * ¿Podría ser introspección de una conexión? Devuelve `null` si ni siquiera tiene la
+ * forma. **Que devuelva algo NO significa que la conexión exista** — eso lo decide el
+ * ejecutor, y de ahí el nombre.
+ */
+export function puedeSerIntrospeccion(sql: string): IntrospeccionDeConexion | null {
+  const limpio = sql.trim().replace(/;\s*$/, '').replace(/\s+/g, ' ');
+
+  const esquemas = /^SHOW\s+SCHEMAS\s+IN\s+([A-Za-z_][A-Za-z0-9_]*)$/i.exec(limpio);
+  if (esquemas) return { tipo: 'show-schemas-in', conexion: desnudar(esquemas[1]!) };
+
+  const tablas = /^SHOW\s+TABLES\s+IN\s+([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)$/i.exec(limpio);
+  if (tablas) {
+    return { tipo: 'show-tables-in', conexion: desnudar(tablas[1]!), schema: desnudar(tablas[2]!) };
+  }
+  return null;
+}
