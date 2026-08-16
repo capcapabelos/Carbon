@@ -1,7 +1,7 @@
 # ⭐⭐⭐ N·4 · EL RÉGIMEN DE NAMESPACE — un inquilino, un entorno, un nivel
 
 > **Qué cierra**: seis formas de nombrar conviviendo sobre las mismas tablas.
-> **Estado**: 🏁 datos consolidados (109/109) · 🏁 trinquete verde · ⛔ **sin desplegar**.
+> **Estado**: 🏁 CERRADO — datos consolidados · código **desplegado y sirviendo** · trinquete verde.
 >
 > Regla de la casa: cada hecho lleva el comando que lo demuestra.
 
@@ -104,19 +104,33 @@ error» no es un censo.
 
 ---
 
-## 5 · ⛔⛔ LO QUE FALTA — y el trinquete lo demostró solo
+## 5 · 🏁 DESPLEGADO — y el trinquete demostró para qué sirve
 
-**El cambio de código NO está desplegado.** La cara de Vercel sigue acuñando el régimen
-viejo, y se midió **en vivo**: una tabla creada por la puerta justo después de consolidar
-nació en `prod_w_7b500f4d…`, y `check:regimen-namespace` la cazó a los diez minutos de
-existir el trinquete.
+Antes de desplegar, el trinquete cazó lo que ningún test en frío podía: una tabla creada
+por la puerta justo después de consolidar **nació en `prod_w_7b500f4d…`**, el régimen
+viejo. La cara que acuña el namespace es **la desplegada**, no la del árbol local — y
+seguía sirviendo el código anterior. **A los diez minutos de existir el trinquete.**
 
-⇒ **Hasta que se despliegue, cada tabla nueva reintroduce la deriva.** La consolidación de
-datos está hecha; la del código está escrita y verde en frío, pero no sirviendo.
+⇒ Desplegado desde **worktree limpio** (`3dfdace`), y verificado por el RUNTIME:
 
-⚠️ Y el despliegue **no es un `git push`**: `vercel --prod` embarca el **árbol de trabajo
-local**, que ahora mismo lleva ~55 ficheros sin commitear del owner. Hay que desplegar
-desde un worktree limpio.
+```bash
+npx vercel --prod --yes --cwd <worktree limpio>
+npx dotenv -e .env.local -- npx tsx scripts/warehouse/s5e-verificar-nacimiento.ts
+npm run check:regimen-namespace     # → 110 datasets, régimen «prod», 1 namespace
+```
+
+| | |
+|---|---|
+| tabla nueva por la puerta | nace en **`prod`** ✅ (antes: `prod_w_<hex>`) |
+| E·3 · lectura | VERDE tras mover 110 tablas |
+| trinquete | VERDE · 1 régimen |
+
+⚠️ **`vercel --prod` embarca el ÁRBOL DE TRABAJO, no el commit** — con ~55 ficheros del
+owner sin commitear, desplegar desde el directorio principal los habría embarcado. De ahí
+el worktree. Ver [[vercel-deploy-desde-worktree]].
+
+⭐ Y la regla que esto vuelve a pagar: **«desplegado» no es «sirviendo lo desplegado»**.
+El `Ready` de Vercel no lo contesta; lo contesta crear una tabla y mirar dónde nace.
 
 ---
 
