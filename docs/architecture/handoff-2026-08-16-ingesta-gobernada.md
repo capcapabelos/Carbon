@@ -8,36 +8,63 @@
 
 ---
 
-## 0 · ⛔⛔ LO PRIMERO — EL SQL EDITOR ESTÁ CAÍDO
+## 0 · 🏁 CERRADO (2026-08-16, tarde) — EL EDITOR ESTÁ EN PIE
 
-El pod de Spark Connect está en **`ImagePullBackOff`**: los nodos del clúster **no tienen
-permiso de lectura** en el Artifact Registry nuevo, y la imagen custom no baja.
-
-```
-403 Forbidden … europe-west1-docker.pkg.dev/v2/token?scope=repository:trino-k8s/carbon/spark-k8s:pull
-```
-
-### Arreglarlo (lo que estaba a punto de ejecutarse)
+El pod de Spark Connect estaba en **`ImagePullBackOff`** por un permiso de lectura en el
+Artifact Registry. Resuelto, con el motor ya cargando el driver JDBC.
 
 ```bash
+# ⛔ la SA CORRECTA — ver la trampa de abajo
 gcloud artifacts repositories add-iam-policy-binding carbon --location=europe-west1 \
-  --member="serviceAccount:883735825877-compute@developer.gserviceaccount.com" \
+  --member="serviceAccount:gke-node-carbon@trino-k8s.iam.gserviceaccount.com" \
   --role="roles/artifactregistry.reader"
 
 kubectl delete pod carbon-connect-server-0 -n spark
-kubectl get pod carbon-connect-server-0 -n spark -w
 ```
 
-### O revertir, si se prefiere dejarlo para otro momento
+**Estado medido tras el arreglo:**
+
+| | |
+|---|---|
+| `carbon-connect-server-0` | `1/1 Running` con `spark-k8s:4.1.2-carbon1` |
+| `spark-bridge` | `1/1 Ready` · `/readyz` **88 ms** en caliente |
+| jars en `/stackable/spark/jars` | `postgresql-42.7.4.jar` · `carbon-jdbc-provider-1.0.0.jar` |
+| E·3 canary del editor | **VERDE** — lee por Gravitino, la huérfana no aparece |
+
+### ⛔⛔ La trampa: la SA del comando anterior era la EQUIVOCADA
+
+Este handoff traía `883735825877-compute@developer.gserviceaccount.com` (la compute
+default). **Los nodos no corren con ésa**:
 
 ```bash
-kubectl patch sparkconnectserver carbon-connect -n spark --type=merge \
-  -p '{"spec":{"image":{"productVersion":"4.1.2","pullPolicy":"Always"}}}'
-kubectl delete pod carbon-connect-server-0 -n spark
+gcloud container node-pools describe main-pool-4 --cluster=trino-compute-clone \
+  --region=europe-west1 --format="value(config.serviceAccount)"
+#   → gke-node-carbon@trino-k8s.iam.gserviceaccount.com
 ```
 
-⚠️ Revertir **pierde** el driver JDBC y el proveedor de credenciales, que es lo único que
-falta para C·5. La imagen está construida y publicada; el problema es sólo el permiso.
+⭐ El binding a la SA equivocada responde **`Updated IAM policy for repository [carbon]`**
+— un éxito perfecto que no arregla nada. Es el **hallazgo ⑤ del día otra vez** (§2): el
+estado dice que está bien. ⇒ **Un binding de IAM no se da por bueno sin preguntarle al
+node-pool con qué identidad corre.**
+
+### 🏁 Y el bloqueante de C·5 CAYÓ — medido, no razonado
+
+```bash
+kubectl port-forward -n spark svc/spark-bridge 18080:80
+npx dotenv -e .env.local -- npx tsx scripts/ingesta/c5-0-probe-motor.ts
+```
+
+```
+✅ ① el motor contesta        SELECT 1 → 1
+✅ ② driver de PostgreSQL     carga · class org.postgresql.Driver
+✅ ③ proveedor de Carbon      carga · class io.paladio.spark.jdbc.CarbonJdbcConnectionProvider
+✅ ④ control negativo         una clase inexistente SÍ falla ⇒ la sonda distingue
+🏁 VERDE · el bloqueante de C·5 CAYÓ.
+```
+
+⚠️ **Alcance dicho para que el verde no se lea de más**: esto es el **classpath**. Que el
+SPI de Spark *descubra* al proveedor y que la credencial llegue **sólo** lo demuestra una
+lectura JDBC real con `carbon.connection` — y eso es el gate de C·5.
 
 ---
 
@@ -54,7 +81,8 @@ falta para C·5. La imagen está construida y publicada; el problema es sólo el
 | 🏁 **C·2** la gramática de conexiones | 22 tests | `connection-sql.test.ts` |
 | 🏁 **C·3** el vending de la credencial | gate VERDE en vivo | `c3-gate-vending.ts` |
 | 🏁 **C·4** la introspección del origen | VERDE contra un Postgres real | `c4-gate-introspeccion.ts` |
-| 🟡 **C·5** el proveedor JDBC | **construido, sin desplegar** | ver §0 |
+| 🏁 **C·5·0** el proveedor JDBC, **desplegado y cargando** | el motor ya habla JDBC | `c5-0-probe-motor.ts` |
+| 🟡 **C·5** la copia | falta descomposición + compensación | §4 |
 
 **Commits**: `e453987` · `fa95a6d` · `76144c5` · `00a722b` · `45e1b3c` · `aaa3efb` · `71482c2`
 
@@ -103,24 +131,35 @@ escritas · un alta `active` sin miembros · un trinquete verde sobre un alta ro
 | ⚠️ | **`ENABLE_ACCESS_EVENTS` apagado** hace que un gate cuente 0 y no distinga «apagado» de «roto» |
 | ⚠️ | **Cloud Build ya no crea la SA legacy**: hay que pasar `--service-account` explícito |
 | ⚠️ | `--chmod` en `ADD`/`COPY` exige BuildKit; el builder de Cloud Build usa Docker clásico |
+| ⛔⛔ | **Un binding de IAM a la SA equivocada responde «Updated IAM policy»** — y no arregla nada. La identidad de los nodos se le pregunta al **node-pool**, no se supone (§0) |
+| ⛔ | **El puente RECORTA EL CENTRO de la traza** (`…[N caracteres omitidos]…`): la causa raíz de un `SparkException` cae justo ahí. Un gate que busque `ClassNotFoundException` da NO_MEDIDO **con el motor sano** — el recorte del transporte leído como fallo del motor |
+| ⚠️ | El puente topa **`wait_timeout_s` en 50** y responde **422**, que tampoco es un fallo del motor |
 
 ---
 
 ## 4 · ⏭️ Los horizontes
 
 ```
-0. ⛔ LEVANTAR EL EDITOR — el permiso del registry (§0)          ← AHORA
-1. C·5 · la copia: descomposición + compensación                ← con el driver ya dentro
+0. 🏁 LEVANTAR EL EDITOR — el permiso del registry (§0)          ← HECHO
+1. C·5 · la copia: descomposición + compensación                ← AHORA, sin bloqueantes
 2. C·6 · suprimir el tubo de Railway                            ← C·0 dice qué no perder
 3. La UI de Roles: atar/desatar paquetes                        ← verificable en pantalla
 4. Gravitino 1.3.0 (ORTOGONAL): arregla el CTAS del editor      ← exige adaptar la CARA
 5. Reconciliar la base de control                               ← desbloquea separar entornos
 ```
 
-**Lo que C·5 necesita cuando el editor vuelva**: el proveedor ya resuelve la credencial, así
-que queda **la descomposición** (`CREATE TABLE` + carga por lotes) **con compensación** — la
-issue de Gravitino documenta que un `INSERT` fallido tras un `CREATE` deja una tabla **que
-ni se puede borrar**.
+**Lo que C·5 necesita ahora**, de sus tres prerrequisitos quedan **cero bloqueantes**:
+
+| | | |
+|---|---|---|
+| ① el driver en el clúster | 🏁 | `c5-0-probe-motor.ts` VERDE |
+| ② el transporte de la credencial sin ponerla en el SQL | 🏁 | lo resuelve `CarbonJdbcConnectionProvider`: por las opciones viaja `carbon.face.token` (corto, revocable, auditable), **no la contraseña** |
+| ③ la descomposición `CREATE TABLE` + carga **con compensación** | ⏭️ | lo único que queda |
+
+⛔ Y el modo de fallo de ③ sigue igual de vivo: la issue de Gravitino documenta que un
+`INSERT` fallido tras un `CREATE` deja una tabla **que ni se puede borrar**. La regla es la
+de siempre: **la duda no borra** — sólo se compensa cuando el catálogo *confirma* que no
+hay nada.
 
 ⚠️ **Deuda con fecha**: subir a `org:admin` en Clerk LIVE a `lunacorunaspain` y
 `facebookdeveloper98`; si no, el webhook los bajará a viewer en cuanto alguien toque su
@@ -149,6 +188,10 @@ ENABLE_ACCESS_EVENTS=true npx dotenv -e .env.local -- npx tsx scripts/ingesta/c3
 docker run -d --name pg-c4 -e POSTGRES_PASSWORD=c4secret -e POSTGRES_DB=ventas -p 55433:5432 postgres:16
 npx dotenv -e .env.local -- npx tsx scripts/ingesta/c4-gate-introspeccion.ts
 
+# ⭐ ¿el motor habla JDBC? (necesita el port-forward de abajo)
+kubectl port-forward -n spark svc/spark-bridge 18080:80
+npx dotenv -e .env.local -- npx tsx scripts/ingesta/c5-0-probe-motor.ts
+
 # el catálogo, por la CARA (nunca por el upstream: da vacío sin un solo error)
 E3_TABLA=p0_bucket_clientes npx dotenv -e .env.local -- npx tsx scripts/warehouse/e3-canary-editor-gravitino.ts
 npx dotenv -e .env.local -- npx tsx scripts/warehouse/g13-gate-gravitino-13.ts   # diferencial 1.2 vs 1.3
@@ -172,7 +215,9 @@ gcloud builds submit --service-account=projects/trino-k8s/serviceAccounts/883735
 - **Gravitino**: `1.2.0`. El esquema de su base **ya está migrado a 1.3.0** (aditivo y
   compatible, verificado tras dos rollbacks). Backup `pre-upgrade-gravitino-1.3.0`.
 - **Spark**: CR apuntando a `spark-k8s:4.1.2-carbon1` (driver Postgres + proveedor). **Pod
-  caído por el permiso del registry** — §0.
+  EN PIE** y ambas clases cargando — §0.
+- **GKE**: clúster `trino-compute-clone` encendido, 1 nodo. ⚠️ El owner lo apaga de noche:
+  0 nodos ⇒ `503 unconditional drop overload`.
 - `.env.local`: `LAKEHOUSE_OPAQUE_NS_WORKSPACES=*` (estaba vacío y **nada podía nacer** en
   local, fail-closed) · `LAKEHOUSE_ENV=test`.
 - Migración `20261290_connections_securable.sql` **aplicada**.

@@ -280,7 +280,22 @@ Medido aquí el 08-16: una tabla de prueba quedó exactamente así.
 > destino**, más **una copia que falla a propósito en el `INSERT`**: no puede quedar ni
 > una tabla huérfana ni una fila fantasma. El segundo caso es el que vale.
 
-### ⛔⛔ C·5 · BLOQUEADO (2026-08-16) — y la bifurcación que teníamos era FALSA
+### 🏁 C·5 · DESBLOQUEADO (2026-08-16, tarde) — los dos bloqueantes CAYERON
+
+Lo que sigue debajo es **el diagnóstico, que se conserva porque explica el porqué**. El
+estado hoy es otro:
+
+| | bloqueante | estado |
+|---|---|---|
+| ① | Spark no tiene el driver de PostgreSQL | 🏁 `spark-k8s:4.1.2-carbon1` desplegada y **cargando** — `c5-0-probe-motor.ts` VERDE |
+| ② | la credencial iría en el TEXTO del SQL | 🏁 `CarbonJdbcConnectionProvider`: viaja `carbon.face.token`, **no la contraseña** |
+| ③ | la descomposición con compensación | ⏭️ **lo único que queda** |
+
+⭐ Y el ① se cerró con una **imagen custom**, no con `--packages`: el JVM resuelve los
+drivers JDBC al arrancar, así que `--packages` **no sirve** para esto. Lo documenta el
+propio operador de Spark.
+
+### ⛔⛔ El diagnóstico original (2026-08-16, mañana) — y la bifurcación que era FALSA
 
 Se intentó descomponer el CTAS en la puerta. **No queda limpio, y el motivo no es el
 CTAS.** Medido:
@@ -323,13 +338,39 @@ conexión por nombre y pida él la credencial a la cara (que además la auditar�
 
 ### ⏭️ Lo que C·5 necesita, en orden
 
-1. **`org.postgresql:postgresql` en el CR `carbon-connect`** — una línea, pero toca el
-   clúster.
-2. **Decidir el transporte de la credencial** hacia el motor sin ponerla en el SQL.
-3. Sólo entonces: la descomposición `CREATE TABLE` + carga, con su compensación.
+1. 🏁 **El driver en el motor.** No en el CR con `--packages` —eso no funciona para JDBC—
+   sino en una **imagen custom**. Verificado cargando, con control negativo.
+2. 🏁 **El transporte de la credencial.** Resuelto por `CarbonJdbcConnectionProvider`
+   (§ abajo).
+3. ⏭️ **La descomposición** `CREATE TABLE` + carga, con su compensación.
 
 ⚠️ Y 1.3.0 pasa a ser **ortogonal**: mejora el camino Iceberg↔Iceberg y sigue mereciendo
 la pena por eso, pero **no es prerrequisito de la ingesta**.
+
+### ⭐⭐⭐ Cómo se resolvió ②: la credencial no viaja — viaja el DERECHO a pedirla
+
+`CarbonJdbcConnectionProvider` se engancha en el SPI `JdbcConnectionProvider` de Spark, que
+llama a `getConnection` **justo antes** de abrir la conexión al origen. Ése es el único
+instante en el que la credencial hace falta, así que es el único en el que existe.
+
+Por las opciones de la sentencia viajan **cuatro cosas, y ninguna es un secreto del
+cliente**: `carbon.connection`, `carbon.face.url`, `carbon.workspace` y
+`carbon.face.token` — un token **de la cara**, corto, revocable y auditable. El proveedor
+lo canjea contra `/api/connections/credential` en el momento de conectar.
+
+| decisión | por qué |
+|---|---|
+| `canHandle` sólo dice sí con `carbon.connection` | el SPI es **global al proceso**: sin esa marca el plugin secuestraría conexiones JDBC ajenas |
+| **no se cachea** nada | una credencial cacheada convierte el TTL en un adorno; revocar `CONNECTION_USE` tiene que surtir efecto de verdad |
+| `password`/`user`/`token`… en las opciones se **descartan** | misma regla que la gramática de C·2, aplicada donde ya no se puede rechazar la sentencia |
+| el motivo de la cara se propaga **tal cual** | dice «falta `CONNECTION_USE`», que es accionable; un «authentication failed» del driver mandaría a revisar la contraseña cuando el problema es un permiso |
+
+⭐ La diferencia con poner la contraseña en `SparkConf` **no es cosmética**: allí cualquier
+volcado de configuración se la lleva y la única defensa es `spark.redaction.regex`, que es
+una lista de nombres. Un token que además hay que canjear deja el secreto del cliente fuera
+del alcance de un `SET -v`.
+
+⇒ **El invariante de C·3 se mantiene en C·5**, y no por disciplina: por construcción.
 
 ---
 
