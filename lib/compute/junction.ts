@@ -1936,7 +1936,21 @@ const runQueryInner: RunQuery = async (rawSql, principal, opts) => {
   // lectura sin tablas base pero con relación inline»). El workspace sigue siendo el
   // del principal, así que el token del motor no queda indeterminado.
   const soloMetadata = entries.length === 0 && relacionesInlineUsadas > 0;
-  if (entries.length === 0 && !soloMetadata) {
+  // ⭐⭐⭐ F·1 · Y una consulta PURAMENTE FEDERADA tampoco tiene tablas base, por el
+  // mismo motivo estructural: todas sus fuentes son relaciones de la SESIÓN DEL MOTOR
+  // —vistas JDBC temporales— que el llamante ya declaró con `fuentesDeMotor`.
+  //
+  // ⚠️ Rechazarla habría dejado la federación a medias de la peor forma: el JOIN mixto
+  // funcionaba (hay una tabla del Warehouse que identificar) y el `SELECT * FROM
+  // <conexión>.…` a secas no. Medido en `f1-gate-federacion.ts`.
+  //
+  // ⛔ Y no abre un agujero de tenencia, que es lo que esta guarda protege: el token
+  // del motor sigue siendo el del PRINCIPAL —igual que en `soloMetadata`—, las vistas
+  // viven en la sesión de SU inquilino, y la conexión de la que salen ya pasó por
+  // `CONNECTION_USE`. Lo que la guarda impide es que el motor conteste con las tablas
+  // de todos los inquilinos; aquí no hay ninguna tabla del motor que contestar.
+  const soloFederado = entries.length === 0 && (opts?.fuentesDeMotor?.length ?? 0) > 0;
+  if (entries.length === 0 && !soloMetadata && !soloFederado) {
     throw new QueryRejectedError(
       'no-tables',
       'No se identificó ninguna tabla del Warehouse en la query.',

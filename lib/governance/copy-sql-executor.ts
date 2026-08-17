@@ -54,7 +54,10 @@ import { compensateIfPhantom } from './table-materialise';
 import type { PrincipalRef } from './privilege';
 import type { ResultadoConexion } from './connection-sql-executor';
 import { runQuery } from '@/lib/compute/junction';
-import { bridgeUrl, firmarToken } from '@/lib/compute/engines/spark';
+import {
+  fontaneria, sentenciaDeVista, nombreDeVista, q, lit, LOTE_FILAS,
+  type ContextoDeMotor,
+} from './jdbc-vista';
 
 /** `null` = ni tiene la forma · `noEsConexion` = la tiene, pero no hay tal conexión. */
 export type ResultadoCopia = { noEsConexion: true } | ResultadoConexion;
@@ -67,42 +70,11 @@ const falla = (error: string): ResultadoConexion => ({ ok: false, error });
 // los dominios de usuario— y su modo de fallo natural es un `default: STRING` que copia
 // una columna mal y no lo dice. La mejor lista de tipos es la que no hay que mantener.
 
-/**
- * ⭐⭐ FONTANERÍA DEL MOTOR — las sentencias que no nombran nada del Warehouse.
- *
- * `CREATE TEMPORARY VIEW` y `DESCRIBE` sobre esa vista **no tocan ningún objeto
- * gobernable**: son estado de sesión. `runQuery` las rechaza con *«no se identificó
- * ninguna tabla del Warehouse»*, y hace bien — su trabajo es resolver y autorizar
- * objetos, y aquí no hay ninguno que resolver.
- *
- * ⛔⛔ **Y esto NO es un camino paralelo por debajo de la puerta.** Lo que se autoriza
- * en esta fase ya está autorizado: `CONNECTION_USE` se comprobó arriba, y la credencial
- * la sigue emitiendo la cara —contra la persona— en el instante de conectar. Lo
- * gobernable de la copia —crear la tabla destino y escribir en ella— pasa por
- * `runQuery`, sin excepción.
- *
- * ⚠️ **AFINIDAD DE SESIÓN**: la vista es TEMPORAL, así que el `INSERT` posterior sólo
- * la ve si cae en la misma sesión de Spark. El puente agrupa por INQUILINO (LRU 8), así
- * que las tres sentencias de una copia comparten sesión — es la misma propiedad que B9
- * midió para `USE`. No es un supuesto cómodo: es el motivo de que el gate cuente las
- * filas en el destino en vez de fiarse de que el `INSERT` no diera error.
- */
-async function fontaneria(sql: string, workspaceId: string, userId: string): Promise<Array<unknown[]>> {
-  const base = bridgeUrl();
-  const secreto = process.env.SPARK_BRIDGE_JWT_SECRET ?? '';
-  if (!base || !secreto) throw new Error('el puente no está configurado (SPARK_BRIDGE_URL/SECRET)');
-  const res = await fetch(`${base}/v1/statements`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', authorization: `Bearer ${firmarToken(workspaceId, userId, secreto)}` },
-    body: JSON.stringify({ statement: sql, wait_timeout_s: 45 }),
-    signal: AbortSignal.timeout(120_000),
-  });
-  if (!res.ok) throw new Error(`el motor rechazó la petición: HTTP ${res.status}`);
-  const c = await res.json() as { status: string; error?: string; result?: { rows?: unknown[][] } };
-  if (c.status === 'FAILED') throw new Error(String(c.error ?? 'sin motivo'));
-  if (c.status !== 'SUCCEEDED') throw new Error(`estado no terminal: ${c.status}`);
-  return (c.result?.rows ?? []) as Array<unknown[]>;
-}
+// ⭐ La FONTANERÍA y la construcción de la vista JDBC vivían aquí, y **se han movido
+// a `jdbc-vista.ts`**: resultó que no eran de la copia sino de cualquier operación que
+// necesite que el motor lea del origen —copiar, consultar sin copiar, metadata-only—.
+// Dos copias serían dos sitios donde olvidar `connectionProvider` o `fetchsize`.
+
 
 /**
  * ⭐⭐ LOTES Y PARALELISMO — la capacidad que el censo de C·0 daba por cubierta en C·5.
@@ -118,17 +90,12 @@ async function fontaneria(sql: string, workspaceId: string, userId: string): Pro
  * propósito**: un umbral fijo alto haría que ningún gate ejercitara nunca el camino
  * particionado, y un camino que no se ejercita no está probado, está escrito.
  */
-const LOTE_FILAS = Number(process.env.C5_LOTE_FILAS ?? 10_000);
 const PARTICIONES = Number(process.env.C5_PARTICIONES ?? 4);
 const RANGO_MINIMO = Number(process.env.C5_FANOUT_MIN_RANGO ?? 100_000);
 
 /** Los tipos de Spark sobre los que Spark sabe particionar por rangos. */
 const PARTICIONABLE = /^(tinyint|smallint|int|integer|bigint|date|timestamp)$/i;
 
-/** Un identificador para el SQL del motor. */
-const q = (s: string) => `\`${s.replace(/`/g, '')}\``;
-/** Un literal para las OPTIONS. ⚠️ Nunca recibe un secreto — ver la cabecera. */
-const lit = (s: string) => `'${String(s).replace(/'/g, "''")}'`;
 
 /**
  * ⭐⭐ La copia entera: autoriza, lee el esquema, crea, carga y compensa.
@@ -189,7 +156,7 @@ export async function ejecutarCopia(
   //
   // ⚠️ C·4 (`SHOW TABLES IN <conn>`) sigue conectándose desde la puerta, y ahí es
   // correcto: eso es NAVEGAR metadata sin motor. Son dos necesidades distintas.
-  const vista = `c5_src_${Math.random().toString(36).slice(2, 10)}`;
+  const vista = nombreDeVista('c5_src');
   // ⚠️ `let`: si el fan-out procede, la lectura pasa a una vista PARTICIONADA distinta.
   let vistaLectura = vista;
   const dbtable = c.donde
@@ -198,42 +165,20 @@ export async function ejecutarCopia(
     ? `(SELECT * FROM ${c.esquemaOrigen}.${c.tablaOrigen} WHERE ${c.donde}) AS src`
     : `${c.esquemaOrigen}.${c.tablaOrigen}`;
 
-  const urlJdbc = `jdbc:postgresql://${cred.destino.host}:${cred.destino.port}/${cred.destino.database}`;
-
-  /**
-   * Una vista JDBC sobre el origen. `extra` añade el particionado cuando procede.
-   *
-   * ⛔ `CREATE TEMPORARY VIEW`, **sin `OR REPLACE`** — y no es estilo. Medido: el
-   * guardián del editor bloquea `CREATE OR REPLACE` para que nadie reemplace una tabla
-   * del Warehouse con datos dentro, y lo decide **por el TEXTO**, así que también mata
-   * una vista TEMPORAL, que no es una tabla ni tiene datos que perder. El nombre lleva
-   * sufijo aleatorio, así que no hay nada que reemplazar.
-   */
+  // El contexto del motor, uno para toda la copia.
+  const motor: ContextoDeMotor = {
+    workspaceId: ctx.workspaceId, userId: ctx.principal.id,
+    faceUrl: ctx.faceUrl, token: ctx.token,
+  };
   const vistaJdbc = (nombre: string, tabla: string, extra = ''): string =>
-    `CREATE TEMPORARY VIEW ${q(nombre)} USING jdbc OPTIONS (` +
-    `url ${lit(urlJdbc)}, ` +
-    `dbtable ${lit(tabla)}, ` +
-    `driver 'org.postgresql.Driver', ` +
-    // ⛔⛔⛔ EL TECHO DE RAM, y es lo menos evidente de todo este fichero: **pgjdbc, por
-    // defecto, se trae el resultado ENTERO a memoria** antes de devolver la primera
-    // fila. Sin `fetchsize` no hay «streaming por lotes» que valga — hay un `OutOfMemory`
-    // esperando a la primera tabla grande, y no falla en las pruebas porque las tablas
-    // de prueba son pequeñas. Es la capacidad que el censo de C·0 llamó «streaming por
-    // lotes con techo de RAM» y daba por cubierta.
-    `fetchsize ${lit(String(LOTE_FILAS))}, ` +
-    // ⛔⛔ Obligatorio: sin esto Spark ve DOS proveedores y aborta. Ver la cabecera.
-    `connectionProvider 'carbon', ` +
-    `\`carbon.connection\` ${lit(c.conexion)}, ` +
-    `\`carbon.face.url\` ${lit(ctx.faceUrl)}, ` +
-    `\`carbon.workspace\` ${lit(ctx.workspaceId)}, ` +
-    `\`carbon.face.token\` ${lit(ctx.token)}${extra})`;
+    sentenciaDeVista({ nombre, conexion: c.conexion, dbtable: tabla, destino: cred.destino, extra }, motor);
 
   const crearVista = vistaJdbc(vista, dbtable);
 
   let columnas: Array<{ nombre: string; tipo: string }>;
   try {
-    await fontaneria(crearVista, ctx.workspaceId, ctx.principal.id);
-    const filasD = await fontaneria(`DESCRIBE ${q(vista)}`, ctx.workspaceId, ctx.principal.id);
+    await fontaneria(crearVista, motor);
+    const filasD = await fontaneria(`DESCRIBE ${q(vista)}`, motor);
     columnas = filasD
       .map((v) => ({ nombre: String(v[0] ?? ''), tipo: String(v[1] ?? '') }))
       // `DESCRIBE` añade secciones (`# Partition Information`, filas vacías) que no son
@@ -278,8 +223,8 @@ export async function ejecutarCopia(
         vistaJdbc(vistaB,
           `(SELECT min(${colPart.nombre}) AS lo, max(${colPart.nombre}) AS hi ` +
           `FROM ${c.esquemaOrigen}.${c.tablaOrigen}${filtro}) AS b`),
-        ctx.workspaceId, ctx.principal.id);
-      const b = (await fontaneria(`SELECT lo, hi FROM ${q(vistaB)}`, ctx.workspaceId, ctx.principal.id))[0];
+        motor);
+      const b = (await fontaneria(`SELECT lo, hi FROM ${q(vistaB)}`, motor))[0];
       const lo = b?.[0];
       const hi = b?.[1];
       // ⚠️ Tabla vacía (`null`) o rango pequeño ⇒ un solo lector. Abrir cuatro
@@ -307,7 +252,7 @@ export async function ejecutarCopia(
   if (!c.soloEstructura && particionado) {
     const vistaP = `${vista}_p`;
     try {
-      await fontaneria(vistaJdbc(vistaP, dbtable, particionado), ctx.workspaceId, ctx.principal.id);
+      await fontaneria(vistaJdbc(vistaP, dbtable, particionado), motor);
       vistaLectura = vistaP;
     } catch {
       // Igual que arriba: se sigue con la vista sin particionar.
