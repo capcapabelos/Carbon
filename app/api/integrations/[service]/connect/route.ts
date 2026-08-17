@@ -7,6 +7,7 @@ import crypto from 'crypto';
 import { requirePermission } from '@/lib/graphs/auth';
 // RLS-aware client — Postgres enforces tenant isolation per Clerk JWT.
 import { supabaseRLS as supabaseAdmin } from '@/lib/db/supabase-rls';
+import { provisionarConexion } from '@/lib/governance/connection-provision';
 
 interface ServiceConfig {
   name: string;
@@ -860,6 +861,33 @@ export async function POST(
         }
       } catch (epErr: any) {
         console.warn(`[API] ${service} connect — egress policy link failed (non-fatal):`, epErr.message);
+      }
+    }
+
+    // ─── ⭐⭐⭐ W·1 · EL SECURABLE DE LA CONEXIÓN ──────────────────────
+    //
+    // La credencial ya está guardada y cifrada arriba. Lo que se crea aquí es la
+    // entidad GOBERNABLE que la apunta: con dueño, tenencia y privilegios propios.
+    // Sin ella el origen sale en el Catalog Explorer —que lee integraciones— pero
+    // `SELECT * FROM «conexión».esquema.tabla` no resuelve, y el usuario ve «tabla
+    // que no existe» sin ninguna pista de por qué. Medido: 0 securables, 10
+    // credenciales.
+    //
+    // ⛔ NO mueve el secreto: `connections` no tiene columna donde quepa uno.
+    // ⚠️ Best-effort como el resto de esta cola, pero **ruidoso**: si falla, el
+    // origen queda sin gobernar y hay que saberlo. Se repara con
+    // `scripts/warehouse/w1-backfill-conexiones.ts`.
+    if (sourceName) {
+      const alta = await provisionarConexion({
+        workspaceId, userId, service, credentialId: credential.id,
+        nombre: String(sourceName).trim(),
+        host: credentials.host, port: credentials.port, database: credentials.database,
+      }).catch((e: unknown) => ({ creada: false as const, motivo: 'error' as const, detalle: String(e) }));
+      if (!alta.creada && alta.motivo !== 'tipo-no-soportado' && alta.motivo !== 'ya-existe') {
+        console.error(
+          `[W1] 🛑 origen SIN SECURABLE · service=${service} cred=${credential.id} ` +
+          `motivo=${alta.motivo} ${alta.detalle ?? ''} — no se podrá consultar por SQL hasta repararlo`,
+        );
       }
     }
 
