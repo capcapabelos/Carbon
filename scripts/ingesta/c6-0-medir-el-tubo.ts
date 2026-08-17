@@ -38,8 +38,12 @@ const SUBSISTEMAS: Array<{ nombre: string; patron: string; que: string }> = [
     que: 'Oracle LogMiner + redo parser, snapshots MySQL/Oracle, pollers' },
   { nombre: 'Polling workers (por origen)', patron: 'lib/workers/polling',
     que: 'un worker por tipo de origen: postgres, mysql, oracle, sqlserver, s3, azure, dynamo, hubspot, excel' },
-  { nombre: 'Orquestación del polling', patron: 'lib/triggers|lib/queues/polling',
-    que: 'manager, worker y definiciones de cola' },
+  // ⚠️ `lib/triggers/polling-*` estaba aquí y NO es el tubo: es la cola
+  // `trigger-polling` de los workflows del canvas, sin una sola referencia a
+  // `datasets` ni al writer. Lo cazó el trinquete al dar un falso positivo, y
+  // había inflado este censo en 27 ficheros y 2.348 líneas de otra cosa.
+  { nombre: 'Colas de ingesta', patron: 'lib/queues/polling-definitions',
+    que: 'las colas por origen que el scheduler llenaba' },
   { nombre: 'Sync workers (otros planos)', patron: 'lib/workers/(iceberg|edc)|lib/workers/cdc-sync-worker',
     que: 'sincronización a Iceberg y al conector EDC' },
   { nombre: 'Cara HTTP del CDC', patron: 'app/api/cdc-syncs',

@@ -26,18 +26,8 @@ import { startRestapiWebhooksWorker } from '../lib/workers/restapi-webhooks-work
 // ============================================================================
 // POLLING WORKERS (Databases)  (v6.0: Supabase removed — use PostgreSQL adapter directly)
 // ============================================================================
-import {
-  createOraclePollingWorker, createMySQLPollingWorker, createPostgreSQLPollingWorker,
-  createSQLServerPollingWorker, createDynamoDBPollingWorker, createS3PollingWorker,
-} from '../lib/workers/polling';
-
-// v4.6: Microsoft services
-import { createExcelPollingWorker } from '../lib/workers/polling/excel-polling-worker';
-import { createAzurePollingWorker } from '../lib/workers/polling/azure-polling-worker';
-
-// v5.0: HubSpot migrated from standalone hubspot-worker.ts (data_signals path)
-// to the unified BasePollingWorker pattern (dataset_rows path).
-import { createHubSpotPollingWorker } from '../lib/workers/polling/hubspot-polling-worker';
+// ⛔ C·6 · los 9 polling workers del tubo ya NO se importan. Un import vivo deja
+// el tubo alcanzable desde el arranque — lo vigila `npm run check:sin-tubo`.
 
 // ============================================================================
 // INTELLIGENCE & SYSTEM WORKERS
@@ -190,29 +180,21 @@ import {
 // CDC SYNC ENGINE — Phase A (BullMQ activation worker: slot/publication +
 // initial snapshot) + Phase B (leader-elected persistent pgoutput WAL tail)
 // ============================================================================
-import {
-  startCdcSyncWorker,
-  stopCdcSyncWorker,
-} from '../lib/workers/cdc-sync-worker';
-import {
-  startCdcManager,
-  stopCdcManager,
-} from '../lib/workers/cdc/cdc-manager';
-import {
-  startCdcPoller,
-  stopCdcPoller,
-} from '../lib/workers/cdc/cdc-poller';
+// ⛔ C·6 · el motor CDC tampoco. Medido: `cdc_syncs` y `cdc_sync_runs` a CERO —
+// 3.283 líneas (Oracle LogMiner, parser de redo, snapshots) que NUNCA se ejecutaron.
 
 // ============================================================================
 // POLLING SCHEDULER
 // ============================================================================
-import { startPollingScheduler, stopPollingScheduler } from '../lib/workers/polling/polling-scheduler';
+// ⛔ C·6 · el scheduler del tubo ya no se importa. Dejarlo importado mantendría
+// el tubo ALCANZABLE desde el arranque, que es justo lo que el trinquete
+// `check:sin-tubo` vigila.
 
 // ============================================================================
 // INFRASTRUCTURE
 // ============================================================================
 import { closeAllQueues } from '../lib/queues/definitions';
-import { closeAllPollingQueues } from '../lib/queues/polling-definitions';
+// ⛔ C·6 · no se importan las colas del tubo: no queda ninguna que cerrar.
 import { closeRedisConnection, checkRedisHealth } from '../lib/queues/redis';
 import { closeNeo4jDriver } from '../lib/db/neo4j';
 import { workerDb } from '../lib/db/worker-pool';
@@ -416,26 +398,48 @@ async function startWorkers(): Promise<void> {
     workers.push(startOutlookWebhookWorker());
     workers.push(startRestapiWebhooksWorker());
 
-    // ── POLLING WORKERS (Databases) ── (v6.0: Supabase removed)
-    console.log('\n🔄 Starting Polling Workers...');
-    if (CONFIG.ENABLE_ORACLE_POLLING) { const w = createOraclePollingWorker(); pollingWorkers.push(w); }
-    if (CONFIG.ENABLE_MYSQL_POLLING) { const w = createMySQLPollingWorker(); w.start(); pollingWorkers.push(w); }
-    if (CONFIG.ENABLE_POSTGRESQL_POLLING) { const w = createPostgreSQLPollingWorker(); w.start(); pollingWorkers.push(w); }
-    if (CONFIG.ENABLE_SQLSERVER_POLLING) { const w = createSQLServerPollingWorker(); w.start(); pollingWorkers.push(w); }
-    if (CONFIG.ENABLE_DYNAMODB_POLLING) { const w = createDynamoDBPollingWorker(); w.start(); pollingWorkers.push(w); }
-
-    // v4.6: Microsoft polling workers
-    if (CONFIG.ENABLE_EXCEL_POLLING) { const w = createExcelPollingWorker(); w.start(); pollingWorkers.push(w); }
-    if (CONFIG.ENABLE_AZURE_POLLING) { const w = createAzurePollingWorker(); w.start(); pollingWorkers.push(w); }
-
-    // Amazon S3 polling worker (object storage → dataset)
-    if (CONFIG.ENABLE_S3_POLLING) { const w = createS3PollingWorker(); w.start(); pollingWorkers.push(w); }
-
-    // v5.0: HubSpot ahora vive en el patrón polling unificado (dataset_rows).
-    // Honor el flag ENABLE_HUBSPOT_WORKER para no romper deployments existentes.
-    if (CONFIG.ENABLE_HUBSPOT_WORKER) { const w = createHubSpotPollingWorker(); w.start(); pollingWorkers.push(w); }
-
-    if (pollingWorkers.length === 0) workerLogger.info('No polling workers enabled');
+    // ═══════════════════════════════════════════════════════════════════════
+    // ⛔⛔⛔ C·6 · EL TUBO DE INGESTA, SUPRIMIDO (2026-08-16)
+    // ═══════════════════════════════════════════════════════════════════════
+    //
+    // Aquí arrancaban los polling workers (oracle, mysql, postgresql, sqlserver,
+    // dynamodb, excel, azure, s3, hubspot) y el scheduler que les daba trabajo.
+    // **Ya no.** La ingesta entra por la PUERTA, como una escritura más:
+    //
+    //     CREATE CONNECTION …                       (C·2)
+    //     SHOW SCHEMAS/TABLES IN <conexión>         (C·4)
+    //     CREATE TABLE t AS SELECT * FROM <conn>.…  (C·5 · copia)
+    //     CREATE TABLE t LIKE <conn>.…              (C·5 · sólo estructura)
+    //
+    // ── POR QUÉ SE SUPRIME Y NO SE APAGA CON UN FLAG ───────────────────────
+    //
+    // Un flag deja creer que volver a encenderlo funciona. **No funciona**: el camino
+    // de escritura del tubo pide a Lakekeeper un warehouse por inquilino que dejó de
+    // existir con el modelo *pool* (migración `20261274`). Lleva roto desde el
+    // ~2026-08-11. Encenderlo otra vez no ingiere: **produce fantasmas**.
+    //
+    // ── ⭐⭐⭐ Y NO ESTABA DORMIDO: ESTABA FALLANDO ─────────────────────────
+    //
+    // Medido en `c6-0-medir-el-tubo.ts`: 55 datasets con datos —el último del 11-ago—
+    // y **7 fantasmas** (0 filas, sin namespace), **el último del 16-ago**. El último
+    // fallo era MÁS RECIENTE que la última escritura buena. Cada intento ocupaba un
+    // nombre, dejaba una fila que nadie reconciliaba, y le enseñaba al usuario un
+    // dataset vacío como si la ingesta hubiera funcionado.
+    //
+    // ── LO QUE SE PIERDE, DICHO SIN ADORNOS ────────────────────────────────
+    //
+    // · **El incremental**: cursor, estrategia, upsert, checkpoint y programación. Son
+    //   UNA cosa, no cinco — y **nunca funcionó**: `cdc_syncs` y `cdc_sync_runs` están
+    //   a CERO. No se pierde una capacidad; se hereda una deuda con el alcance medido.
+    // · **8 orígenes** (mysql, oracle, sqlserver, s3, azure, dynamo, hubspot, excel).
+    //   ⚠️ Ninguno ha escrito nunca: los 55 datasets con datos son TODOS de postgres.
+    //
+    // Censo completo: `docs/architecture/ingesta-c6-medida-del-tubo.md`.
+    // El trinquete que impide que vuelva: `npm run check:sin-tubo`.
+    // ═══════════════════════════════════════════════════════════════════════
+    workerLogger.info(
+      'ingesta: el tubo de polling está SUPRIMIDO (C·6) — entra por la puerta, ver docs/architecture/ingesta-c6-medida-del-tubo.md',
+    );
 
     // ── CLOUD API WORKERS ──
     // v5.0: HubSpot migrated out of this section into the polling pipeline.
@@ -577,18 +581,9 @@ async function startWorkers(): Promise<void> {
       }
     }
 
-    // ── CDC SYNC ENGINE (activation worker + leader-elected WAL-tail manager) ──
-    if (CONFIG.ENABLE_CDC) {
-      console.log('\n📡 Starting CDC Sync Engine...');
-      try {
-        cdcSyncWorkerInstance = startCdcSyncWorker();
-        startCdcManager();
-        startCdcPoller();
-        workerLogger.info('CDC Sync Engine started (snapshot worker + pgoutput WAL tail + SQL Server/Oracle pollers)');
-      } catch (err: any) {
-        workerLogger.error({ error: err.message }, 'Failed to start CDC Sync Engine');
-      }
-    }
+    // ⛔⛔ C·6 · EL MOTOR CDC, SUPRIMIDO. Nunca se ejecutó: `cdc_syncs` y
+    // `cdc_sync_runs` están a CERO. No es código poco usado, es código SIN USAR —
+    // y mantenerlo arrancando daba exactamente la impresión contraria.
 
     // ── DATASPACE SYNC (Fase 3) ──
     if (CONFIG.ENABLE_DATASPACE_SYNC) {
@@ -744,7 +739,7 @@ async function shutdown(): Promise<void> {
   try {
     if (statusIntervalId) { clearInterval(statusIntervalId); statusIntervalId = null; }
     if (metricsCollectionCleanup) metricsCollectionCleanup();
-    stopPollingScheduler();
+    // ⛔ C·6 · no hay scheduler que parar: el tubo está suprimido.
 
  
 
@@ -824,14 +819,7 @@ async function shutdown(): Promise<void> {
       workerLogger.info('Schedule Update Poller stopped');
     }
 
-    // CDC Sync Engine
-    if (cdcSyncWorkerInstance || CONFIG.ENABLE_CDC) {
-      workerLogger.info('Shutting down CDC Sync Engine...');
-      await stopCdcManager();
-      await stopCdcPoller();
-      if (cdcSyncWorkerInstance) { await stopCdcSyncWorker(cdcSyncWorkerInstance); cdcSyncWorkerInstance = null; }
-      workerLogger.info('CDC Sync Engine stopped');
-    }
+    // ⛔ C·6 · no hay motor CDC que apagar: está suprimido.
 
     // Dataspace Sync (Fase 3)
     if (edcSyncWorkerInstance) {
@@ -913,7 +901,7 @@ async function shutdown(): Promise<void> {
     }));
 
     await closeAllQueues();
-    await closeAllPollingQueues();
+    // ⛔ C·6 · sin polling workers no hay colas del tubo abiertas que cerrar.
 
     await workerDb.shutdown();
     workerLogger.info('Worker DB pool drained');

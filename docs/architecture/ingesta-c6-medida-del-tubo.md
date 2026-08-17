@@ -6,13 +6,21 @@
 
 ---
 
-## 1 · La superficie · **85 ficheros · 11 839 líneas**
+## 1 · La superficie · **59 ficheros · 9 711 líneas**
+
+> ⚠️ **CORREGIDO.** La primera medida dijo *85 ficheros / 11 839 líneas* porque contaba
+> `lib/triggers/polling-*` como orquestación del tubo. **No lo es**: es la cola
+> `trigger-polling` de los **workflows del canvas**, sin una sola referencia a `datasets`
+> ni al writer. Lo cazó el trinquete al dar un falso positivo sobre
+> `canvas-workflows/[id]/activate` — **27 ficheros y 2 348 líneas de otra funcionalidad**.
+> ⭐ Un censo que se equivoca de frontera cuenta de más, y contar de más para justificar
+> un borrado es la peor manera de equivocarse.
 
 | subsistema | fich. | líneas |
 |---|---|---|
 | CDC (log de replicación) — Oracle LogMiner, redo parser, snapshots | 34 | 3 283 |
 | Polling workers (uno por origen: pg, mysql, oracle, sqlserver, s3, azure, dynamo, hubspot, excel) | 16 | 5 516 |
-| Orquestación del polling (manager, worker, colas) | 27 | 2 348 |
+| Colas de ingesta (las que el scheduler llenaba) | 1 | 220 |
 | Sync workers (Iceberg, EDC) | 2 | 245 |
 | Cara HTTP del CDC | 4 | 283 |
 | Perfiles y disparadores | 2 | 164 |
@@ -121,7 +129,29 @@ otro origen ha escrito nunca.
 
 ---
 
-## 5 · ⏭️ Lo que este censo NO contesta
+## 5 · 🏁 EL CORTE (2026-08-16)
+
+El tubo está **suprimido**, no apagado con un flag — un interruptor deja creer que
+volver a encenderlo funciona, y **no funciona**: reactivarlo no ingiere, produce
+fantasmas.
+
+| | |
+|---|---|
+| `scripts/start-workers.ts` | ya **no importa ni arranca** los 9 polling workers, el scheduler ni el motor CDC |
+| colas del tubo | no se abren, así que no hay ninguna que cerrar |
+| trinquete | `npm run check:sin-tubo` — **verde**, 3 985 ficheros mirados |
+
+⭐ **Lo que el trinquete vigila es la ALCANZABILIDAD, no la existencia.** Borrar 9 711
+líneas es otra entrega; exigirlo aquí obligaría a desactivar el trinquete hasta hacerlo,
+y un trinquete desactivado no vigila nada.
+
+⚠️ Y **`import type` no cuenta**: se borra al compilar, no arrastra código y no puede
+ejecutar una ingesta. Prohibirlo habría obligado a duplicar `PartitionPlan` y
+`PartitionOutcome` para complacer al vigilante — empeorar el código por el trinquete.
+
+---
+
+## 6 · ⏭️ Lo que este censo NO contesta
 
 - **Qué se rompe al borrar.** Eso lo dice el trinquete de C·6·1: debe fallar si alguien
   vuelve a llamar al writer desde el camino de ingesta.
