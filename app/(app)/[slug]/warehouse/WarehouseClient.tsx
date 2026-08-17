@@ -14,11 +14,13 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useOrganization, UserButton } from '@clerk/nextjs';
+import { useOrganization, useUser, UserButton } from '@clerk/nextjs';
+import { useIntegrationStatus } from '@/hooks/useIntegrationStatus';
+import { IntegrationRegistry } from '@/app/(app)/[slug]/integraciones/lib/registry';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Modal, IconButton, ActionableNotification, SkeletonText } from '@carbon/react';
-import { Db2Database, Settings, Notification } from '@carbon/icons-react';
+import { Settings, Notification, BareMetalServer, TreeView } from '@carbon/icons-react';
 import { useWorkspaceSlug } from '@/lib/workspace/useWorkspaceSlug';
 import { buildWorkspacePath, getAppRootUrl } from '@/lib/workspace/url';
 import { platformNavHref } from '@/lib/workspace/openInWorkspaceShell';
@@ -50,21 +52,29 @@ import {
   usePatchDataset,
 } from './hooks/useWarehouseMutations';
 import WarehouseTreeSidebar from './components/WarehouseTreeSidebar';
-import WarehouseHome from './components/WarehouseHome';
+import RubixChatPanel from './components/RubixChatPanel';
 import CreateSchemaModal from './components/CreateSchemaModal';
 import CreateCatalogModal from './components/CreateCatalogModal';
 import CatalogDetail from './components/CatalogDetail';
 import SchemaDetail from './components/SchemaDetail';
 import ItemDetail from './components/ItemDetail';
+import ConnectionDetail from './components/ConnectionDetail';
 import styles from './warehouse.module.css';
 
-const TOPBAR_ICON_COLOR = '#a0522d';
-const TOPBAR_ICON_BG = '#f7e9e2';
+// Rust sobre crema pálido, mismo criterio que el resto de iconos de
+// AppTopBar (color sólido + fondo pálido del mismo family). El icono es
+// <BareMetalServer/> de @carbon/icons-react — pila de barras, no el bloque
+// único de <DataBase/> (antes <Catalog/>, y antes de eso el iceberg de
+// public/logos/icecataloglogo.svg).
+const TOPBAR_ICON_COLOR = '#9C4A2E';
+const TOPBAR_ICON_BG = '#F5E1D3';
 const DATASET_COLOR = '#2D8659';
 const UNSTRUCTURED_COLOR = '#8A9BA8';
 
 function selectionCatalogId(selection: WarehouseSelection): string | null {
-  return selection.kind === 'home' ? null : selection.catalogId;
+  return selection.kind === 'catalog' || selection.kind === 'schema' || selection.kind === 'item'
+    ? selection.catalogId
+    : null;
 }
 
 export default function WarehouseClient() {
@@ -73,6 +83,21 @@ export default function WarehouseClient() {
   const searchParams = useSearchParams();
   const qc = useQueryClient();
   const { organization } = useOrganization();
+  const { user } = useUser();
+  const { credentialsByService } = useIntegrationStatus(user?.id);
+  const connections = useMemo(
+    () => Object.entries(credentialsByService).flatMap(([serviceType, instances]) =>
+      instances.map((inst) => ({
+        id: inst.id,
+        name: inst.name || IntegrationRegistry.getById(serviceType)?.name || serviceType,
+        serviceType,
+        credentialType: inst.credentialType,
+        connected: inst.connected,
+        lastUsed: inst.lastUsed,
+      }))),
+    [credentialsByService],
+  );
+  const connectionById = useMemo(() => new Map(connections.map((c) => [c.id, c])), [connections]);
   const orgLabel = organization?.name || 'Personal';
 
   const { data: treeData, isLoading: treeLoading, isError: treeIsError, error: treeError, query: treeQuery } = useWarehouseTree();
@@ -90,6 +115,7 @@ export default function WarehouseClient() {
 
   const [selection, setSelection] = useState<WarehouseSelection>({ kind: 'home' });
   const [sidebarExpanded, setSidebarExpanded] = usePersistedSidebarExpanded();
+  const [rubixOpen, setRubixOpen] = useState(false);
 
   const [creatingCatalog, setCreatingCatalog] = useState<{ name: string; busy: boolean } | null>(null);
   const [renaming, setRenaming] = useState<{ target: TreeTarget; value: string; busy: boolean } | null>(null);
@@ -142,6 +168,7 @@ export default function WarehouseClient() {
         : undefined;
   const currentItem = selection.kind === 'item' ? itemById.get(selection.itemId)?.item : undefined;
   const currentItemKind: WarehouseItemKind | null = selection.kind === 'item' ? selection.itemKind : null;
+  const currentConnection = selection.kind === 'connection' ? connectionById.get(selection.connectionId) : undefined;
 
   const itemDatasetId = selection.kind === 'item' ? selection.itemId : null;
   const { data: itemData } = useWarehouseItem(itemDatasetId);
@@ -266,6 +293,12 @@ export default function WarehouseClient() {
     setCatalogModalError(null);
     setCatalogModal({ existingNames: catalogs.map((c) => c.name) });
   }, [catalogs]);
+
+  // "New connection" hands off to Integrations' source wizard — same first
+  // step as connecting a source there, not a separate flow.
+  const openNewConnection = useCallback(() => {
+    router.push(buildWorkspacePath(slug, '/integraciones?view=new-source'));
+  }, [router, slug]);
   const handleSubmitCatalog = useCallback(
     async (name: string, comment: string) => {
       setCatalogModalError(null);
@@ -381,8 +414,10 @@ export default function WarehouseClient() {
     });
   }, [currentItem, assetKind, itemName, currentCatalog, currentSchema, orgLabel, router, slug]);
 
-  const onOpenSqlConsole = useCallback(() => {
-    openWorkspaceShellTab(router, slug, { type: 'sql-editor', label: 'SQL Editor' });
+  // ⭐ Acepta un SQL opcional: pulsar una TABLA de una conexión abre el editor con
+  // el `SELECT` ya escrito. Sin argumento se comporta como siempre (editor vacío).
+  const onOpenSqlConsole = useCallback((query?: string) => {
+    openWorkspaceShellTab(router, slug, { type: 'sql-editor', label: 'SQL Editor', ...(query ? { query } : {}) });
   }, [router, slug]);
 
   const onOpenJupyter = useCallback(async () => {
@@ -468,15 +503,6 @@ export default function WarehouseClient() {
     });
   }, [currentItem, currentItemKind, itemName, currentSchema, descriptorSchema, router, slug]);
 
-  const topBarLabel =
-    selection.kind === 'home'
-      ? 'Warehouse Manager'
-      : selection.kind === 'catalog'
-        ? `Warehouse Manager / ${currentCatalog?.name ?? ''}`
-        : selection.kind === 'schema'
-          ? `Warehouse Manager / ${currentCatalog?.name ?? ''} / ${currentSchema?.name ?? ''}`
-          : `Warehouse Manager / ${currentCatalog?.name ?? ''} / ${currentSchema?.name ?? ''} / ${itemName}`;
-
   return (
     <>
       <PlatformSidebar
@@ -494,11 +520,11 @@ export default function WarehouseClient() {
       >
         <div className={styles.topBarTint}>
           <AppTopBar
-            iconNode={<Db2Database size={24} style={{ color: TOPBAR_ICON_COLOR }} />}
+            iconNode={<BareMetalServer size={24} style={{ color: TOPBAR_ICON_COLOR }} />}
             iconColor={TOPBAR_ICON_COLOR}
             iconBg={TOPBAR_ICON_BG}
             onIconClick={goHome}
-            content={<span className={styles.breadcrumb}>{topBarLabel}</span>}
+            content={<span className={styles.breadcrumb}>Catalog</span>}
             right={
               <>
                 <IconButton kind="ghost" size="sm" label="Settings">
@@ -506,6 +532,16 @@ export default function WarehouseClient() {
                 </IconButton>
                 <IconButton kind="ghost" size="sm" label="Notifications">
                   <Notification size={16} />
+                </IconButton>
+                <IconButton
+                  kind="ghost"
+                  size="sm"
+                  label="Rubix AI"
+                  autoAlign
+                  className={styles.rubixButton}
+                  onClick={() => setRubixOpen((o) => !o)}
+                >
+                  <img src="/logos/rubix.svg" alt="" width={22} height={22} className={styles.rubixLogo} />
                 </IconButton>
                 <UserButton afterSignOutUrl={getAppRootUrl('/sign-in')} />
               </>
@@ -531,12 +567,15 @@ export default function WarehouseClient() {
             <WarehouseTreeSidebar
               catalogs={catalogs}
               shares={shares}
+              connections={connections}
               selection={selection}
               favoriteIds={favoriteIds}
               onSelectScope={setSelection}
               onToggleFavorite={handleToggleFavorite}
               onStartRename={startRename}
               creatingCatalog={creatingCatalog}
+              onNewDatabase={openCatalogModal}
+              onNewConnection={openNewConnection}
               onCreatingCatalogChange={(name) => setCreatingCatalog((c) => (c ? { ...c, name } : c))}
               onCreatingCatalogCommit={commitCreatingCatalog}
               onCreatingCatalogCancel={() => setCreatingCatalog(null)}
@@ -551,19 +590,13 @@ export default function WarehouseClient() {
             {treeLoading ? (
               <SkeletonText paragraph lineCount={6} />
             ) : selection.kind === 'home' ? (
-              <WarehouseHome
-                catalogs={catalogs}
-                favoriteIds={favoriteIds}
-                onOpenCatalog={openCatalog}
-                onOpenSchema={openSchema}
-                onOpenItem={openItem}
-                onNewCatalog={openCatalogModal}
-                onNewSchema={requireCatalogThenOpenSchemaModal}
-                onUpload={() => openDestPicker('upload')}
-                onNewMediaSet={() => openDestPicker('media-set')}
-                onCreateDataConnection={() => router.push(buildWorkspacePath(slug, '/integraciones?view=new-source'))}
-                onOpenSqlEditor={onOpenSqlConsole}
-              />
+              <div className={styles.homeEmptyState}>
+                <TreeView size={32} className={styles.homeEmptyStateIcon} />
+                <h3 className={styles.homeEmptyStateTitle}>Nothing selected</h3>
+                <p className={styles.homeEmptyStateDesc}>
+                  Select a database, schema, or table from the Catalog Explorer to start exploring.
+                </p>
+              </div>
             ) : selection.kind === 'catalog' && currentCatalog ? (
               <CatalogDetail
                 catalog={currentCatalog}
@@ -601,10 +634,14 @@ export default function WarehouseClient() {
                 onCreatePipeline={onCreatePipeline}
                 onSeeInLineage={onSeeInLineage}
               />
+            ) : selection.kind === 'connection' && currentConnection ? (
+              <ConnectionDetail connection={currentConnection} onNavigateHome={goHome} onOpenSqlConsole={onOpenSqlConsole} />
             ) : (
               <SkeletonText paragraph lineCount={6} />
             )}
           </div>
+
+          <RubixChatPanel open={rubixOpen} onClose={() => setRubixOpen(false)} />
         </div>
       </div>
 

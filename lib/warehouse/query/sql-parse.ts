@@ -66,8 +66,16 @@ function descitar(s: string): string {
   return s;
 }
 
-/** Un segmento de coordenada: pelado, con backticks o con comillas dobles. */
-const SEGMENTO = String.raw`(?:[A-Za-z_]\w*|\`[^\`]+\`|"[^"]+")`;
+/**
+ * Un segmento de coordenada: pelado, con backticks o con comillas dobles.
+ *
+ * ⭐ El backtick DOBLE (`` ` ` ``) es el escape de un backtick dentro del nombre, y
+ * hay que reconocerlo aquí: `descitar` ya sabía deshacerlo (`.replace(/``/g, …)`)
+ * pero este patrón no sabía casarlo, así que un nombre con backtick **partía la
+ * referencia por la mitad** — el escáner registraba un prefijo como si fuera la
+ * tabla. Lo cazó el test de ida y vuelta de `federation-sql`, no un usuario.
+ */
+const SEGMENTO = String.raw`(?:[A-Za-z_]\w*|\`(?:[^\`]|\`\`)+\`|\"[^\"]+\")`;
 const REF_CUALIFICADA = new RegExp(
   String.raw`(\b(?:FROM|JOIN)\s+)(${SEGMENTO}(?:\.${SEGMENTO})+)`, 'gi',
 );
