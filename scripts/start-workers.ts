@@ -446,11 +446,10 @@ async function startWorkers(): Promise<void> {
     // This block remains for any future cloud-api-only workers (currently empty).
     if (cloudApiWorkers.length === 0) workerLogger.info('No cloud API workers enabled');
 
-    // ── POLLING SCHEDULER ──
-    if (CONFIG.ENABLE_POLLING_SCHEDULER) {
-      console.log('\n⏰ Starting Polling Scheduler...');
-      startPollingScheduler(CONFIG.POLLING_SCHEDULER_CRON);
-    }
+    // ⛔⛔ C·6 · EL SCHEDULER DEL TUBO, SUPRIMIDO. Era quien buscaba syncs
+    // «vencidos» y los encolaba por servicio. Sin él nadie encola, y sin los
+    // workers nadie consumiría — pero dejarlo vivo habría seguido produciendo
+    // fantasmas contra un camino de escritura roto.
 
     // ── INTELLIGENCE WORKERS ──
     console.log('\n🧠 Starting Intelligence Workers...');

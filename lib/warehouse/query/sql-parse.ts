@@ -208,6 +208,79 @@ const ITEM_LEAD = new Set(['LATERAL', 'ONLY', 'UNNEST']);
  */
 export const ALLOWED_TABLE_FUNCTIONS = new Set(['generate_series', 'range', 'unnest', 'repeat']);
 
+// ═══════════════════════════════════════════════════════════════════
+// ⭐⭐⭐ F·1 · LAS REFERENCIAS CUALIFICADAS, CON SU POSICIÓN — para la federación
+// ═══════════════════════════════════════════════════════════════════
+//
+// `scanTableRefs` **colapsa al último segmento** (`pg.public.ventas` → `ventas`),
+// porque está pensado para correr DESPUÉS de `rewriteDottedFromRefs`. La federación
+// necesita lo contrario: la coordenada ENTERA, porque su primer segmento es el que
+// puede ser una conexión.
+//
+// ⛔⛔ Y necesita reemplazarla en el texto — que es justo lo que M2c prohibió. La
+// diferencia, y es toda la diferencia:
+//
+//   · M2c sustituía un nombre PELADO por todo el SQL, así que `SELECT 'ventas' FROM
+//     ventas` reescribía **también el literal**. No fallaba: MENTÍA.
+//   · Esto localiza la referencia sobre el texto **ENMASCARADO** (`maskNoise`, que
+//     neutraliza literales y comentarios **conservando las posiciones**) y devuelve
+//     el RANGO. El reemplazo es por posición, no por búsqueda de texto — así que un
+//     literal no puede ser alcanzado ni por accidente.
+//
+// ⭐ Medido: `SELECT 'pg.public.ventas' AS s FROM main.default.t` no reporta ninguna
+// referencia federada, sólo la del `FROM`.
+
+export interface RefCualificada {
+  /** El texto tal cual aparece, con sus comillas si las tenía. */
+  texto: string;
+  /** Los segmentos ya descitados: `['pg_ventas','public','ventas']`. */
+  segmentos: string[];
+  inicio: number;
+  fin: number;
+}
+
+/**
+ * Las referencias de DOS O MÁS segmentos en posición de tabla (tras `FROM`/`JOIN`),
+ * con el rango que ocupan en el SQL original.
+ */
+export function refsCualificadas(sql: string): RefCualificada[] {
+  const enmascarado = maskNoise(sql);
+  const out: RefCualificada[] = [];
+  const re = new RegExp(REF_CUALIFICADA.source, 'gi');
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(enmascarado)) !== null) {
+    const inicio = m.index + m[1]!.length;
+    const fin = inicio + m[2]!.length;
+    // ⚠️ El texto se corta del ORIGINAL: el enmascarado sólo sirve para SABER DÓNDE.
+    const texto = sql.slice(inicio, fin);
+    out.push({
+      texto,
+      segmentos: (texto.match(new RegExp(SEGMENTO, 'g')) ?? []).map(descitar),
+      inicio,
+      fin,
+    });
+  }
+  return out;
+}
+
+/**
+ * Reemplaza rangos del SQL. **Por posición**, y de atrás hacia delante para que un
+ * reemplazo no desplace los siguientes.
+ *
+ * ⚠️ No hay ninguna búsqueda de texto aquí, y es deliberado: es lo que hace imposible
+ * el fallo de M2c.
+ */
+export function reemplazarRangos(
+  sql: string,
+  cambios: Array<{ inicio: number; fin: number; texto: string }>,
+): string {
+  let out = sql;
+  for (const c of [...cambios].sort((a, b) => b.inicio - a.inicio)) {
+    out = out.slice(0, c.inicio) + c.texto + out.slice(c.fin);
+  }
+  return out;
+}
+
 export interface TableRefScan {
   /** Nombres en posición de tabla, incluidos los que van tras una coma. */
   names: string[];

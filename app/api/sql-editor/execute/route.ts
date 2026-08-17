@@ -58,6 +58,7 @@ import { esGobernanza } from '@/lib/governance/grant-sql';
 import { esGramaticaDeConexion } from '@/lib/governance/connection-sql';
 import { ejecutarConexion, ejecutarIntrospeccion } from '@/lib/governance/connection-sql-executor';
 import { ejecutarCopia } from '@/lib/governance/copy-sql-executor';
+import { ejecutarFederado } from '@/lib/governance/federation-executor';
 import { firmarToken } from '@/lib/compute/engines/spark';
 import { sujetoDeSesion } from '@/lib/governance/sujeto';
 import { ejecutarGobernanza } from '@/lib/governance/grant-sql-executor';
@@ -314,6 +315,47 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({
         success: true, data: introspeccion.filas ?? [], totalRows: (introspeccion.filas ?? []).length,
         executionTimeMs: execTime, mode: 'internal', ddl: introspeccion.sentencia,
+      });
+    }
+
+    // ── ⭐⭐⭐ F·1 · CONSULTAR SIN COPIAR ──────────────────────────────────────
+    //
+    // `SELECT … FROM <conexión>.<esquema>.<tabla>` — y el JOIN con tablas del
+    // Warehouse en la misma sentencia, que es el caso que vale.
+    //
+    // ⚠️⚠️ VA ANTES QUE LA COPIA y ANTES QUE EL CATÁLOGO, y el orden es un requisito:
+    // una copia empieza por `CREATE TABLE` y esto por `SELECT`/`WITH`, así que no
+    // compiten — pero la gramática de catálogo sí reclamaría el `SELECT`, y entonces
+    // la coordenada federada moriría como «tabla que no existe en tu Warehouse».
+    //
+    // ⭐ Y la desambiguación es de EXISTENCIA por tercera vez (C·4, C·5, F·1): si el
+    // primer segmento no es una conexión declarada, devuelve `noEsFederado` y el flujo
+    // SIGUE. En una puerta que habla el mismo dialecto que el motor no puede ser de
+    // otra manera.
+    const federado = await ejecutarFederado(internalQuery, {
+      principal: sujetoDeSesion(userId),
+      workspaceId: principal.workspaceId,
+      token: firmarToken(principal.workspaceId, userId, process.env.SPARK_BRIDGE_JWT_SECRET ?? ''),
+      faceUrl: process.env.CARBON_FACE_URL ?? new URL(request.url).origin,
+    });
+    if (federado && !('noEsFederado' in federado)) {
+      const execTime = Date.now() - start;
+      if (!federado.ok) {
+        return NextResponse.json(
+          { success: false, error: federado.error, executionTimeMs: execTime, mode: 'internal' },
+          { status: 400 },
+        );
+      }
+      return NextResponse.json({
+        success: true,
+        data: federado.resultado.rows ?? [],
+        columns: federado.resultado.columns,
+        totalRows: federado.resultado.totalRows ?? (federado.resultado.rows ?? []).length,
+        executionTimeMs: execTime,
+        mode: 'internal',
+        // ⭐ Se DICE de dónde salió. Una lectura federada que se presenta igual que una
+        // del warehouse esconde que los bytes son de otro sistema.
+        federatedFrom: federado.origenes,
       });
     }
 
