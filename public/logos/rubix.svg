@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" x="0px" y="0px" viewBox="0 0 32 32" style="enable-background:new 0 0 32 32;" xml:space="preserve">
+<defs>
+	<linearGradient id="rubyExternal" x1="6.86" y1="1.22" x2="30.71" y2="29.3" gradientUnits="userSpaceOnUse">
+		<stop offset="0%" stop-color="#FF5C71"/>
+		<stop offset="45%" stop-color="#E31237"/>
+		<stop offset="100%" stop-color="#9C0A22"/>
+	</linearGradient>
+	<radialGradient id="rubyShine" cx="35%" cy="25%" r="65%">
+		<stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.55"/>
+		<stop offset="40%" stop-color="#FFFFFF" stop-opacity="0.12"/>
+		<stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+	</radialGradient>
+	<filter id="rubyDepth" x="-20%" y="-20%" width="140%" height="140%">
+		<feDropShadow dx="0" dy="0.6" stdDeviation="0.6" flood-color="#4A0512" flood-opacity="0.45"/>
+	</filter>
+	<clipPath id="clipExternal">
+		<path d="M24.76,8.63c1.41,2.59,1.86,5.72,1.02,8.8c-1.72,6.26-8.15,9.93-14.37,8.19c-1.3-0.36-2.49-0.93-3.54-1.67   c1.46,2.68,3.96,4.79,7.12,5.68c6.21,1.73,12.64-1.93,14.37-8.19C30.71,16.48,28.72,11.4,24.76,8.63z"/>
+	</clipPath>
+</defs>
+<g filter="url(#rubyDepth)">
+	<path fill="url(#rubyExternal)" d="M24.76,8.63c1.41,2.59,1.86,5.72,1.02,8.8c-1.72,6.26-8.15,9.93-14.37,8.19c-1.3-0.36-2.49-0.93-3.54-1.67   c1.46,2.68,3.96,4.79,7.12,5.68c6.21,1.73,12.64-1.93,14.37-8.19C30.71,16.48,28.72,11.4,24.76,8.63z"/>
+	<path fill="#6E0B22" d="M6.86,15.15c1.72-6.26,8.15-9.93,14.37-8.19c1.3,0.36,2.49,0.93,3.54,1.67c-1.46-2.68-3.96-4.79-7.12-5.68   C11.43,1.22,5,4.88,3.28,11.14c-1.36,4.95,0.63,10.04,4.59,12.81C6.46,21.36,6.01,18.23,6.86,15.15z"/>
+	<rect x="0" y="0" width="32" height="32" fill="url(#rubyShine)" clip-path="url(#clipExternal)"/>
+</g>
+<text x="0" y="47" fill="#000000" font-size="5px" font-weight="bold" font-family="'Helvetica Neue', Helvetica, Arial-Unicode, Arial, Sans-serif">Created by Aldiyansah Ramadan</text><text x="0" y="52" fill="#000000" font-size="5px" font-weight="bold" font-family="'Helvetica Neue', Helvetica, Arial-Unicode, Arial, Sans-serif">from the Noun Project</text></svg>

@@ -139,7 +139,8 @@ export type WarehouseSelection =
       schemaId: string;
       itemId: string;
       itemKind: WarehouseItemKind;
-    };
+    }
+  | { kind: 'connection'; connectionId: string };
 
 /**
  * The right-click / hover-preview target in the tree — mirrors legacy

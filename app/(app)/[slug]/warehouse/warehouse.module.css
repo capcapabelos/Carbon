@@ -23,8 +23,23 @@
 }
 
 .breadcrumb {
-  font-size: var(--cds-body-compact-01-font-size, 0.875rem);
+  font-size: 1rem;
   color: var(--cds-text-secondary);
+}
+
+.rubixButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.rubixLogo {
+  display: block;
+  border-radius: 4px;
+  transition: transform 0.15s ease;
+}
+.rubixButton:hover .rubixLogo {
+  transform: scale(1.08);
 }
 
 /* ── Body: tree + content ────────────────────────────────────────────── */
@@ -55,9 +70,10 @@
 }
 
 .emptyHint {
-  padding: var(--cds-spacing-04) 0;
+  padding: var(--cds-spacing-05) var(--cds-spacing-03);
   font-size: var(--cds-body-compact-01-font-size, 0.875rem);
   color: var(--cds-text-secondary);
+  text-align: center;
 }
 
 /* ── Tree sidebar ─────────────────────────────────────────────────────── */
@@ -68,21 +84,203 @@
   width: 288px;
   flex-shrink: 0;
   border-inline-end: 1px solid var(--cds-border-subtle-01);
-  /* Gray in light, black in dark — see the :global(.cds--tree-node)
-     override below for why this needs to be one flat, explicit tone
-     instead of var(--cds-background) (which is white in this app's light
-     theme, not gray). */
-  background: var(--cds-layer-01);
+  /* White in light, matching --cds-background in dark — plain page tone,
+     not the grayish --cds-layer-01. Safe to use --cds-background here
+     (rather than the gray layer token the blotchy-background comment used
+     to warn about) because .treeScroll's .cds--tree-node override below
+     already flattens Carbon's own per-row background to transparent. */
+  background: var(--cds-background);
   overflow-y: auto;
 }
 
-:global(body[data-theme='dark']) .treeSidebar {
-  background: var(--cds-background);
+.treeSidebarHeader {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cds-spacing-04);
+  padding: var(--cds-spacing-03);
 }
 
-.treeSidebarHeader {
-  padding: var(--cds-spacing-03);
+/* Title + "Powered by" caption read as one tight block (see reference:
+   bold title, muted caption glued right underneath) — its own small gap,
+   separate from the larger gap the header uses before the tabs/search. */
+/* Whole block scaled up ~1.15x uniformly from the original compact sizing
+   (title 14px→15px, caption 12px→13px, icon 18px→20px) — same proportions,
+   same relative nudges (just scaled), just a touch bigger. */
+.titleGroup {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+}
+
+.treeSidebarTitle {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 700;
+  color: var(--cds-text-primary);
+}
+
+/* Derivado en miniatura de accessControlPolicies.module.css (.catalogKicker),
+   no un calco 1:1: este anchor (treeSidebarTitle, 0.9375rem) es más chico que
+   el H1 de página del que viene el patrón original (1.75rem). Base a escala
+   exacta (15px/28px ≈ 0.536) más un bump de ~1.25x porque la base leía
+   demasiado chica en el sidebar — mismas proporciones relativas
+   (icono:texto:gap) que la base, solo el múltiplo cambia. Color y peso de
+   fuente no escalan (no son medidas espaciales). */
+.poweredBy {
+  white-space: nowrap;
+  color: #0E7A4D;
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+:global(body[data-theme='dark']) .poweredBy {
+  color: #52D68D;
+}
+
+.poweredByIcon {
+  display: inline-block;
+  vertical-align: baseline;
+  position: relative;
+  top: 1px;
+  left: 1px;
+  margin-inline-end: 3px;
+}
+
+/* Small collapsible group header sitting right under the search box —
+   chevron + "Databases (N)" + a "+" to create one, same shape as a
+   Slack-style channel-section header. The chevron collapses/expands the
+   catalog list in the tree below; the "+" opens CreateCatalogModal — the
+   same modal the old Home screen's "New database" button used to open,
+   now that Home is gone. */
+/* Each accordion group (Databases, Connections) is its own self-contained
+   block — header immediately followed by its own body — instead of both
+   headers being stacked together above a shared scroll region. That's what
+   keeps an expanded database's schemas visually scoped under "Databases"
+   rather than reading as floating above "Connections". Second-and-later
+   sections get a divider + top gap; the first sits flush under Search. */
+.explorerSection {
+  padding-inline: var(--cds-spacing-03);
+  padding-block-end: var(--cds-spacing-03);
+}
+
+.explorerSection + .explorerSection {
+  margin-block-start: var(--cds-spacing-02);
+  padding-block-start: var(--cds-spacing-03);
+}
+
+.catalogsSectionHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-inline: calc(-1 * var(--cds-spacing-02));
+}
+
+.catalogsSectionToggle {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-02);
+  padding: var(--cds-spacing-02);
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  font-weight: 600;
+  color: var(--cds-text-secondary);
+}
+
+.catalogsSectionToggle:hover {
+  color: var(--cds-text-primary);
+}
+
+.catalogsSectionToggle svg {
+  flex-shrink: 0;
+  fill: currentColor;
+}
+
+/* Catalog / Shared with you switcher — two equal-width (flex: 1) tabs with
+ * ONE indicator bar underneath, translateX'd between the two 50%-wide
+ * slots. Same idea as Carbon's underline Tabs, but one moving element
+ * instead of two elements toggling their own border on/off — that's what
+ * actually reads as sliding instead of snapping. */
+.explorerTabs {
+  position: relative;
+  display: flex;
   border-block-end: 1px solid var(--cds-border-subtle-01);
+}
+
+.explorerTab {
+  flex: 1;
+  min-width: 0;
+  padding: var(--cds-spacing-03) var(--cds-spacing-02);
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: var(--cds-body-compact-01-font-size, 0.875rem);
+  color: var(--cds-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
+  transition: color 150ms ease;
+}
+
+.explorerTab:hover {
+  color: var(--cds-text-primary);
+}
+
+.explorerTab[aria-selected='true'] {
+  color: var(--cds-text-primary);
+  font-weight: 600;
+}
+
+.explorerTabIndicator {
+  position: absolute;
+  inset-block-end: -1px;
+  inset-inline-start: 0;
+  inline-size: 50%;
+  block-size: 2px;
+  background: var(--cds-border-interactive, #0f62fe);
+  transition: transform 220ms cubic-bezier(0.2, 0, 0.38, 0.9);
+  will-change: transform;
+}
+
+/* Same sliding-bar idea, for the other (unmodified) Carbon <Tabs> spots in
+ * Warehouse — Home's Favorites/Recent band, and the Item/Schema/Database
+ * detail tabs. Carbon's own selected-tab border-block-end is suppressed
+ * here (it just toggles per-button, no motion) and replaced by
+ * .tabIndicator, positioned in px via useSlidingTabIndicator.ts since these
+ * tab sets have more than two, unequal-width items — not the fixed 50/50
+ * split .explorerTabIndicator uses. Padding/label sizing of the Tabs
+ * themselves is untouched; only the indicator changes. */
+.tabBarSlide {
+  position: relative;
+}
+
+.tabBarSlide :global(.cds--tabs__nav-item--selected) {
+  border-block-end: none;
+}
+
+/* Carbon also draws a focus-outline rectangle on the clicked tab's
+ * .cds--tabs__nav-link (:focus/:active) — invisible while the mouse is
+ * down, but it stays after the click since the button keeps DOM focus, so
+ * it lingers on whichever tab was clicked last, alongside the sliding bar.
+ * Suppressed for the same reason the selected border is: one moving
+ * indicator, not a second static box trailing behind it. */
+.tabBarSlide :global(.cds--tabs__nav-link:focus),
+.tabBarSlide :global(.cds--tabs__nav-link:active) {
+  outline: none;
+}
+
+.tabIndicator {
+  position: absolute;
+  inset-block-end: 0;
+  inset-inline-start: 0;
+  block-size: 2px;
+  background: var(--cds-border-interactive, #0f62fe);
+  transition: left 220ms cubic-bezier(0.2, 0, 0.38, 0.9), width 220ms cubic-bezier(0.2, 0, 0.38, 0.9);
+  pointer-events: none;
 }
 
 .treeScroll {
@@ -170,158 +368,34 @@
 .statusDotCyan { background: var(--cds-support-info); }
 .statusDotGray { background: var(--cds-icon-disabled); }
 
-/* ── Home ─────────────────────────────────────────────────────────────── */
+/* ── Empty state (nothing selected) ──────────────────────────────────── */
 
-.home {
-  display: flex;
-  flex-direction: column;
-  gap: var(--cds-spacing-05);
-  max-width: 960px;
-  margin-inline: auto;
-  width: 100%;
-  padding-block-start: var(--cds-spacing-07);
-}
-
-.homeHeader {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.homeTitle {
-  font-size: var(--cds-heading-04-font-size, 1.75rem);
-  font-weight: 400;
-  color: var(--cds-text-primary);
-  margin: 0;
-}
-
-.homeSearchBox {
-  position: relative;
-}
-
-.homeSearchDropdown {
-  position: absolute;
-  inset-inline: 0;
-  top: calc(100% + 4px);
-  z-index: 20;
-  background: var(--cds-layer-01);
-  border: 1px solid var(--cds-border-subtle-01);
-  box-shadow: 0 4px 12px rgb(0 0 0 / 0.15);
-  max-height: 360px;
-  overflow-y: auto;
-}
-
-.homeSearchRow {
-  display: flex;
-  align-items: center;
-  gap: var(--cds-spacing-03);
-  width: 100%;
-  padding: var(--cds-spacing-03) var(--cds-spacing-04);
-  background: transparent;
-  border: 0;
-  border-block-end: 1px solid var(--cds-border-subtle-01);
-  cursor: pointer;
-  text-align: start;
-  color: var(--cds-text-primary);
-  font-family: inherit;
-}
-.homeSearchRow:hover { background: var(--cds-layer-hover-01); }
-.homeSearchRow:last-child { border-block-end: 0; }
-
-.homeRowLabel {
+.homeEmptyState {
   flex: 1;
-  min-width: 0;
-  font-size: var(--cds-body-compact-01-font-size, 0.875rem);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.homeRowMeta {
-  flex-shrink: 0;
-  font-size: var(--cds-label-01-font-size, 0.75rem);
-  color: var(--cds-text-secondary);
-}
-
-.homeEmpty {
-  padding: var(--cds-spacing-04);
-  font-size: var(--cds-body-compact-01-font-size, 0.875rem);
-  color: var(--cds-text-secondary);
-}
-
-.homeTaskbar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--cds-spacing-02);
-}
-
-/* ── "Your assets" ────────────────────────────────────────────────────
-   Same shape as ConnectionOverview.tsx's SETUP_CARDS: one horizontal row
-   of icon+title+description ClickableTiles, auto-fitting instead of a
-   fixed column count so it reads as one band whether there are 3 cards or
-   6. */
-.homeAssetsSection {
   display: flex;
   flex-direction: column;
-  gap: var(--cds-spacing-04);
-}
-
-.homeAssetCards {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: var(--cds-spacing-04);
-}
-
-.homeAssetCard.homeAssetCard {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
+  align-items: center;
+  justify-content: center;
   gap: var(--cds-spacing-03);
+  text-align: center;
 }
 
-.homeAssetCardTitle {
+.homeEmptyStateIcon {
+  fill: var(--cds-icon-disabled);
+}
+
+.homeEmptyStateTitle {
   color: var(--cds-text-primary);
   font-size: var(--cds-heading-compact-01-font-size);
   font-weight: 600;
+  margin: 0;
 }
 
-.homeAssetCardDesc {
-  margin: 0;
+.homeEmptyStateDesc {
   color: var(--cds-text-secondary);
   font-size: var(--cds-body-compact-01-font-size);
-  line-height: var(--cds-body-compact-01-line-height);
-}
-
-/* ── Favorites/Recent band ───────────────────────────────────────────
-   One list at a time behind a tab switcher (Favorites/Recent), same
-   "single band, not parallel columns" shape as ConnectionOverview's own
-   Recientes/Favoritos tabs over its connections table. */
-.homeRecentSection {
-  display: flex;
-  flex-direction: column;
-  gap: var(--cds-spacing-04);
-}
-
-.homeRecentHeader {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.homeCardList {
-  display: flex;
-  flex-direction: column;
-  gap: var(--cds-spacing-02);
-}
-
-.homeCard {
-  display: flex;
-  align-items: center;
-  gap: var(--cds-spacing-03);
-  padding: var(--cds-spacing-03) var(--cds-spacing-04);
-}
-.homeCard :global(.cds--tile) {
-  padding: var(--cds-spacing-03) var(--cds-spacing-04);
+  margin: 0;
+  max-width: 320px;
 }
 
 /* ── Detail views (Catalog / Schema / Item) ──────────────────────────── */
@@ -467,6 +541,56 @@
   margin-block-end: var(--cds-spacing-04);
 }
 
+/* Inline variant of .schemaItemFilter — sits next to a button inside a flex
+   row (e.g. ConnectionDetail's Refresh row), so no bottom margin to knock it
+   off center, and narrower to leave room for that button. Nudged up a couple
+   px: Carbon's Search has more internal top padding than Button, so at the
+   same row height it visually sits low against a ghost Button. */
+.inlineFilter {
+  max-width: 220px;
+  flex-shrink: 0;
+  margin-block-start: -8px;
+  margin-inline-start: -10px;
+}
+
+/* ConnectionDetail's Overview header (Schemas/Tables count + filter +
+   refresh) — extra room above so it doesn't crowd the tab bar right above
+   it. */
+.connectionSchemaHeader {
+  margin-block-start: var(--cds-spacing-05);
+}
+
+/* A discovered table's tree row: name (clickable → SQL Editor) + muted
+   row/column count, spaced to the row's full width. */
+.discoveredTableRow {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-03);
+  width: 100%;
+}
+
+.discoveredTableMeta {
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  flex-shrink: 0;
+  margin-inline-start: auto;
+}
+
+.tableLinkButton {
+  background: none;
+  border: none;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  color: var(--cds-link-primary, #0f62fe);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.tableLinkButton:hover {
+  color: var(--cds-link-primary-hover, #0043ce);
+}
+
 .simpleList {
   display: flex;
   flex-direction: column;
@@ -586,6 +710,39 @@
   margin-block: 0;
 }
 
+/* ── Item Permissions tab ─────────────────────────────────────────────── */
+
+.permWrap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cds-spacing-06);
+}
+
+.permHeaderRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--cds-spacing-05);
+}
+
+.permHeaderRow .sectionLabel {
+  margin-block: 0;
+}
+
+.permModalIntro {
+  margin: 0 0 var(--cds-spacing-06);
+}
+
+.permModalFields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cds-spacing-05);
+}
+
+.permModalHint {
+  margin: 0;
+}
+
 /* ── Item Details tab (KV grid) ──────────────────────────────────────── */
 
 .detailsGrid {
@@ -703,11 +860,18 @@
 
 /* ── Tree hover preview card ──────────────────────────────────────────── */
 
+/* Carbon's <Layer> bumps the layer context up a step, so the <Tile>
+   inside defaults to --cds-layer-02 (a step grayer than the page) instead
+   of matching .treeSidebar's own background — the card reads as a
+   slightly different shade than the sidebar it pops out of. Pin it to the
+   same token .treeSidebar uses (--cds-background, in both themes) so the
+   popover reads as part of the sidebar, not a separate surface. */
 .hoverCard {
   padding: var(--cds-spacing-04);
   display: flex;
   flex-direction: column;
   gap: var(--cds-spacing-03);
+  background: var(--cds-background);
 }
 
 .hoverHeader {
@@ -805,4 +969,201 @@
 .hoverEmpty {
   font-size: var(--cds-body-compact-01-font-size, 0.875rem);
   color: var(--cds-text-secondary);
+}
+
+/* ── Rubix AI chat panel ─────────────────────────────────────────────── */
+/* Width-animating flex sibling of .content (reflows, doesn't overlay) —
+   same two-phase mount/animate approach as the pipelines rightRail host. */
+
+.rubixPanelHost {
+  flex-shrink: 0;
+  width: 0;
+  overflow: hidden;
+  transition: width 260ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+.rubixPanelHostOpen {
+  width: 360px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rubixPanelHost {
+    transition: none;
+  }
+}
+
+.rubixPanelInner {
+  width: 360px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-inline-start: 1px solid var(--cds-border-subtle-01);
+  background: var(--cds-layer-01);
+  opacity: 0;
+  transform: translateX(8px);
+  transition:
+    opacity 200ms ease,
+    transform 200ms ease;
+}
+.rubixPanelHostOpen .rubixPanelInner {
+  opacity: 1;
+  transform: translateX(0);
+}
+@media (prefers-reduced-motion: reduce) {
+  .rubixPanelInner {
+    transition: none;
+  }
+}
+
+.rubixHeader {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 50px;
+  min-height: 50px;
+  padding: 0 var(--cds-spacing-04) 0 var(--cds-spacing-05);
+  border-block-end: 1px solid var(--cds-border-subtle-01);
+}
+
+.rubixHeaderTitle {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-03);
+  font-size: var(--cds-heading-compact-01-font-size);
+  font-weight: 600;
+  color: var(--cds-text-primary);
+}
+
+.rubixMessages {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--cds-spacing-05);
+  display: flex;
+  flex-direction: column;
+  gap: var(--cds-spacing-04);
+}
+
+.rubixEmptyState {
+  margin: auto 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: var(--cds-spacing-03);
+  padding: var(--cds-spacing-06) var(--cds-spacing-04);
+}
+
+.rubixEmptyTitle {
+  font-size: var(--cds-heading-compact-01-font-size);
+  font-weight: 600;
+  color: var(--cds-text-primary);
+  margin: 0;
+}
+
+.rubixEmptyDesc {
+  font-size: var(--cds-body-compact-01-font-size, 0.875rem);
+  color: var(--cds-text-secondary);
+  margin: 0;
+}
+
+.rubixRowUser {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.rubixRowAssistant {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--cds-spacing-03);
+}
+
+.rubixAvatar {
+  flex-shrink: 0;
+  margin-block-start: var(--cds-spacing-02);
+  border-radius: 4px;
+}
+
+.rubixBubbleUser {
+  max-width: 84%;
+  background: var(--cds-background-selected, var(--cds-layer-selected-01));
+  color: var(--cds-text-primary);
+  border-radius: 12px 12px 2px 12px;
+  padding: var(--cds-spacing-03) var(--cds-spacing-04);
+  font-size: var(--cds-body-compact-01-font-size, 0.875rem);
+  line-height: 1.4;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.rubixBubbleAssistant {
+  max-width: 84%;
+  background: var(--cds-layer-02);
+  color: var(--cds-text-primary);
+  border-radius: 12px 12px 12px 2px;
+  padding: var(--cds-spacing-03) var(--cds-spacing-04);
+  font-size: var(--cds-body-compact-01-font-size, 0.875rem);
+  line-height: 1.4;
+  white-space: pre-wrap;
+  word-break: break-word;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.rubixTypingDot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--cds-text-secondary);
+  animation: rubixTypingBounce 1.1s infinite ease-in-out;
+}
+.rubixTypingDot:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.rubixTypingDot:nth-child(3) {
+  animation-delay: 0.3s;
+}
+@keyframes rubixTypingBounce {
+  0%,
+  60%,
+  100% {
+    opacity: 0.35;
+    transform: translateY(0);
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-2px);
+  }
+}
+
+.rubixComposer {
+  flex-shrink: 0;
+  display: flex;
+  align-items: flex-end;
+  gap: var(--cds-spacing-03);
+  padding: var(--cds-spacing-04);
+  border-block-start: 1px solid var(--cds-border-subtle-01);
+}
+
+.rubixTextarea {
+  flex: 1;
+  min-width: 0;
+  resize: none;
+  max-height: 140px;
+  padding: var(--cds-spacing-03) var(--cds-spacing-04);
+  border: 1px solid var(--cds-border-strong-01);
+  border-radius: 8px;
+  background: var(--cds-field-01);
+  color: var(--cds-text-primary);
+  font-family: var(--font-ibm-plex-sans, sans-serif);
+  font-size: var(--cds-body-compact-01-font-size, 0.875rem);
+  line-height: 1.4;
+}
+.rubixTextarea:focus {
+  outline: 2px solid var(--cds-focus);
+  outline-offset: -2px;
+}
+.rubixTextarea::placeholder {
+  color: var(--cds-text-placeholder);
 }

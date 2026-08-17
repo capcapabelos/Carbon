@@ -9,14 +9,30 @@
 // Context, so nesting through the per-row wrapper below is safe (same
 // reasoning already used in ProjectTreeSidebar.tsx / CatalogTreeSidebar.tsx
 // this session).
+//
+// Header is a taller, three-part block on purpose ("Catalog Explorer"
+// title + Catalog/Shared switcher + search) instead of the bare search bar
+// it used to be — the switcher needs its own row, and cramming it above the
+// search without breathing room read as an afterthought. Switching to
+// "Shared with you" swaps the tree for SharesReceivedSection's list in the
+// same scroll region — same shares data (dataspace_transfers, direction
+// 'in'), just promoted from a passive footer block to an actual view.
+// The switcher started as Carbon Tabs (underline style, matching the
+// dataprep flow canvas's operator inspector) but Carbon's own selected-tab
+// state paints a background rectangle behind the active item, not just an
+// underline — snappy, not sliding. Swapped for a plain two-button tablist
+// with ONE absolutely-positioned bar underneath that translateX's between
+// the two equal-width (flex: 1) slots on toggle — same visual language
+// (blue underline under two tab labels), animated instead of teleporting.
 'use client';
 
 import { useMemo, useRef, useState } from 'react';
-import { Search, TreeView, TreeNode } from '@carbon/react';
-import { Db2Database, DataViewAlt } from '@carbon/icons-react';
+import { Search, TreeView, TreeNode, IconButton } from '@carbon/react';
+import { Db2Database, DataViewAlt, ChevronDown, ChevronRight, Add, Connect } from '@carbon/icons-react';
 import type { CatalogNode, SchemaNode, Share, TreeTarget, WarehouseItemKind, WarehouseItemRow, WarehouseSelection } from '../types';
 import { treeTargetPath, treeTargetResource } from '../types';
 import { iconForItemKind } from './itemIcons';
+import { useConnectionDiscovery } from '../hooks/useConnectionDiscovery';
 import TreeContextMenu, { type TreeContextMenuState } from './TreeContextMenu';
 import TreeHoverPreview from './TreeHoverPreview';
 import SharesReceivedSection from './SharesReceivedSection';
@@ -31,15 +47,66 @@ function combinedLeaves(schema: SchemaNode): { item: WarehouseItemRow; itemKind:
   ];
 }
 
+export interface WarehouseConnection {
+  id: string;
+  name: string;
+  serviceType: string;
+  credentialType?: string;
+  connected?: 'connected' | 'disconnected';
+  lastUsed?: string | null;
+}
+
+/**
+ * A connection acts as a database in the tree too: expanding it lazily
+ * discovers its schema (same live discovery ConnectionDetail's Overview tab
+ * uses, GET /api/integrations/[service]/tables, cache-first) and nests it
+ * as Schema → Table, same shape as a native catalog's Schema → items.
+ * `enabled: isExpanded` so collapsed connections never fire a discovery
+ * query against the external system.
+ */
+function ConnectionTreeNode({ connection, isExpanded, onToggle }: {
+  connection: WarehouseConnection;
+  isExpanded: boolean;
+  onToggle: () => void;
+}) {
+  const discovery = useConnectionDiscovery(connection.serviceType, connection.id, isExpanded);
+  const TableIcon = iconForItemKind('table');
+
+  return (
+    <TreeNode id={connection.id} label={connection.name} renderIcon={Connect} isExpanded={isExpanded} onToggle={onToggle}>
+      {isExpanded && (
+        discovery.isLoading ? (
+          <TreeNode id={`${connection.id}::loading`} label="Loading…" disabled />
+        ) : discovery.isError ? (
+          <TreeNode id={`${connection.id}::error`} label="Couldn't discover schema" disabled />
+        ) : discovery.data && discovery.data.schemas.length > 0 ? (
+          discovery.data.schemas.map((schema) => (
+            <TreeNode key={schema.name} id={`${connection.id}::${schema.name}`} label={schema.name} renderIcon={DataViewAlt}>
+              {schema.tables.map((t) => (
+                <TreeNode key={t.name} id={`${connection.id}::${schema.name}::${t.name}`} label={t.name} renderIcon={TableIcon} />
+              ))}
+            </TreeNode>
+          ))
+        ) : (
+          <TreeNode id={`${connection.id}::empty`} label="No objects discovered" disabled />
+        )
+      )}
+    </TreeNode>
+  );
+}
+
 interface WarehouseTreeSidebarProps {
   catalogs: CatalogNode[];
   shares: Share[];
+  connections: WarehouseConnection[];
   selection: WarehouseSelection;
   favoriteIds: Set<string>;
   onSelectScope: (sel: WarehouseSelection) => void;
   onToggleFavorite: (type: 'catalog' | 'schema' | 'dataset', id: string) => void;
   onStartRename: (target: TreeTarget) => void;
   creatingCatalog: { name: string; busy: boolean } | null;
+  onNewDatabase: () => void;
+  onNewConnection: () => void;
   onCreatingCatalogChange: (name: string) => void;
   onCreatingCatalogCommit: () => void;
   onCreatingCatalogCancel: () => void;
@@ -52,12 +119,15 @@ interface WarehouseTreeSidebarProps {
 export default function WarehouseTreeSidebar({
   catalogs,
   shares,
+  connections,
   selection,
   favoriteIds,
   onSelectScope,
   onToggleFavorite,
   onStartRename,
   creatingCatalog,
+  onNewDatabase,
+  onNewConnection,
   onCreatingCatalogChange,
   onCreatingCatalogCommit,
   onCreatingCatalogCancel,
@@ -67,6 +137,9 @@ export default function WarehouseTreeSidebar({
   onRenamingCancel,
 }: WarehouseTreeSidebarProps) {
   const [search, setSearch] = useState('');
+  const [view, setView] = useState<'catalog' | 'shared'>('catalog');
+  const [catalogsSectionOpen, setCatalogsSectionOpen] = useState(true);
+  const [connectionsSectionOpen, setConnectionsSectionOpen] = useState(true);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [ctxMenu, setCtxMenu] = useState<TreeContextMenuState | null>(null);
   const [hover, setHover] = useState<TreeContextMenuState | null>(null);
@@ -83,6 +156,8 @@ export default function WarehouseTreeSidebar({
       else next.add(id);
       return next;
     });
+
+  const connectionIds = useMemo(() => new Set(connections.map((c) => c.id)), [connections]);
 
   // Lookup maps so TreeView's single onSelect(event, node) can resolve any
   // clicked node id back to a full WarehouseSelection.
@@ -170,16 +245,85 @@ export default function WarehouseTreeSidebar({
   return (
     <div className={styles.treeSidebar}>
       <div className={styles.treeSidebarHeader}>
-        <Search
-          size="sm"
-          labelText="Search tables"
-          placeholder="Search tables…"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
+        <div className={styles.titleGroup}>
+          <p className={styles.treeSidebarTitle}>Catalog Explorer</p>
+          <span className={styles.poweredBy}>
+            <img src="/logos/emerald.svg" alt="" width={16} height={16} className={styles.poweredByIcon} />
+            Emerald Catalog
+          </span>
+        </div>
+
+        <div className={styles.explorerTabs} role="tablist" aria-label="Catalog Explorer sections">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === 'catalog'}
+            className={styles.explorerTab}
+            onClick={() => setView('catalog')}
+          >
+            Catalog
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === 'shared'}
+            className={styles.explorerTab}
+            onClick={() => setView('shared')}
+          >
+            {shares.length > 0 ? `Shared with you (${shares.length})` : 'Shared with you'}
+          </button>
+          <span className={styles.explorerTabIndicator} style={{ transform: `translateX(${view === 'catalog' ? 0 : 100}%)` }} />
+        </div>
+
+        {view === 'catalog' && (
+          <Search
+            size="sm"
+            labelText="Search anything"
+            placeholder="Search anything…"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        )}
       </div>
 
       <div className={styles.treeScroll}>
+        {view === 'shared' ? (
+          shares.length === 0 ? (
+            <p className={styles.emptyHint}>Nothing has been shared with you yet.</p>
+          ) : (
+            <SharesReceivedSection shares={shares} />
+          )
+        ) : (
+        <>
+        <div className={styles.explorerSection}>
+          <div className={styles.catalogsSectionHeader}>
+            <button
+              type="button"
+              className={styles.catalogsSectionToggle}
+              aria-expanded={catalogsSectionOpen}
+              onClick={() => setCatalogsSectionOpen((open) => !open)}
+            >
+              {catalogsSectionOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+              <span>Databases ({catalogs.length})</span>
+            </button>
+            <IconButton
+              kind="ghost"
+              size="sm"
+              label="New database"
+              autoAlign
+              onClick={() => {
+                setCatalogsSectionOpen(true);
+                onNewDatabase();
+              }}
+            >
+              <Add size={16} />
+            </IconButton>
+          </div>
+
+          {catalogsSectionOpen && catalogs.length === 0 && !creatingCatalog && (
+            <p className={styles.emptyHint}>No databases yet.</p>
+          )}
+
         <TreeView label="Warehouse databases" hideLabel active={activeNodeId} selected={activeNodeId ? [activeNodeId] : []} onSelect={handleSelect}>
           {creatingCatalog && (
             <TreeNode
@@ -203,7 +347,7 @@ export default function WarehouseTreeSidebar({
               }
             />
           )}
-          {filteredCatalogs.map(({ catalog, schemas }) => (
+          {catalogsSectionOpen && filteredCatalogs.map(({ catalog, schemas }) => (
             <TreeNode
               key={catalog.id}
               id={catalog.id}
@@ -281,9 +425,56 @@ export default function WarehouseTreeSidebar({
             </TreeNode>
           ))}
         </TreeView>
-      </div>
+        </div>
 
-      <SharesReceivedSection shares={shares} />
+        <div className={styles.explorerSection}>
+          <div className={styles.catalogsSectionHeader}>
+            <button
+              type="button"
+              className={styles.catalogsSectionToggle}
+              aria-expanded={connectionsSectionOpen}
+              onClick={() => setConnectionsSectionOpen((open) => !open)}
+            >
+              {connectionsSectionOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+              <span>Connections ({connections.length})</span>
+            </button>
+            <IconButton kind="ghost" size="sm" label="New connection" autoAlign onClick={onNewConnection}>
+              <Add size={16} />
+            </IconButton>
+          </div>
+
+          {connectionsSectionOpen && (
+            connections.length === 0 ? (
+              <p className={styles.emptyHint}>No connections yet.</p>
+            ) : (
+              <TreeView
+                label="Connections"
+                hideLabel
+                active={selection.kind === 'connection' ? selection.connectionId : undefined}
+                selected={selection.kind === 'connection' ? [selection.connectionId] : []}
+                onSelect={(_e, node) => {
+                  const id = node?.id != null ? String(node.id) : undefined;
+                  // Only top-level connection ids navigate — nested
+                  // schema/table ids (`connId::schema[::table]`) are browse-only,
+                  // there's no detail view for an undiscovered/unsynced table yet.
+                  if (id && connectionIds.has(id)) onSelectScope({ kind: 'connection', connectionId: id });
+                }}
+              >
+                {connections.map((conn) => (
+                  <ConnectionTreeNode
+                    key={conn.id}
+                    connection={conn}
+                    isExpanded={expanded.has(conn.id)}
+                    onToggle={() => toggleExpand(conn.id)}
+                  />
+                ))}
+              </TreeView>
+            )
+          )}
+        </div>
+        </>
+        )}
+      </div>
 
       {ctxMenu && ctxResource && (
         <TreeContextMenu

@@ -106,6 +106,8 @@ export const keys = {
     sample: (datasetId: string, limit: number) =>
       ['warehouse', 'sample', datasetId, limit] as const,
     favorites: ['warehouse', 'favorites'] as const,
+    connectionDiscovery: (credentialId: string) =>
+      ['warehouse', 'connection-discovery', credentialId] as const,
   },
 
   // ── Plano de permisos (Governance › Roles) ────────────────────
