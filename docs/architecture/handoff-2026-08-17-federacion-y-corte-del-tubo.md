@@ -8,39 +8,25 @@
 
 ---
 
-## 0 · ⛔⛔ LO PRIMERO — EL DESPLIEGUE ESTÁ FALLANDO
+## 0 · 🏁 DESPLEGADO (lo hizo el owner)
 
-Prod sirve `8460992`. Hay **8 commits sin desplegar**, y el último intento **falló en el
-build**:
+Prod está al día y Vercel salió **verde**. La causa del build roto era **la hipótesis de
+este §0**: el worktree despliega **HEAD**, y HEAD tenía **media pareja** de un cambio —
+`WarehouseClient.tsx` ya pasaba `onNewConnection` y `WarehouseTreeSidebarProps` aún no lo
+declaraba. Cerrado en `b4bd4d5`.
 
-```
-Command "npm run vercel-build" exited with 1
-```
+⭐ **La lección que deja, y vale para cualquier deploy futuro**: desplegar desde worktree
+limpio protege de embarcar el árbol sucio, pero **crea el riesgo simétrico** — que HEAD
+tenga sólo la mitad de un cambio repartido entre ficheros de dos manos. `tsc` en el árbol
+local **no lo ve**, porque allí están las dos mitades.
 
-⚠️ **No se llegó a diagnosticar**: la sesión se cortó justo al capturar el log. Lo
-primero es **ver el error real**, no re-desplegar a ciegas:
+⇒ Antes de desplegar, comprobar HEAD **en el worktree**, no en el árbol:
 
 ```bash
-rm -rf /c/tmp/carbon-deploy && git worktree prune
 git worktree add --detach /c/tmp/carbon-deploy HEAD
 cp -r .vercel /c/tmp/carbon-deploy/.vercel
-npx vercel --prod --yes --cwd /c/tmp/carbon-deploy > /tmp/build.log 2>&1
-grep -nE "Type error|error TS|Failed to compile|Module not found" /tmp/build.log | head -20
+# y ANTES de `vercel --prod`, un typecheck contra ESE árbol
 ```
-
-⭐ **Hipótesis con la que empezar, y es barata de descartar**: `tsc` local pasa limpio
-**salvo** un error en `app/(app)/[slug]/warehouse/WarehouseClient.tsx` —
-`onNewConnection` falta en `WarehouseTreeSidebarProps`— que aparecía y desaparecía según
-el estado del árbol. Eso es **trabajo sin commitear del owner**, y el worktree despliega
-**HEAD**, no el árbol… así que si HEAD tiene la mitad de ese cambio (yo commiteé
-`WarehouseClient.tsx` y `ConnectionDetail.tsx`, pero **no** `WarehouseTreeSidebar.tsx`,
-que es del owner), el build de HEAD ve una pareja **incoherente**.
-
-⇒ Si es eso, la salida no es tocar el fichero del owner: es **commitear la pieza que
-falta o revertir mi parte del par** hasta que el owner cierre su cambio.
-
-⚠️ Y el deploy es desde **worktree limpio** siempre: `vercel --prod` embarca el **árbol
-de trabajo**, no el commit, y hay ~55 ficheros del owner sin commitear.
 
 ---
 
@@ -58,7 +44,6 @@ de trabajo**, no el commit, y hay ~55 ficheros del owner sin commitear.
 | 🏁 **C·6** el tubo, **cortado** | trinquete verde sobre 3.985 ficheros | `check:sin-tubo` |
 | 🏁 **F·1** consultar **sin copiar** | zero-copy medido + JOIN mixto | `f1-gate-federacion.ts` |
 | 🏁 **W·1** el asistente crea el **securable** | 6 orígenes con backfill | `w1-backfill-conexiones.ts` |
-| 🏁 UI · pulsar una tabla plasma su `SELECT` | ida y vuelta con el parser | `federation-sql.test.ts` |
 
 **Commits**: `eeecfac` · `f1a62b1` · `84917c1` · `fa6c0bd` · `cc46ed5` · `4cfc6d8` ·
 `82e2667` · `c9e304c` (+ `095da54`, `8f00b1d`, `3dfdace`, `2791760`, `8460992` ya en prod).
@@ -190,14 +175,15 @@ alcanzable ni desde el lanzador ni desde el camino del producto.
 ## 6 · ⏭️ Los horizontes
 
 ```
-0. ⛔ ARREGLAR EL BUILD y desplegar los 8 commits              ← AHORA (§0)
-1. Los 7 FANTASMAS — pero CORTANDO primero quien los crea     ← ver §7
+0. 🏁 desplegado por el owner (§0)
+1. El botón que plasma el `SELECT` — REHACERLO bien   ← medir el traspaso primero
+2. Los 7 FANTASMAS — pero CORTANDO primero quien los crea     ← ver §7
 2. «Explorar» → derivar al carril gobernado (C·4)             ← ⚠️ mide antes: pierde conteos
 3. La VISTA persistente sobre el origen                       ← la pregunta interesante
-4. Orígenes que no sean PostgreSQL                            ← cada uno es un adaptador
-5. Escribir en el origen                                      ← decisión NO tomada
-6. Borrar las 9.711 líneas del tubo                           ← otra entrega; el trinquete ya protege
-7. Gravitino 1.3.0 (ORTOGONAL)                                ← exige adaptar la CARA
+5. Orígenes que no sean PostgreSQL                            ← cada uno es un adaptador
+6. Escribir en el origen                                      ← decisión NO tomada
+7. Borrar las 9.711 líneas del tubo                           ← otra entrega; el trinquete ya protege
+8. Gravitino 1.3.0 (ORTOGONAL)                                ← exige adaptar la CARA
 ```
 
 ---
@@ -209,6 +195,20 @@ alcanzable ni desde el lanzador ni desde el camino del producto.
 nombre**. ⛔ **Los crea la UI, no el worker**: cortar el tubo no cerró esa entrada.
 Reconciliar antes de cerrarla es **barrer con el grifo abierto**. Y la entrada vive en
 las rutas de integraciones, donde el owner tiene trabajo sin commitear.
+
+**②·bis ⛔ El botón que plasmaba el `SELECT` NO funcionaba, y está SUPRIMIDO.** Se
+entregó como hecho —con la coletilla «no verificado en navegador», que no basta— y en
+pantalla no hacía nada. ⇒ retirado entero (el prop `initialQuery` del editor, el paso por
+`WorkspaceShell`, el generador y su test) en vez de dejarlo a medias.
+
+⭐ **Lo único que sobrevive, porque era un bug real e independiente**: `SEGMENTO` no
+casaba el **backtick doble** aunque `descitar` sí lo deshacía, así que un nombre con
+backtick **partía la coordenada**. Lo encontró el test de ida y vuelta del generador; su
+cobertura se movió a `refs-cualificadas.test.ts` para que no se fuera con el borrado.
+
+⚠️ Y queda sin diagnosticar **por qué** no llegaba la query. La sospecha barata: el
+traspaso escribe la pestaña en `sessionStorage` y `WorkspaceShell` la restaura al montar —
+habría que comprobar si esa restauración **conserva `query`**. Medir antes de reescribir.
 
 **② «Explorar» sigue en el camino viejo.** Llama a `/api/integrations/[service]/tables`,
 que devuelve **filas y columnas estimadas** (lo que el árbol enseña: `112.650 rows · 7
@@ -249,7 +249,7 @@ hizo que `created_by` diera falsos negativos aquí.
   quieren ahí: `gcloud sql databases delete c5_origen --instance=carbon-catalog`.
   La contraseña **no está en disco**: se regenera con
   `gcloud sql users set-password c5_lector --instance=carbon-catalog --password=…`.
-- **Prod (Vercel)**: `8460992` — **8 commits por detrás**, build fallando (§0).
+- **Prod (Vercel)**: al día y **verde** — desplegado por el owner (§0).
 - **Spark**: `spark-k8s:4.1.2-carbon1` con driver Postgres + `CarbonJdbcConnectionProvider`.
 
 ---

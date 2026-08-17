@@ -1541,9 +1541,6 @@ export default function WorkspaceShell({ children }: { children?: ReactNode }) {
             {currentView.type === 'dashboards'   && <DashboardTab />}
             {currentView.type === 'sql-editor'   && (
               <CarbonSqlEditor
-                // ⭐ El SQL con el que se abre, si quien navegó trae uno. `WorkspaceTab.query`
-                // ya existía en el tipo y nadie lo consumía — la pieza estaba puesta.
-                initialQuery={currentView.query}
                 onMountTrackRecent={() => trackRecent({
                   key: 'sql-editor', iconType: 'search', label: 'SQL Editor',
                   path: 'SQL Editor', color: '#a6e3a1',

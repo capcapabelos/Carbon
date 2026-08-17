@@ -18,7 +18,6 @@ import { Tabs, TabList, Tab, Tag, TreeView, TreeNode, Button, InlineLoading, Sea
 import { Connect, DataViewAlt, Table as TableIcon, Renew } from '@carbon/icons-react';
 import type { WarehouseConnection } from './WarehouseTreeSidebar';
 import { WarehouseBreadcrumb, fmtDate } from './shared';
-import { selectFederado } from '@/lib/governance/federation-sql';
 import ItemStubTab from './ItemStubTab';
 import AcpSection from './AcpSection';
 import { useConnectionDiscovery, fetchConnectionDiscovery } from '../hooks/useConnectionDiscovery';
@@ -31,14 +30,9 @@ interface ConnectionDetailProps {
   connection: WarehouseConnection;
   onNavigateHome: () => void;
   /**
-   * Abre el SQL Editor. Con `query`, ya escrita.
-   *
-   * ⭐ Pulsar una TABLA plasma un `SELECT` contra la conexión — no lo ejecuta.
-   * El usuario ve qué va a correr antes de correrlo, que es la diferencia entre
-   * una ayuda y una sorpresa: detrás puede haber cien millones de filas y el
-   * sistema es del cliente.
-   */
-  onOpenSqlConsole: (query?: string) => void;
+  /** Abre el SQL Editor. ⚠️ Sin query: plasmar el `SELECT` de la tabla se
+   *  intentó y NO funcionaba, así que se suprimió en vez de dejarlo a medias. */
+  onOpenSqlConsole: () => void;
 }
 
 export default function ConnectionDetail({ connection, onNavigateHome, onOpenSqlConsole }: ConnectionDetailProps) {
@@ -158,15 +152,7 @@ export default function ConnectionDetail({ connection, onNavigateHome, onOpenSql
                               <button
                                 type="button"
                                 className={styles.tableLinkButton}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  // El citado lo pone `selectFederado`, que vive junto al parser que ha de
-                                  // volver a leer esto: los nombres del asistente llevan espacios y dos
-                                  // puntos, y en este dialecto las comillas dobles son una CADENA.
-                                  onOpenSqlConsole(selectFederado({
-                                    conexion: connection.name, esquema: schema.name, tabla: t.name,
-                                  }));
-                                }}
+                                onClick={(e) => { e.stopPropagation(); onOpenSqlConsole(); }}
                               >
                                 {t.name}
                               </button>

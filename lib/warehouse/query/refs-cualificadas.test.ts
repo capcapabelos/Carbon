@@ -79,6 +79,24 @@ describe('⛔⛔ lo que NO se toca — la cicatriz de M2c', () => {
   });
 });
 
+describe('⭐ el backtick DOBLE — un bug latente que ya estaba aquí', () => {
+  // `descitar` sabía deshacer el escape (`.replace(/``/g, …)`) pero `SEGMENTO` no sabía
+  // CASARLO, así que un nombre con backtick **partía la referencia por la mitad** y el
+  // escáner registraba un prefijo como si fuera la tabla. No lo encontró un usuario:
+  // lo encontró un test que generaba SQL y se lo daba a este parser.
+  it('un nombre con backtick escapado no parte la coordenada', () => {
+    const r = refsCualificadas('SELECT * FROM `a``b`.`public`.`t`');
+    expect(r).toHaveLength(1);
+    expect(r[0]!.segmentos).toEqual(['a`b', 'public', 't']);
+  });
+
+  it('y el rango cubre la referencia entera', () => {
+    const sql = 'SELECT * FROM `a``b`.`public`.`t`';
+    const r = refsCualificadas(sql)[0]!;
+    expect(sql.slice(r.inicio, r.fin)).toBe('`a``b`.`public`.`t`');
+  });
+});
+
 describe('el reemplazo es POR RANGO, no por búsqueda', () => {
   it('reescribe cada referencia una vez, aunque se repitan', () => {
     expect(aV('SELECT 1 FROM a.b.c x JOIN a.b.c y ON x.i = y.i'))

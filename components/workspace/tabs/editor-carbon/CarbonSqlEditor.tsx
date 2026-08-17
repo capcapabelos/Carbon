@@ -417,19 +417,9 @@ const DATABASES: DbItem[] = [
 type CarbonSqlEditorProps = {
   /** Se dispara una vez al montar — para que quien lo integre (WorkspaceShell) pueda registrar el "recent" real. Opcional: el componente funciona standalone sin esto (ver /dev-sql-editor-carbon-preview). */
   onMountTrackRecent?: () => void;
-  /**
-   * ⭐ El SQL con el que ABRIR la pestaña, si quien navega trae uno (hoy: pulsar una
-   * tabla de una conexión en el Catalog Explorer).
-   *
-   * ⚠️ Sólo se usa al MONTAR, y gana al borrador de `localStorage`: si el usuario ha
-   * llegado aquí pulsando una tabla concreta, quiere ver ESA consulta — restaurarle el
-   * borrador encima sería ignorar lo que acaba de pedir. El borrador no se pierde: se
-   * vuelve a guardar en cuanto escriba.
-   */
-  initialQuery?: string;
 };
 
-export default function CarbonSqlEditor({ onMountTrackRecent, initialQuery }: CarbonSqlEditorProps) {
+export default function CarbonSqlEditor({ onMountTrackRecent }: CarbonSqlEditorProps) {
   const { darkMode } = useDarkMode();
   const { user } = useUser();
   const userId = user?.id || '';
@@ -457,7 +447,6 @@ export default function CarbonSqlEditor({ onMountTrackRecent, initialQuery }: Ca
 
   // ── Query tabs ──
   const initialContent = (() => {
-    if (initialQuery) return initialQuery;
     if (typeof window === 'undefined') return '';
     try { return localStorage.getItem(QUERY_STORAGE_KEY) || ''; } catch { return ''; }
   })();

@@ -414,10 +414,8 @@ export default function WarehouseClient() {
     });
   }, [currentItem, assetKind, itemName, currentCatalog, currentSchema, orgLabel, router, slug]);
 
-  // ⭐ Acepta un SQL opcional: pulsar una TABLA de una conexión abre el editor con
-  // el `SELECT` ya escrito. Sin argumento se comporta como siempre (editor vacío).
-  const onOpenSqlConsole = useCallback((query?: string) => {
-    openWorkspaceShellTab(router, slug, { type: 'sql-editor', label: 'SQL Editor', ...(query ? { query } : {}) });
+  const onOpenSqlConsole = useCallback(() => {
+    openWorkspaceShellTab(router, slug, { type: 'sql-editor', label: 'SQL Editor' });
   }, [router, slug]);
 
   const onOpenJupyter = useCallback(async () => {
