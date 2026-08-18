@@ -32,6 +32,12 @@ import {
   SENTENCIAS_DE_CONEXION,
   esGramaticaDeConexion,
 } from './connection-sql';
+import {
+  FORMAS_DE_BASE_FORANEA,
+  LEXICO_DE_BASE_FORANEA,
+  SENTENCIAS_DE_BASE_FORANEA,
+  esGramaticaDeBaseForanea,
+} from './foreign-database-sql';
 
 /**
  * Las gramáticas que la puerta contesta sin pasar por el motor.
@@ -55,6 +61,13 @@ export const GRAMATICAS_DE_LA_PUERTA = [
     formas: FORMAS_DE_CONEXION,
     lexico: LEXICO_DE_CONEXION,
     reconoce: esGramaticaDeConexion,
+  },
+  {
+    nombre: 'bases-foraneas',
+    sentencias: SENTENCIAS_DE_BASE_FORANEA as readonly string[],
+    formas: FORMAS_DE_BASE_FORANEA,
+    lexico: LEXICO_DE_BASE_FORANEA,
+    reconoce: esGramaticaDeBaseForanea,
   },
 ] as const;
 

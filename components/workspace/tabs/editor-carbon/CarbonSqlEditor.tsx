@@ -487,7 +487,6 @@ export default function CarbonSqlEditor({ onMountTrackRecent }: CarbonSqlEditorP
   // ── Base de datos (sidebar + toolbar), sección del sidebar, y el
   // indicador de "sin guardar" — visuales, ver nota junto a DATABASES. ──
   const [database, setDatabase] = useState(DATABASES[0].id);
-  const [sidebarSection, setSidebarSection] = useState(0); // 0 = Tables, 1 = Queries
   const [dirty, setDirty] = useState(true);
   const [justSaved, setJustSaved] = useState(false);
   const selectedDb = useMemo(() => DATABASES.find((d) => d.id === database) ?? DATABASES[0], [database]);
@@ -773,50 +772,13 @@ export default function CarbonSqlEditor({ onMountTrackRecent }: CarbonSqlEditorP
 
   return (
     <div className={styles.root}>
-      {/* ── Sidebar: catálogo real del Warehouse ─────────────────────── */}
+      {/* ── Sidebar: catálogo real del Warehouse — mismo patrón desnudo
+          que WarehouseTreeSidebar (Catalog Explorer): sin selector de
+          base de datos, sin selector Tables/Queries, sin acción de
+          creación en el header, y el árbol entra directo por los
+          catálogos (sin nodo de Organization envolviéndolos). ──────── */}
       <aside className={styles.sidebar}>
-        <div className={styles.sidebarTopBar}>
-          <Dropdown
-            id="carbon-sql-editor-db"
-            size="sm"
-            titleText="Database"
-            hideLabel
-            label={selectedDb.text}
-            items={DATABASES}
-            itemToString={dbItemToString}
-            selectedItem={selectedDb}
-            onChange={({ selectedItem }) => selectedItem && setDatabase(selectedItem.id)}
-            className={styles.dbDropdown}
-          />
-          <OverflowMenu size="sm" aria-label="Más opciones de la base de datos" flipped>
-            <OverflowMenuItem itemText="Refresh catalog" />
-            <OverflowMenuItem itemText="Copy connection string" />
-            <OverflowMenuItem itemText="Disconnect" hasDivider isDelete />
-          </OverflowMenu>
-        </div>
-
-        <Tabs
-          selectedIndex={sidebarSection}
-          onChange={({ selectedIndex }) => {
-            // "Queries" ya no es un stub local — navega a la sección real
-            // (components/workspace-carbon/queryhistory). No hay nada que
-            // mostrar aquí: se sale del editor, así que `sidebarSection`
-            // nunca llega a valer 1.
-            if (selectedIndex === 1) { openQueryHistory(); return; }
-            setSidebarSection(selectedIndex);
-          }}
-        >
-          <TabList aria-label="Secciones del panel lateral" className={styles.sidebarTabs}>
-            <Tab>Tables</Tab>
-            <Tab>Queries</Tab>
-          </TabList>
-        </Tabs>
-
         <div className={styles.sidebarBody}>
-          <Button kind="primary" size="md" renderIcon={Add} className={styles.newTableBtn}>
-            New table
-          </Button>
-
           <Search
             size="sm"
             labelText="Search resources"
@@ -829,6 +791,8 @@ export default function CarbonSqlEditor({ onMountTrackRecent }: CarbonSqlEditorP
           <CatalogTree
             searchTerm={catalogSearch}
             onPickObject={(fqn) => { insertAtCursor(`"${fqn}"`); setDirty(true); }}
+            hideOrganization
+            showConnections
           />
         </div>
       </aside>

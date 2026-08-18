@@ -60,7 +60,7 @@ export function extractTableNames(sql: string): string[] {
  *  casa con su relación. Por eso los dos pasan por `ident.ts`. */
 /** Quita las comillas de UN segmento (`` `a` `` o `"a"` → `a`). Misma regla que
  *  `coordenada.ts`, aplicada segmento a segmento en vez de al nombre entero. */
-function descitar(s: string): string {
+export function descitar(s: string): string {
   if (s.startsWith('`') && s.endsWith('`')) return s.slice(1, -1).replace(/``/g, '`');
   if (s.startsWith('"') && s.endsWith('"')) return s.slice(1, -1).replace(/""/g, '"');
   return s;
@@ -75,7 +75,7 @@ function descitar(s: string): string {
  * referencia por la mitad** — el escáner registraba un prefijo como si fuera la
  * tabla. Lo cazó el test de ida y vuelta de `federation-sql`, no un usuario.
  */
-const SEGMENTO = String.raw`(?:[A-Za-z_]\w*|\`(?:[^\`]|\`\`)+\`|\"[^\"]+\")`;
+export const SEGMENTO = String.raw`(?:[A-Za-z_]\w*|\`(?:[^\`]|\`\`)+\`|\"[^\"]+\")`;
 const REF_CUALIFICADA = new RegExp(
   String.raw`(\b(?:FROM|JOIN)\s+)(${SEGMENTO}(?:\.${SEGMENTO})+)`, 'gi',
 );

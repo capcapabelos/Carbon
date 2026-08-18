@@ -21,7 +21,7 @@
   flex-direction: column;
   width: 280px;
   flex-shrink: 0;
-  background: var(--cds-layer-01);
+  background: var(--cds-background);
   border-inline-end: 1px solid var(--cds-border-subtle-01);
   min-height: 0;
 }

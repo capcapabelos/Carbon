@@ -57,6 +57,8 @@ import { reconocerCatalogo } from '@/lib/warehouse/catalog-sql/grammar';
 import { esGobernanza } from '@/lib/governance/grant-sql';
 import { esGramaticaDeConexion } from '@/lib/governance/connection-sql';
 import { ejecutarConexion, ejecutarIntrospeccion } from '@/lib/governance/connection-sql-executor';
+import { esGramaticaDeBaseForanea } from '@/lib/governance/foreign-database-sql';
+import { ejecutarBaseForanea } from '@/lib/governance/foreign-database-executor';
 import { ejecutarCopia } from '@/lib/governance/copy-sql-executor';
 import { ejecutarFederado } from '@/lib/governance/federation-executor';
 import { firmarToken } from '@/lib/compute/engines/spark';
@@ -289,6 +291,36 @@ export async function POST(request: NextRequest) {
       });
     }
 
+    // ── ⭐⭐⭐ FD·1 · LA BASE FORÁNEA ──────────────────────────────────────────
+    //
+    // `CREATE FOREIGN DATABASE` / `DROP FOREIGN DATABASE` / `SHOW FOREIGN DATABASES`.
+    //
+    // ⭐ A diferencia de C·4, C·5 y F·1, esta gramática **NO es ambigua**: no comparte
+    // forma con nada del Warehouse, así que se reconoce por el TEXTO y no hay que ir a
+    // preguntarle a la base si un nombre existe. Por eso puede `return` en seco.
+    //
+    // ⚠️ Va antes que la introspección por la misma razón de orden que C·2: comparte el
+    // prefijo `SHOW`, y si el reconocedor de conexiones mirase primero,
+    // `SHOW FOREIGN DATABASES` no le casaría y caería al catálogo con un error sobre una
+    // tabla que nadie escribió.
+    if (esGramaticaDeBaseForanea(internalQuery)) {
+      const r = await ejecutarBaseForanea(internalQuery, {
+        principal: sujetoDeSesion(userId),
+        workspaceId: principal.workspaceId,
+      });
+      const execTime = Date.now() - start;
+      if (!r.ok) {
+        return NextResponse.json(
+          { success: false, error: r.error, executionTimeMs: execTime, mode: 'internal' },
+          { status: 400 },
+        );
+      }
+      return NextResponse.json({
+        success: true, data: r.filas ?? [], totalRows: (r.filas ?? []).length,
+        executionTimeMs: execTime, mode: 'internal', ddl: r.sentencia,
+      });
+    }
+
     // ── ⭐⭐ C·4 · LA INTROSPECCIÓN de un origen externo ───────────────────────
     //
     // `SHOW SCHEMAS IN <conexión>` · `SHOW TABLES IN <conexión>.<schema>`.
@@ -300,9 +332,16 @@ export async function POST(request: NextRequest) {
     //
     // ⇒ Por eso este bloque no puede `return` en el caso negativo: hacerlo le quitaría
     // `SHOW TABLES IN main` al warehouse. Hay test que lo fija.
+    //
+    // ⭐ O·2 · Y desde el 08-17 lleva `token` + `faceUrl`, como la copia y la
+    // federación: la introspección ya no abre su propia red hacia el origen — se la pide
+    // al MOTOR con la misma vista JDBC. Medido: contra un origen de IP privada, el
+    // camino viejo daba `timeout expired` sobre la misma conexión que sí federaba.
     const introspeccion = await ejecutarIntrospeccion(internalQuery, {
       principal: sujetoDeSesion(userId),
       workspaceId: principal.workspaceId,
+      token: firmarToken(principal.workspaceId, userId, process.env.SPARK_BRIDGE_JWT_SECRET ?? ''),
+      faceUrl: process.env.CARBON_FACE_URL ?? new URL(request.url).origin,
     });
     if (introspeccion && !('noEsConexion' in introspeccion)) {
       const execTime = Date.now() - start;

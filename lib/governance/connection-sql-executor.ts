@@ -160,25 +160,87 @@ export async function ejecutarConexion(
 // se hace es CONSULTAR los datos en origen.
 //
 // ── ⭐ Y NO TOCA EL SECRETO ─────────────────────────────────────────
-// La credencial la resuelve C·3 y llega envuelta: se usa `.revelar()` en el único punto
-// donde el driver la necesita, y nunca se guarda ni se interpola en un mensaje.
+// La credencial no pasa por aquí: viaja como una REFERENCIA en las opciones de la vista,
+// y `CarbonJdbcConnectionProvider` la canjea contra la cara en el instante de conectar.
+//
+// ── ⛔⛔⛔ O·2 · POR QUÉ ESTO YA NO SE CONECTA DESDE LA PUERTA ───────
+//
+// La primera versión abría un `pg.Client` aquí mismo. El comentario que la defendía
+// decía: *«C·4 sigue conectándose desde la puerta, y ahí es correcto: eso es NAVEGAR
+// metadata sin motor»*. **Medido el 2026-08-17, y era falso**: sobre la MISMA conexión
+// que federa, copia y hace `LIKE` sin un fallo, la introspección daba
+// `timeout expired` a los 11 s — porque el origen vive en un Cloud SQL de **IP
+// privada** que el clúster alcanza y la puerta no. Y en producción la puerta corre en
+// Vercel, así que no era una peculiaridad del entorno de pruebas.
+//
+// ⇒ **Un solo camino de red hacia el origen**, el mismo por el que van las filas. Es
+// literalmente el argumento con el que C·5 se llevó el `DESCRIBE` al motor, aplicado
+// al caso que entonces se dejó fuera. Si la vista se crea, la navegación funciona;
+// antes podían discrepar, y discrepaban.
+//
+// ⭐ Y no hace falta ninguna pieza nueva: el catálogo del origen se pide con la MISMA
+// primitiva, poniendo la consulta de sistema como `dbtable`. Una subconsulta en
+// `dbtable` la ejecuta **PostgreSQL**, no Spark — así que esto sigue siendo «preguntarle
+// al origen por su metadata», sólo que por el cable que sí existe.
+//
+// ⛔ Y **no se deja el camino viejo de reserva.** Un fallback haría que la misma
+// sentencia respondiera por dos redes distintas según el origen, y que el fallo
+// dependiera del entorno — que es exactamente lo que costó medir esto.
 // ═══════════════════════════════════════════════════════════════════
 
-import { Client } from 'pg';
 import { puedeSerIntrospeccion, type IntrospeccionDeConexion } from './connection-sql';
 import { vendConnectionCredential } from './connection-credential';
+// ⚠️ `q` se importa RENOMBRADO: la función de abajo ya usa `q` para la sentencia
+// entendida, y dos `q` en el mismo fichero es cómo se cita un identificador donde se
+// quería una consulta.
+import {
+  fontaneria, sentenciaDeVista, nombreDeVista, q as qIdent, type ContextoDeMotor,
+} from './jdbc-vista';
 
 /** `null` = ni siquiera tiene la forma · `noEsConexion` = la tiene, pero no hay tal conexión. */
 export type ResultadoIntrospeccion =
   | { noEsConexion: true }
   | ResultadoConexion;
 
-/** Cuánto se espera al ORIGEN. Corto: un origen que no responde no puede colgar la puerta. */
-const TIMEOUT_ORIGEN_MS = Number(process.env.CONNECTION_PROBE_TIMEOUT_MS ?? 10_000);
+/**
+ * ⭐ Las consultas de catálogo del ORIGEN, como `dbtable`.
+ *
+ * Van aquí y no interpoladas en el flujo por el mismo motivo que las gramáticas se
+ * declaran: son la superficie de lo que la puerta le pregunta al sistema del cliente, y
+ * tiene que poder leerse de un vistazo.
+ *
+ * ⚠️ El alias final (`AS x`) **no es decorativo**: `dbtable` se incrusta en un `FROM`,
+ * así que una subconsulta sin alias es un error de sintaxis de PostgreSQL.
+ */
+const CATALOGO_DEL_ORIGEN = {
+  /** Los esquemas del cliente, sin las tripas de Postgres. */
+  esquemas:
+    `(SELECT nspname AS schema FROM pg_namespace ` +
+    `WHERE nspname NOT IN ('pg_catalog','information_schema','pg_toast') ` +
+    `AND nspname NOT LIKE 'pg\\_temp\\_%' AND nspname NOT LIKE 'pg\\_toast\\_temp\\_%' ` +
+    `ORDER BY 1) AS carbon_esquemas`,
+  /** Las tablas de UN esquema. El nombre del esquema va como literal, ver `litPg`. */
+  tablas: (esquema: string): string =>
+    `(SELECT table_name AS table, table_type AS type FROM information_schema.tables ` +
+    `WHERE table_schema = ${litPg(esquema)} ORDER BY 1) AS carbon_tablas`,
+};
+
+/**
+ * ⛔ Un literal para el SQL que ejecuta **el origen**.
+ *
+ * El esquema lo escribe el usuario, así que aquí sí hay un valor de fuera dentro de una
+ * sentencia. No se puede parametrizar —`dbtable` es una cadena que viaja en una opción,
+ * no una consulta preparada— así que se cita, y el reconocedor ya ha exigido antes que
+ * sea un identificador (`[A-Za-z_]\w*`), lo que deja esto como segunda barrera y no
+ * como la única.
+ */
+function litPg(s: string): string {
+  return `'${s.replace(/'/g, "''")}'`;
+}
 
 export async function ejecutarIntrospeccion(
   sql: string,
-  ctx: { principal: PrincipalRef; workspaceId: string },
+  ctx: { principal: PrincipalRef; workspaceId: string; token: string; faceUrl: string },
 ): Promise<ResultadoIntrospeccion | null> {
   const q: IntrospeccionDeConexion | null = puedeSerIntrospeccion(sql);
   if (!q) return null;
@@ -192,54 +254,42 @@ export async function ejecutarIntrospeccion(
   if (!existe) return { noEsConexion: true };
 
   // A partir de aquí SÍ es nuestro: autoriza y falla con motivo si no puede.
+  //
+  // ⭐ El vending sigue haciendo aquí sus dos trabajos, y ninguno cambió: comprueba
+  // `CONNECTION_USE` **antes** de tocar el motor, y devuelve el destino para componer la
+  // URL. Lo que ya no hace nadie es abrir un socket desde este proceso.
   const cred = await vendConnectionCredential(q.conexion, { ...ctx, surface: 'sql-editor.introspeccion' });
   if (!cred.ok) return falla(cred.motivo);
 
-  // ⚠️ `sslmode=prefer`, que es el default de `psql`: se INTENTA cifrado y se cae a claro
-  // si el servidor no lo soporta. Forzar SSL rompía contra cualquier Postgres sin TLS
-  // —medido con el de pruebas— y forzar claro sería peor: mandaría la credencial en
-  // abierto contra uno que sí lo soporta.
-  const base = {
-    host: cred.destino.host,
-    port: cred.destino.port,
-    database: cred.destino.database,
-    user: cred.usuario,
-    connectionTimeoutMillis: TIMEOUT_ORIGEN_MS,
-    statement_timeout: TIMEOUT_ORIGEN_MS,
+  const motor: ContextoDeMotor = {
+    workspaceId: ctx.workspaceId, userId: ctx.principal.id,
+    faceUrl: ctx.faceUrl, token: ctx.token,
   };
-  // ⭐ El ÚNICO punto donde el secreto se revela: el driver lo necesita para conectar.
-  const password = cred.secreto.revelar();
+  const vista = nombreDeVista('c4_cat');
+  const dbtable = q.tipo === 'show-schemas-in'
+    ? CATALOGO_DEL_ORIGEN.esquemas
+    : CATALOGO_DEL_ORIGEN.tablas(q.schema!);
 
-  let client = new Client({ ...base, password, ssl: { rejectUnauthorized: false } });
   try {
-    try {
-      await client.connect();
-    } catch (e) {
-      if (!/does not support SSL/i.test((e as Error).message)) throw e;
-      await client.end().catch(() => {});
-      client = new Client({ ...base, password, ssl: false });
-      await client.connect();
-    }
-    if (q.tipo === 'show-schemas-in') {
-      // Se excluyen los del sistema: lo que interesa es lo que el cliente puso, no las
-      // tripas de Postgres.
-      const { rows } = await client.query(
-        `select nspname as schema from pg_namespace
-          where nspname not in ('pg_catalog','information_schema','pg_toast')
-            and nspname not like 'pg_temp_%' and nspname not like 'pg_toast_temp_%'
-          order by 1`);
-      return { ok: true, filas: rows, sentencia: q.tipo };
-    }
-    const { rows } = await client.query(
-      `select table_name as table, table_type as type
-         from information_schema.tables where table_schema = $1 order by 1`, [q.schema]);
-    return { ok: true, filas: rows, sentencia: q.tipo };
+    await fontaneria(
+      sentenciaDeVista({ nombre: vista, conexion: q.conexion, dbtable, destino: cred.destino }, motor),
+      motor,
+    );
+    // ⚠️ El puente devuelve FILAS POSICIONALES, no objetos: los nombres de columna se
+    // ponen aquí, y son los que la subconsulta declara. Devolver `v[0]` a secas dejaría
+    // al SQL Editor pintando una columna sin cabecera.
+    const filas = await fontaneria(`SELECT * FROM ${qIdent(vista)}`, motor);
+    return {
+      ok: true,
+      filas: q.tipo === 'show-schemas-in'
+        ? filas.map((v) => ({ schema: String(v[0] ?? '') }))
+        : filas.map((v) => ({ table: String(v[0] ?? ''), type: String(v[1] ?? '') })),
+      sentencia: q.tipo,
+    };
   } catch (e) {
     // ⚠️ El error del ORIGEN se pasa tal cual, acotado: es del sistema del cliente y
     // decir «no se pudo» a secas obligaría a adivinar si es red, credencial o permiso.
     // ⭐ No puede filtrar el secreto: nunca estuvo en el texto de la consulta.
-    return falla(`el origen «${q.conexion}» no respondió: ${(e as Error).message.slice(0, 160)}`);
-  } finally {
-    await client.end().catch(() => {});
+    return falla(`el origen «${q.conexion}» no respondió: ${(e as Error).message.slice(0, 200)}`);
   }
 }

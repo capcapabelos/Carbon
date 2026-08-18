@@ -9,10 +9,13 @@
 // a ser doble clic (como el original) para que un clic simple pueda
 // seleccionar sin disparar una inserción.
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { useOrganization } from '@clerk/nextjs';
+import { useOrganization, useUser } from '@clerk/nextjs';
 import { Checkbox, SkeletonText } from '@carbon/react';
-import { ChevronRight, Enterprise, Db2Database, Folder, DataTable, View, Cube, DocumentUnknown } from '@carbon/icons-react';
+import { ChevronRight, ChevronDown, Enterprise, Db2Database, Folder, DataTable, View, Cube, DocumentUnknown, Connect } from '@carbon/icons-react';
 import { tierOrNull, TIER_META, type DatasetTier } from '@/lib/datasets/tier';
+import { useIntegrationStatus } from '@/hooks/useIntegrationStatus';
+import { IntegrationRegistry } from '@/app/(app)/[slug]/integraciones/lib/registry';
+import { useConnectionDiscovery } from '@/app/(app)/[slug]/warehouse/hooks/useConnectionDiscovery';
 import styles from './CatalogTree.module.css';
 
 /** A pulled/pullable table — passed whole to onToggleTable so the caller
@@ -186,6 +189,75 @@ function LoadingRows({ depth, count = 3 }: { depth: number; count?: number }) {
   );
 }
 
+interface LiteConnection {
+  id: string;
+  name: string;
+  serviceType: string;
+}
+
+/** A connection, expanded lazily — same live discovery ConnectionDetail's
+ *  Overview tab and WarehouseTreeSidebar's own ConnectionTreeNode use (GET
+ *  /api/integrations/[service]/tables, cache-first), nested as Schema →
+ *  Table. Browse-only, same posture as ConnectionTreeNode: an external
+ *  table hasn't been pulled into the catalog yet, so there's nothing here
+ *  to select or insert into the query — just what's discoverable.
+ *
+ *  Discovered schemas are collapsed by default and toggle individually —
+ *  same `expanded`/`toggle` the catalogs tree already uses, keyed by
+ *  `connectionId::schemaName` so they can't collide with a real catalog id. */
+function ConnectionRow({ connection, depth, expanded, toggle }: {
+  connection: LiteConnection;
+  depth: number;
+  expanded: Set<string>;
+  toggle: (id: string) => void;
+}) {
+  const isExpanded = expanded.has(connection.id);
+  const discovery = useConnectionDiscovery(connection.serviceType, connection.id, isExpanded);
+  return (
+    <>
+      <Row
+        depth={depth}
+        ariaLevel={depth + 1}
+        expandable
+        isExpanded={isExpanded}
+        onToggle={() => toggle(connection.id)}
+        icon={<Connect size={16} className={styles.icon} />}
+        label={connection.name}
+      />
+      {isExpanded && (
+        discovery.isLoading ? (
+          <LoadingRow depth={depth + 1} />
+        ) : discovery.isError || !discovery.data || discovery.data.schemas.length === 0 ? (
+          <p className={styles.emptyStateNested} style={{ paddingInlineStart: 8 + (depth + 1) * 20 + 24 }}>
+            {discovery.isError ? "Couldn't discover schema" : 'No objects discovered'}
+          </p>
+        ) : (
+          discovery.data.schemas.map((schema) => {
+            const schemaKey = `${connection.id}::${schema.name}`;
+            const schemaExpanded = expanded.has(schemaKey);
+            return (
+              <div key={schema.name}>
+                <Row
+                  depth={depth + 1}
+                  ariaLevel={depth + 2}
+                  expandable
+                  isExpanded={schemaExpanded}
+                  onToggle={() => toggle(schemaKey)}
+                  icon={<Folder size={16} className={styles.icon} />}
+                  label={schema.name}
+                />
+                {schemaExpanded && schema.tables.map((t) => (
+                  <Row key={t.name} depth={depth + 2} ariaLevel={depth + 3} icon={<DataTable size={16} className={styles.icon} />} label={t.name} />
+                ))}
+              </div>
+            );
+          })
+        )
+      )}
+    </>
+  );
+}
+
 type CatalogTreeProps = {
   searchTerm: string;
   /** Doble clic en una hoja: nombre calificado (`catalog.schema.name`) + id. Un clic simple sólo selecciona (visual, no dispara esto). Optional — multi-select mode (onToggleTable) never calls it, since double-click-insert is exactly the single-select gesture it replaces. */
@@ -199,16 +271,49 @@ type CatalogTreeProps = {
    *  so it's entirely unaffected. */
   selectedTableIds?: Set<string>;
   onToggleTable?: (table: PickableTable) => void;
+  /** Drops the "Organization" root row and starts the tree at the catalogs
+   *  themselves (one level shallower) — the SQL editor's sidebar wants the
+   *  same flat shape as Catalog Explorer's tree (WarehouseTreeSidebar),
+   *  which never wraps catalogs in an org node. Off by default so
+   *  SourceStage's reuse of this tree is unaffected. */
+  hideOrganization?: boolean;
+  /** Adds a "Connections (N)" section below the catalog tree — same
+   *  external-connection browser as Catalog Explorer's Connections section,
+   *  reusing the same discovery hook and data source (useIntegrationStatus)
+   *  as WarehouseClient. Off by default: SourceStage's "Pull dataset(s)"
+   *  flow only picks from the catalog, so it never opts in. */
+  showConnections?: boolean;
 };
 
-export default function CatalogTree({ searchTerm, onPickObject, selectedTableIds, onToggleTable }: CatalogTreeProps) {
+export default function CatalogTree({ searchTerm, onPickObject, selectedTableIds, onToggleTable, hideOrganization, showConnections }: CatalogTreeProps) {
   const multiSelect = Boolean(onToggleTable);
   const { organization: activeOrg } = useOrganization();
   const orgLabel = activeOrg?.name || 'Personal';
+  const { user } = useUser();
+  // Only feeds the fetch its userId when this instance actually renders a
+  // Connections section — useIntegrationStatus fires GET /api/integrations/
+  // status/all as soon as it has one, and SourceStage's reuse of this tree
+  // (showConnections unset) has no use for that call.
+  const { credentialsByService } = useIntegrationStatus(showConnections ? user?.id : undefined);
+  const connections = useMemo<LiteConnection[]>(
+    () => showConnections
+      ? Object.entries(credentialsByService).flatMap(([serviceType, instances]) =>
+          instances.map((inst) => ({
+            id: inst.id,
+            name: inst.name || IntegrationRegistry.getById(serviceType)?.name || serviceType,
+            serviceType,
+          })))
+      : [],
+    [showConnections, credentialsByService],
+  );
 
   const [catalogs, setCatalogs] = useState<WhCatalog[]>([]);
   const [loading, setLoading] = useState(true);
   const [openOrg, setOpenOrg] = useState(true);
+  // Collapsed by default (lazy) — only meaningful in hideOrganization mode,
+  // which is where this section header exists at all.
+  const [databasesSectionOpen, setDatabasesSectionOpen] = useState(false);
+  const [connectionsSectionOpen, setConnectionsSectionOpen] = useState(true);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
@@ -300,16 +405,48 @@ export default function CatalogTree({ searchTerm, onPickObject, selectedTableIds
     );
   }
 
+  // Connections are never affected by the catalog search box — same posture
+  // as WarehouseTreeSidebar's own Connections section, which sits below the
+  // Databases tree and stays fully visible regardless of what's typed there.
+  const connectionsSection = showConnections && (
+    <div className={styles.explorerSection}>
+      <button
+        type="button"
+        className={styles.sectionToggle}
+        aria-expanded={connectionsSectionOpen}
+        onClick={() => setConnectionsSectionOpen((v) => !v)}
+      >
+        {connectionsSectionOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+        <span>Connections ({connections.length})</span>
+      </button>
+      {connectionsSectionOpen && (
+        connections.length === 0 ? (
+          <p className={styles.emptyState}>No connections yet.</p>
+        ) : (
+          connections.map((conn) => (
+            <ConnectionRow key={conn.id} connection={conn} depth={0} expanded={expanded} toggle={toggle} />
+          ))
+        )
+      )}
+    </div>
+  );
+
   if (term) {
     if (loading) {
       return (
         <div className={styles.tree} role="tree" aria-label="Loading catalog">
           <LoadingRows depth={0} count={2} />
+          {connectionsSection}
         </div>
       );
     }
     if (!filtered || filtered.length === 0) {
-      return <p className={styles.emptyState}>No matches for &ldquo;{searchTerm.trim()}&rdquo;.</p>;
+      return (
+        <div className={styles.tree} role="tree" aria-label="Search results">
+          <p className={styles.emptyState}>No matches for &ldquo;{searchTerm.trim()}&rdquo;.</p>
+          {connectionsSection}
+        </div>
+      );
     }
     return (
       <div className={styles.tree} role="tree" aria-label="Search results">
@@ -324,34 +461,33 @@ export default function CatalogTree({ searchTerm, onPickObject, selectedTableIds
             ))}
           </div>
         ))}
+        {connectionsSection}
       </div>
     );
   }
 
-  return (
-    <div className={styles.tree} role="tree" aria-label="Warehouse catalog">
-      <Row
-        depth={0}
-        ariaLevel={1}
-        expandable
-        isExpanded={openOrg}
-        onToggle={() => setOpenOrg((v) => !v)}
-        icon={<Enterprise size={16} className={styles.icon} />}
-        label={orgLabel}
-      />
+  // hideOrganization drops the root row entirely and shifts everything
+  // below it up one depth/ariaLevel — `d` is that offset (0 collapsed away).
+  // In that same mode, a "Databases (N)" section header (collapsed by
+  // default, same lazy foldout as Connections) replaces the org row's own
+  // toggle as what gates visibility.
+  const d = hideOrganization ? 0 : 1;
+  const open = hideOrganization ? databasesSectionOpen : openOrg;
 
-      {openOrg && loading && <LoadingRows depth={1} count={3} />}
-      {openOrg && !loading && catalogs.length === 0 && <p className={styles.emptyState}>No catalogs in the Warehouse.</p>}
+  const catalogsListing = (
+    <>
+      {open && loading && <LoadingRows depth={d} count={3} />}
+      {open && !loading && catalogs.length === 0 && <p className={styles.emptyState}>No catalogs in the Warehouse.</p>}
 
-      {openOrg &&
+      {open &&
         catalogs.map((cat) => {
           const catId = cat.id;
           const catExpanded = expanded.has(catId);
           return (
             <div key={catId}>
               <Row
-                depth={1}
-                ariaLevel={2}
+                depth={d}
+                ariaLevel={d + 1}
                 expandable
                 isExpanded={catExpanded}
                 onToggle={() => toggle(catId)}
@@ -366,8 +502,8 @@ export default function CatalogTree({ searchTerm, onPickObject, selectedTableIds
                   return (
                     <div key={schemaId}>
                       <Row
-                        depth={2}
-                        ariaLevel={3}
+                        depth={d + 1}
+                        ariaLevel={d + 2}
                         expandable
                         isExpanded={schemaExpanded}
                         onToggle={() => toggle(schemaId)}
@@ -375,17 +511,52 @@ export default function CatalogTree({ searchTerm, onPickObject, selectedTableIds
                         label={schema.name}
                       />
                       {schemaExpanded && leaves.length === 0 && (
-                        <p className={styles.emptyStateNested} style={{ paddingInlineStart: 8 + 3 * 20 + 24 }}>
+                        <p className={styles.emptyStateNested} style={{ paddingInlineStart: 8 + (d + 2) * 20 + 24 }}>
                           Empty
                         </p>
                       )}
-                      {schemaExpanded && leaves.map((entry) => renderLeafRow(cat, schema, entry, 3, 4, ''))}
+                      {schemaExpanded && leaves.map((entry) => renderLeafRow(cat, schema, entry, d + 2, d + 3, ''))}
                     </div>
                   );
                 })}
             </div>
           );
         })}
+    </>
+  );
+
+  return (
+    <div className={styles.tree} role="tree" aria-label="Warehouse catalog">
+      {!hideOrganization && (
+        <Row
+          depth={0}
+          ariaLevel={1}
+          expandable
+          isExpanded={openOrg}
+          onToggle={() => setOpenOrg((v) => !v)}
+          icon={<Enterprise size={16} className={styles.icon} />}
+          label={orgLabel}
+        />
+      )}
+
+      {hideOrganization ? (
+        <div className={styles.explorerSection}>
+          <button
+            type="button"
+            className={styles.sectionToggle}
+            aria-expanded={databasesSectionOpen}
+            onClick={() => setDatabasesSectionOpen((v) => !v)}
+          >
+            {databasesSectionOpen ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+            <span>Databases ({catalogs.length})</span>
+          </button>
+          {catalogsListing}
+        </div>
+      ) : (
+        catalogsListing
+      )}
+
+      {connectionsSection}
     </div>
   );
 }

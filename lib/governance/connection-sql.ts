@@ -36,6 +36,8 @@
 
 /** Los tipos de sistema externo admitidos. Corto a propósito: cada uno es un adaptador
  *  que alguien tiene que escribir y mantener, no una fila en una tabla. */
+import { SEGMENTO, descitar } from '@/lib/warehouse/query/sql-parse';
+
 export const TIPOS_DE_CONEXION = ['POSTGRESQL'] as const;
 export type TipoDeConexion = (typeof TIPOS_DE_CONEXION)[number];
 
@@ -199,7 +201,12 @@ export function parseConexion(sql: string): SentenciaDeConexion | ErrorDeConexio
   }
 
   // ── CREATE CONNECTION ────────────────────────────────────────────
-  const crear = /^CREATE\s+CONNECTION\s+(\S+)\s+TYPE\s+(\S+)\s+OPTIONS\s*\((.*)\)$/i.exec(limpio);
+  // ⚠️ O·2 · El nombre es un `SEGMENTO`, no un `\S+`. Con `\S+` un nombre citado con
+  // espacios —`"Mi Postgres"`— no casaba, así que la gramática no podía CREAR los nombres
+  // que la introspección acababa de aprender a LEER. Dos mitades de la misma regla.
+  const crear = new RegExp(
+    String.raw`^CREATE\s+CONNECTION\s+(${SEGMENTO})\s+TYPE\s+(\S+)\s+OPTIONS\s*\((.*)\)$`, 'i',
+  ).exec(limpio);
   if (!crear) {
     return {
       motivo:
@@ -273,16 +280,38 @@ export interface IntrospeccionDeConexion {
  * ¿Podría ser introspección de una conexión? Devuelve `null` si ni siquiera tiene la
  * forma. **Que devuelva algo NO significa que la conexión exista** — eso lo decide el
  * ejecutor, y de ahí el nombre.
+ *
+ * ── ⭐⭐ O·2 · POR QUÉ ADMITE EL NOMBRE CITADO ──────────────────────
+ *
+ * El patrón era `[A-Za-z_][A-Za-z0-9_]*`, o sea **sólo identificadores pelados**. Medido
+ * el 2026-08-17 sobre las conexiones que existen de verdad: **1 de 6 pasaba**. Las otras
+ * cinco las creó el asistente y se llaman `PostgreSQL - 2026-08-08T11:58:03Z` — con
+ * espacios y dos puntos. El securable estaba bien creado, aparecía en el árbol y **no
+ * había manera de escribirlo en una sentencia**.
+ *
+ * ⇒ La respuesta no es prohibir esos nombres (un nombre es del usuario, y renombrar los
+ * que ya existen cambiaría el SQL que alguien tenga guardado): es **citarlos**, que es
+ * para lo que existe el identificador citado en cualquier dialecto. La copia y la
+ * federación ya lo admitían — ésta era la única de las tres que no, y esa asimetría
+ * significaba que una conexión se podía consultar pero no navegar.
+ *
+ * ⚠️ Y el patrón se IMPORTA de `sql-parse`, no se copia: es el mismo `SEGMENTO` que usa
+ * la federación, con su escape de backtick doble incluido. Una segunda copia sería un
+ * segundo sitio donde el día de mañana falte un caso — que es exactamente cómo el
+ * backtick doble partió una coordenada en su día.
  */
+const RE_SCHEMAS_IN = new RegExp(String.raw`^SHOW\s+SCHEMAS\s+IN\s+(${SEGMENTO})$`, 'i');
+const RE_TABLES_IN = new RegExp(String.raw`^SHOW\s+TABLES\s+IN\s+(${SEGMENTO})\.(${SEGMENTO})$`, 'i');
+
 export function puedeSerIntrospeccion(sql: string): IntrospeccionDeConexion | null {
   const limpio = sql.trim().replace(/;\s*$/, '').replace(/\s+/g, ' ');
 
-  const esquemas = /^SHOW\s+SCHEMAS\s+IN\s+([A-Za-z_][A-Za-z0-9_]*)$/i.exec(limpio);
-  if (esquemas) return { tipo: 'show-schemas-in', conexion: desnudar(esquemas[1]!) };
+  const esquemas = RE_SCHEMAS_IN.exec(limpio);
+  if (esquemas) return { tipo: 'show-schemas-in', conexion: descitar(esquemas[1]!) };
 
-  const tablas = /^SHOW\s+TABLES\s+IN\s+([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_][A-Za-z0-9_]*)$/i.exec(limpio);
+  const tablas = RE_TABLES_IN.exec(limpio);
   if (tablas) {
-    return { tipo: 'show-tables-in', conexion: desnudar(tablas[1]!), schema: desnudar(tablas[2]!) };
+    return { tipo: 'show-tables-in', conexion: descitar(tablas[1]!), schema: descitar(tablas[2]!) };
   }
   return null;
 }

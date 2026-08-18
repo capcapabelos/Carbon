@@ -16,6 +16,7 @@ import {
   esGramaticaDeConexion,
   esErrorDeConexion,
   parseConexion,
+  puedeSerIntrospeccion,
   SENTENCIAS_DE_CONEXION,
   LEXICO_DE_CONEXION,
   OPCIONES_DE_CONEXION,
@@ -185,5 +186,90 @@ describe('⭐⭐ EL ORDEN DEL CARRIL EN LA RUTA — un requisito, no estilo', ()
     const ex = readFileSync(resolve(process.cwd(), 'lib/governance/connection-sql-executor.ts'), 'utf8');
     const sinComentarios = ex.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^[ \t]*\/\/.*$/gm, '');
     expect(sinComentarios).not.toContain('encrypted_data');
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════
+// ⭐⭐ O·2 · EL NOMBRE CITADO — porque los nombres que existen NO son pelados.
+//
+// Medido el 2026-08-17 sobre las 6 conexiones de la base: **5 se llaman
+// `PostgreSQL - 2026-08-08T11:58:03Z`**, que es lo que el asistente les pone. El
+// securable estaba bien creado y **no había forma de escribirlo en una sentencia**: el
+// reconocedor sólo admitía `[A-Za-z_]\w*`.
+//
+// La copia y la federación ya admitían el citado; la introspección era la única que no.
+// Esa asimetría significaba que una misma conexión se podía consultar pero no navegar.
+// ═══════════════════════════════════════════════════════════════════
+describe('⭐⭐ O·2 · los nombres que la UI crea de verdad', () => {
+  // El nombre exacto que produce el asistente. No un ejemplo inventado.
+  const FEO = 'PostgreSQL - 2026-08-08T11:58:03Z';
+
+  it('⛔ pelado NO casa — y es correcto que no case', () => {
+    // Sin comillas, `PostgreSQL - 2026…` no es un identificador en ningún dialecto.
+    expect(puedeSerIntrospeccion(`SHOW SCHEMAS IN ${FEO}`)).toBeNull();
+  });
+
+  it('⭐ citado con comillas dobles, SÍ — y llega DESCITADO', () => {
+    const r = puedeSerIntrospeccion(`SHOW SCHEMAS IN "${FEO}"`);
+    expect(r?.tipo).toBe('show-schemas-in');
+    // ⭐ Lo que importa: el nombre que sale es el que está en `connections.name`. Si
+    // llegara con las comillas puestas, el `WHERE name = …` no casaría ninguna fila y el
+    // ejecutor diría «no es una conexión» — el fallo más difícil de leer que hay aquí.
+    expect(r?.conexion).toBe(FEO);
+  });
+
+  it('⭐ y también con backticks, que es el identificador de Carbon SQL', () => {
+    const r = puedeSerIntrospeccion(`SHOW TABLES IN \`${FEO}\`.public`);
+    expect(r?.conexion).toBe(FEO);
+    expect(r?.schema).toBe('public');
+  });
+
+  it('⭐⭐ CREATE CONNECTION admite el mismo nombre que la introspección sabe leer', () => {
+    // Las dos mitades de una regla: si se puede navegar un nombre citado, se tiene que
+    // poder crear. Con `\S+` —lo que había— un nombre con espacios ni siquiera parseaba.
+    const s = parseConexion(
+      `CREATE CONNECTION "${FEO}" TYPE POSTGRESQL ` +
+      `OPTIONS (host 'db', port '5432', database 'v', credential 'c')`);
+    expect(esErrorDeConexion(s)).toBe(false);
+    expect((s as CrearConexion).nombre).toBe(FEO);
+  });
+
+  it('⛔ y el warehouse NO pierde su forma de siempre', () => {
+    // La desambiguación es de EXISTENCIA: esto tiene que seguir teniendo la forma para
+    // que el ejecutor pueda mirar si `main` es una conexión y, al no serlo, dejarlo pasar.
+    expect(puedeSerIntrospeccion('SHOW TABLES IN main.default')?.conexion).toBe('main');
+    // Y lo que no tiene la forma sigue sin tenerla.
+    expect(puedeSerIntrospeccion('SHOW TABLES IN main.default.extra')).toBeNull();
+  });
+});
+
+// ═══════════════════════════════════════════════════════════════════
+// ⭐⭐⭐ O·2 · LA INTROSPECCIÓN NO ABRE SU PROPIA RED
+//
+// Medido: sobre la MISMA conexión que federa y copia sin un fallo, `SHOW SCHEMAS IN`
+// daba `timeout expired` a los 11 s — el origen vivía en un Cloud SQL de IP privada que
+// el clúster alcanza y la puerta no. En prod la puerta es Vercel, así que no era una
+// peculiaridad del entorno.
+//
+// Este test es de ESTRUCTURA a propósito: la propiedad que protege («un solo camino de
+// red hacia el origen») no se puede comprobar con una aserción sobre un valor, y el día
+// que alguien reintroduzca un `pg.Client` aquí el fallo aparecería a 11 segundos de
+// distancia, en un entorno que no es el suyo.
+// ═══════════════════════════════════════════════════════════════════
+describe('⭐⭐⭐ O·2 · un solo camino de red hacia el origen', () => {
+  const ex = (): string =>
+    readFileSync(resolve(process.cwd(), 'lib/governance/connection-sql-executor.ts'), 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '').replace(/^[ \t]*\/\/.*$/gm, '');
+
+  it('⛔ el ejecutor NO abre un cliente Postgres', () => {
+    expect(ex()).not.toMatch(/from\s+'pg'/);
+    expect(ex()).not.toMatch(/new\s+Client\(/);
+  });
+
+  it('⭐ le pide el catálogo al MOTOR, con la primitiva de siempre', () => {
+    // `jdbc-vista` es LA primitiva, una sola vez. Que la introspección la use es lo que
+    // hace que el cable de la navegación sea el mismo por el que van las filas.
+    expect(ex()).toContain('jdbc-vista');
+    expect(ex()).toContain('fontaneria');
   });
 });
