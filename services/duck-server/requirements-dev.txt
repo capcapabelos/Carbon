@@ -1,0 +1,9 @@
+-r requirements.txt
+
+# Dev / test only — nunca entra en la imagen de runtime.
+#
+# httpx: `fastapi.testclient` delega en `starlette.testclient`, que lo EXIGE. Sin
+# él no falla un test — aborta la COLECCIÓN entera (`1 error during collection`),
+# así que la suite completa se queda sin correr. Mismo pin que ml-runner.
+pytest==8.3.4
+httpx==0.28.1
