@@ -60,3 +60,5 @@ test_out.txt
 
 #docs/private
 docs/private/
+# git worktrees anidados (copias completas del repo)
+.claude/worktrees/
