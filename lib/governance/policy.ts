@@ -47,7 +47,21 @@ export const SECURABLE_HIERARCHY = ['workspace', 'catalog', 'schema', 'dataset']
  * ⚠️ Que esta lista exista no la abre a cualquier cosa: un securable lateral sólo tiene
  * sentido si de verdad cuelga del inquilino y de nada más.
  */
-export const SECURABLES_LATERALES = ['connection'] as const;
+/**
+ * ⭐⭐ FD·1 · Y `foreign_database` amplía el concepto: la rama lateral tiene **dos
+ * niveles**, no uno.
+ *
+ * Una base foránea no cuelga del workspace: cuelga de la CONEXIÓN que la sirve. Su
+ * cadena es `[workspace, connection, foreign_database]`, y eso es exactamente lo que
+ * SQL/MED separa —el `SERVER` y la base que ese server sirve— y lo que hoy está fundido
+ * en una fila de `connections` (que lleva `host`+`port`+`database` juntos).
+ *
+ * ⚠️ Sigue SIN entrar en `SECURABLE_HIERARCHY`, y por el mismo motivo que la conexión:
+ * ese array significa **orden de contención de la cadena de DATOS**, y una base foránea
+ * no está debajo de un dataset. `buscaGrant` empareja por POSICIÓN EN LA CADENA, así que
+ * hereda de la conexión igual que un schema hereda de su catálogo.
+ */
+export const SECURABLES_LATERALES = ['connection', 'foreign_database'] as const;
 
 /** Todo el vocabulario de securables — lo que se puede nombrar en un grant. */
 export const SECURABLE_KINDS = [...SECURABLE_HIERARCHY, ...SECURABLES_LATERALES] as const;

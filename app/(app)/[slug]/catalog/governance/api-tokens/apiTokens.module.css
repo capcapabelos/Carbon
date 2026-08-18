@@ -1,0 +1,163 @@
+/* app/(app)/[slug]/catalog/governance/api-tokens/apiTokens.module.css
+ * Sober on purpose: Carbon tokens only. Standalone module — same isolation
+ * discipline as ../tags/tags.module.css, no CSS shared with the rest of
+ * the app beyond catalog.module.css's shell/topbar/body scaffolding.
+ */
+
+.sections {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cds-spacing-08);
+}
+
+.header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--cds-spacing-05);
+}
+
+/* Kicker a la derecha del H1 — calcado de
+ * ../access-control-policies/accessControlPolicies.module.css: señala que
+ * API Tokens pertenece al paradigma Emerald Catalog. Sin píldora ni fondo,
+ * para que lea como etiqueta y no como badge. align-items: baseline (no
+ * center) para que "Emerald Catalog" quede sobre la misma línea de base
+ * que el H1. .catalogKicker es un elemento inline plano (NO flex): un item
+ * flex/grid sintetiza su baseline a partir de su primer hijo en flujo, y
+ * ese hijo acá es el <img> del icono (sin baseline de texto propia) —
+ * anidar flex-en-flex alinearía titleRow contra el borde inferior del
+ * icono, no contra el texto. Dejado como contenido inline, la baseline del
+ * kicker es la de su propio line box (la del texto), y el icono viaja con
+ * vertical-align sin redefinirla. */
+.titleRow {
+  display: flex;
+  align-items: baseline;
+  gap: var(--cds-spacing-03);
+}
+
+.catalogKicker {
+  white-space: nowrap;
+  color: #0E7A4D;
+  font-size: 1.125rem;
+  font-weight: 600;
+}
+
+/* En oscuro el #0E7A4D se hunde contra el fondo, así que el texto sube a
+ * un verde esmeralda más claro. `body[data-theme]` es como app/layout.tsx
+ * marca el tema. El icono es el logo emerald.svg (colores de mosaico
+ * fijos, no currentColor), así que solo el texto cambia acá. */
+:global(body[data-theme='dark']) .catalogKicker {
+  color: #52D68D;
+}
+
+/* globals.css define `img { display: block }` en toda la app — dejado en
+ * block, el icono (anidado dentro del texto inline de .catalogKicker) se
+ * saca del line box y se apila arriba del texto en vez de quedar al lado.
+ * inline-block lo reintegra al flujo de texto normal para que
+ * vertical-align tenga efecto. */
+.catalogIcon {
+  display: inline-block;
+  vertical-align: baseline;
+  position: relative;
+  top: 2px;
+  left: 2px;
+  margin-inline-end: var(--cds-spacing-02);
+}
+
+.title {
+  font-size: var(--cds-heading-04-font-size, 1.75rem);
+  font-weight: 400;
+  color: var(--cds-text-primary);
+  margin: 0;
+}
+
+.subtitle {
+  margin: var(--cds-spacing-03) 0 0;
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-body-compact-01-font-size);
+  max-width: 48rem;
+}
+
+/* Cap badge + show-revoked toggle, above the table. */
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-06);
+}
+
+.capLabel {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-03);
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-body-compact-01-font-size);
+}
+
+.tokenCell {
+  font-family: var(--font-ibm-plex-mono, monospace);
+  color: var(--cds-text-secondary);
+}
+
+.metaCell {
+  color: var(--cds-text-secondary);
+}
+
+.metaCellNever {
+  color: var(--cds-text-placeholder, var(--cds-text-secondary));
+}
+
+/* ── Empty state — same shape as ../tags/tags.module.css ── */
+
+.emptyState {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--cds-spacing-03);
+  text-align: center;
+  padding: var(--cds-spacing-09) var(--cds-spacing-06);
+  border: 1px solid var(--cds-border-subtle-01);
+}
+
+.emptyStateIcon {
+  fill: var(--cds-icon-disabled);
+}
+
+.emptyStateTitle {
+  color: var(--cds-text-primary);
+  font-size: var(--cds-heading-compact-01-font-size);
+  font-weight: 600;
+  margin: 0;
+}
+
+.emptyStateDesc {
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-body-compact-01-font-size);
+  margin: 0;
+}
+
+/* ── Create-token modal: the show-once pane ── */
+
+.tokenSnippetLabel {
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  color: var(--cds-text-secondary);
+  margin: var(--cds-spacing-05) 0 var(--cds-spacing-02);
+}
+
+.usageHint {
+  margin: var(--cds-spacing-05) 0 0;
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-body-compact-01-font-size);
+}
+
+.usageHint code {
+  font-family: var(--font-ibm-plex-mono, monospace);
+  background: var(--cds-layer-accent-01);
+  padding: 0 var(--cds-spacing-02);
+}
+
+.dismissHint {
+  margin: var(--cds-spacing-04) 0 0;
+  color: var(--cds-text-helper, var(--cds-text-secondary));
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+}

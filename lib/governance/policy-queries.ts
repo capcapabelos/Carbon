@@ -91,6 +91,30 @@ export async function resolveSecurableChain(
     ];
   }
 
+  // ⭐⭐ FD·1 · La base foránea cuelga de la CONEXIÓN: TRES eslabones.
+  //
+  // Es la primera cadena lateral con profundidad 2, y ese tercer eslabón es justamente lo
+  // que hace expresable «éste puede leer ESTA base de fuera» — que con la conexión como
+  // único objeto no se podía decir. `buscaGrant` empareja por posición, así que un grant
+  // sobre la conexión alcanza a todas sus bases, y uno sobre la base sólo a ella.
+  //
+  // ⚠️ El workspace sale de la fila de la base foránea, no de la de su conexión: la FK
+  // compuesta de `20261291_foreign_databases.sql` ya garantiza que sean el mismo, y
+  // resolverlo por el join haría que el aislamiento dependiera de una coherencia en vez
+  // de exigirla.
+  if (kind === 'foreign_database') {
+    const { data, error } = await supabaseAdmin
+      .from('foreign_databases').select('id, workspace_id, connection_id')
+      .eq('id', id).maybeSingle();
+    if (error) throw new Error(`securable chain: foreign_databases ${id}: ${error.message}`);
+    if (!data) throw new Error(`securable chain: la base foránea ${id} no existe`);
+    return [
+      { kind: 'workspace', id: data.workspace_id as string },
+      { kind: 'connection', id: data.connection_id as string },
+      { kind: 'foreign_database', id },
+    ];
+  }
+
   if (kind === 'catalog') {
     const { data, error } = await supabaseAdmin
       .from('catalogs').select('id, workspace_id').eq('id', id).maybeSingle();

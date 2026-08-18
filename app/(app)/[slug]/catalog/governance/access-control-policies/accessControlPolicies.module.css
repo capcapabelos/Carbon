@@ -1,0 +1,267 @@
+/* app/(app)/[slug]/catalog/governance/access-control-policies/accessControlPolicies.module.css
+ * Sober on purpose: Carbon tokens only. Standalone module — same isolation
+ * discipline as ../api-tokens/apiTokens.module.css and ../users/users.module.css.
+ */
+
+.sections {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cds-spacing-06);
+}
+
+.header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--cds-spacing-05);
+}
+
+/* Sits to the right of the H1 — signals that Access Control Policies is
+ * part of the Emerald Catalog paradigm (same object model: catalogs/
+ * schemas/tables). Just the icon + text, no pill/background, so it reads
+ * as a label, not a badge. Emerald green ties the kicker to the Emerald
+ * catalog logo/brand rather than the page's own (blue) accent.
+ *
+ * align-items: baseline (not center) so "Emerald Catalog" sits on the same
+ * text baseline as the H1, instead of floating — centering by box height
+ * looks off once the two font-sizes (1.75rem vs 1.125rem) diverge this
+ * much. .catalogKicker is a plain inline element (NOT flex) on purpose:
+ * a flex/grid item's baseline is synthesized from its first in-flow child,
+ * and that child here is the <img> icon (no text baseline of its own) —
+ * nesting flex-in-flex would make titleRow align to the icon's bottom
+ * edge, not the "Emerald Catalog" text. Left as inline content, the
+ * kicker's baseline is just its line box's baseline (i.e. the text's),
+ * and the icon rides along via vertical-align without redefining it. */
+.titleRow {
+  display: flex;
+  align-items: baseline;
+  gap: var(--cds-spacing-03);
+}
+
+.catalogKicker {
+  white-space: nowrap;
+  color: #0E7A4D;
+  font-size: 1.125rem;
+  font-weight: 600;
+}
+
+/* En oscuro el #0E7A4D se hunde contra el fondo, así que el texto sube a
+ * un verde esmeralda más claro. `body[data-theme]` es como app/layout.tsx
+ * marca el tema. The icon itself is the emerald.svg logo (its own fixed
+ * mosaic colors, not currentColor), so only the text shifts here. */
+:global(body[data-theme='dark']) .catalogKicker {
+  color: #52D68D;
+}
+
+/* globals.css sets `img { display: block }` app-wide — left as block, the
+ * icon (nested inside the inline .catalogKicker text) gets kicked out of
+ * the line box and stacks above the text instead of sitting beside it.
+ * inline-block opts this one image back into normal text flow so
+ * vertical-align actually has something to act on. */
+.catalogIcon {
+  display: inline-block;
+  vertical-align: baseline;
+  position: relative;
+  top: 2px;
+  left: 2px;
+  margin-inline-end: var(--cds-spacing-02);
+}
+
+.title {
+  font-size: var(--cds-heading-04-font-size, 1.75rem);
+  font-weight: 400;
+  color: var(--cds-text-primary);
+  margin: 0;
+}
+
+.subtitle {
+  margin: var(--cds-spacing-03) 0 0;
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-body-compact-01-font-size);
+  max-width: 52rem;
+}
+
+.tabsBar {
+  border-block-end: 1px solid var(--cds-border-subtle-01);
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--cds-spacing-05);
+  flex-wrap: wrap;
+}
+
+.toolbarLeft {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-04);
+  flex-wrap: wrap;
+}
+
+.search {
+  max-width: 20rem;
+  flex: 1 1 20rem;
+}
+
+.typeFilter {
+  min-inline-size: 11rem;
+}
+
+.countLabel {
+  flex-shrink: 0;
+  font-size: var(--cds-body-compact-01-font-size);
+  color: var(--cds-text-secondary);
+  white-space: nowrap;
+}
+
+/* ── Table cells ── */
+
+.nameCell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.policyName {
+  font-size: var(--cds-body-compact-01-font-size);
+  font-weight: 600;
+  color: var(--cds-text-primary);
+}
+
+.policyDesc {
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  color: var(--cds-text-secondary);
+  max-width: 32rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pathCell {
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-body-compact-01-font-size);
+}
+
+.pathCellMono {
+  font-family: var(--font-ibm-plex-mono, monospace);
+}
+
+.metaCell {
+  color: var(--cds-text-secondary);
+}
+
+.kindTagRow {
+  display: flex;
+  align-items: center;
+  gap: var(--cds-spacing-03);
+}
+
+.summaryCell {
+  font-family: var(--font-ibm-plex-mono, monospace);
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  color: var(--cds-text-secondary);
+  max-width: 26rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.typeTagList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--cds-spacing-02);
+}
+
+/* ── Empty state ── */
+
+.emptyState {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--cds-spacing-03);
+  text-align: center;
+  padding: var(--cds-spacing-09) var(--cds-spacing-06);
+  border: 1px solid var(--cds-border-subtle-01);
+}
+
+.emptyStateIcon {
+  fill: var(--cds-icon-disabled);
+}
+
+.emptyStateTitle {
+  color: var(--cds-text-primary);
+  font-size: var(--cds-heading-compact-01-font-size);
+  font-weight: 600;
+  margin: 0;
+}
+
+.emptyStateDesc {
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-body-compact-01-font-size);
+  margin: 0;
+  max-width: 28rem;
+}
+
+.noResults {
+  padding: var(--cds-spacing-05) 0;
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-body-compact-01-font-size);
+}
+
+/* ── Create/edit policy modal ── */
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cds-spacing-05);
+}
+
+.typeGroup :global(.cds--radio-button-wrapper) {
+  margin-inline-end: var(--cds-spacing-05);
+}
+
+.typeHint {
+  margin: calc(-1 * var(--cds-spacing-03)) 0 0;
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+}
+
+.fieldRow {
+  display: flex;
+  gap: var(--cds-spacing-04);
+}
+
+.fieldRow > * {
+  flex: 1;
+}
+
+.divider {
+  border: none;
+  border-block-start: 1px solid var(--cds-border-subtle-01);
+  margin: 0;
+}
+
+.sectionLabel {
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  font-weight: 600;
+  color: var(--cds-text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.32px;
+  margin: 0;
+}
+
+.codeHint {
+  margin: 0;
+  color: var(--cds-text-secondary);
+  font-size: var(--cds-label-01-font-size, 0.75rem);
+  line-height: 1.4;
+}
+
+.code {
+  font-family: var(--font-ibm-plex-mono, monospace);
+  background: var(--cds-layer-accent-01);
+  padding: 0 var(--cds-spacing-02);
+}

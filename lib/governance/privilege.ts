@@ -82,6 +82,14 @@ export type Privilege =
   | 'CONNECTION_USE'
   | 'CONNECTION_CREATE'
   | 'CONNECTION_MANAGE_ACCESS'
+
+  // ── ⭐⭐ FD·1 · LA BASE FORÁNEA ────────────────────────────────────
+  // Dos, y siguen el corte de Databricks al pie de la letra: `CREATE FOREIGN CATALOG` se
+  // concede **sobre la conexión** (quien deja montar un espejo de una base es el dueño de
+  // esa conexión, no quien administra el inquilino), y administrar su acceso es su propio
+  // eje — igual que en la conexión, y por el mismo motivo.
+  | 'FOREIGN_DATABASE_CREATE'
+  | 'FOREIGN_DATABASE_MANAGE_ACCESS'
   // ── catalog
   | 'CATALOG_MANAGE_ACCESS'
   | 'CATALOG_MANAGE_CONTENT'
@@ -198,6 +206,21 @@ export const PRIVILEGES: Record<Privilege, PrivilegeSpec> = {
   // secreto con la vida del grant.
   // ═══════════════════════════════════════════════════════════════
   CONNECTION_USE: { grantableOn: ['workspace', 'connection'] },
+
+  // ═══════════════════════════════════════════════════════════════
+  // ⭐⭐ FD·1 · LA BASE FORÁNEA
+  //
+  // `FOREIGN_DATABASE_CREATE` se concede **sobre la CONEXIÓN**, no sobre el workspace, y
+  // es el corte de Databricks tal cual (`CREATE FOREIGN CATALOG` cuelga de la connection):
+  // montar el espejo de una base es una decisión sobre **ese origen concreto**, y quien la
+  // toma es quien lo administra — no quien administra el inquilino entero.
+  //
+  // ⚠️ Y NO lo implica `CONNECTION_USE`: usar una conexión para consultar es una cosa, y
+  // colgar del catálogo un espejo permanente de una base ajena es otra. Un privilegio que
+  // implicara al otro haría que conceder lo pequeño concediera lo grande.
+  // ═══════════════════════════════════════════════════════════════
+  FOREIGN_DATABASE_CREATE: { grantableOn: ['workspace', 'connection'] },
+  FOREIGN_DATABASE_MANAGE_ACCESS: { grantableOn: ['workspace', 'connection', 'foreign_database'] },
   // Se concede sobre el WORKSPACE y sólo ahí: crear una conexión es un acto del inquilino,
   // no de una conexión concreta — no existe «crear dentro de una conexión».
   CONNECTION_CREATE: { grantableOn: ['workspace'] },
@@ -351,7 +374,7 @@ export const ALL_PRIVILEGES = Object.keys(PRIVILEGES) as Privilege[];
  * migración prometía y no cumplía.
  */
 export const PRIVILEGE_NAME_PATTERN =
-  /^((WORKSPACE|CATALOG|SCHEMA|TABLE|VIEW|POLICY|CONNECTION)_[A-Z_]+|OWNERSHIP)$/;
+  /^((WORKSPACE|CATALOG|SCHEMA|TABLE|VIEW|POLICY|CONNECTION|FOREIGN_DATABASE)_[A-Z_]+|OWNERSHIP)$/;
 
 export function isPrivilege(v: unknown): v is Privilege {
   return typeof v === 'string' && Object.prototype.hasOwnProperty.call(PRIVILEGES, v);
@@ -384,6 +407,9 @@ const MANAGE_ACCESS_AT: Partial<Record<SecurableKind, Privilege>> = {
   // eje de administración en vez de heredar el del catálogo — que ni siquiera está en su
   // cadena. Sin esta entrada, sólo el dueño podría conceder sobre ella.
   connection: 'CONNECTION_MANAGE_ACCESS',
+  // ⭐ FD·1 · su propio eje, igual que la conexión: quien reparte acceso a un espejo de
+  // una base ajena no tiene por qué ser quien administra el catálogo.
+  foreign_database: 'FOREIGN_DATABASE_MANAGE_ACCESS',
 };
 
 /**

@@ -93,7 +93,7 @@ export default function TagsClient() {
             iconColor={TOPBAR_ICON_COLOR}
             iconBg={TOPBAR_ICON_BG}
             onIconClick={() => router.push(buildWorkspacePath(slug, '/catalog'))}
-            content={<span className={catalogStyles.breadcrumb}>Data Catalog / Governance / Tags</span>}
+            content={<span className={catalogStyles.breadcrumb}>Governance / Tags</span>}
           />
         </div>
 
@@ -102,7 +102,13 @@ export default function TagsClient() {
             <div className={styles.sections}>
             <div className={styles.header}>
               <div>
-                <h1 className={styles.title}>Tags</h1>
+                <div className={styles.titleRow}>
+                  <h1 className={styles.title}>Tags</h1>
+                  <span className={styles.catalogKicker}>
+                    <img src="/logos/emerald.svg" alt="" width={24} height={24} className={styles.catalogIcon} />
+                    Emerald Catalog
+                  </span>
+                </div>
                 <p className={styles.subtitle}>Define the tags people can apply to tables, views and volumes across the catalog.</p>
               </div>
               <Button kind="primary" size="sm" renderIcon={Add} onClick={() => setFormState({ mode: 'create' })}>
