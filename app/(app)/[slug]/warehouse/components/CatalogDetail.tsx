@@ -1,15 +1,17 @@
 // app/(app)/[slug]/warehouse/components/CatalogDetail.tsx
 // Catalog detail — breadcrumb, title + Share/more stubs + "Create schema",
-// Overview/Permissions/Details tabs, "About this catalog" rail. Manual
+// Overview/Permissions/ACP/Details tabs, "About this catalog" rail. Manual
 // tab index, no TabPanels (matches the one real in-repo precedent).
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Button, DataTable, Table, TableContainer, TableHead, TableRow, TableHeader, TableBody, TableCell, Tabs, TabList, Tab, IconButton } from '@carbon/react';
 import { Db2Database, DataViewAlt, OverflowMenuVertical, UserAvatar } from '@carbon/icons-react';
 import type { CatalogNode } from '../types';
 import { WarehouseBreadcrumb, EditableDescription, fmtDate } from './shared';
 import ItemStubTab from './ItemStubTab';
+import AcpSection from './AcpSection';
+import { useSlidingTabIndicator } from '@/lib/hooks/useSlidingTabIndicator';
 import styles from '../warehouse.module.css';
 
 const HEADERS = [
@@ -28,6 +30,8 @@ interface CatalogDetailProps {
 
 export default function CatalogDetail({ catalog, onSaveComment, onCreateSchema, onOpenSchema, onNavigateHome }: CatalogDetailProps) {
   const [tab, setTab] = useState(0);
+  const tabsRef = useRef<HTMLDivElement>(null);
+  const tabIndicator = useSlidingTabIndicator(tabsRef, tab);
 
   const rows = catalog.schemas.map((s) => ({
     id: s.id,
@@ -40,7 +44,7 @@ export default function CatalogDetail({ catalog, onSaveComment, onCreateSchema, 
 
   return (
     <div className={styles.detailHeader}>
-      <WarehouseBreadcrumb items={[{ label: 'Warehouse Manager', onClick: onNavigateHome }, { label: catalog.name }]} />
+      <WarehouseBreadcrumb items={[{ label: 'Catalog', onClick: onNavigateHome }, { label: catalog.name }]} />
 
       <div className={styles.detailTitleRow}>
         <Db2Database size={24} aria-hidden="true" />
@@ -61,13 +65,17 @@ export default function CatalogDetail({ catalog, onSaveComment, onCreateSchema, 
         </div>
       </div>
 
-      <Tabs selectedIndex={tab} onChange={({ selectedIndex }) => setTab(selectedIndex)}>
-        <TabList aria-label="Database detail sections">
-          <Tab>Overview</Tab>
-          <Tab>Permissions</Tab>
-          <Tab>Details</Tab>
-        </TabList>
-      </Tabs>
+      <div ref={tabsRef} className={styles.tabBarSlide}>
+        <Tabs selectedIndex={tab} onChange={({ selectedIndex }) => setTab(selectedIndex)}>
+          <TabList aria-label="Database detail sections">
+            <Tab>Overview</Tab>
+            <Tab>Permissions</Tab>
+            <Tab>ACP</Tab>
+            <Tab>Details</Tab>
+          </TabList>
+        </Tabs>
+        <span className={styles.tabIndicator} style={{ left: tabIndicator.left, width: tabIndicator.width }} />
+      </div>
 
       <div className={styles.detailBody}>
         <div className={styles.detailContent}>
@@ -127,7 +135,8 @@ export default function CatalogDetail({ catalog, onSaveComment, onCreateSchema, 
             </>
           )}
           {tab === 1 && <ItemStubTab title="Permissions" />}
-          {tab === 2 && <ItemStubTab title="Details" />}
+          {tab === 2 && <AcpSection entityKind="catalog" entityName={catalog.name} />}
+          {tab === 3 && <ItemStubTab title="Details" />}
         </div>
 
         <aside className={styles.aboutRail}>

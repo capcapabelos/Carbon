@@ -1,12 +1,12 @@
 // app/(app)/[slug]/warehouse/components/ItemDetail.tsx
-// Item detail — breadcrumb, title + TierBadge + Actions menu, 6 tabs
-// (Overview/Details/History/Permissions/Data quality/Charts). The Actions
-// menu is 1:1 with legacy's (Detailed view, SQL Console, Analyze in code
-// workspaces, Download CSV, Create new flow, See in lineage
+// Item detail — breadcrumb, title + TierBadge + Actions menu, 7 tabs
+// (Overview/Details/History/Permissions/ACP/Data quality/Charts). The
+// Actions menu is 1:1 with legacy's (Detailed view, SQL Console, Analyze in
+// code workspaces, Download CSV, Create new flow, See in lineage
 // [datasets/unstructured only]).
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { MenuButton, MenuItem, Tabs, TabList, Tab } from '@carbon/react';
 import {
   View,
@@ -27,6 +27,9 @@ import ItemOverviewTab from './ItemOverviewTab';
 import ItemDetailsTab from './ItemDetailsTab';
 import ItemHistoryTab from './ItemHistoryTab';
 import ItemStubTab from './ItemStubTab';
+import ItemPermissionsTab from './ItemPermissionsTab';
+import AcpSection from './AcpSection';
+import { useSlidingTabIndicator } from '@/lib/hooks/useSlidingTabIndicator';
 import styles from '../warehouse.module.css';
 
 interface ItemDetailProps {
@@ -67,6 +70,8 @@ export default function ItemDetail({
   onSeeInLineage,
 }: ItemDetailProps) {
   const [tab, setTab] = useState(0);
+  const tabsRef = useRef<HTMLDivElement>(null);
+  const tabIndicator = useSlidingTabIndicator(tabsRef, tab);
   const Icon = iconForItemKind(itemKind);
   const name = item.display_name || item.name;
   const fqn = `${catalogName}.${schemaName}.${name}`;
@@ -77,7 +82,7 @@ export default function ItemDetail({
     <div className={styles.detailHeader}>
       <WarehouseBreadcrumb
         items={[
-          { label: 'Warehouse Manager', onClick: onNavigateHome },
+          { label: 'Catalog', onClick: onNavigateHome },
           { label: catalogName, onClick: onNavigateCatalog },
           { label: schemaName, onClick: onNavigateSchema },
           { label: name },
@@ -103,16 +108,20 @@ export default function ItemDetail({
         </div>
       </div>
 
-      <Tabs selectedIndex={tab} onChange={({ selectedIndex }) => setTab(selectedIndex)}>
-        <TabList aria-label="Item detail sections">
-          <Tab renderIcon={Column}>Overview</Tab>
-          <Tab renderIcon={Information}>Details</Tab>
-          <Tab renderIcon={TimeIcon}>History</Tab>
-          <Tab>Permissions</Tab>
-          <Tab>Data quality</Tab>
-          <Tab>Charts</Tab>
-        </TabList>
-      </Tabs>
+      <div ref={tabsRef} className={styles.tabBarSlide}>
+        <Tabs selectedIndex={tab} onChange={({ selectedIndex }) => setTab(selectedIndex)}>
+          <TabList aria-label="Item detail sections">
+            <Tab renderIcon={Column}>Overview</Tab>
+            <Tab renderIcon={Information}>Details</Tab>
+            <Tab renderIcon={TimeIcon}>History</Tab>
+            <Tab>Permissions</Tab>
+            <Tab>ACP</Tab>
+            <Tab>Data quality</Tab>
+            <Tab>Charts</Tab>
+          </TabList>
+        </Tabs>
+        <span className={styles.tabIndicator} style={{ left: tabIndicator.left, width: tabIndicator.width }} />
+      </div>
 
       <div className={styles.tabsWrap}>
         {tab === 0 && (
@@ -120,9 +129,10 @@ export default function ItemDetail({
         )}
         {tab === 1 && (descriptor ? <ItemDetailsTab item={item} descriptor={descriptor} fqn={fqn} /> : <p className={styles.emptyHint}>Loading…</p>)}
         {tab === 2 && <ItemHistoryTab history={history} />}
-        {tab === 3 && <ItemStubTab title="Permissions" />}
-        {tab === 4 && <ItemStubTab title="Data quality" />}
-        {tab === 5 && <ItemStubTab title="Charts" />}
+        {tab === 3 && <ItemPermissionsTab objectName={name} datasetId={item.id} />}
+        {tab === 4 && <AcpSection entityKind="dataset" entityName={name} />}
+        {tab === 5 && <ItemStubTab title="Data quality" />}
+        {tab === 6 && <ItemStubTab title="Charts" />}
       </div>
     </div>
   );

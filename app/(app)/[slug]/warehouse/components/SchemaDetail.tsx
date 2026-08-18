@@ -1,11 +1,11 @@
 // app/(app)/[slug]/warehouse/components/SchemaDetail.tsx
 // Schema detail — breadcrumb, title, object-type pill switcher (only
 // Tables/Volumes/Unstructured wired, the other 4 stay disabled segments —
-// matches legacy exactly), Overview/Permissions/Details tabs, "About this
-// schema" rail.
+// matches legacy exactly), Overview/Permissions/ACP/Details tabs, "About
+// this schema" rail.
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
   MenuButton,
   MenuItem,
@@ -23,6 +23,8 @@ import {
 import type { CatalogNode, SchemaNode, WarehouseItemRow } from '../types';
 import { WarehouseBreadcrumb, EditableDescription, fmtDate } from './shared';
 import ItemStubTab from './ItemStubTab';
+import AcpSection from './AcpSection';
+import { useSlidingTabIndicator } from '@/lib/hooks/useSlidingTabIndicator';
 import styles from '../warehouse.module.css';
 
 function DockerIcon({ size = 16 }: { size?: number }) {
@@ -63,6 +65,8 @@ const KIND_BY_OBJECT_TYPE: Record<'Tables' | 'Volumes' | 'Unstructured', 'table'
 
 export default function SchemaDetail({ catalog, schema, onSaveComment, onSelectItem, onNavigateHome, onNavigateCatalog, onCreateVolume }: SchemaDetailProps) {
   const [tab, setTab] = useState(0);
+  const tabsRef = useRef<HTMLDivElement>(null);
+  const tabIndicator = useSlidingTabIndicator(tabsRef, tab);
   const [objectType, setObjectType] = useState<ObjectType>('Tables');
   const [filter, setFilter] = useState('');
 
@@ -84,7 +88,7 @@ export default function SchemaDetail({ catalog, schema, onSaveComment, onSelectI
     <div className={styles.detailHeader}>
       <WarehouseBreadcrumb
         items={[
-          { label: 'Warehouse Manager', onClick: onNavigateHome },
+          { label: 'Catalog', onClick: onNavigateHome },
           { label: catalog.name, onClick: onNavigateCatalog },
           { label: schema.name },
         ]}
@@ -110,13 +114,17 @@ export default function SchemaDetail({ catalog, schema, onSaveComment, onSelectI
         </div>
       </div>
 
-      <Tabs selectedIndex={tab} onChange={({ selectedIndex }) => setTab(selectedIndex)}>
-        <TabList aria-label="Schema detail sections">
-          <Tab>Overview</Tab>
-          <Tab>Permissions</Tab>
-          <Tab>Details</Tab>
-        </TabList>
-      </Tabs>
+      <div ref={tabsRef} className={styles.tabBarSlide}>
+        <Tabs selectedIndex={tab} onChange={({ selectedIndex }) => setTab(selectedIndex)}>
+          <TabList aria-label="Schema detail sections">
+            <Tab>Overview</Tab>
+            <Tab>Permissions</Tab>
+            <Tab>ACP</Tab>
+            <Tab>Details</Tab>
+          </TabList>
+        </Tabs>
+        <span className={styles.tabIndicator} style={{ left: tabIndicator.left, width: tabIndicator.width }} />
+      </div>
 
       <div className={styles.detailBody}>
         <div className={styles.detailContent}>
@@ -174,7 +182,8 @@ export default function SchemaDetail({ catalog, schema, onSaveComment, onSelectI
             </>
           )}
           {tab === 1 && <ItemStubTab title="Permissions" />}
-          {tab === 2 && <ItemStubTab title="Details" />}
+          {tab === 2 && <AcpSection entityKind="schema" entityName={schema.name} />}
+          {tab === 3 && <ItemStubTab title="Details" />}
         </div>
 
         <aside className={styles.aboutRail}>
