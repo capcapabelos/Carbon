@@ -36,12 +36,15 @@ export interface ResolveOpts {
 
 export interface ReadExecutors<T> {
   /**
-   * The existing Postgres read (untouched). Always required — it is the
-   * fallback. Typed as `PromiseLike<T>` (not `Promise<T>`) so callers can
-   * pass a Supabase query builder directly — `PostgrestBuilder` is thenable
-   * but isn't a native `Promise` (no `catch`/`finally`/`Symbol.toStringTag`).
+   * D·4 · OPTIONAL: el plano de datos de Postgres está demolido, así que `run()`
+   * ya no lo invoca ni le hace de fallback (ver `resolveDatasetRowSource` abajo).
+   * Algunos call-sites lo siguen trayendo como brazo muerto documentado; los
+   * nuevos no necesitan hacerlo. Typed as `PromiseLike<T>` (not `Promise<T>`) so
+   * callers that DO pass it can hand a Supabase query builder directly —
+   * `PostgrestBuilder` is thenable but isn't a native `Promise` (no
+   * `catch`/`finally`/`Symbol.toStringTag`).
    */
-  postgres: () => PromiseLike<T>;
+  postgres?: () => PromiseLike<T>;
   /** The Iceberg read (proxy to ml-runner POST /lakehouse/read). Optional in P0. */
   iceberg?: (src: DatasetRowSource) => Promise<T>;
 }

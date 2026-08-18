@@ -160,7 +160,7 @@ async function main(): Promise<void> {
   console.log(`  ⚠️ policy_attachments = ${consumidores[0]?.n} · el aplicador de celda NO existe:`);
   console.log(`     una política sin punto de aplicación es decoración (mapa §2).\n`);
 
-  await workerDb.end?.();
+  await workerDb.shutdown();
 }
 
 main().then(
