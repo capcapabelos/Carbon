@@ -5,16 +5,12 @@
 
 import Image from 'next/image';
 import { Tile, Button } from '@carbon/react';
-import type { LocationSelection } from '@/components/workspace/tabs/projects/ProjectLocationPicker';
-import type { WarehouseDestination } from './WarehouseDestinationCard';
 import styles from './wizard.module.css';
 
 interface SummaryStepProps {
   serviceName: string;
   serviceLogo: string;
   sourceName: string;
-  projectLocation: LocationSelection | null;
-  warehouseDestination?: WarehouseDestination | null;
   onExplore: () => void;
   isConnecting?: boolean;
 }
@@ -23,8 +19,6 @@ export default function SummaryStep({
   serviceName,
   serviceLogo,
   sourceName,
-  projectLocation,
-  warehouseDestination,
   onExplore,
   isConnecting = false,
 }: SummaryStepProps) {
@@ -49,22 +43,6 @@ export default function SummaryStep({
           <div className={styles.summaryRow}>
             <span className={styles.summaryLabel}>Nombre</span>
             <span className={styles.summaryValue}>{sourceName || <em className={styles.summaryEmpty}>Sin nombre</em>}</span>
-          </div>
-
-          <div className={styles.summaryRow}>
-            <span className={styles.summaryLabel}>Ubicación (Files)</span>
-            <span className={styles.summaryValue}>
-              {projectLocation?.folderPath || projectLocation?.projectName || <em className={styles.summaryEmpty}>No seleccionada</em>}
-            </span>
-          </div>
-
-          <div className={styles.summaryRow}>
-            <span className={styles.summaryLabel}>Destino (Warehouse)</span>
-            <span className={styles.summaryValue}>
-              {warehouseDestination
-                ? <code className={styles.summaryCode}>{warehouseDestination.catalogName}.{warehouseDestination.schemaName}</code>
-                : <em className={styles.summaryEmpty}>No seleccionado</em>}
-            </span>
           </div>
 
           <div className={styles.summaryRow}>

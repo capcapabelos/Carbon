@@ -7,7 +7,7 @@
 // Tile/Tag/DataTable de Carbon.
 'use client';
 
-import { useMemo } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import Image from 'next/image';
 import {
   ClickableTile,
@@ -27,6 +27,7 @@ import {
   TableCell,
 } from '@carbon/react';
 import { Cloud, Upload, DataTable as DataTableIcon, ArrowRight } from '@carbon/icons-react';
+import { useSlidingTabIndicator } from '@/lib/hooks/useSlidingTabIndicator';
 import SourcesMotif from './SourcesMotif';
 import styles from './sources.module.css';
 
@@ -101,6 +102,10 @@ export default function ConnectionOverview({
   );
   const bySourceId = useMemo(() => new Map(recentSources.map((s) => [s.id, s])), [recentSources]);
 
+  const [recentTab, setRecentTab] = useState(0);
+  const recentTabsRef = useRef<HTMLDivElement>(null);
+  const recentTabIndicator = useSlidingTabIndicator(recentTabsRef, recentTab);
+
   return (
     <div className={styles.overviewPage}>
       {/* ── Banda ─────────────────────────────────────────────────────────
@@ -119,7 +124,7 @@ export default function ConnectionOverview({
         <SourcesMotif />
         <Layer className={`${styles.overviewContainer} ${styles.bandColumn}`}>
           <div className={styles.overviewHeader}>
-            <h2 className={styles.overviewTitle}>Ingestion Pipeline</h2>
+            <h2 className={styles.overviewTitle}>Data Origins</h2>
             <p className={styles.overviewSubtitle}>
               Sincroniza y gestiona flujos de datos entre la plataforma y tus sistemas externos.
             </p>
@@ -156,12 +161,15 @@ export default function ConnectionOverview({
 
       <div className={`${styles.overviewContainer} ${styles.overviewBelow} ${styles.recentSection}`}>
         <div className={styles.recentHeader}>
-          <Tabs selectedIndex={0}>
-            <TabList aria-label="Connections view">
-              <Tab>Recientes</Tab>
-              <Tab>Favoritos</Tab>
-            </TabList>
-          </Tabs>
+          <div ref={recentTabsRef} className={styles.tabBarSlide}>
+            <Tabs selectedIndex={recentTab} onChange={({ selectedIndex }) => setRecentTab(selectedIndex)}>
+              <TabList aria-label="Connections view">
+                <Tab>Recientes</Tab>
+                <Tab>Favoritos</Tab>
+              </TabList>
+            </Tabs>
+            <span className={styles.tabIndicator} style={{ left: recentTabIndicator.left, width: recentTabIndicator.width }} />
+          </div>
           {recentSources.length > 5 && (
             <Button kind="ghost" size="sm" renderIcon={ArrowRight}>Ver todo</Button>
           )}

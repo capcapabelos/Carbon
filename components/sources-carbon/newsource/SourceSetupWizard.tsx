@@ -29,6 +29,8 @@ import type { EgressPolicy } from './NetworkConnectivityCard';
 import OverviewStep from './OverviewStep';
 import NameLocationStep from './NameLocationStep';
 import ConnectionDetailsStep from './ConnectionDetailsStep';
+import MetadataStep from './MetadataStep';
+import AdvancedOptionsStep from './AdvancedOptionsStep';
 import SummaryStep from './SummaryStep';
 import styles from './wizard.module.css';
 
@@ -56,9 +58,11 @@ export interface SourceConfig {
 
 const STEPS = [
   { id: 'overview', label: 'Overview', number: 1 },
-  { id: 'name', label: 'Nombre y ubicación', number: 2 },
+  { id: 'name', label: 'Nombre y privilegios', number: 2 },
   { id: 'connection', label: 'Connection details', number: 3 },
-  { id: 'summary', label: 'Summary', number: 4 },
+  { id: 'metadata', label: 'Metadata', number: 4 },
+  { id: 'advanced', label: 'Advanced options', number: 5 },
+  { id: 'summary', label: 'Summary', number: 6 },
 ] as const;
 
 type StepId = typeof STEPS[number]['id'];
@@ -146,12 +150,8 @@ export default function SourceSetupWizard({
 
   const stepValidation = useMemo(() => {
     const nameValid = !!sourceName.trim();
-    const locationValid = !!projectLocation;
-    const warehouseValid = !!(warehouseDestination?.catalogId && warehouseDestination?.schemaId);
-    const step2Valid = nameValid && locationValid && warehouseValid;
-    const step2Reason = !nameValid ? 'Ingresa un nombre para el source'
-      : !locationValid ? 'Selecciona una ubicación en Project & Files'
-      : !warehouseValid ? 'Elige el destino en el Warehouse (catalog y schema)' : '';
+    const step2Valid = nameValid;
+    const step2Reason = !nameValid ? 'Ingresa un nombre para el source' : '';
 
     let step3Valid = true;
     let step3Reason = '';
@@ -213,9 +213,11 @@ export default function SourceSetupWizard({
       overview: { valid: true, reason: '' },
       name: { valid: step2Valid, reason: step2Reason },
       connection: { valid: step3Valid, reason: step3Reason },
+      metadata: { valid: true, reason: '' },
+      advanced: { valid: true, reason: '' },
       summary: { valid: true, reason: '' },
     };
-  }, [sourceName, projectLocation, warehouseDestination, oauthConnected, isOAuth, integration.id, integration.name, credentials]);
+  }, [sourceName, oauthConnected, isOAuth, integration.id, integration.name, credentials]);
 
   const currentStepValid = stepValidation[currentStep]?.valid ?? true;
   const currentStepReason = stepValidation[currentStep]?.reason ?? '';
@@ -325,7 +327,7 @@ export default function SourceSetupWizard({
             <ArrowLeft size={16} />
           </IconButton>
           <div className={styles.wizBreadcrumb}>
-            <span>Ingestion Pipeline</span>
+            <span>Data Origins</span>
             <span className={styles.wizBreadcrumbSep}>›</span>
             <span className={styles.wizBreadcrumbCurrent}>New Source</span>
           </div>
@@ -384,8 +386,6 @@ export default function SourceSetupWizard({
               <NameLocationStep
                 serviceName={integration.name} sourceName={sourceName}
                 onSourceNameChange={setSourceName} userId={userId}
-                selectedLocation={projectLocation} onLocationChange={setProjectLocation}
-                warehouseDestination={warehouseDestination} onWarehouseDestinationChange={setWarehouseDestination}
               />
             )}
             {currentStep === 'connection' && (
@@ -397,12 +397,12 @@ export default function SourceSetupWizard({
                 egressPolicies={egressPolicies} onEgressPoliciesChange={setEgressPolicies}
               />
             )}
+            {currentStep === 'metadata' && <MetadataStep />}
+            {currentStep === 'advanced' && <AdvancedOptionsStep />}
             {currentStep === 'summary' && (
               <SummaryStep
                 serviceName={integration.name} serviceLogo={integration.logo}
                 sourceName={sourceName}
-                projectLocation={projectLocation}
-                warehouseDestination={warehouseDestination}
                 onExplore={handleExplore}
                 isConnecting={isConnecting}
               />

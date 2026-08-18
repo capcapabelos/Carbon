@@ -68,7 +68,17 @@ export default function NewSourceSelector({ onBack, onSelectSource, hideHeader }
     () => [...filtered].filter((i) => i.id !== 'microsoft').sort((a, b) => a.name.localeCompare(b.name)),
     [filtered],
   );
-  const mainSources = useMemo(() => sorted.filter((i) => !i.isProtocol), [sorted]);
+  // 3 categorías ofertadas: catálogos de datos, object storage, bases de
+  // datos. `getOfferable()` ya deja fuera todo lo que no encaja en ninguna
+  // (deprecated) — `mainSources` sólo sobrevive por los protocol sources,
+  // que se filtran aparte más abajo.
+  const catalogSources = useMemo(() => sorted.filter((i) => i.category === 'catalog'), [sorted]);
+  const objectStorageSources = useMemo(() => sorted.filter((i) => i.category === 'object-storage'), [sorted]);
+  const databaseSources = useMemo(() => sorted.filter((i) => i.category === 'database' && !i.isProtocol), [sorted]);
+  const mainSources = useMemo(
+    () => sorted.filter((i) => !i.isProtocol && !['catalog', 'object-storage', 'database'].includes(i.category)),
+    [sorted],
+  );
   const protocolSources = useMemo(() => sorted.filter((i) => i.isProtocol), [sorted]);
 
   const renderCard = (integration: IntegrationDefinition) => {
@@ -108,7 +118,7 @@ export default function NewSourceSelector({ onBack, onSelectSource, hideHeader }
         <div className={styles.selectorHeader}>
           <Button kind="ghost" size="sm" hasIconOnly iconDescription="Back" renderIcon={ArrowLeft} onClick={onBack} />
           <div className={styles.selectorBreadcrumb}>
-            <span className={styles.selectorBreadcrumbParent}>Ingestion Pipeline</span>
+            <span className={styles.selectorBreadcrumbParent}>Data Origins</span>
             <span className={styles.selectorBreadcrumbSep}>›</span>
             <span>New Source</span>
           </div>
@@ -118,12 +128,29 @@ export default function NewSourceSelector({ onBack, onSelectSource, hideHeader }
 
       <div className={styles.selectorBody}>
         <h2 className={styles.overviewTitle}>Seleccionar tipo de source</h2>
-        <p className={styles.sectionLabel}>Sources</p>
-        <p className={styles.overviewSubtitle}>
-          To bring your data into Paladio, select one of the existing sources.
-        </p>
 
         <Search size="lg" labelText="Buscar source" placeholder="Buscar source…" value={search} onChange={(e) => setSearch(e.target.value)} className={styles.selectorSearch} autoFocus />
+
+        {catalogSources.length > 0 && (
+          <div className={styles.protocolSection}>
+            <p className={styles.sectionLabel}>Catalogs</p>
+            <div className={styles.sourceGrid}>{catalogSources.map(renderCard)}</div>
+          </div>
+        )}
+
+        {objectStorageSources.length > 0 && (
+          <div className={styles.protocolSection}>
+            <p className={styles.sectionLabel}>Object storage</p>
+            <div className={styles.sourceGrid}>{objectStorageSources.map(renderCard)}</div>
+          </div>
+        )}
+
+        {databaseSources.length > 0 && (
+          <div className={styles.protocolSection}>
+            <p className={styles.sectionLabel}>Databases</p>
+            <div className={styles.sourceGrid}>{databaseSources.map(renderCard)}</div>
+          </div>
+        )}
 
         <div className={styles.sourceGrid}>{mainSources.map(renderCard)}</div>
 

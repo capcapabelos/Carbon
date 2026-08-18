@@ -1302,7 +1302,7 @@ export default function SourceDetailView({
       {!hideHeader && (
         <div className={dstyles.topBar}>
           <div className={dstyles.breadcrumb}>
-            <button className={dstyles.breadcrumbLink} onClick={onBack}>Ingestion Pipeline</button>
+            <button className={dstyles.breadcrumbLink} onClick={onBack}>Data Origins</button>
             <span className={dstyles.breadcrumbSep}>›</span>
             <div className={dstyles.breadcrumbCurrent}>
               <div className={dstyles.sourceLogo}>
@@ -1601,7 +1601,7 @@ export default function SourceDetailView({
                   {mediaSyncs.length === 0 && (
                     <CapabilityCard
                       icon={MediaLibrary} iconColor="#8b6bb1" title="Media set syncs"
-                      desc="Media imports are created to handle large-scale, unstructured data such as audio, images, and PDFs. Ingestion Pipeline supports media synchronization from sources like Azure Blob Filesystem (ABFS), Amazon S3, and external transforms."
+                      desc="Media imports are created to handle large-scale, unstructured data such as audio, images, and PDFs. Data Origins supports media synchronization from sources like Azure Blob Filesystem (ABFS), Amazon S3, and external transforms."
                       actionLabel="+ New" onAction={() => { setMediaSyncLoadRow(null); setMediaSyncViewOpen(true); onSubViewChange?.({ label: 'New media set sync' }); }}
                     />
                   )}

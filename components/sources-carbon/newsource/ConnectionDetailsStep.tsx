@@ -3,10 +3,13 @@
 // mismo contrato de props y EXACTAMENTE la misma logica de negocio
 // (filtrado de campos visibles via displayOptions.show, flujo OAuth, forms
 // dedicados para JDBC-driver / JDBC generico / REST API, JDBC properties
-// editables, Network Egress Policies, Data Protection). Solo cambia la
-// presentacion: TextInput/PasswordInput/Select/Toggle/Checkbox/ComboBox/
-// FileUploader/RadioButtonGroup nativos de Carbon en vez de inputs a mano,
-// centrado con el mismo .stepContent que el resto de los pasos.
+// editables, Network Egress Policies). Solo cambia la presentacion:
+// TextInput/PasswordInput/Select/Toggle/Checkbox/ComboBox/FileUploader/
+// RadioButtonGroup nativos de Carbon en vez de inputs a mano, centrado con
+// el mismo .stepContent que el resto de los pasos.
+//
+// 2026-08-17: se retiró la card "Protección de datos" (contenido estático
+// de marketing, no configuración real) de las 4 variantes de este paso.
 'use client';
 
 import { useState, type ReactNode } from 'react';
@@ -31,7 +34,7 @@ import {
   FileUploaderItem,
 } from '@carbon/react';
 import {
-  Information, Locked, Certificate, Security, ListChecked, Launch, Copy,
+  Information, Locked, Launch, Copy,
   TrashCan, ChevronDown, ChevronUp, CheckmarkFilled, Add,
 } from '@carbon/icons-react';
 import { IntegrationRegistry } from '@/app/(app)/[slug]/integraciones/lib/registry';
@@ -470,49 +473,6 @@ export default function ConnectionDetailsStep({
     />
   ) : null;
 
-  const dataProtectionCard = (
-    <Tile className={styles.card}>
-      <h4 className={styles.cardHeading}>Protección de datos</h4>
-      <p className={styles.cardHint}>
-        Todos los datos y credenciales importados desde {serviceName} están protegidos por las siguientes medidas de seguridad.
-      </p>
-      <div className={styles.dpGrid}>
-        <div className={styles.dpItem}>
-          <Locked size={18} className={styles.dpItemIcon} />
-          <div className={styles.dpItemContent}>
-            <span className={styles.dpItemTitle}>Credenciales encriptadas</span>
-            <span className={styles.dpItemDesc}>AES-256 en reposo. Las credenciales nunca se exponen en logs ni respuestas API.</span>
-          </div>
-          <CheckmarkFilled size={16} className={styles.dpItemStatus} />
-        </div>
-        <div className={styles.dpItem}>
-          <Certificate size={18} className={styles.dpItemIcon} />
-          <div className={styles.dpItemContent}>
-            <span className={styles.dpItemTitle}>Transporte seguro</span>
-            <span className={styles.dpItemDesc}>Todas las conexiones utilizan TLS 1.2+ con certificados verificados.</span>
-          </div>
-          <CheckmarkFilled size={16} className={styles.dpItemStatus} />
-        </div>
-        <div className={styles.dpItem}>
-          <Security size={18} className={styles.dpItemIcon} />
-          <div className={styles.dpItemContent}>
-            <span className={styles.dpItemTitle}>Aislamiento de datos</span>
-            <span className={styles.dpItemDesc}>Cada workspace opera con Row Level Security. Tus datos son invisibles para otros usuarios.</span>
-          </div>
-          <CheckmarkFilled size={16} className={styles.dpItemStatus} />
-        </div>
-        <div className={styles.dpItem}>
-          <ListChecked size={18} className={styles.dpItemIcon} />
-          <div className={styles.dpItemContent}>
-            <span className={styles.dpItemTitle}>Registro de actividad</span>
-            <span className={styles.dpItemDesc}>Cada conexión, sync y acceso a datos queda registrado con timestamp y usuario.</span>
-          </div>
-          <CheckmarkFilled size={16} className={styles.dpItemStatus} />
-        </div>
-      </div>
-    </Tile>
-  );
-
   // ── JDBC-driver layout (HBase via cdata, ...) ──
   const renderJdbcPropertyRow = (field: CredentialField) => {
     const value = credentials[field.name] ?? (field.default ?? '');
@@ -663,7 +623,6 @@ export default function ConnectionDetailsStep({
         </Tile>
 
         {networkConnectivityCard}
-        {dataProtectionCard}
       </div>
     );
   };
@@ -762,7 +721,6 @@ export default function ConnectionDetailsStep({
         </Tile>
 
         {networkConnectivityCard}
-        {dataProtectionCard}
       </div>
     );
   };
@@ -1006,7 +964,6 @@ export default function ConnectionDetailsStep({
         </Tile>
 
         {networkConnectivityCard}
-        {dataProtectionCard}
       </div>
     );
   };
@@ -1090,7 +1047,6 @@ export default function ConnectionDetailsStep({
       )}
 
       {networkConnectivityCard}
-      {dataProtectionCard}
     </div>
   );
 }

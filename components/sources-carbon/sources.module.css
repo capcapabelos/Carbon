@@ -236,6 +236,35 @@
   justify-content: space-between;
 }
 
+/* Wraps just the <Tabs> (not the "Ver todo" button next to it) so the
+ * sliding indicator's positioning context matches the tab row's own
+ * width, not the whole header. Same idea as Catalog's tab bars
+ * (app/(app)/[slug]/warehouse/warehouse.module.css's .tabBarSlide) — one
+ * moving bar via lib/hooks/useSlidingTabIndicator.ts instead of Carbon's
+ * own selected-tab border-block-end, which just toggles per-button. */
+.tabBarSlide {
+  position: relative;
+}
+
+.tabBarSlide :global(.cds--tabs__nav-item--selected) {
+  border-block-end: none;
+}
+
+.tabBarSlide :global(.cds--tabs__nav-link:focus),
+.tabBarSlide :global(.cds--tabs__nav-link:active) {
+  outline: none;
+}
+
+.tabIndicator {
+  position: absolute;
+  inset-block-end: 0;
+  inset-inline-start: 0;
+  block-size: 2px;
+  background: var(--cds-border-interactive, #0f62fe);
+  transition: left 220ms cubic-bezier(0.2, 0, 0.38, 0.9), width 220ms cubic-bezier(0.2, 0, 0.38, 0.9);
+  pointer-events: none;
+}
+
 /* ── Estados vacíos ──────────────────────────────────────────────────── */
 
 .emptyState {
@@ -422,6 +451,15 @@
   align-items: flex-start;
   gap: var(--cds-spacing-03);
   min-height: 152px;
+}
+
+/* Light theme only: --cds-layer-01 (#f4f4f4) sits only ~4 L* below the page's
+   white, so the cards barely separate from the background. Dark theme's step
+   (#262626 over #161616) reads ~8 L* apart — bumping light to the hover-01
+   token (#e8e8e8) matches that same perceptual gap instead of guessing a
+   one-off gray. Dark is untouched, it already inherits --cds-layer-01. */
+:global(body:not([data-theme='dark'])) .sourceCard.sourceCard:global(.cds--tile) {
+  background: var(--cds-layer-hover-01, #e8e8e8);
 }
 
 .sourceCardHeader {
