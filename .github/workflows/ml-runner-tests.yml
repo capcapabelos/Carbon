@@ -58,7 +58,27 @@ jobs:
       # Match the runtime image's native deps (Dockerfile): OpenMP + C++ runtimes
       # that LightGBM / XGBoost / CatBoost link against.
       - name: Install system libs
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgomp1 libstdc++6 libgcc-s1
+        # ⚠️ Las tres YA VIENEN en la imagen del runner. La version anterior hacia
+        #    `apt-get update` incondicional y se quedo COLGADA 45 MINUTOS contra un
+        #    mirror que no respondia — agoto el timeout del job entero sin llegar a
+        #    instalar una sola dependencia de Python. El mismo modo de fallo se dio
+        #    el mismo dia en el workflow de Rubix, con graphviz.
+        #
+        #    Se comprueba primero; solo se toca la red si de verdad falta algo. Y si
+        #    hay que tocarla, con `timeout`: una llamada de red sin tope convierte un
+        #    mirror lento en un job perdido.
+        run: |
+          faltan=""
+          for pkg in libgomp1 libstdc++6 libgcc-s1; do
+            dpkg -s "$pkg" >/dev/null 2>&1 || faltan="$faltan $pkg"
+          done
+          if [ -z "$faltan" ]; then
+            echo "las tres ya estan en la imagen — no se toca apt"
+          else
+            echo "faltan:$faltan"
+            timeout 300 sudo apt-get update -qq
+            timeout 300 sudo apt-get install -y --no-install-recommends $faltan
+          fi
 
       - name: Install Python deps
         # `--no-cache-dir`: sin el, pip guarda cada rueda descargada ADEMAS de
