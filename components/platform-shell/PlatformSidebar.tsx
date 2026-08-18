@@ -95,14 +95,13 @@ const SECTIONS: NavSection[] = [
     label: 'Data',
     icon: Db2Database,
     children: [
-      { id: 'catalog.warehouse-explorer', label: 'Ice Catalog' },
-      { id: 'catalog.external-data', label: 'External Data' },
+      { id: 'catalog.warehouse-explorer', label: 'Catalog' },
       { id: 'catalog.share', label: 'Share' },
       // Antes su propia sección ("Data"), suprimida — Ingestion y Jobs viven
       // aquí ahora. Los ids se quedan como estaban (`data.ingestion`,
       // `data.jobs`): platformNav.ts los busca por id exacto, no por el
       // prefijo de la sección, así que moverlos de sitio no rompe su destino.
-      { id: 'data.ingestion', label: 'Ingestion' },
+      { id: 'data.ingestion', label: 'Data Origins' },
       { id: 'data.jobs', label: 'Jobs' },
     ],
   },
@@ -116,28 +115,42 @@ const SECTIONS: NavSection[] = [
     // "Data", platformNav.ts resuelve por id exacto, no por sección, así que
     // renombrar el prefijo no aporta nada y sólo arriesga romper algo.
     //
-    // Reparto Access/Auth: "Permissions & Policies" y "Tags" van a Access
-    // (ambos deciden o clasifican QUIÉN ve qué); "Data Quality" y
-    // "Properties" van a Auth (ambos describen QUÉ ES el dato — su estado
-    // verificado y sus atributos técnicos — más que quién entra). Ninguno de
-    // los cuatro es una encaja perfecta con "Auth" en el sentido de
-    // autenticación; si el reparto no es el que tenías en mente, se mueve un
-    // objeto de un array al otro y ya está.
-    groups: [
-      {
-        label: 'Access',
-        children: [
-          { id: 'catalog.governance.permissions-policies', label: 'Permissions & Policies' },
-          { id: 'catalog.governance.tags', label: 'Tags' },
-        ],
-      },
-      {
-        label: 'Auth',
-        children: [
-          { id: 'catalog.governance.data-quality', label: 'Data Quality' },
-          { id: 'catalog.governance.properties', label: 'Properties' },
-        ],
-      },
+    // SIN AGRUPAR A PROPÓSITO: hubo un intento de partir esto en Access/Auth,
+    // pero el reparto no encajaba (ninguna entrada es "auth" en el sentido de
+    // autenticación) — se prefirió una lista plana hasta que haya un criterio
+    // de partición real.
+    //
+    // 2026-08-15: `Permissions & Policies` → `Access Control Policies`
+    // (mismo hueco, sólo el label cambia — nada consumía el id todavía).
+    // `Column Mask` se retira (no llegó a tener pantalla ni caso de uso
+    // declarado). `Roles & Groups` se partió en dos hojas (Roles/Groups),
+    // `Roles` se fundió un momento en `Permissions & Privileges` →
+    // `Roles & Privileges`, y esa combinación se deshizo: los privilegios no
+    // son una entidad que se cree/edite aquí (los define cada objeto; un rol
+    // sólo marca cuáles tiene), así que la hoja se queda en `Roles` a secas
+    // — el catálogo de privilegios vive dentro del editor de rol, de sólo
+    // lectura, no como sección propia. `Groups` se queda separada —
+    // pertenencia a grupo es un concepto distinto de rol. Ninguna hoja
+    // nueva/renombrada tiene pantalla propia todavía salvo `Roles` (ver
+    // roles/, visual-only) — el resto sigue "declarada, sin destino" (ver
+    // platformNav.ts).
+    children: [
+      { id: 'catalog.governance.access-control-policies', label: 'Access Control Policies' },
+      { id: 'catalog.governance.roles', label: 'Roles' },
+      { id: 'catalog.governance.tags', label: 'Tags' },
+      { id: 'catalog.governance.data-quality', label: 'Data Quality' },
+      { id: 'catalog.governance.properties', label: 'Properties' },
+      // Vuelve desde Observability — mismo id (`catalog.lineage`), mismo
+      // destino (shell view 'lineage' en platformNav.ts). Vivía aquí
+      // originalmente; bajó a Observability en algún punto y ahora pivota
+      // de vuelta — linaje es "de dónde viene y a dónde va este dato", el
+      // mismo terreno que Tags/Data Quality/Properties, no una métrica de
+      // salud operacional.
+      { id: 'catalog.lineage', label: 'Lineage' },
+      { id: 'catalog.governance.groups', label: 'Groups' },
+      { id: 'catalog.governance.users', label: 'Users' },
+      { id: 'catalog.governance.service-accounts', label: 'Service Accounts' },
+      { id: 'catalog.governance.api-tokens', label: 'API Tokens' },
     ],
   },
   {

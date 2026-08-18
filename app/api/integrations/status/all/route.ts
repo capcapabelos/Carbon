@@ -153,20 +153,28 @@ export async function GET(_request: Request) {
       console.error('[Status All] Error fetching credentials:', credError);
     }
 
-    // Fetch the real source name (project_files.name) for every credential —
-    // the UI must never fall back to a hardcoded "Data Gateway — <type>"
-    // label when the user gave the source its own name.
+    // Fetch the real source name for every credential — the UI must never
+    // fall back to a hardcoded "Data Gateway — <type>" label when the user
+    // gave the source its own name. Two possible homes for that name:
+    // legacy `project_files` (old flow) and current `file_items` (the
+    // connect route creates the source row there now, with the credential id
+    // cached at `metadata.credentialId` — no FK column, so filtered in JS).
     const credentialIds = (credentials || []).map(c => c.id);
     const nameByCredentialId = new Map<string, string>();
     if (credentialIds.length > 0) {
-      const { data: sourceFiles } = await supabase
-        .from('project_files')
-        .select('source_id, name')
-        .eq('type', 'source')
-        .eq('trash_status', 'active')
-        .in('source_id', credentialIds);
+      const credentialIdSet = new Set(credentialIds);
+      const [{ data: sourceFiles }, { data: sourceItems }] = await Promise.all([
+        supabase.from('project_files').select('source_id, name')
+          .eq('type', 'source').eq('trash_status', 'active').in('source_id', credentialIds),
+        supabase.from('file_items').select('name, metadata')
+          .eq('kind', 'source'),
+      ]);
       for (const f of sourceFiles || []) {
         if (f.source_id && f.name) nameByCredentialId.set(f.source_id, f.name);
+      }
+      for (const f of sourceItems || []) {
+        const credId = (f.metadata as Record<string, any> | null)?.credentialId;
+        if (credId && credentialIdSet.has(credId) && f.name) nameByCredentialId.set(credId, f.name);
       }
     }
 

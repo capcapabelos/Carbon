@@ -82,8 +82,8 @@ export default function WorkspaceHomeView({
               <div className={styles.mastheadText}>
                 <h1 className={styles.title}>{organizationName ? `${organizationName} Workspace` : 'Welcome to Workspaces'}</h1>
                 <p className={styles.subtitle}>
-                  Iterate on your Index catalog&apos;s assets through notebooks, no-code flows, and AI
-                  agents.
+                  Iterate on your data assets through notebooks, no-code flows, AI
+                  agents and more.
                 </p>
               </div>
               {onOpenCatalog && (

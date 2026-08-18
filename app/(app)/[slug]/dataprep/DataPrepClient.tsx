@@ -19,7 +19,7 @@ import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateA
 import { useRouter } from "next/navigation";
 import { UserButton } from "@clerk/nextjs";
 import { Button, Tag, TextInput } from "@carbon/react";
-import { Play, Time, Share, Rocket, DataUnstructured } from "@carbon/icons-react";
+import { Play, Time, Share, DataUnstructured } from "@carbon/icons-react";
 import { useWorkspaceSlug } from "@/lib/workspace/useWorkspaceSlug";
 import { buildWorkspacePath, getAppRootUrl } from "@/lib/workspace/url";
 import { platformNavHref } from "@/lib/workspace/openInWorkspaceShell";
@@ -606,9 +606,6 @@ export default function DataPrepClient() {
                 </Button>
                 <Button kind="secondary" size="sm" renderIcon={Share}>
                   Share
-                </Button>
-                <Button kind="primary" size="sm" renderIcon={Rocket}>
-                  Publish
                 </Button>
                 <UserButton afterSignOutUrl={getAppRootUrl("/sign-in")} />
               </>

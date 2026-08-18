@@ -128,7 +128,7 @@ export default function NewHero() {
             } as React.CSSProperties
           }
         >
-          The #1 context layer for LLMs, agents, and humans.
+          The context database for LLMs, agents, and humans.
         </h1>
 
         {/* La línea que dice QUÉ es. El titular vende la promesa; ésta tiene que

@@ -15,7 +15,7 @@ import Image from 'next/image';
 import { IconButton, Button, MenuButton, MenuItem, Modal, Search as CarbonSearch } from '@carbon/react';
 import {
   ZoomIn, ZoomOut, FitToScreen, Close, SendAlt, DataUnstructured, OverflowMenuVertical, ChevronRight,
-  Search, Undo, Redo, Arrange, Star, StarFilled, AddComment, WarningAltFilled, AiGenerate,
+  Search, Undo, Redo, Arrange, Star, StarFilled, AddComment, WarningAltFilled,
   Db2Database, DocumentImport, DataVis_1, Upload,
 } from '@carbon/icons-react';
 import { OPERATOR_BY_ID } from '../operators';
@@ -25,6 +25,14 @@ import { TIER_META } from '@/lib/datasets/tier';
 import FromSourceStage from './FromSourceStage';
 import CatalogTree, { type PickableTable } from '@/components/workspace/tabs/editor-carbon/CatalogTree';
 import styles from '../dataprep.module.css';
+
+// Carbon's renderIcon prop calls this with a `size` prop, same as any
+// @carbon/icons-react icon — swap-in replacement for AiGenerate on the
+// Coflow button. Sized up and nudged right of the default 16px slot via
+// .coflowIcon so it doesn't read as cramped next to the label.
+function RubixIcon() {
+  return <Image src="/logos/rubix.svg" alt="" width={20} height={20} className={styles.coflowIcon} />;
+}
 
 // This canvas's own (56px) shape classes, keyed by the shared category→shape
 // kind in categoryShape.ts — PaletteSidebar and ArtifactInspector each have
@@ -243,7 +251,13 @@ export default function PrepCanvas({
       </div>
 
       <div className={styles.topRightCluster} onPointerDown={(e) => e.stopPropagation()}>
-        <Button kind="ghost" size="sm" renderIcon={AiGenerate} onClick={() => setCoflowOpen((v) => !v)}>
+        <Button
+          kind="ghost"
+          size="sm"
+          className={styles.coflowButton}
+          renderIcon={RubixIcon}
+          onClick={() => setCoflowOpen((v) => !v)}
+        >
           Coflow
         </Button>
         <MenuButton label="Add data" kind="primary" size="sm">

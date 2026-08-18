@@ -800,6 +800,19 @@
   gap: var(--cds-spacing-03);
 }
 
+.coflowIcon {
+  width: 20px;
+  height: 20px;
+  margin-left: var(--cds-spacing-02);
+}
+
+/* Ghost Button's pressed-state box, kept on permanently instead of only
+   flashing while the mouse button is down. */
+.coflowButton {
+  border: 1px solid var(--cds-border-subtle-01);
+  border-radius: 4px;
+}
+
 .coflowPanel {
   position: absolute;
   top: calc(var(--cds-spacing-04) + 40px);

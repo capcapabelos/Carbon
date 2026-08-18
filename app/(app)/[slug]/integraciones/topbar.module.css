@@ -24,6 +24,7 @@
 }
 
 .tabs {
+  position: relative;
   display: flex;
   align-items: stretch;
   align-self: stretch;
@@ -50,7 +51,19 @@
 
 .tabActive {
   color: var(--cds-text-primary);
-  border-block-end-color: var(--cds-border-interactive);
+}
+
+/* One moving bar under the whole .tabs row instead of each button's own
+ * border-block-end toggling on/off — same treatment as Catalog's tab
+ * bars (lib/hooks/useSlidingTabIndicator.ts). */
+.tabIndicator {
+  position: absolute;
+  inset-block-end: 0;
+  inset-inline-start: 0;
+  block-size: 2px;
+  background: var(--cds-border-interactive);
+  transition: left 220ms cubic-bezier(0.2, 0, 0.38, 0.9), width 220ms cubic-bezier(0.2, 0, 0.38, 0.9);
+  pointer-events: none;
 }
 
 .breadcrumb {

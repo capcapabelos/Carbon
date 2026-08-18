@@ -95,8 +95,8 @@ export const WORKSPACE_APPS = [
   },
   {
     id: 'carbon-flows',
-    name: 'Carbon Flows',
-    promise: 'Build pipelines by connecting nodes on a canvas.',
+    name: 'Metal Flows',
+    promise: 'Create low code pipelines with Metal.',
     description:
       'Turn raw, dirty, and semi-structured data into trusted Silver and Gold tables — clean, parse, join, and transform with 30+ operators, from SQL and Python to AI, all on a visual canvas.',
     capabilities: ['Low code', 'Agents', 'Visual canvas', 'Joins and filters', 'Curation', 'Pipelines', 'ETL'],
@@ -108,10 +108,10 @@ export const WORKSPACE_APPS = [
   {
     id: 'streamlit',
     name: 'Streamlit App',
-    promise: 'Build interactive web apps with only Python.',
+    promise: 'Build interactive web apps using Python.',
     description:
-      'Turn a Python script into a dashboard, form or data tool — no HTML, CSS or JavaScript. Run it directly on the platform, with no external servers to manage.',
-    capabilities: ['Python', 'Dashboards', 'Forms', 'Hosted in-platform', 'Applications'],
+      'Turn a Python script into a dashboard, form or data tool ',
+    capabilities: ['Python', 'Dashboards', 'Serverlesss', 'Applications'],
     reads: 'tables you connect in code',
     writes: 'nothing in the catalog',
     icon: '/logos/streamlit.svg',

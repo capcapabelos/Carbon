@@ -23,6 +23,7 @@ import { useUser, useAuth } from '@clerk/nextjs';
 import { useIntegrationStatus } from '@/hooks/useIntegrationStatus';
 import { Button, IconButton } from '@carbon/react';
 import { Add, ArrowLeft, DataBase, Locked } from '@carbon/icons-react';
+import { useSlidingTabIndicator } from '@/lib/hooks/useSlidingTabIndicator';
 
 import { IntegrationRegistry, IntegrationDefinition } from './lib/registry';
 import ConnectionOverview from '@/components/sources-carbon/ConnectionOverview';
@@ -38,6 +39,7 @@ import PlatformSidebar, { PLATFORM_SIDEBAR_WIDTH, PLATFORM_SIDEBAR_WIDTH_COLLAPS
 import { usePersistedSidebarExpanded } from '@/components/platform-shell/usePersistedSidebarExpanded';
 import { useWorkspaceSlug } from '@/lib/workspace/useWorkspaceSlug';
 import { platformNavHref } from '@/lib/workspace/openInWorkspaceShell';
+import { buildWorkspacePath } from '@/lib/workspace/url';
 
 // ============================================================================
 // TYPES
@@ -71,7 +73,7 @@ interface IntegracionesClientProps {
 }
 
 const MAIN_TABS: { id: ActiveView; label: string }[] = [
-  { id: 'overview', label: 'Ingestion Pipeline' },
+  { id: 'overview', label: 'Data Origins' },
   { id: 'sources', label: 'Sources' },
   { id: 'secrets', label: 'Secrets' },
 ];
@@ -148,6 +150,9 @@ export default function IntegracionesClient({
     : canRestoreDeep ? 'source-detail' as ActiveView : 'overview';
 
   const [activeView, setActiveView] = useState<ActiveView>(safeInitialView);
+  const mainTabsRef = useRef<HTMLElement>(null);
+  const mainTabIndex = Math.max(0, MAIN_TABS.findIndex((t) => t.id === activeView));
+  const mainTabIndicator = useSlidingTabIndicator(mainTabsRef, mainTabIndex);
   const [selectedIntegration, setSelectedIntegration] = useState<IntegrationDefinition | null>(() => {
     if (initialIntegrationId) {
       return IntegrationRegistry.getAll().find(i => i.id === initialIntegrationId) || null;
@@ -423,19 +428,12 @@ export default function IntegracionesClient({
   }, []);
 
   const handleSetupComplete = useCallback((config: SourceConfig) => {
+    // 2026-08-17: ya no aterriza en SourceDetailView — la conexión se guardó
+    // en user_credentials (el wizard ya la creó) y se lista bajo "Connections"
+    // en el sidebar del Warehouse Explorer. Volvemos directo al catálogo.
     setSourceConfig(config); setOauthConnected(false); setResumeWizardStep(undefined);
-    // The wizard already created the credential + source file (verified OR
-    // unverified). Treat the new source as existing so the detail view uses
-    // that credentialId directly — it loads the source-file metadata (incl. the
-    // `unverified` flag that drives Explore's empty state) and skips a
-    // redundant re-connect. Land on Explore, as before.
-    setExistingCredentialId(config.credentialId || null);
-    setDetailInitialTab(config.credentialId ? 'explore' : null);
-    const integration = IntegrationRegistry.getAll().find(i => i.id === config.integrationId);
-    if (integration) setSelectedIntegration(integration);
-    previousViewRef.current = 'overview';
-    setActiveView('source-detail');
-  }, []);
+    router.push(buildWorkspacePath(slug, '/warehouse'));
+  }, [router, slug]);
 
   const handleBackFromDetail = useCallback(() => {
     setActiveView(previousViewRef.current || 'overview');
@@ -597,16 +595,16 @@ export default function IntegracionesClient({
   const navSegments: { label: string; logo?: string; onClick?: () => void }[] = [];
 
   if (activeView === 'overview' || activeView === 'sources' || activeView === 'secrets') {
-    navSegments.push({ label: 'Ingestion Pipeline' });
+    navSegments.push({ label: 'Data Origins' });
   } else if (activeView === 'new-source') {
-    navSegments.push({ label: 'Ingestion Pipeline', onClick: () => setActiveView('overview') });
+    navSegments.push({ label: 'Data Origins', onClick: () => setActiveView('overview') });
     navSegments.push({ label: 'New Source' });
   } else if (activeView === 'setup-source' && selectedIntegration) {
-    navSegments.push({ label: 'Ingestion Pipeline', onClick: () => setActiveView('overview') });
+    navSegments.push({ label: 'Data Origins', onClick: () => setActiveView('overview') });
     navSegments.push({ label: 'New Source', onClick: handleBackFromSetup });
     navSegments.push({ label: wizardSourceName || selectedIntegration.name, logo: selectedIntegration.logo });
   } else if (activeView === 'source-detail' && selectedIntegration) {
-    navSegments.push({ label: 'Ingestion Pipeline', onClick: handleBackFromDetail });
+    navSegments.push({ label: 'Data Origins', onClick: handleBackFromDetail });
     navSegments.push({
       label: sourceConfig?.sourceName || selectedIntegration.name,
       logo: selectedIntegration.logo,
@@ -634,16 +632,20 @@ export default function IntegracionesClient({
               </IconButton>
             )}
             {(activeView === 'overview' || activeView === 'sources' || activeView === 'secrets') ? (
-              <nav className={topbarStyles.tabs}>
+              <nav ref={mainTabsRef} role="tablist" aria-label="Ingestion sections" className={topbarStyles.tabs}>
                 {MAIN_TABS.map(tab => (
                   <button
                     key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={activeView === tab.id}
                     className={`${topbarStyles.tab} ${activeView === tab.id ? topbarStyles.tabActive : ''}`}
                     onClick={() => setActiveView(tab.id)}
                   >
                     {tab.label}
                   </button>
                 ))}
+                <span className={topbarStyles.tabIndicator} style={{ left: mainTabIndicator.left, width: mainTabIndicator.width }} />
               </nav>
             ) : (
               <nav className={topbarStyles.breadcrumb}>

@@ -29,6 +29,8 @@ export type IntegrationCategory =
   | 'communication'
   | 'infrastructure'
   | 'spreadsheet'
+  | 'catalog'
+  | 'object-storage'
   | 'other';
 
 /**
@@ -106,6 +108,8 @@ export const CATEGORY_LABELS: Record<IntegrationCategory, string> = {
   communication: '💬 Comunicación',
   infrastructure: '🔧 Infraestructura',
   spreadsheet: '📊 Spreadsheets',
+  catalog: '🗂️ Catálogos de Datos',
+  'object-storage': '🪣 Object Storage',
   other: '📦 Otros',
 };
 
@@ -250,27 +254,71 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     name: 'Amazon S3',
     description: 'Lee y escribe objetos de buckets de Amazon S3 como datasets.',
     logo: '/logos/s3.svg',
-    category: 'infrastructure',
+    category: 'object-storage',
     type: 'polling',
     credentialType: 's3',
     connectPath: '/api/integrations/s3/connect',
     requiresSetup: true,
   },
 
-  // DATA WAREHOUSE — Snowflake
+  // OBJECT STORAGE — Google Cloud Storage. Sin credencial ni ruta /connect
+  // todavía (no está en CREDENTIAL_SERVICES del route handler) — mismo
+  // estado que Unity Catalog: nace isComingSoon hasta que se cablee.
+  {
+    id: 'gcs',
+    name: 'Google Cloud Storage',
+    description: 'Lee y escribe objetos de buckets de Google Cloud Storage como datasets.',
+    logo: '/logos/gcpStorage.svg',
+    category: 'object-storage',
+    type: 'polling',
+    credentialType: 'gcs',
+    connectPath: '/api/integrations/gcs/connect',
+    requiresSetup: true,
+    isComingSoon: true,
+  },
+
+  // OBJECT STORAGE — Azure Blob/Storage. La credencial (`azureStorageSharedKeyApi`)
+  // YA existe en CredentialRegistry — la usan los nodos del canvas
+  // (lib/nodes/azure/AzureStorage.node.ts) — pero el route handler de
+  // sources (`CREDENTIAL_SERVICES`) no tiene un case para ella todavía, así
+  // que nace isComingSoon igual que gcs. El credentialType real se deja
+  // puesto para que, en cuanto se cablee el backend, el formulario ya
+  // muestre los campos correctos sin tocar el registro otra vez.
+  {
+    id: 'azurestorage',
+    name: 'Azure Storage',
+    description: 'Lee y escribe blobs de Azure Storage (Blob/ADLS) como datasets.',
+    logo: '/logos/azureStorage.svg',
+    category: 'object-storage',
+    type: 'polling',
+    credentialType: 'azureStorageSharedKeyApi',
+    connectPath: '/api/integrations/azurestorage/connect',
+    requiresSetup: true,
+    isComingSoon: true,
+  },
+
+  // CATÁLOGO — Snowflake Open Catalog (Polaris). Reutiliza la entrada/credencial
+  // de conexión a Snowflake que ya existía (no hay tarjeta separada) — sólo
+  // cambia dónde se ofrece y cómo se etiqueta. ⚠️ La credencial detrás sigue
+  // siendo la de warehouse (cuenta/usuario/password), no el flujo OAuth de
+  // Polaris propiamente dicho — pendiente de alinear si se cablea el backend
+  // real del catálogo.
   {
     id: 'snowflake',
-    name: 'Snowflake',
-    description: 'Conecta tu data warehouse de Snowflake.',
+    name: 'Snowflake Open Catalog',
+    description: 'Conecta el catálogo REST-Iceberg de Snowflake (Polaris).',
     logo: '/logos/snowflake.svg',
-    category: 'database',
+    category: 'catalog',
     type: 'polling',
     credentialType: 'snowflake',
     connectPath: '/api/integrations/snowflake/connect',
     requiresSetup: true,
   },
 
-  // STREAMING — Apache Kafka
+  // STREAMING — Apache Kafka. No es una base de datos — retirada de la
+  // oferta con el recorte a 3 categorías (Catálogos / Object Storage /
+  // Bases de datos). `deprecated`, no borrada: conexiones Kafka ya
+  // existentes siguen resolviendo nombre/logo vía `getById()`.
   {
     id: 'kafka',
     name: 'Apache Kafka',
@@ -280,6 +328,7 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     type: 'polling',
     credentialType: 'kafkaSource',
     connectPath: '/api/integrations/kafka/connect',
+    deprecated: true,
     requiresSetup: true,
     supportedEgressPolicyTypes: ['direct_connection', 'agent_proxy'],
   },
@@ -474,18 +523,23 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     type: 'polling',
     credentialType: 'deltalake',
     connectPath: '/api/integrations/deltalake/connect',
+    deprecated: true,
     requiresSetup: true,
     isComingSoon: true,
     // ⭐ Estratégicamente el más importante de la lista: es cómo el catálogo
     // gobierna el patrimonio que el cliente YA tiene en Databricks, sin migrarlo
     // y sin pedirle permiso a Databricks. Es la cuña cross-estate, literal.
+    // ⚠️ 2026-08-17: no es una base de datos (es un formato de tabla sobre object
+    // storage) — retirada de la oferta con el recorte a 3 categorías. Dado el
+    // comentario ⭐ de arriba, revisar con el owner si merece quedarse en
+    // Catálogos de datos en vez de fuera de la oferta.
   },
   {
     id: 'iceberg',
-    name: 'Apache Iceberg',
+    name: 'Iceberg REST Catalog',
     description: 'Tablas Iceberg de un catálogo REST, Glue o Hive externo.',
     logo: '/logos/iceberg.svg',
-    category: 'infrastructure',
+    category: 'catalog',
     type: 'polling',
     credentialType: 'icebergrest',
     connectPath: '/api/integrations/iceberg/connect',
@@ -496,10 +550,10 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
   },
   {
     id: 'hive',
-    name: 'Apache Hive',
-    description: 'Tablas de un Hive Metastore sobre HDFS o almacén de objetos.',
+    name: 'Hive Metastore',
+    description: 'Catálogo de tablas de un Hive Metastore sobre HDFS o almacén de objetos.',
     logo: '/logos/hive.webp',
-    category: 'infrastructure',
+    category: 'catalog',
     type: 'polling',
     credentialType: 'hivemetastore',
     connectPath: '/api/integrations/hive/connect',
@@ -507,8 +561,22 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     isComingSoon: true,
     supportedEgressPolicyTypes: ['direct_connection', 'agent_proxy'],
   },
+  {
+    id: 'unitycatalog',
+    name: 'Databricks Unity Catalog',
+    description: 'Catálogo de datos y gobierno de Databricks — expone tablas Delta e Iceberg vía su API REST.',
+    logo: '/logos/databricks.svg',
+    category: 'catalog',
+    type: 'polling',
+    credentialType: 'unitycatalog',
+    connectPath: '/api/integrations/unitycatalog/connect',
+    requiresSetup: true,
+    isComingSoon: true,
+  },
 
   // ── Búsqueda y hojas de cálculo ───────────────────────────────────────────
+  // No es una base de datos — retirado de la oferta con el recorte a 3
+  // categorías.
   {
     id: 'elasticsearch',
     name: 'Elasticsearch',
@@ -518,10 +586,13 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     type: 'polling',
     credentialType: 'elasticsearch',
     connectPath: '/api/integrations/elasticsearch/connect',
+    deprecated: true,
     requiresSetup: true,
     isComingSoon: true,
     supportedEgressPolicyTypes: ['direct_connection', 'agent_proxy'],
   },
+  // No es una base de datos — retirado de la oferta con el recorte a 3
+  // categorías.
   {
     id: 'googlesheets',
     name: 'Google Sheets',
@@ -531,6 +602,7 @@ export const INTEGRATIONS: IntegrationDefinition[] = [
     type: 'polling',
     credentialType: 'googlesheets',
     connectPath: '/api/integrations/googlesheets/connect',
+    deprecated: true,
     requiresSetup: true,
     isComingSoon: true,
     // ⚠️ Es la ÚNICA fuente ofimática con conector nativo de Trino. Excel/M365,
