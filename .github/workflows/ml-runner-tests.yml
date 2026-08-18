@@ -105,12 +105,26 @@ jobs:
           set -euo pipefail
           pip install pyflakes
 
+          # EL AUTO-CHEQUEO ESTABA ROTO POR `pipefail`, y de la forma mas ironica: el
+          # paso que existe para probar que el lint no da verde por silencio no podia
+          # pasar NUNCA. `python -m pyflakes ctl.py | grep -q "..."` con `set -o
+          # pipefail` devuelve el codigo de PYFLAKES (1, porque encuentra el caso
+          # plantado), no el de grep (0, porque casa). Asi que `if !` entraba SIEMPRE en
+          # la rama de error. Mismo modo de fallo que `; EC=$?` bajo `-e`: una opcion del
+          # shell derrotando la intencion de quien lo escribio.
+          #
+          # Se captura la salida ANTES de mirarla: asi ningun pipeline decide el veredicto.
           printf 'def _c():\n    return _nombre_que_no_existe\n' > /tmp/_pyflakes_control.py
-          if ! python -m pyflakes /tmp/_pyflakes_control.py 2>&1 | grep -q "undefined name"; then
-            echo "::error::pyflakes no detecta el caso de control — el lint no esta funcionando"
-            exit 1
-          fi
+          control="$(python -m pyflakes /tmp/_pyflakes_control.py 2>&1 || true)"
           rm -f /tmp/_pyflakes_control.py
+          case "$control" in
+            *"undefined name"*) echo "OK - el lint detecta el caso de control" ;;
+            *)
+              echo "::error::pyflakes no detecta el caso de control - el lint no esta funcionando"
+              echo "   salida obtenida: ${control:-<vacia>}"
+              exit 1
+              ;;
+          esac
 
           hits="$(python -m pyflakes app tests 2>&1 | grep "undefined name" || true)"
           if [ -n "$hits" ]; then
