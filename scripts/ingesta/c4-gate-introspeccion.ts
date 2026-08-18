@@ -47,6 +47,17 @@ function cifrar(obj: unknown): Record<string, string> {
   return { iv: iv.toString('hex'), authTag: c.getAuthTag().toString('hex'), data };
 }
 
+/** El token de la cara que viaja en las opciones de la vista — el mismo contrato que
+ *  firma el puente. Igual que en `f1-gate-federacion.ts`. */
+function tokenDeCara(sub: string, workspaceId: string): string {
+  const s = process.env.SPARK_BRIDGE_JWT_SECRET ?? '';
+  const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  const ahora = Math.floor(Date.now() / 1000);
+  const h = b64({ alg: 'HS256', typ: 'JWT' });
+  const b = b64({ sub, workspaceId, aud: 'carbon-bridge', iat: ahora, exp: ahora + 900 });
+  return `${h}.${b}.${crypto.createHmac('sha256', s).update(`${h}.${b}`).digest('base64url')}`;
+}
+
 async function main(): Promise<void> {
   const conn = process.env.DATABASE_URL_DIRECT || process.env.DATABASE_URL_POOLER;
   if (!conn) { console.log('⛔ sin DATABASE_URL_DIRECT'); process.exit(3); }
@@ -87,7 +98,18 @@ async function main(): Promise<void> {
       [WS, NOMBRE, ORIGEN.host, ORIGEN.port, ORIGEN.database, ids.cred]);
     ids.conn = cn[0]!.id;
 
-    const pedir = (sql: string) => ejecutarIntrospeccion(sql, { principal: PRINCIPAL, workspaceId: WS });
+    // ⚠️ O·2 (2026-08-17) · La introspección ya NO se conecta al origen desde la puerta:
+    // le pide el catálogo AL MOTOR con la misma vista JDBC que la copia. ⇒ este gate
+    // necesita ahora el puente **y un origen que el clúster alcance**, así que un
+    // `docker run` en `localhost` ya no le sirve: para el motor, `localhost` es su propio
+    // pod. Su cobertura viva está en `o1-inventario-operaciones.ts`, que lo mide contra el
+    // origen de verdad. Se deja porque sus controles —el negativo y el de
+    // desambiguación— siguen siendo los correctos si alguien le da un origen alcanzable.
+    const pedir = (sql: string) => ejecutarIntrospeccion(sql, {
+      principal: PRINCIPAL, workspaceId: WS,
+      faceUrl: process.env.C5_FACE_URL ?? 'https://app.paladio.io',
+      token: tokenDeCara(PRINCIPAL.id, WS),
+    });
 
     // ── ① ⛔ CONTROL NEGATIVO ───────────────────────────────────────
     const sinGrant = await pedir(`SHOW SCHEMAS IN ${NOMBRE}`);

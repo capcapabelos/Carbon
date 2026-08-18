@@ -186,6 +186,26 @@ alcanzable ni desde el lanzador ni desde el camino del producto.
 8. Gravitino 1.3.0 (ORTOGONAL)                                ← exige adaptar la CARA
 ```
 
+### ⏭️ Y el horizonte que los REORDENA — **abierto el 2026-08-17**
+
+📎 [`fd-foreign-database-approach.md`](fd-foreign-database-approach.md) · **FD · LA BASE
+FORÁNEA**, el siguiente paso de esta misma iteración.
+
+El inventario O·1 dejó un solo rojo estructural —**sólo el `owner` alcanza una
+conexión**— y resultó no ser un problema de reparto: **falta el OBJETO**. Hoy la lectura
+federada se autoriza con `CONNECTION_USE`, o sea contra la conexión, porque no hay una
+tabla foránea donde colgar el `SELECT`. En SQL/MED y en Databricks eso se resuelve con
+un contenedor espejado; aquí se adopta la forma de Snowflake: **`FOREIGN DATABASE`, con
+`database.schema.object`**.
+
+⭐ Y **absorbe tres de estos horizontes**: el ③ (la vista persistente pasa a ser un
+`CREATE VIEW` normal), el ② («Explorar» tendría por fin metadata catalogada que enseñar)
+y el `∅ DESCRIBE` del inventario.
+
+⛔ **Sin revertir el veto de §2**: el espejo es metadata en Index —el punto de
+aplicación—, y los datos se siguen resolviendo por la vista JDBC. El motor no ve ninguna
+base foránea. Va con trinquete propio (`FD·6`).
+
 ---
 
 ## 7 · ⚠️ Los sesgos y deudas que quedan abiertos
@@ -283,6 +303,7 @@ NODE_OPTIONS=--max-old-space-size=8192 npx tsc --noEmit
 
 | | |
 |---|---|
+| [`fd-foreign-database-approach.md`](fd-foreign-database-approach.md) | ⏭️ **lo que se abre**: la BASE FORÁNEA — el objeto que falta, y por qué no revierte el veto |
 | [`f1-federacion-por-la-cara.md`](f1-federacion-por-la-cara.md) | **la cuña**: consultar sin copiar, y por qué un `FOREIGN CATALOG` no |
 | [`n4-regimen-de-namespace.md`](n4-regimen-de-namespace.md) | el régimen consolidado + las trampas de censo |
 | [`ingesta-c6-medida-del-tubo.md`](ingesta-c6-medida-del-tubo.md) | cuánto tubo había, y que no estaba dormido |

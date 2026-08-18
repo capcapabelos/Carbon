@@ -629,10 +629,26 @@ tubo, aunque roto, **es la única documentación viva de lo que la ingesta sabe 
 
 Heredado de fundamentos §6, y sigue abierto:
 
-1. **¿La conexión se puede CONSULTAR o sólo copiar?** — si algún día se permite `SELECT`
-   directo, eso es federación y cambia la tesis del producto, no sólo el código.
+1. ~~**¿La conexión se puede CONSULTAR o sólo copiar?**~~ — 🏁 **DECIDIDO y entregado**
+   (F·1, 2026-08-17): sí, y **es la cuña**. `SELECT … FROM <conexión>.<esq>.<tabla>` con
+   zero-copy medido. Cambió la tesis del producto, tal y como esta línea avisaba.
 2. **¿El destino puede ser cualquier catálogo/esquema** o siempre el namespace opaco?
 3. **La forma del incremental.**
+
+### ⏭️ Y lo que la decisión ① destapó — **la serie continúa en FD**
+
+📎 [`fd-foreign-database-approach.md`](fd-foreign-database-approach.md)
+
+Consultar sin copiar funciona, pero se autoriza con **`CONNECTION_USE`** — el permiso de
+*usar la conexión*—, porque no existe una tabla foránea donde colgar el `SELECT`. Medido
+por [`o1-inventario-operaciones.ts`](../../scripts/ingesta/o1-inventario-operaciones.ts):
+**sólo el `owner` alcanza una conexión**, y en un inquilino un *admin* no puede usar las
+que él mismo creó.
+
+⇒ La entrega siguiente de **esta misma iteración** pone la pieza que SQL/MED, Databricks
+y Snowflake tienen y aquí falta: el contenedor espejado. Aquí toma la forma de Snowflake
+—**`FOREIGN DATABASE`**, `database.schema.object`— porque *catálogo* ya nombra otra cosa
+en Carbon.
 
 ---
 
