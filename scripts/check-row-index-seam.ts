@@ -73,6 +73,56 @@ function countCode(src: string, isPy: boolean): number {
 // P·2 → 0·0.
 const BASELINE: Record<string, number> = {};
 
+// ── El CATÁLOGO — el instrumental de la propia demolición ─────────────────────
+//
+// `BASELINE` llegó a `0·0`: la deuda se pagó entera. Pero quedan ficheros que
+// NOMBRAN `__row_index` sin acoplarse a él — son las herramientas que lo miden y
+// lo borran. Un script llamado `drop-legacy-identity-columns` tiene que nombrar
+// lo que borra; un censo que cuenta cuántas tablas aún lo llevan, también.
+//
+// Meterlos en `BASELINE` haría que el número mintiera: diría «11 de deuda
+// pendiente» donde no queda ninguna. Por eso van aparte, con el mismo idioma que
+// `check-namespace-resolution` (ALLOWED) y `check-storage-perimeter` (CATALOGUED):
+// exentos, pero con el conteo PINEADO y el motivo por escrito.
+//
+// ⚠️ Exento NO es invisible. Si el conteo de un fichero catalogado SUBE, el
+//    trinquete falla igual: estar en esta lista te permite seguir midiendo la
+//    retirada, no empezar a acoplarte dentro del fichero.
+const CATALOGUED: Record<string, { hits: number; why: string }> = {
+  'scripts/duckdb/carbon-sql-conformance.ts': {
+    hits: 1,
+    why: 'prueba de conformidad SQL: `SELECT * EXCLUDE (…)` cita las sintéticas para proyectar sin ellas.',
+  },
+  'scripts/duckdb/drop-legacy-identity-columns.ts': {
+    hits: 1,
+    why: 'ES el script que las borra — `CARRIERS` enumera lo que va a soltar.',
+  },
+  'scripts/duckdb/m2c-resolution-differential.ts': {
+    hits: 1,
+    why: 'diferencial M2c: el probe las EXCLUYE para comparar sólo columnas de usuario.',
+  },
+  'scripts/duckdb/m5-column-drift.ts': {
+    hits: 1,
+    why: '`SINTETICAS` — las aparta para que la deriva de columnas no las cuente.',
+  },
+  'scripts/duckdb/m5-n1-gate.ts': {
+    hits: 1,
+    why: '`SINTETICAS` — idem, en la puerta N·1.',
+  },
+  'scripts/duckdb/m6-verb-matrix.ts': {
+    hits: 1,
+    why: 'prosa dentro de un template literal del informe que emite; `countCode` no ve dentro de las plantillas.',
+  },
+  'scripts/duckdb/probe-drop-column.ts': {
+    hits: 3,
+    why: 'mide el comportamiento de DuckDB al DROPear la columna: la crea y la suelta a propósito.',
+  },
+  'scripts/storage/censo-plano-bytes.ts': {
+    hits: 2,
+    why: 'el censo: cuenta cuántas tablas la llevan todavía en el esquema. Medir la retirada no es acoplarse.',
+  },
+};
+
 function walk(dir: string, out: string[]): void {
   let entries: string[];
   try {
@@ -125,12 +175,14 @@ const fallen: string[] = [];
 const gone: string[] = [];
 
 for (const k of sorted) {
-  const base = BASELINE[k];
+  // Un fichero catalogado se mide contra SU conteo pineado, no contra el baseline.
+  const cat = CATALOGUED[k];
+  const base = cat ? cat.hits : BASELINE[k];
   if (base === undefined) appeared.push(`${k} (${counts[k]})`);
-  else if (counts[k] > base) risen.push(`${k}: ${base} → ${counts[k]}`);
-  else if (counts[k] < base) fallen.push(`${k}: ${base} → ${counts[k]}`);
+  else if (counts[k] > base) risen.push(`${k}: ${base} → ${counts[k]}${cat ? ' [catalogado]' : ''}`);
+  else if (counts[k] < base) fallen.push(`${k}: ${base} → ${counts[k]}${cat ? ' [catalogado]' : ''}`);
 }
-for (const k of Object.keys(BASELINE)) {
+for (const k of [...Object.keys(BASELINE), ...Object.keys(CATALOGUED)]) {
   if (counts[k] === undefined) gone.push(k);
 }
 
@@ -138,14 +190,16 @@ const nFiles = sorted.length;
 const nHits = sorted.reduce((s, k) => s + counts[k], 0);
 const baseFiles = Object.keys(BASELINE).length;
 const baseHits = Object.values(BASELINE).reduce((s, n) => s + n, 0);
+const catFiles = Object.keys(CATALOGUED).length;
+const catHits = Object.values(CATALOGUED).reduce((s, c) => s + c.hits, 0);
 
 console.log(
   `[row-index-ratchet] ${nFiles} ficheros · ${nHits} ocurrencias ` +
-    `(baseline: ${baseFiles} · ${baseHits})`,
+    `(deuda: ${baseFiles} · ${baseHits} — catalogado: ${catFiles} · ${catHits})`,
 );
 
 if (fallen.length || gone.length) {
-  console.log('\n↓ Bajó — aprieta el baseline en este mismo commit:');
+  console.log('\n↓ Bajó — aprieta el baseline (o el catalogo) en este mismo commit:');
   for (const f of fallen) console.log(`   ${f}`);
   for (const g of gone) console.log(`   ${g}: eliminado`);
 }

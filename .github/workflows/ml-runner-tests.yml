@@ -19,10 +19,19 @@ on:
   pull_request:
     paths:
       - 'services/ml-runner/**'
+  workflow_dispatch:
+
+# No lo tenía: dos pushes seguidos dejaban DOS runs completos vivos a la vez, cada
+# uno instalando pyiceberg/pyarrow/LightGBM enteros. Sólo importa el último commit.
+concurrency:
+  group: ml-runner-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   pytest:
     runs-on: ubuntu-latest
+    # Deps pesadas (pyiceberg, pyarrow, LightGBM…). Sin tope, el default son 360 min.
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: services/ml-runner

@@ -1,0 +1,50 @@
+# CI — duck-server (Python 3.12).
+#
+# Sale de `ci.yml` a fichero propio POR LA FACTURA, y con el mismo patrón que ya
+# usaba `ml-runner-tests.yml`: un filtro de `paths`. Dentro de `ci.yml` este job se
+# lanzaba en CADA push de CADA rama, tocara o no `services/duck-server/**` —
+# y GitHub redondea CADA job al minuto entero por separado, así que un job de 20
+# segundos que no tenía nada que comprobar costaba un minuto facturable igual.
+#
+# Lo que vigila no cambia: duck-server sirve el tráfico del SQL Editor y su suite
+# sigue siendo bloqueante cuando se toca.
+name: duck-server
+
+on:
+  push:
+    paths:
+      - 'services/duck-server/**'
+      - '.github/workflows/duck-server.yml'
+  pull_request:
+    paths:
+      - 'services/duck-server/**'
+  workflow_dispatch:
+
+concurrency:
+  group: duck-server-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ── Motores en Python. duck-server NO tenía CI pese a servir el tráfico del
+  #    SQL Editor; ml-runner sigue con su workflow propio (deps pesadas).
+  duck-server:
+    name: duck-server (pytest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: services/duck-server
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: services/duck-server/requirements.txt
+
+      - name: Install deps
+        run: pip install -r requirements.txt pytest
+
+      - name: Run tests
+        run: python -m pytest tests/ -q

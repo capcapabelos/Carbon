@@ -71,6 +71,7 @@ import {
   splitCtas,
 } from '@/lib/warehouse/query/sql-parse';
 import { datasetFqn, defaultIcebergNamespace } from '@/lib/warehouse/query/fqn';
+import { namespaceFromRow } from '@/lib/lakehouse/dataset-namespace';
 import type { PlanDialect } from '@/lib/warehouse/query/ident';
 import { auditarPlan, modoDelAuditor, anotarVeredicto, hechosDelPlan } from './plan-auditor';
 import { sesionDePlanificacion } from './planning-session';
@@ -1869,7 +1870,7 @@ const runQueryInner: RunQuery = async (rawSql, principal, opts) => {
     // visibilidad de nombres** (MySQL registró como bug lo contrario). Un destino sin
     // cualificar lo captura el CTE y el DML opera sobre una copia efímera. Una
     // coordenada NO la puede capturar: los CTE no admiten namespace.
-    const nsDestino = entry.iceberg_namespace?.trim() || defaultIcebergNamespace();
+    const nsDestino = namespaceFromRow(entry);
     // ⚠️⚠️ EL TOKEN PUEDE VENIR YA CUALIFICADO, y anteponerle el namespace otra vez lo
     // DUPLICA. Medido en vivo con la primera escritura real de un usuario:
     //

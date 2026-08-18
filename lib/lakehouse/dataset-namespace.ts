@@ -25,6 +25,20 @@ import { datasetFqn, datasetTableName, defaultIcebergNamespace } from '@/lib/war
 
 /** El namespace donde vive REALMENTE la tabla del dataset. Cae al default global
  *  solo si el dataset no lo tiene estampado. */
+/** El namespace de una fila de `datasets` YA CARGADA.
+ *
+ *  La mitad SÍNCRONA de `resolveDatasetNamespace`: cuando el llamante ya tiene la
+ *  entrada en la mano, volver a la base sería un viaje de más — pero componer el
+ *  fallback a mano en cada sitio es justo el gesto que este fichero existe para
+ *  concentrar. `duck-plan` y el DML de `junction` lo hacían inline; ahora lo piden
+ *  aquí, y `defaultIcebergNamespace()` se nombra UNA sola vez en todo el módulo.
+ *
+ *  Trata el namespace en blanco como ausente: un `'   '` estampado es un dato roto,
+ *  no una coordenada. */
+export function namespaceFromRow(row: { iceberg_namespace?: string | null } | null | undefined): string {
+  return row?.iceberg_namespace?.trim() || defaultIcebergNamespace();
+}
+
 export async function resolveDatasetNamespace(datasetId: string): Promise<string> {
   const { supabaseAdmin } = await import('@/lib/db/client').then((m: any) => ({
     supabaseAdmin: m.supabaseAdmin ?? m.default,
@@ -34,7 +48,7 @@ export async function resolveDatasetNamespace(datasetId: string): Promise<string
     .select('iceberg_namespace')
     .eq('id', datasetId)
     .maybeSingle();
-  return (data?.iceberg_namespace as string | null) || defaultIcebergNamespace();
+  return namespaceFromRow(data as { iceberg_namespace?: string | null } | null);
 }
 
 /** La identidad FÍSICA completa de un dataset, resuelta de una vez.

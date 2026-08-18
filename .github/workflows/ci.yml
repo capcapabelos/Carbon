@@ -20,6 +20,7 @@ name: CI
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -30,6 +31,9 @@ jobs:
   guards:
     name: guardas (tipos + ratchets + suites verdes)
     runs-on: ubuntu-latest
+    # Sin esto el default son 360 MINUTOS. Un `npm ci` esperando red o un vitest que
+    # no sale factura seis horas de runner antes de que nadie se entere.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
 
@@ -85,29 +89,6 @@ jobs:
       - name: Tests · compute + warehouse + pipelines
         run: npx vitest run lib/compute lib/warehouse lib/pipelines lib/workers/pipelines/dataset-artifact-satellite.test.ts
 
-  # ── Motores en Python. duck-server NO tenía CI pese a servir el tráfico del
-  #    SQL Editor; ml-runner sigue con su workflow propio (deps pesadas).
-  duck-server:
-    name: duck-server (pytest)
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: services/duck-server
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-          cache: pip
-          cache-dependency-path: services/duck-server/requirements.txt
-
-      - name: Install deps
-        run: pip install -r requirements.txt pytest
-
-      - name: Run tests
-        run: python -m pytest tests/ -q
-
   # ── NO bloqueante, a propósito. Ver la cabecera: son 18 fallos pre-existentes
   #    (executors, services/*/schema, nodes, dataset-write-strategies). Están aquí
   #    para que se VEAN y para que el día que se arreglen este job pase a
@@ -115,7 +96,15 @@ jobs:
   full-suite:
     name: suite completa (informativo — 18 fallos pre-existentes)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     continue-on-error: true
+    # ⭐ NO en cada push de cada rama. Este job repite entero el `checkout + npm ci`
+    #    de `guards` y encima corre la suite COMPLETA — es el job más caro del repo
+    #    y su resultado no bloquea nada. Pagarlo en cada commit de una rama de
+    #    trabajo es pagar por un dato que ya sabemos (los 18 de la cabecera).
+    #    Corre donde el dato SÍ importa: en main, en PR, y a mano cuando se quiera.
+    if: >-
+      github.event_name != 'push' || github.ref == 'refs/heads/main'
     steps:
       - uses: actions/checkout@v4
 

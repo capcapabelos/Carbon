@@ -23,7 +23,8 @@
 // CTE, no reconstruimos filas desde JSONB. Node sigue siendo el SSOT de nombres
 // (pre-cualifica; duck-server no resuelve nombres lógicos).
 
-import { datasetFqn, defaultIcebergNamespace } from './fqn';
+import { datasetFqn } from './fqn';
+import { namespaceFromRow } from '@/lib/lakehouse/dataset-namespace';
 import { extractCteNames, rewriteDottedFromRefs, scanTableRefs, ALLOWED_TABLE_FUNCTIONS } from './sql-parse';
 import { qIdent, type PlanDialect } from './ident';
 import { resolverPorCoordenada } from './coordenada';
@@ -342,7 +343,7 @@ ${entry.inlineSql}
         // resolver a la tabla del catálogo, nunca al CTE homónimo.
         if (dialect === 'spark') {
           const key = token.toLowerCase();
-          const ns = entry.iceberg_namespace?.trim() || defaultIcebergNamespace();
+          const ns = namespaceFromRow(entry);
 
           // ⭐⭐ P·5·b·2·b · EL PRÓLOGO SÓLO DONDE HACE FALTA.
           //
